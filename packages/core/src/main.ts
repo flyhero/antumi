@@ -119,6 +119,7 @@ import { WorktreeAutoClean } from './worktree-auto-clean'
 import { ConversationAutoArchive } from './conversation-auto-archive'
 import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
+import { productHelpSkill } from './product-help-skill'
 import { PluginPets } from './plugin-pets'
 import { PluginSkills } from './plugin-skills'
 import { McpServerStore } from './mcp-servers'
@@ -1157,7 +1158,10 @@ const worktreeAutoClean = new WorktreeAutoClean(
   (paths) => worktrees.clean(paths)
 )
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
-const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), { legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null) })
+const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), {
+  legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null),
+  builtIn: () => productHelpSkill(chatSettings.current().productHelpEnabled)
+})
 await skills.load()
 plugins.addContributor(new PluginSkills(skills))
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
@@ -1438,7 +1442,7 @@ async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: Inv
 
 sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   candidates: () => sourceInvestigations?.fixCandidates() ?? [],
-  allowed: (run) => sourceInvestigations?.fixAllowed(run) ?? false,
+  allowed: sourceInvestigations.fixAllowed.bind(sourceInvestigations),
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },

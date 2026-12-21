@@ -79,7 +79,7 @@ export type BranchNamer = (agent: AgentKind, title: string, modelProvider: strin
 const SLUG_WAIT_MS = 10_000
 
 // What a task needs of its chat.
-export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'dropProfile' | 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef' | 'cancelStart'>>
+export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'dropProfile' | 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef' | 'cancelStart' | 'requireAccount'>>
 
 export type TaskProfiles = { saved(id: string): AgentProfile | null; heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> }
 const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
@@ -1033,7 +1033,8 @@ export class TaskService {
     // A task still being planned only plans, whoever takes it over.
     if (task.status === 'pending' && choice.permissionMode && choice.permissionMode !== 'plan') throw new Rejection('chat-option-invalid', 'a task being planned may only plan')
     const provider = choice.modelProvider === undefined ? this.providerOf(task, {}) : chats.pickedProvider(agent, choice.modelProvider)
-    await chats.validateStartOptions(agent, choice, provider)
+    if (choice.account) chats.requireAccount?.(agent, choice.account, provider ?? null)
+    await chats.validateStartOptions(agent, choice, provider, choice.account ?? undefined)
     return this.goOnChatting(task, dependencies, agent, allowBypass, note, choice)
   }
 

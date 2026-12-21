@@ -7,8 +7,9 @@ import rehypeRaw from 'rehype-raw'
 import { rehypeMath, remarkChatHtml, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
 import { codeBlockOf, type HastElement } from '../markdown-code-block'
 import { remarkChatLinks } from '../markdown-links'
-import { perform, showError, useCore, useFindFileSupported } from '../core-store'
+import { perform, setSettingsOpen, showError, useCore, useFindFileSupported } from '../core-store'
 import { canRevealFile, revealFile } from '../desktop-bridge'
+import { chatSettingsSection } from '../guide-page'
 import { openWebPage } from '../browser-state'
 import { fileCandidates, fileReference, isAbsolutePath, isImagePath, linkTarget, previewUrl, type FileReference, type LinkTarget } from '../file-links'
 import { CopyButton } from './CopyButton'
@@ -125,6 +126,11 @@ function ChatLink({ href, title, className, children }: { href?: string; title?:
   const roots = useContext(ChatRoots)
   const conversationId = href ? conversationReferenceId(href) : null
   if (conversationId) return <ConversationReferenceLink id={conversationId}>{children}</ConversationReferenceLink>
+  const settings = href ? chatSettingsSection(href) : null
+  if (settings) return <a href={href} onClick={(event) => {
+    event.preventDefault()
+    setSettingsOpen(true, settings)
+  }}>{children}</a>
   const target = href ? linkTarget(href) : null
   const image = localImage(target, roots)
   if (image) return <ImageLink image={image}>{children}</ImageLink>
@@ -177,7 +183,7 @@ function LinkedImages({ node }: { node: HastElement | undefined }) {
 // react-markdown drops what it cannot tell is safe, a.ts:12 and file:// among it; a file is shown
 // by Antumi rather than followed, so its link is kept, as is a note's, which main opens in Obsidian.
 function urlTransform(url: string, windowsPaths: boolean): string {
-  if (conversationReferenceId(url)) return url
+  if (conversationReferenceId(url) || chatSettingsSection(url)) return url
   const kind = linkTarget(url)?.kind
   if (kind === 'file') {
     // Some replies put a bare drive path in a Markdown link with the leading slash of a file URL.

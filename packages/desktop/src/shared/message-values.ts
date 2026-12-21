@@ -1257,6 +1257,9 @@ export interface MessageValues {
   "SourceAutomation.group.awaiting": NoValues
   "SourceAutomation.group.attention": NoValues
   "SourceAutomation.group.handed": NoValues
+  "SourceTaskDraft.teamModeDifference": { current: unknown; automatic: unknown }
+  "SourceTaskDraft.teamMode": { current: unknown }
+  "SourceTaskDraft.useAutomaticMode": NoValues
   "SourceTaskDraft.start": NoValues
   "SourceTaskDraft.executionPermission": NoValues
   "SourceTaskDraft.executionPermissionHint": NoValues
@@ -3894,6 +3897,12 @@ export interface MessageValues {
   "ConversationActions.archiveConversations": { count: number | string }
   "ConversationActions.deleteConversations": { count: number | string }
   "ConversationActions.alsoCleanTheirWorktrees": { count: number | string }
+  "ConversationList.teamApproval": NoValues
+  "ConversationList.teamReply": NoValues
+  "ConversationList.teamInput": NoValues
+  "ConversationList.teamWorking": NoValues
+  "ConversationList.teamQueued": NoValues
+  "ConversationList.teamIdle": NoValues
   "ConversationList.renameProject": NoValues
   "ConversationList.projectName": NoValues
   "ConversationList.moveToProject": NoValues
@@ -4063,6 +4072,16 @@ export interface MessageValues {
   "ConversationPeek.createdUpdated": { created: unknown; updated: unknown }
   "DiscussionPeek.details": NoValues
   "DiscussionPeek.chair": NoValues
+  "ProductHelp.ask": NoValues
+  "ProductHelp.setting": NoValues
+  "ProductHelp.settingDescription": NoValues
+  "ProductHelp.disabled": NoValues
+  "ProductHelp.builtin": NoValues
+  "ProductHelp.command": NoValues
+  "ProductHelp.question": NoValues
+  "ProductHelp.placeholder": NoValues
+  "ProductHelp.instruction": { skill: unknown }
+  "ProductHelp.introduction": NoValues
   "GuideView.guide": NoValues
   "GuideView.backToOverview": NoValues
   "ConversationSplit.rightPane": NoValues
@@ -4849,6 +4868,10 @@ export interface MessageValues {
   "PanelSeparator.resize": { panelName: unknown }
   "PanelSeparator.uses": { panelName: unknown; value2: unknown }
   "PlanComments.commentOnThisPlanPassage": NoValues
+  "PluginSettings.manifestMissing": NoValues
+  "PluginSettings.verifyPackage": NoValues
+  "PluginSettings.manifestRestored": NoValues
+  "PluginSettings.reinstallPackage": NoValues
   "PluginSettings.installNamedPlugin": { name: unknown }
   "PluginSettings.openOnGitHub": NoValues
   "PluginSettings.recommended": NoValues
@@ -7348,6 +7371,9 @@ export interface MessageValues {
   "PluginAccess.installNewBody": NoValues
   "PluginAccess.installConfirm": NoValues
   "PluginAccess.installConfirmAccess": NoValues
+  "PluginAccess.restoreTitle": { name: unknown; version: unknown }
+  "PluginAccess.restoreBody": NoValues
+  "PluginAccess.restoreConfirm": NoValues
   "PluginAccess.updateTitle": { name: unknown; version: unknown }
   "PluginAccess.updateBody": NoValues
   "PluginAccess.updateConfirm": NoValues

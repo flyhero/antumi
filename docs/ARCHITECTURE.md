@@ -669,9 +669,11 @@ Codex 首条消息未送达时，线程可能尚无 rollout 文件。恢复若�
 
 「移交」会先在 Agent 工作时请你确认停止，然后启动另一种 Agent。Antumi 将已记录的可见用户消息、最终回复和本次补充说明写入 `sessions/<id>/handoffs/`，提示新 Agent 阅读文件并检查当前目录、Git 状态和测试。切回曾用过的 Agent 时，恢复它原来的 provider 对话（Claude session / Codex thread / Cursor session），并补上它离开期间的结构化历史。隐藏推理、未暴露上下文及 provider 专属能力无法移交。
 
-在输入框里选好接手的 Agent 后，旁边可以选它启动用的权限模式、模型和推理强度（`conversations.handoff` / `tasks.handoff` 的 `permissionMode`、`model`、`effort`，权限模式要 core 有 `handoff-mode`）。权限模式的候选是这个 Agent 新会话能用的模式（`startModes`）；默认沿用会话当前的模式，它没有这个模式时（比如从 Claude 的「自动接受编辑」交给 Cursor）预选它自己的默认模式，所以移交前就能看到会退回到什么模式。core 会在停掉原来的 Agent 之前检查选的模式它有没有。还在规划中的任务移交后仍然只能规划，所以不提供选择。
+在输入框里点 Agent 图标，打开和新建会话一样的完整菜单（`ModelRoutePicker`）：上排是 Agent，点另一个就备好移交，菜单不关，下面的服务商、账号、模型、推理强度和速度随即换成接手的 Agent 的，旁边的模型、强度、速度按钮也是它的；再点回当前 Agent 取消。Agent 工作中当前 Agent 的路线锁住，但 Agent 一排仍可点（移交会请你确认停止），选了接手的 Agent 后它的路线照样能改。接手的 Agent 启动用的权限模式、模型和推理强度对应（`conversations.handoff` / `tasks.handoff` 的 `permissionMode`、`model`、`effort`，权限模式要 core 有 `handoff-mode`）。权限模式的候选是这个 Agent 新会话能用的模式（`startModes`）；默认沿用会话当前的模式，它没有这个模式时（比如从 Claude 的「自动接受编辑」交给 Cursor）预选它自己的默认模式，所以移交前就能看到会退回到什么模式。core 会在停掉原来的 Agent 之前检查选的模式它有没有。还在规划中的任务移交后仍然只能规划，所以不提供选择。
 
-服务商也能选（`modelProvider`，要 core 有 `handoff-provider`）：候选是服务这个 Agent、有 Key 的服务商，加上它自己的账号；默认显示不选时会走的那个，即会话的服务商服务它就是它，否则是自己的账号。换服务商会把模型和推理强度清回默认，因为模型列表跟着服务商。只有用户动过才发 `modelProvider`，不动就和以前一样按 `decideRoute` 走。选了的会成为会话的服务商（`null` 是自己的账号），这次启动不看这个 Agent 在会话里上次怎么跑的；路由变了，原生 session 不恢复，按移交重开。任务也一样，这是 `model-provider-fixed` 唯一的例外。手机上的移交页暂不提供这个选择。
+服务商也能选（`modelProvider`，要 core 有 `handoff-provider`）：候选是服务这个 Agent、有 Key 的服务商，加上它自己的账号；默认显示不选时会走的那个，即会话的服务商服务它就是它，否则是自己的账号。换服务商会把模型和推理强度清回默认，因为模型列表跟着服务商。不动时，会话的服务商服务它就发这个服务商；不服务就不发，按 `decideRoute` 走它自己的账号，会话仍留着原来的服务商。选了的会成为会话的服务商（`null` 是自己的账号），这次启动不看这个 Agent 在会话里上次怎么跑的；路由变了，原生 session 不恢复，按移交重开。任务也一样，这是 `model-provider-fixed` 唯一的例外。手机上的移交页暂不提供这个选择。
+
+速度档和 Agent 自己的账号也随移交走（`serviceTier`、`account`，要 core 有 `handoff-route`）：写进会话里这个 Agent 的选项，和 `conversations.setAccount`、`setOption('serviceTier')` 存的是同一处，`null` 回到默认速度、跟随当前活跃账号。账号只用于它自己的账号，落在服务商上会被拒绝（`account-on-provider`）；core 同样在停掉原来的 Agent 之前检查速度档和账号。换模型时，新模型不支持的推理强度和速度档会被丢掉，和新建会话一致。
 
 设置 → 会话 →「自动归档不活跃的会话」默认关闭；打开后选 7、14、30、60 或 90 天。core 启动一分钟后检查一次，之后每小时一次，设置变了也立即检查：最后一条消息（`updated_at`）和从归档取出的时间（`restored_at`）都早于这个天数的普通会话，按手动归档的同一路径归档。置顶的、任务的、群聊和团队成员的会话以及小助手不在其列；Agent 正在工作、正在启动或在等批准、回答问题的会话归档时会被拒绝，留到下次检查。从归档取出不改 `updated_at`（列表顺序不变），但自动归档把它算作一次活动，不会马上又被收回去。
 

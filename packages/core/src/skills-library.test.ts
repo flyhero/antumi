@@ -5,6 +5,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkillRepo } from '@antumi/protocol'
+import { ChatSettingsStore } from './chat-settings'
+import { productHelpSkill } from './product-help-skill'
 import { parseSkillFrontmatter } from './skill-manifest'
 import { SkillsLibrary, skillRepoId } from './skills-library'
 
@@ -50,6 +52,43 @@ describe('SkillsLibrary', () => {
   })
 
   afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it('loads the built-in help and both release guides in each agent layout', async () => {
+    const withHelp = new SkillsLibrary(root, () => {}, { builtIn: () => productHelpSkill(true) })
+    const bundle = await withHelp.bundleForAgent('codex')
+    expect(bundle?.skills).toContainEqual({ repo: 'antumi-built-in', skill: 'antumi-help' })
+    for (const layout of ['skills', '.agents/skills']) {
+      const directory = path.join(bundle!.dir, layout, 'antumi-help')
+      expect(readFileSync(path.join(directory, 'SKILL.md'), 'utf8')).toContain('name: antumi-help')
+      for (const name of ['GETTING-STARTED.md', 'GETTING-STARTED.en.md']) {
+        expect(readFileSync(path.join(directory, 'references', name), 'utf8')).toBe(readFileSync(new URL(`../../../docs/${name}`, import.meta.url), 'utf8'))
+      }
+    }
+    expect(await withHelp.bundleFor([])).toEqual(bundle)
+    expect(await withHelp.bundleForAgent('gemini')).toBeNull()
+  })
+
+  it('keeps the built-in help off across restarts while continuing to bundle the user’s skills', async () => {
+    const settingsFile = path.join(root, 'chat-settings.json')
+    const settings = new ChatSettingsStore(settingsFile, () => {})
+    expect((await settings.load()).productHelpEnabled).toBe(true)
+    const withHelp = new SkillsLibrary(root, () => {}, {
+      allowFileUrls: true,
+      builtIn: () => productHelpSkill(settings.current().productHelpEnabled)
+    })
+    const repo = await withHelp.install(url())
+    const selected = [{ repo: repo.id, skill: 'notes' }]
+    expect((await withHelp.bundleFor(selected))?.skills.map((skill) => skill.skill)).toEqual(['notes', 'antumi-help'])
+
+    await settings.update({ productHelpEnabled: false })
+    expect((await withHelp.bundleFor(selected))?.skills).toEqual(selected)
+    expect(await withHelp.bundleFor([])).toBeNull()
+
+    const reopened = new ChatSettingsStore(settingsFile, () => {})
+    expect((await reopened.load()).productHelpEnabled).toBe(false)
+    await settings.update({ productHelpEnabled: true })
+    expect((await withHelp.bundleFor(selected))?.skills.map((skill) => skill.skill)).toEqual(['notes', 'antumi-help'])
+  })
 
   it('installs a repository pinned at its head, reads its skills, and keeps that across a reload', async () => {
     const first = git(upstream, 'rev-parse', 'HEAD')

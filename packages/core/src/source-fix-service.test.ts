@@ -230,6 +230,24 @@ it('creates the task at once and starts it when its agent has room', async () =>
   expect(started).toEqual([task.id])
 })
 
+it('keeps a pending task across a restart until the source can confirm its settings', async () => {
+  capacity = false
+  const task = await open()
+  await service.close()
+  store = new SourceFixStore(path.join(dir, 'core.db'))
+  service = make()
+  capacity = true
+  allowed = null
+  await service.tick()
+  expect(store.get(id)).toMatchObject({ taskId: task.id, state: 'preparing' })
+  expect(started).toEqual([])
+  allowed = true
+  await service.tick()
+  await service.tick()
+  expect(started).toEqual([task.id])
+  expect(store.get(id)?.state).toBe('working')
+})
+
 it('keeps waiting when the first start meets a route that is still shutting down', async () => {
   startFails = new Rejection('provider-route-busy')
   const task = await open()

@@ -231,6 +231,7 @@ export const PluginInfo = z.object({
   sources: z.array(PluginSource), pages: z.array(PluginPage).default([]), versions: z.array(PluginVersion),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable(),
+  manifestRecovery: z.enum(['verify', 'reinstall']).optional(),
   update: PluginUpdate.optional(),
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.

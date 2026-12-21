@@ -69,6 +69,10 @@ function items(resumed = false): ChatItem[] {
   const replies: ChatItem[] = query.has('quote') ? [
     { kind: 'assistant', id: 'reply', stageId, revision: 1, at: 2, text: 'First passage. Second passage.', streaming: false }
   ] : []
+  if (leading === 'help') replies.push({
+    kind: 'assistant', id: 'help-reply', stageId, revision: 1, at: 2,
+    text: '[打开账号设置](antumi:settings/accounts)', streaming: false
+  })
   return [historic, ...replies, {
     kind: 'state', id: 'state', stageId, revision: withdrawn || resumed ? 2 : 1, at: 2,
     queue: withdrawn || upload || leading || resume || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
@@ -167,7 +171,7 @@ const client = createRpcClient((raw) => {
 })
 const rpc = {
   ...client,
-  features: [...(query.has('legacy') ? [] : ['deferred-conversation-start']), 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : []), ...(interrupt && interrupt !== 'legacy' ? ['chat-interrupt-recovery'] : [])],
+  features: [...(query.has('legacy') ? [] : ['deferred-conversation-start']), 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : []), ...(leading === 'help' ? ['product-help-skill'] : []), ...(interrupt && interrupt !== 'legacy' ? ['chat-interrupt-recovery'] : [])],
   close() {}, closed: new Promise<void>(() => {})
 }
 useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task }, chatCommands: leading ? [{
@@ -175,7 +179,7 @@ useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]
   prompt: 'Inspect: $ARGUMENTS', projectPath: null, createdAt: 0
 }] : [] })
 useChat.setState({ [id]: { items: items(), before: null } })
-if (leading === 'literal' || leading === 'command' || leading === 'agent-command') saveComposerDraft(id, {
+if (leading === 'literal' || leading === 'command' || leading === 'agent-command' || leading === 'help') saveComposerDraft(id, {
   text: '', images: [], mentions: [], quotes: [originalQuote]
 })
 if (resume) {
@@ -207,6 +211,7 @@ if (teamPlan) {
   })
 }
 Object.assign(window, {
+  settingsSection: () => useCore.getState().settingsOpen ? useCore.getState().settingsSection : null,
   trace, browserOpen: () => useCore.getState().browserPanelOpen, finishResume: () => finishResume?.(), finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error,
   completeTurn: () => useCore.setState({ conversations: { [id]: { ...conversation, chat: interrupt === 'next-turn' ? { turn: 'running', interruptTurnKey: 'turn-b' } : { turn: 'idle' } } } }),
   finishStop: () => finishStop?.(),

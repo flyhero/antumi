@@ -19,6 +19,12 @@ rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 mkdirSync(path.join(out, 'plugins/dsh'), { recursive: true })
 cpSync(path.join(repo, 'packages/dsh-runtime/dist/runtime.tgz'), path.join(out, 'plugins/dsh/runtime.tgz'))
+const help = path.join(out, 'builtin-skills/antumi-help')
+mkdirSync(path.join(help, 'references'), { recursive: true })
+cpSync(path.join(repo, 'packages/core/src/builtin-skills/antumi-help/SKILL.md'), path.join(help, 'SKILL.md'))
+for (const guide of ['GETTING-STARTED.md', 'GETTING-STARTED.en.md']) {
+  cpSync(path.join(repo, 'docs', guide), path.join(help, 'references', guide))
+}
 
 // Tells core which build it is (build-id.ts): a chat stage's cached items hold only for the build
 // that replayed them.

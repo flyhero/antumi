@@ -75,6 +75,8 @@ export const CLAUDE_AUTO_COMPACT_MAX = 10_000_000
 export const ChatSettings = z.object({
   agentProxy: AgentProxySettings.optional(),
   promptSuggestions: z.boolean(),
+  // Whether Antumi's built-in help skill is given to agents from their next start.
+  productHelpEnabled: z.boolean().optional(),
   // Automatic titles after the first successful round, or after each round. Older cores omit it.
   titleNaming: TitleNaming.optional(),
   // Desktop's lightweight model choices, mirrored for background title requests without a window.

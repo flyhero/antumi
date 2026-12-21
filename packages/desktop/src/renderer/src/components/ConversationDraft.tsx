@@ -4,7 +4,7 @@ import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountsSupported, activeAccount, agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, quotaVerdict, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
-import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, setSettingsOpen, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
+import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, setSettingsOpen, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useFileMentionsSupported, usePastedTextSupported, useProductHelpEnabled, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
 import { OtherProjectsHint } from './OtherProjectsHint'
@@ -12,7 +12,7 @@ import { ConversationTip } from './ConversationTip'
 import { defaultAgent } from '../default-agent'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, agentShortLabel } from '../labels'
-import { agentEntries, antumiEntries, commandQuery } from '../chat-commands'
+import { agentEntries, antumiEntries, commandQuery, productHelpPrompt, supportsProductHelp, typedProductHelp, withProductHelp } from '../chat-commands'
 import { useAgentCommands } from '../agent-command-catalog'
 import { confirmQuota, modelText, quotaLevel, quotaTag, quotaText, useRecommendation } from './AgentQuota'
 import { DraftAgentCards, type DraftAgentCard } from './DraftAgentCards'
@@ -157,11 +157,16 @@ export function resolveDraftPermissionMode(input: {
 // Opened on an inbox issue, it looks into that issue: the agent reads it first, in a mode that only
 // reads and plans unless another is picked, and the message is what the user adds, if anything.
 export function ConversationDraft() {
+  const [carry] = useState(() => useCore.getState().conversationDraftCarry)
+  const helpDraft = carry?.productHelp === true
+  const helpEnabled = useProductHelpEnabled()
+  const title = helpDraft ? t('ProductHelp.ask') : t('ConversationDraft.newConversation')
   const sendKey = useShortcutLabel('send-message')
   const sendLabel = [t('ChatComposer.send'), sendKey].filter(Boolean).join(' · ')
   const sendHint = sendKey ? t('ChatComposer.sendKeyHint', { keys: sendKey }) : ''
   const investigateLabel = [t('ConversationDraft.investigateEnter'), sendKey].filter(Boolean).join(' · ')
-  const installed = useInstalledAgents()
+  const available = useInstalledAgents()
+  const installed = useMemo(() => helpDraft ? available.filter(supportsProductHelp) : available, [available, helpDraft])
   const recommendation = useRecommendation(installed)
   const from = useCore((s) => s.conversationDraftFrom)
   const draftProfileId = useCore((state) => state.draftProfileId)
@@ -169,9 +174,7 @@ export function ConversationDraft() {
   const accounts = useCore((state) => state.accounts)
   const initial = from?.configuration
   const draftProfile = reusableAgentProfile(profiles, draftProfileId, initial?.agent)
-  const composerId = from?.key ?? null
-  // Back from a group chat draft: its topic, projects and first member come along.
-  const [carry] = useState(() => useCore.getState().conversationDraftCarry)
+  const composerId = helpDraft ? 'antumi-help' : from?.key ?? null
   // Unset when nothing settles it, for each start to pick.
   // The title greets by the time of day until the user picks an agent, then names it.
   const [agentPicked, setAgentPicked] = useState(false)
@@ -199,7 +202,7 @@ export function ConversationDraft() {
   // Mentions stay only while the text they mark is unchanged.
   const [draft] = useState(() => {
     const saved = composerDraft(composerId)
-    return carry && carry.text !== saved.text ? { ...saved, text: carry.text, mentions: [] } : saved
+    return carry && !helpDraft && carry.text !== saved.text ? { ...saved, text: carry.text, mentions: [] } : saved
   })
   const { value, setText, setValue } = useMentionedText({ text: draft.text, mentions: draft.mentions })
   const { text } = value
@@ -403,7 +406,10 @@ export function ConversationDraft() {
     ...(providerId ? { modelProvider: providerId } : {}),
     ...(pickedAccount ? { account: pickedAccount } : {})
   } : null, commandQuery(text, mentionMenu.caret, value.mentions) !== null)
-  const commandEntries = useMemo(() => [...antumiEntries(chatCommands.filter((command) => !command.run), projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], [chatCommands, projectPaths, discoveredCommands.commands, getLanguage()])
+  const helpSupported = !issue && !helpDraft && Boolean(agent && supportsProductHelp(agent) && helpEnabled)
+  const commandEntries = useMemo(() =>
+    helpDraft ? [] : withProductHelp([...antumiEntries(chatCommands.filter((command) => !command.run), projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], helpSupported),
+    [chatCommands, projectPaths, discoveredCommands.commands, helpDraft, helpSupported, getLanguage()])
   const commandMenu = useChatCommandMenu({ text, caret: mentionMenu.caret, mentions: value.mentions, entries: commandEntries, agentLabel: agent ? agentLabel(agent) : '', input: mentionMenu.inputProps.input, completeOnly: true, loading: discoveredCommands.loading, sendCommand: () => {} })
   // An issue's note goes with the conversation's start, so a long paste in it stays text.
   const files = useComposerFiles({
@@ -414,7 +420,7 @@ export function ConversationDraft() {
   const writtenMessage = agent ? writeMentionedText(value, agent) : { text, references: [] }
   const written = writtenMessage.text
 
-  const canSend = rpc !== null && agent !== null && !busy && !voice.active && !waitingForPermission && !waitingForBackend && !waitingForCatalog && attached.uploading === 0 && (issue !== null || text.trim() !== '' || attached.images.length > 0)
+  const canSend = (!helpDraft || helpEnabled) && rpc !== null && agent !== null && !busy && !voice.active && !waitingForPermission && !waitingForBackend && !waitingForCatalog && attached.uploading === 0 && (issue !== null || text.trim() !== '' || attached.images.length > 0)
   // The model a start would run, as quota windows name models; unknown until its catalog is in.
   const modelFor = (kind: AgentKind) => {
     const found = kind === agent ? catalog : catalogs[catalogKey(kind, providerOf(kind), accounts && accountsSupported(kind) ? activeAccount(accounts, kind) : null)]
@@ -529,7 +535,7 @@ export function ConversationDraft() {
       if (!created) return
       // The long pastes go to the conversation now that there is one, their paths into the message.
       const kept = agent ? writeMentionedText(await keepHeldPastes(created.id, value), agent) : writtenMessage
-      const message = kept.text.trim()
+      const message = (helpDraft ? productHelpPrompt(kept.text) : typedProductHelp(kept.text, commandEntries)) ?? kept.text.trim()
       if (await openWithFirstMessage(created, message, attached.images, deferStart, messageReferences(kept, message))) saveComposerDraft(composerId, EMPTY_DRAFT)
     } finally {
       sending.current = false
@@ -638,9 +644,9 @@ export function ConversationDraft() {
     />
   )
   return (
-    <section className="detail terminal-view conversation-view" aria-label={t('ConversationDraft.newConversation')}>
+    <section className="detail terminal-view conversation-view" aria-label={title}>
       <header className="detail-header conversation-header">
-        <span className="terminal-view-title">{issue ? t('ConversationDraft.investigateIssue') : t('ConversationDraft.newConversation')}</span>
+        <span className="terminal-view-title">{issue ? t('ConversationDraft.investigateIssue') : title}</span>
         <div className="toolbar">
           <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={closeConversationDraft}><CloseIcon /></button>
         </div>
@@ -648,7 +654,7 @@ export function ConversationDraft() {
       <div className="terminal-body">
         <div className="chat-view chat-draft-view" data-width={width} {...typeface}>
           <div className="chat-list chat-draft">
-            {!profile && <DraftModeSwitch mode="single" carry={toGroup} blocked={groupBlocked} disabled={busy} />}
+            {!profile && !helpDraft && <DraftModeSwitch mode="single" carry={toGroup} blocked={groupBlocked} disabled={busy} />}
             <div className="chat-draft-start" data-investigation={Boolean(issue) || undefined}>
               {issue && (
                 <section className="chat-draft-source" aria-label={t('ConversationDraft.investigationContext')}>
@@ -734,7 +740,7 @@ export function ConversationDraft() {
                 autoFocus
                 readOnly={busy}
                 aria-label={t('ConversationDraft.firstMessage')}
-                placeholder={!agent ? t('ConversationDraft.chooseAnAgentBelowFirst') : issue ? t('ConversationDraft.additionalInstructionsOptionalEnterToInvestigate', { send: sendHint }) : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: profile?.name ?? agentLabel(agent), send: sendHint })}
+                placeholder={helpDraft ? t('ProductHelp.placeholder') : !agent ? t('ConversationDraft.chooseAnAgentBelowFirst') : issue ? t('ConversationDraft.additionalInstructionsOptionalEnterToInvestigate', { send: sendHint }) : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: profile?.name ?? agentLabel(agent), send: sendHint })}
                 onPasteCapture={(event) => {
                   commandMenu.onPaste(event.clipboardData.getData('text/plain'))
                   files.onPasteCapture(event)
@@ -786,6 +792,7 @@ export function ConversationDraft() {
                 </button>
               </div>
             </div>
+            {helpDraft && !helpEnabled && <p className="chat-draft-permission-note" role="status">{t('ProductHelp.disabled')}</p>}
             {waitingForPermission && (
               <p className="chat-draft-permission-note" role="status">
                 {chatSettingsStatus === 'failed' ? (

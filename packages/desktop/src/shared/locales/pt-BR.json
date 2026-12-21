@@ -1316,6 +1316,9 @@
     "group.handed": "Entregue"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "Início manual com {current}. Início automático com {automatic}. As restrições de cada membro continuam valendo.",
+    "teamMode": "Iniciar com {current}. As restrições de cada membro continuam valendo.",
+    "useAutomaticMode": "Usar permissões do início automático",
     "start": "Iniciar trabalho",
     "executionPermission": "Permissões de execução",
     "executionPermissionHint": "Modo de permissão usado quando você clica em Iniciar trabalho",
@@ -4191,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "Limpar também {count} {count, plural, one {worktree} other {worktrees}}"
   },
   "ConversationList": {
+    "teamApproval": "Aguarda aprovação",
+    "teamReply": "Aguarda resposta",
+    "teamInput": "Aguarda sua ação",
+    "teamWorking": "Equipe trabalhando",
+    "teamQueued": "Na fila",
+    "teamIdle": "Equipe ociosa",
     "renameProject": "Renomear projeto",
     "projectName": "Nome do projeto",
     "moveToProject": "Mover",
@@ -4374,6 +4383,18 @@
   "DiscussionPeek": {
     "details": "Detalhes do bate-papo em grupo",
     "chair": "Cadeira"
+  },
+  "ProductHelp": {
+    "ask": "Perguntar à IA sobre o Antumi",
+    "setting": "Habilidade de ajuda do Antumi",
+    "settingDescription": "Disponibiliza a habilidade de ajuda integrada para os agentes compatíveis. A alteração vale a partir da próxima vez que o agente iniciar.",
+    "disabled": "A habilidade de ajuda do Antumi está desativada em Configurações → Habilidades.",
+    "builtin": "Antumi",
+    "command": "Pergunte como usar ou configurar o Antumi",
+    "question": "[pergunta]",
+    "placeholder": "Pergunte sobre as configurações do Antumi ou como usar um recurso…",
+    "instruction": "Use a habilidade integrada {skill} para responder a esta pergunta sobre o Antumi. Trabalhe somente em modo de leitura. Se a habilidade estiver indisponível, informe isso e indique Ajuda → Guia do usuário.",
+    "introduction": "Diga brevemente que tipos de perguntas posso fazer sobre o Antumi."
   },
   "GuideView": {
     "guide": "Guia do usuário",
@@ -5258,6 +5279,10 @@
     "commentOnThisPlanPassage": "Comente sobre esta passagem do plano"
   },
   "PluginSettings": {
+    "manifestMissing": "Os arquivos diferem do manifesto salvo. Confira a mesma versão no catálogo e revise novos acessos.",
+    "verifyPackage": "Verificar e restaurar",
+    "manifestRestored": "Manifesto do plugin restaurado",
+    "reinstallPackage": "Não foi possível verificar o manifesto. Reinstale o plugin de uma fonte confiável. As configurações das fontes de tarefas serão mantidas.",
     "installNamedPlugin": "Instale o plugin {name}",
     "openOnGitHub": "Ver em GitHub",
     "recommended": "Plug-ins recomendados",
@@ -7999,6 +8024,9 @@
     "installNewBody": "A versão instalada não possui estes; ele será instalado somente se você confirmar.\nNão verificado: você é responsável por isso",
     "installConfirm": "Instalar",
     "installConfirmAccess": "Permitir e instalar",
+    "restoreTitle": "Restaurar “{name}” {version}?",
+    "restoreBody": "Os arquivos instalados correspondem à versão verificada. Confirme os acessos que faltavam no registro anterior para restaurar esta versão.",
+    "restoreConfirm": "Permitir e restaurar",
     "updateTitle": "Atualizar “{name}” para {version}?",
     "updateBody": "A nova versão também pede o acesso abaixo; ele é atualizado somente se você confirmar.",
     "updateConfirm": "Permitir e atualizar",

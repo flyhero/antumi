@@ -43,6 +43,17 @@ describe('SkillsSettingsSection', () => {
     expect(html).toContain('为 Agent 安装技能')
   })
 
+  it('shows the help switch with the state reported by core', () => {
+    const render = () => renderToStaticMarkup(createElement(SkillsSettingsSection))
+    expect(render()).not.toContain('Antumi 使用帮助')
+    useCore.setState({ chatSettings: { promptSuggestions: true, productHelpEnabled: true } })
+    expect(render()).toContain('Antumi 使用帮助')
+    expect(render()).toMatch(/<input[^>]+role="switch"[^>]+checked=""/)
+    useCore.setState({ chatSettings: { promptSuggestions: true, productHelpEnabled: false } })
+    expect(render()).toContain('Antumi 使用帮助')
+    expect(render()).not.toMatch(/<input[^>]+role="switch"[^>]+checked=""/)
+  })
+
   it('offers a tab per way to add a skill, and only the address when that is the only way', () => {
     expect(skillAddTabs({ recommended: true, search: true, folder: false })).toEqual(['recommended', 'search', 'url'])
     expect(skillAddTabs({ recommended: false, search: true, folder: false })).toEqual(['search', 'url'])

@@ -1316,6 +1316,9 @@
     "group.handed": "已交接"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "本次手动启动使用「{current}」，自动启动使用「{automatic}」。成员各自的权限限制仍然有效。",
+    "teamMode": "本次启动使用「{current}」。成员各自的权限限制仍然有效。",
+    "useAutomaticMode": "沿用自动启动权限",
     "start": "开始执行",
     "executionPermission": "执行权限",
     "executionPermissionHint": "点击「开始执行」时使用的权限模式",
@@ -4191,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "同时清理它们的 {count} 个 worktree"
   },
   "ConversationList": {
+    "teamApproval": "等你审批",
+    "teamReply": "等你回复",
+    "teamInput": "等你处理",
+    "teamWorking": "团队工作中",
+    "teamQueued": "排队中",
+    "teamIdle": "团队空闲",
     "renameProject": "重命名项目",
     "projectName": "项目名称",
     "moveToProject": "移动",
@@ -4374,6 +4383,18 @@
   "DiscussionPeek": {
     "details": "群聊详情",
     "chair": "主持"
+  },
+  "ProductHelp": {
+    "ask": "问 AI 怎么用 Antumi",
+    "setting": "Antumi 使用帮助",
+    "settingDescription": "让支持的智能体使用内置帮助技能。更改在智能体下次启动时生效。",
+    "disabled": "内置帮助技能已在「设置 → 技能」中关闭。",
+    "builtin": "Antumi",
+    "command": "询问 Antumi 的用法、设置和常见问题",
+    "question": "[问题]",
+    "placeholder": "问问 Antumi 的设置或功能怎么用…",
+    "instruction": "使用内置的 {skill} 技能回答这个 Antumi 使用问题，只做只读解答。若无法使用这个技能，请说明情况，并指向「帮助 → 使用指南」。",
+    "introduction": "简单介绍一下我可以问哪些 Antumi 使用问题。"
   },
   "GuideView": {
     "guide": "使用指南",
@@ -5258,6 +5279,10 @@
     "commentOnThisPlanPassage": "评论这段计划"
   },
   "PluginSettings": {
+    "manifestMissing": "安装记录与插件清单不一致，可能是旧版未保存完整信息。可与市场同版本安装包核对，再确认新增的访问范围。",
+    "verifyPackage": "核验并恢复",
+    "manifestRestored": "已恢复插件清单",
+    "reinstallPackage": "无法核验插件清单，请从可信来源重新安装。任务来源设置会保留。",
     "installNamedPlugin": "安装 {name} 插件",
     "openOnGitHub": "在 GitHub 上查看",
     "recommended": "推荐插件",
@@ -7999,6 +8024,9 @@
     "installNewBody": "已安装的版本没有这些，确认后才会安装。\n未经扫描，由你自行负责",
     "installConfirm": "安装",
     "installConfirmAccess": "允许并安装",
+    "restoreTitle": "恢复「{name}」{version}？",
+    "restoreBody": "已安装的文件与市场同版本安装包一致。旧安装记录缺少以下访问范围，请确认后恢复。",
+    "restoreConfirm": "允许并恢复",
     "updateTitle": "更新「{name}」到 {version}？",
     "updateBody": "新版本还会要求这些访问，确认后才会更新。",
     "updateConfirm": "允许并更新",

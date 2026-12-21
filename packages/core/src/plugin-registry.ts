@@ -28,6 +28,19 @@ export type PluginLifecycle = {
 
 export const ACCESS_WIDENED = 'plugin-access-widened'
 export const PACKAGE_CHANGED = 'plugin-package-changed'
+export const MANIFEST_CHANGED = '已安装插件的 manifest 发生改变，请从可信来源重新安装'
+export const LEGACY_MANIFEST = '安装记录与 manifest 不一致，请核验原安装包或从可信来源重新安装'
+
+// 0.23.2 discarded these fields. This only identifies a possible migration, never grants access.
+export function legacyManifest(saved: PluginManifest, next: PluginManifest): boolean {
+  const { name, description, translations, icon, access, ...earlier } = next
+  return !!saved.entry && (saved.contributes.sources.length > 0 || saved.contributes.pages.length > 0)
+    && isDeepStrictEqual(saved, earlier) && !isDeepStrictEqual(saved, next)
+}
+
+function checkManifest(expected: PluginManifest, actual: PluginManifest): void {
+  if (!isDeepStrictEqual(expected, actual)) throw new Error(legacyManifest(expected, actual) ? LEGACY_MANIFEST : MANIFEST_CHANGED)
+}
 // Refusals a client acts on by their reason, passed through serialize as they are.
 const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, 'plugin-dev-disabled'])
 
@@ -126,7 +139,9 @@ export class PluginRegistry {
       try {
         const directory = this.directoryOf(record)
         if (!record.enabled) {
-          this.keepIcon(record.manifest.id, (await readPluginPackage(directory, this.antumiVersion)).icon)
+          const read = await readPluginPackage(directory, this.antumiVersion)
+          if (!record.dev) checkManifest(record.manifest, read.manifest)
+          this.keepIcon(record.manifest.id, read.icon)
           continue
         }
         if (record.dev) {
@@ -141,8 +156,7 @@ export class PluginRegistry {
         }
         // A plugin reading no environment has nothing to learn at startup once it has handshaken.
         const deferred = record.manifest.env.length === 0 && record.handshakeVersion === record.manifest.version
-        const candidate = await this.prepare(directory, deferred)
-        if (!isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变')
+        const candidate = await this.prepare(directory, deferred, record.manifest)
         this.loaded.set(record.manifest.id, candidate)
         this.keepIcon(record.manifest.id, candidate.icon)
         if (candidate.handshaken && record.handshakeVersion !== record.manifest.version) marked.add(record.manifest.id)
@@ -186,8 +200,10 @@ export class PluginRegistry {
   }
 
   // deferred: build the providers without starting the plugin (see deferredProviders).
-  async prepare(directory: string, deferred = false): Promise<Loaded> {
+  async prepare(directory: string, deferred = false, expected?: PluginManifest): Promise<Loaded> {
     const { manifest, icon } = await readPluginPackage(directory, this.antumiVersion)
+    // A handshake can already run code and pass environment credentials.
+    if (expected) checkManifest(expected, manifest)
     this.checkOwners(manifest)
     const read = { manifest, ...(icon ? { icon } : {}) }
     if (!manifest.entry) return { ...read, providers: [], handshaken: false }

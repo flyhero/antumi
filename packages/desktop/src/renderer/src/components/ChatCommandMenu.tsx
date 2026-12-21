@@ -77,7 +77,7 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
   const shown = useMemo(() => {
     const matches = range === null ? [] : matchCommands(offeredCommands(entries, range), range.query)
     const agent = matches.flatMap((entry) => entry.source === 'agent' ? [entry] : [])
-    return [...matches.filter((entry) => entry.source === 'antumi'), ...agent.filter((entry) => entry.kind !== 'skill'), ...agent.filter((entry) => entry.kind === 'skill')]
+    return [...matches.filter((entry) => entry.source === 'builtin'), ...matches.filter((entry) => entry.source === 'antumi'), ...agent.filter((entry) => entry.kind !== 'skill'), ...agent.filter((entry) => entry.kind === 'skill')]
   }, [entries, range?.leadingSlash, query, getLanguage()])
   // Mid-text, a list still loading would take the Enter meant to send the message.
   const open = !suppressed && query !== null && text !== closedAt && (shown.length > 0 || (loading && range?.leadingSlash === true))
@@ -172,6 +172,7 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
     <div className="menu menu-up chat-command-menu">
       <ul id={listId} role="listbox" aria-label={t('ChatCommandMenu.slashCommands')} aria-busy={loading || undefined} className="menu-list">
         {loading && <li role="presentation" className="menu-label">{t('ChatCommandMenu.loading')}</li>}
+        {group('builtin', t('ProductHelp.builtin'), (entry) => entry.source === 'builtin')}
         {group('antumi', ANTUMI_LABEL(), (entry) => entry.source === 'antumi')}
         {group('command', t('ChatCommandMenu.commands', { agentLabel: agentLabel }), (entry) => entry.source === 'agent' && entry.kind !== 'skill')}
         {group('skill', t('ChatCommandMenu.skills'), (entry) => entry.source === 'agent' && entry.kind === 'skill')}

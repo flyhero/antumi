@@ -85,6 +85,7 @@ export function App() {
   const conversationDraft = useCore((s) => s.conversationDraft)
   const conversationDraftFrom = useCore((s) => s.conversationDraftFrom)
   const draftProfileId = useCore((s) => s.draftProfileId)
+  const productHelpDraft = useCore((s) => s.conversationDraftCarry?.productHelp === true)
   const selectedDiscussionId = useCore((s) => s.selectedDiscussionId)
   const pluginPage = useCore((s) => s.pluginPage)
   const draftMode = useCore((s) => s.conversationDraftMode)
@@ -195,7 +196,7 @@ export function App() {
                     preset={discussionDraftPreset?.preset ?? null}
                   />
                 ) :
-                conversationDraft ? <ConversationDraft key={conversationDraftKey(draftProfileId, conversationDraftFrom)} /> :
+                conversationDraft ? <ConversationDraft key={productHelpDraft ? 'antumi-help' : conversationDraftKey(draftProfileId, conversationDraftFrom)} /> :
                 <section className="detail-empty"><div className="detail-empty-body">{t('App.chooseOrCreateAConversation')}</div></section>
             ) : selectedId && view === 'chat' ? (
               <TaskChat key={selectedId} taskId={selectedId} />

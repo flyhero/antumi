@@ -6,6 +6,7 @@ import { useAgentCatalog } from '../agent-models'
 import { useCore } from '../core-store'
 import { t } from '../i18n'
 import { ChatOptionsBar, effortOption, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
+import type { ComposerHandoff } from './ChatHandoff'
 
 vi.mock('../agent-models', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../agent-models')>()
@@ -276,5 +277,45 @@ describe('installed-agent default models on stopped conversations', () => {
     const onProvider = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...unpicked, modelProvider: '00000000-0000-4000-8000-000000000123' }, state: null }))
     expect(onProvider).toContain('Claude Haiku')
     expect(onProvider).not.toContain('Claude Opus')
+  })
+})
+
+describe('the agent switch in the route', () => {
+  const agents = [{ value: 'zcode', label: 'ZCode' }, { value: 'codex', label: 'Codex' }]
+  const working = { ...state, permissionMode: 'acceptEdits', permissionModes: ['ask', 'acceptEdits'], models: [model], model: model.id, context: { used: 10, window: 100 } }
+  const busy: Conversation = { ...conversation, sessionId: 'session', chat: { turn: 'running' } }
+  const route = { providers: [], provider: '', onProvider() {}, accounts: [], account: '', onAccount() {}, placeholder: '', models: [{ value: 'gpt-6', label: 'GPT-6', efforts: [] }], model: 'gpt-6', resolvedModel: 'gpt-6', effort: null, tier: null, onModel() {}, onEffort() {}, onTier() {}, refreshing: false, refreshFailed: false }
+  const handoff = (target: ComposerHandoff['target'] = null): ComposerHandoff => ({ from: 'zcode', targets: ['codex'], agents, target, blocker: null, stopsRunning: true, send: async () => false })
+  const opening = (html: string, label: string) => {
+    const at = html.indexOf(`aria-label="${label}`)
+    return html.slice(html.lastIndexOf('<button', at), html.indexOf('>', at))
+  }
+
+  it('keeps the agent row open mid-turn while the agent at work keeps its model', () => {
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: busy, state: working, handoff: handoff() }))
+    expect(opening(html, `${t('ModelRoutePicker.agentLabel')}：ZCode`)).not.toContain('disabled')
+    expect(opening(html, `${t('AgentModelPicker.model')}：GLM Flash`)).toContain('disabled')
+    expect(html).toContain('chat-context')
+    // Without anyone to hand to, the route waits for the turn as before.
+    const alone = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: busy, state: working }))
+    expect(opening(alone, `${t('ModelRoutePicker.agentLabel')}：ZCode`)).toContain('disabled')
+  })
+
+  it('shows the agent taking over in the same menu, with its route and mode, and no context gauge', () => {
+    const target = { agent: 'codex' as const, model: undefined, modes: ['ask' as const, 'readOnly' as const], mode: 'ask' as const, options: {}, route }
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: busy, state: working, handoff: handoff(target) }))
+    expect(opening(html, `${t('ModelRoutePicker.agentLabel')}：Codex`)).toContain('data-tone="handoff"')
+    expect(opening(html, `${t('ModelRoutePicker.agentLabel')}：Codex`)).not.toContain('disabled')
+    // Its own route is the user's to set even while the agent at work runs its turn.
+    expect(opening(html, `${t('AgentModelPicker.model')}：GPT-6`)).not.toContain('disabled')
+    expect(html).not.toContain('GLM Flash')
+    expect(html).toContain(`aria-label="${t('ChatHandoff.permissionMode')}：`)
+    expect(html).not.toContain('chat-context')
+  })
+
+  it('still offers the switch on a core that takes no options', () => {
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...conversation, chatOptions: undefined }, state: null, handoff: handoff(), optionsSupported: false }))
+    expect(opening(html, `${t('ModelRoutePicker.agentLabel')}：ZCode`)).not.toContain('disabled')
+    expect(html).not.toContain(`aria-label="${t('ChatHandoff.permissionMode')}：`)
   })
 })

@@ -11,6 +11,7 @@ import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { AgentRunStore } from './agent-run-store'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { codex } from './agents/codex/codex-adapter'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -1295,6 +1296,31 @@ describe('TaskService', () => {
     const handed = await handing
     expect(conversations.get(handed.conversationId ?? '')).toMatchObject({ agent: 'codex', modelProvider: null, route: null })
     expect(Object.values(daemon.spawns.at(-1)?.env ?? {})).not.toContain('sk-task-key')
+  })
+
+  it('hands a task to another agent at the speed tier and on the account picked', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    codex.catalog = vi.fn().mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: [], isDefault: true, serviceTiers: tiers }] })
+    const launch = vi.fn(async () => null)
+    conversations.setAccounts({ launch, activeOf: () => 'default', exists: (agent, id) => agent === 'codex' && id === 'work' })
+    try {
+      const running = await service.start(readyTask('Hand on', [initRepo('app')]).id)
+      await settle()
+      await expect(service.handoff(running.id, 'codex', '', undefined, { serviceTier: 'ultra' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.handoff(running.id, 'codex', '', undefined, { account: 'nobody' })).rejects.toMatchObject({ reason: 'account-unknown' })
+      const handing = service.handoff(running.id, 'codex', '', undefined, { serviceTier: 'priority', account: 'work' })
+      const codexSession = `pipe-${daemon.spawns.length + 1}`
+      const asked = (method: string) => daemon.written(codexSession).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      while (!asked('initialize')) await settle()
+      daemon.emit(codexSession, { id: 'antumi-init', result: {} })
+      while (!asked('thread/start')) await settle()
+      daemon.emit(codexSession, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+      daemon.emit(codexSession, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: tiers }] } })
+      const handed = await handing
+      expect(daemon.written(codexSession).find((frame) => JSON.stringify(frame).includes('thread/start'))).toMatchObject({ params: { serviceTier: 'priority' } })
+      expect(conversations.get(handed.conversationId ?? '')).toMatchObject({ agent: 'codex', chatOptions: { serviceTier: 'priority', account: 'work' } })
+      expect(launch).toHaveBeenLastCalledWith('codex', 'work')
+    } finally { delete codex.catalog }
   })
 
   describe('a task given to a saved agent', () => {

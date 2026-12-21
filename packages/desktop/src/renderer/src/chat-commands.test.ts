@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SavedChatCommand } from '@antumi/protocol'
-import { agentEntries, commandQuery, commandRange, commandSelection, expandPrompt, antumiEntries, insertCommand, isAgentCommand, matchCommands, offeredCommands, pinnedCommands, typedAntumiCommand } from './chat-commands'
+import { agentEntries, commandQuery, commandRange, commandSelection, expandPrompt, antumiEntries, insertCommand, isAgentCommand, matchCommands, offeredCommands, pinnedCommands, typedAntumiCommand, typedProductHelp, withProductHelp } from './chat-commands'
 
 const saved = (name: string, prompt: string, projectPath: string | null = null): SavedChatCommand => ({
   id: `00000000-0000-4000-8000-${name.padStart(12, '0').slice(-12)}`,
@@ -215,5 +215,28 @@ describe('typedAntumiCommand', () => {
   it('leaves the agent\'s commands and plain messages alone', () => {
     expect(typedAntumiCommand('/compact', entries)).toBeNull()
     expect(typedAntumiCommand('please /fix', entries)).toBeNull()
+  })
+})
+
+describe('Antumi product help', () => {
+  it('invokes its bundled skill with or without a question', () => {
+    const entries = withProductHelp([], true)
+    expect(entries[0]).toMatchObject({ source: 'builtin', name: 'help' })
+    expect(commandSelection(entries[0]!, false)).toEqual({ text: '/help ', send: false })
+    expect(typedProductHelp('/help  Where are the account settings?', entries)).toMatch(/antumi-help[\s\S]*\n\nWhere are the account settings\?$/)
+    expect(typedProductHelp('/help', entries)).toContain('antumi-help')
+    expect(typedProductHelp('Run /help', entries)).toBeNull()
+    expect(withProductHelp([], false)).toEqual([])
+  })
+
+  it('leaves native and saved /help commands available', () => {
+    const native = agentEntries([{ name: 'help', description: '', argumentHint: null }])
+    const user = antumiEntries([saved('help', 'My help')], [])
+    for (const source of [native, user]) {
+      const entries = withProductHelp(source, true)
+      expect(typedProductHelp('/help', entries)).toBeNull()
+      expect(typedProductHelp('/antumi-help', entries)).toContain('antumi-help')
+      expect(entries).toContain(source[0])
+    }
   })
 })

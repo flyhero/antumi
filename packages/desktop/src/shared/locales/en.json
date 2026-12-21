@@ -1316,6 +1316,9 @@
     "group.handed": "Handed over"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "Manual start uses {current}. Automatic start uses {automatic}. Individual member restrictions still apply.",
+    "teamMode": "Start with {current}. Individual member restrictions still apply.",
+    "useAutomaticMode": "Use automatic start permissions",
     "start": "Start work",
     "executionPermission": "Execution permissions",
     "executionPermissionHint": "Permission mode used when you click Start work",
@@ -4191,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "Also clean their {count} {count, plural, one {worktree} other {worktrees}}"
   },
   "ConversationList": {
+    "teamApproval": "Needs approval",
+    "teamReply": "Needs reply",
+    "teamInput": "Needs input",
+    "teamWorking": "Team working",
+    "teamQueued": "Queued",
+    "teamIdle": "Team idle",
     "renameProject": "Rename project",
     "projectName": "Project name",
     "moveToProject": "Move",
@@ -4374,6 +4383,18 @@
   "DiscussionPeek": {
     "details": "Group chat details",
     "chair": "Chair"
+  },
+  "ProductHelp": {
+    "ask": "Ask AI about Antumi",
+    "setting": "Antumi help skill",
+    "settingDescription": "Make the built-in help skill available to supported agents. Changes apply the next time an agent starts.",
+    "disabled": "The Antumi help skill is off in Settings → Skills.",
+    "builtin": "Antumi",
+    "command": "Ask about using or configuring Antumi",
+    "question": "[question]",
+    "placeholder": "Ask about Antumi settings or how to use a feature…",
+    "instruction": "Use the built-in {skill} skill to answer this Antumi product question. Keep it read-only. If the skill is unavailable, say so and point to Help → User guide.",
+    "introduction": "Briefly tell me what I can ask about Antumi."
   },
   "GuideView": {
     "guide": "User guide",
@@ -5258,6 +5279,10 @@
     "commentOnThisPlanPassage": "Comment on this plan passage"
   },
   "PluginSettings": {
+    "manifestMissing": "The installed files differ from the saved manifest. Verify them against the same release in the marketplace and review any new access.",
+    "verifyPackage": "Verify and restore",
+    "manifestRestored": "Plugin manifest restored",
+    "reinstallPackage": "The plugin manifest could not be verified. Reinstall from a trusted source. Task source settings are preserved.",
     "installNamedPlugin": "Install {name} plugin",
     "openOnGitHub": "View on GitHub",
     "recommended": "Recommended plugins",
@@ -7999,6 +8024,9 @@
     "installNewBody": "The installed version does not have these; it is installed only if you confirm.\nNot scanned: you are responsible for it",
     "installConfirm": "Install",
     "installConfirmAccess": "Allow and install",
+    "restoreTitle": "Restore “{name}” {version}?",
+    "restoreBody": "The installed files match the verified release. Review the access missing from the old installation record before restoring this version.",
+    "restoreConfirm": "Allow and restore",
     "updateTitle": "Update “{name}” to {version}?",
     "updateBody": "The new version also asks for the access below; it is updated only if you confirm.",
     "updateConfirm": "Allow and update",

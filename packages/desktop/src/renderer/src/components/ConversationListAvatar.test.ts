@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AgentProfile, Conversation, Task, createRpcClient, type RpcConnection } from '@antumi/protocol'
+import { AgentProfile, Conversation, SquadRun, Task, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
 import { ConversationList } from './ConversationList'
@@ -42,6 +42,33 @@ function row(html: string, attribute: string, value: string): string {
 }
 
 describe('an agent\'s face in the conversation list', () => {
+  it('shows a working member and a pending question on the idle leader’s task, without a PR button', () => {
+    const run = SquadRun.parse({ id: id(4), taskId: id(2), leaderConversationId: id(2), state: 'running',
+      permissionMode: 'ask', allowBypass: false, summary: null, createdAt: 1, updatedAt: 1,
+      squad: { id: id(3), name: 'Team', leaderId: id(5), createdAt: 1, updatedAt: 1, archivedAt: null, members: [
+        { id: id(5), name: 'Lead', agent: 'claude' }, { id: id(6), name: 'Dev', agent: 'codex', capability: 'develop' }
+      ] },
+      works: [{ id: id(8), memberId: id(6), conversationId: id(7), instruction: 'test', capability: 'develop',
+        state: 'running', result: null, error: null, delivered: false, createdAt: 1, updatedAt: 1 }]
+    })
+    const leader = chat(2, '审查任务', { taskId: id(2), sessionId: 'lead', chat: { turn: 'idle' } })
+    const member = chat(7, '成员', { squadRunId: run.id, sessionId: 'dev', chat: { turn: 'running' } })
+    useCore.setState({
+      conversations: { [leader.id]: leader, [member.id]: member }, squadRuns: { [run.id]: run },
+      tasks: { [id(2)]: { ...task(2), squadId: run.squad.id } },
+      pullRequests: { [id(2)]: [{ taskId: id(2), repoPath: '/code/app', repo: { host: 'github', owner: 'owner', name: 'app' },
+        number: 42, url: 'https://github.com/owner/app/pull/42', headBranch: 'test', base: 'main', status: null, problem: null, fetchedAt: null, refreshing: false }] }
+    })
+    const render = () => row(renderToStaticMarkup(createElement(ConversationList)), 'data-task-id', id(2))
+    expect(render()).toContain('团队工作中')
+    expect(render()).not.toContain('空闲')
+    expect(render()).not.toContain('pr-chip')
+    const request = { requestId: 'q', kind: 'question' as const, title: 'Which?', tool: null, decisions: [], open: 1 }
+    useCore.setState({ conversations: { [leader.id]: leader, [member.id]: { ...member, chat: { turn: 'awaiting', request } } } })
+    expect(render()).toContain('data-glyph="awaiting"')
+    expect(render()).toContain('等你回复')
+  })
+
   it('draws a saved agent\'s own face, and still says which agent it runs on', () => {
     useCore.setState({
       conversations: { [id(1)]: chat(1, '审查会话'), [id(2)]: chat(2, '审查任务') },

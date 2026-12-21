@@ -11,7 +11,7 @@ import type { PluginHost } from './plugin-host'
 import { PluginInstaller } from './plugin-installer'
 import { flagFor } from './plugin-market'
 import { described } from './plugin-record'
-import { PluginRegistry, type PluginLifecycle } from './plugin-registry'
+import { LEGACY_MANIFEST, MANIFEST_CHANGED, PluginRegistry, type PluginLifecycle } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
 import { Rejection } from './rejection'
 import type { SourceConfigStore } from './source-config'
@@ -112,12 +112,15 @@ export class PluginService {
       const skipped = record.enabled ? this.contributions.skippedOf(record.manifest.id) : undefined
       const verified = record.verified?.find((entry) => entry.version === record.manifest.version)
       const flag = flagFor(record.manifest.id, record.manifest.version, flagged)
+      const problem = this.registry.problem(record.manifest.id) ?? null
+      const manifestRecovery = problem === LEGACY_MANIFEST && this.installer.canVerify(record) ? 'verify'
+        : problem === MANIFEST_CHANGED || problem === LEGACY_MANIFEST ? 'reinstall' : undefined
       const eventsPaused = this.lifecycle?.paused(record.manifest.id)
       const promptContextPaused = this.promptContext?.paused(record.manifest.id)
       return {
         id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
         enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
-        problem: this.registry.problem(record.manifest.id) ?? null,
+        problem, ...(manifestRecovery ? { manifestRecovery } : {}),
         ...(record.update ? { update: record.update } : {}),
         ...described(record.manifest, this.registry.icon(record.manifest.id)),
         contributions: pluginContributions(record.manifest),

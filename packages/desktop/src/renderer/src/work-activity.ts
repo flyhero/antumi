@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import type { AgentKind, Conversation, SquadRun, Task } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { agentLabel } from './labels'
-import { delegationNeedsInput } from './conversation-state'
+import { conversationState, delegationNeedsInput, type ConversationGlyph } from './conversation-state'
 import { doingText, memberProgress } from './squad-progress'
 import { labelValue } from './text-punctuation'
 
@@ -35,6 +35,37 @@ export function squadStatusLabel(task: Task, run: SquadRun | null | undefined): 
   if (run.state === 'paused') return t('SquadWorkPanel.teamPaused')
   if (run.state === 'running' && run.delivery?.wakeRetry) return t('SquadWorkPanel.retryingLeader')
   return null
+}
+
+export type TeamStatus = { label: string; glyph: ConversationGlyph }
+
+// The sidebar has room for one status. Keep an actionable request visible while other members work.
+export function teamStatus(task: Task, run: SquadRun | undefined, conversations: Readonly<Record<string, Conversation>>): TeamStatus | undefined {
+  if (!task.squadId || !run) return
+  if (task.status === 'review') return { label: t('SquadWorkPanel.awaitingReview'), glyph: 'idle' }
+  if (task.status !== 'running' || run.state === 'cancelled' || run.state === 'review') return
+  const members = memberProgress(run, conversations)
+  let waiting = false
+  let question = false
+  for (const member of members) {
+    const chat = member.conversationId ? conversations[member.conversationId] : undefined
+    if (member.state !== 'awaiting' && !(member.leader && chat && delegationNeedsInput(chat))) continue
+    const kind = chat?.chat?.request?.kind
+    if (kind === 'approval') return { label: t('ConversationList.teamApproval'), glyph: 'awaiting' }
+    if (kind === 'question') question = true
+    waiting = true
+  }
+  if (waiting) return { label: t(question ? 'ConversationList.teamReply' : 'ConversationList.teamInput'), glyph: 'awaiting' }
+  const special = squadStatusLabel(task, run)
+  if (special) return { label: special, glyph: 'idle' }
+  const leader = run.leaderConversationId ? conversations[run.leaderConversationId] : undefined
+  const leaderState = leader && conversationState(leader)
+  if (leaderState?.failed) return { label: leaderState.label, glyph: 'failed' }
+  if (run.openingPending || leader?.starting || leader?.delegation?.open || members.some(m => m.state === 'running' || m.state === 'starting')) {
+    return { label: t('ConversationList.teamWorking'), glyph: 'running' }
+  }
+  if (members.some(m => m.state === 'queued')) return { label: t('ConversationList.teamQueued'), glyph: 'idle' }
+  return { label: t('ConversationList.teamIdle'), glyph: 'idle' }
 }
 
 // A squad's task works through its members, each in a conversation of its own; any other task

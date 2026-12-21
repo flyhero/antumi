@@ -167,11 +167,14 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     const source = { provider: 'github' as const, instance: 'default', name: 'GitHub', key: 'repo/#42', url: 'https://example.test/42' }
     const draft = { id: id(5), squadId: squad.id, task: { title: 'Repair', details: 'Issue', agent: 'claude', repos: [{ path: '/repo' }] } }
     let saved = false
+    const starts: unknown[] = []
     const client = createRpcClient((frame) => {
-      client.receive(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(frame).id, result: saved ? null : draft }))
+      const request = JSON.parse(frame)
+      if (request.method === 'sources.startRepair') starts.push(request.params)
+      client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: saved ? null : draft }))
     })
     const rpc: RpcConnection = { ...client, features: ['source-start-repair', 'source-repair-permission', 'source-task-drafts', 'source-squads', 'squad-member-modes'], close() {}, closed: new Promise(() => {}) }
-    useCore.setState({ ...useCore.getInitialState(), rpc, squads: { [squad.id]: squad } }, true)
+    useCore.setState({ ...useCore.getInitialState(), rpc, squads: { [squad.id]: squad }, chatSettings: { promptSuggestions: true, unattendedMode: 'bypass' } }, true)
     function render() {
       let repair!: ReturnType<typeof useSourceRepair>
       renderStateful(() => { repair = useSourceRepair(id(6), source, false, false, null); return createElement('div') })
@@ -182,6 +185,12 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     await vi.waitFor(() => expect(render()?.permission).toBeDefined())
     const before = render()!.permission!
     expect(before.options.map((each) => each.value)).toEqual(['ask', 'acceptEdits', 'auto', 'bypass'])
+    expect(before.value).toBe('ask')
+    expect(render()?.teamPermission?.automatic).toBe('全部放行')
+    render()?.teamPermission?.adopt?.()
+    expect(render()?.permission?.value).toBe('bypass')
+    expect(render()?.teamPermission?.adopt).toBeNull()
+    expect(starts).toEqual([])
     before.onChange('acceptEdits')
     const task = Task.parse({ ...draft.task, id: id(7), squadId: squad.id, sourceInvestigationConversationId: id(6),
       repos: [], dependsOn: [], status: 'pending', createdAt: 1, updatedAt: 1 })
@@ -191,6 +200,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     for (const effect of hookState.effects) effect()
     await vi.waitFor(() => expect(render()?.draft).toBeNull())
     expect(render()?.permission).toMatchObject({ value: 'acceptEdits', options: before.options, disabled: false })
+    expect(render()?.teamPermission?.automatic).toBe('全部放行')
+    render()?.teamPermission?.adopt?.()
+    await render()?.start?.()
+    expect(starts).toEqual([{ id: id(6), draftId: task.id, permissionMode: 'bypass' }])
   })
 
   it('keeps repair subscriptions stable when a linked draft becomes available', () => {

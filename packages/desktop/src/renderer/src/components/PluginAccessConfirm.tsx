@@ -64,10 +64,10 @@ function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {
   return { ...(approval ? { approval } : {}), ...(acceptAccess ? { acceptAccess } : {}) }
 }
 
-type Kind = 'install' | 'update' | 'switch'
-const TITLE = { install: 'PluginAccess.installNewTitle', update: 'PluginAccess.updateTitle', switch: 'PluginAccess.switchTitle' } as const
-const BODY = { install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
-const CONFIRM = { install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
+type Kind = 'install' | 'update' | 'switch' | 'restore'
+const TITLE = { restore: 'PluginAccess.restoreTitle', install: 'PluginAccess.installNewTitle', update: 'PluginAccess.updateTitle', switch: 'PluginAccess.switchTitle' } as const
+const BODY = { restore: 'PluginAccess.restoreBody', install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
+const CONFIRM = { restore: 'PluginAccess.restoreConfirm', install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
 
 function askAdded(name: string, kind: Kind, version: string, added: PluginAccessAdded): Promise<boolean> {
   return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <PluginAccessList access={added} added /> })
@@ -86,6 +86,9 @@ export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo):
   // Older core neither reports nor asks: the call goes as it always did.
   if (!rpc.features.includes('plugin-access')) return update(undefined, false)
   const name = pluginName(plugin)
+  if (plugin.manifestRecovery === 'verify') {
+    return withApproval(plugin.id, { id: plugin.id, version: plugin.version }, update, askWidened(name, 'restore', plugin.version))
+  }
   const approval = updateApproval(plugin)
   if (approval?.added && !await askAdded(name, 'update', approval.version, approval.added)) return null
   return withApproval(plugin.id, approval, update, askWidened(name, 'update', plugin.update?.latestVersion ?? ''))

@@ -2,9 +2,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { Squad, SquadRun, Task, type Conversation } from '@antumi/protocol'
+import { groupActivity, taskItem } from './conversation-list-items'
 import { WorkingSummary } from './components/WorkingSummary'
 import { TaskActivity } from './components/TaskActivity'
-import { conversationActivity, squadStatusLabel, taskActivity } from './work-activity'
+import { conversationActivity, squadStatusLabel, taskActivity, teamStatus } from './work-activity'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const conversation = (n: number, chat: Conversation['chat']): Conversation => ({ id: id(n), title: '', titleLocked: true, agent: 'codex', workspacePath: '/w', projectPaths: ['/w'], managedWorkspace: false, sessionId: 's', createdAt: 0, updatedAt: 0, chat })
@@ -25,6 +26,24 @@ describe('who is at work', () => {
     expect(squadStatusLabel(active, { ...run, delivery: { id: 'batch', text: '', workIds: [], wakeRetry: { failures: 1, retryAt: 100 } } })).toBe('正在重试唤醒队长')
     expect(squadStatusLabel(active, run)).toBeNull()
     expect(squadStatusLabel({ ...active, status: 'done' }, { ...run, state: 'paused' })).toBeNull()
+  })
+
+  it('summarizes a whole team with approvals ahead of replies and work', () => {
+    const request = { requestId: 'r', title: '?', tool: null, decisions: [], open: 1 }
+    const idle = { [id(20)]: conversation(20, { turn: 'idle' }) }
+    const asking = { ...idle, [id(21)]: conversation(21, { turn: 'idle', request: { ...request, kind: 'question', async: true } }) }
+    const approval = { ...asking, [id(22)]: conversation(22, { turn: 'awaiting', request: { ...request, kind: 'approval' } }) }
+    expect(teamStatus(squadTask, run, idle)).toEqual({ glyph: 'running', label: '团队工作中' })
+    expect(teamStatus(squadTask, run, asking)).toEqual({ glyph: 'awaiting', label: '等你回复' })
+    expect(teamStatus(squadTask, run, approval)).toEqual({ glyph: 'awaiting', label: '等你审批' })
+    const folded = (chats: Record<string, Conversation>) => groupActivity([taskItem(squadTask, idle[id(20)]!, teamStatus(squadTask, run, chats))], {})
+    expect(folded(idle)).toMatchObject({ running: 1, awaiting: 0 })
+    expect(folded(asking)).toMatchObject({ running: 0, awaiting: 1 })
+    expect(teamStatus(squadTask, { ...run, works: [] }, idle)?.label).toBe('团队空闲')
+    expect(teamStatus(squadTask, { ...run, state: 'paused' }, idle)?.label).toBe('团队已暂停')
+    expect(teamStatus(squadTask, { ...run, works: run.works.map(w => ({ ...w, state: 'queued' })) }, idle)?.label).toBe('排队中')
+    expect(teamStatus({ ...squadTask, status: 'review' }, run, idle)?.label).toBe('待验收')
+    expect(teamStatus(task, run, idle)).toBeUndefined()
   })
 
   it('reads a chat\'s turn: what it is on, or what it asked', () => {

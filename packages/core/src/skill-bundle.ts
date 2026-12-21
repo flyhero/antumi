@@ -19,6 +19,7 @@ const SkippedSchema = EntrySchema.extend({ reason: z.string() })
 const Manifest = z.object({ version: z.literal(BUNDLE_FORMAT_VERSION), entries: z.array(EntrySchema), skipped: z.array(SkippedSchema) })
 const AnyManifest = z.object({ version: z.number().int().positive(), entries: z.array(EntrySchema), skipped: z.array(EntrySchema).optional() })
 type Entry = z.infer<typeof EntrySchema>
+export type BundledSkill = { entry: Entry; files: readonly { name: string; text: string }[] }
 
 // skipped: chosen and installed, but left out of this bundle (too large, unreadable), with why.
 export type SkippedSkill = SkillRef & { reason: string }
@@ -69,7 +70,7 @@ export function bundleKey(entries: readonly Entry[]): string {
 // written is left out and told of; the others are still given. With every one left out the
 // bundle is still written, empty, so the next start does not try again.
 // SkillsLibrary serializes builds and removal, so a stale cache can be replaced before publishing.
-export async function buildBundle(root: string, repos: readonly SkillRepo[], refs: readonly SkillRef[], materialize: SkillMaterializer): Promise<SkillBundle | null> {
+export async function buildBundle(root: string, repos: readonly SkillRepo[], refs: readonly SkillRef[], materialize: SkillMaterializer, builtIn: BundledSkill | null = null): Promise<SkillBundle | null> {
   const chosen: Entry[] = []
   const selected: Array<{ repo: SkillRepo; skill: SkillEntry; entry: Entry }> = []
   const missing: SkillRef[] = []
@@ -82,6 +83,9 @@ export async function buildBundle(root: string, repos: readonly SkillRepo[], ref
     chosen.push(entry)
     selected.push({ repo, skill, entry })
   }
+  // The user's installed skill keeps its name when it happens to match a built-in.
+  const extra = builtIn && !chosen.some((entry) => entry.skill === builtIn.entry.skill) ? builtIn : null
+  if (extra) chosen.push(extra.entry)
   if (chosen.length === 0) return null
   const key = bundleKey(chosen)
   const dir = path.join(bundlesDir(root), key)
@@ -106,6 +110,16 @@ export async function buildBundle(root: string, repos: readonly SkillRepo[], ref
       left -= Math.min(MAX_SKILL_BYTES, left) - budget.left
       await linkTree(target, path.join(tmp, '.agents', 'skills', skill.name))
       entries.push(entry)
+    }
+    if (extra) {
+      const target = path.join(tmp, 'skills', extra.entry.skill)
+      for (const { name, text } of extra.files) {
+        const file = path.join(target, name)
+        await mkdir(path.dirname(file), { recursive: true })
+        await writeFile(file, text)
+      }
+      await linkTree(target, path.join(tmp, '.agents', 'skills', extra.entry.skill))
+      entries.push(extra.entry)
     }
     // Both roots exist even when empty: Codex is told of .agents/skills by path.
     for (const layout of ['skills', path.join('.agents', 'skills'), '.claude-plugin']) await mkdir(path.join(tmp, layout), { recursive: true })

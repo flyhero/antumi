@@ -104,10 +104,13 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           </span>
         </div>
         {description && <p className="settings-row-description plugin-row-description">{description}</p>}
-        <PluginAccessDetails marks={marks} access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={accessOn} known={contributionName(plugin, pets, looks)} runs={runs} />
+        <PluginAccessDetails marks={marks} access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={accessOn && !plugin.manifestRecovery} known={contributionName(plugin, pets, looks)} runs={runs} />
         {flag && <p className="update-error" role="status">{t('PluginMarket.flagged', { reason: flag })}</p>}
         {plugin.update?.error && <p className="update-error" role="status">{t('Updates.checkFailed')} · {plugin.update.error}</p>}
-        {plugin.problem && <p className="settings-status" role="status">{plugin.problem}</p>}
+        {plugin.manifestRecovery === 'verify' ? <div className="plugin-paused" role="status">
+          <span>{t('PluginSettings.manifestMissing')}</span>
+          <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.manifestRestored'), at)}>{t('PluginSettings.verifyPackage')}</button>
+        </div> : plugin.problem && <p className="settings-status" role="status">{plugin.manifestRecovery === 'reinstall' ? t('PluginSettings.reinstallPackage') : plugin.problem}</p>}
         {eventsOn && plugin.eventsPaused && <div className="plugin-paused" role="status">
           <span className="update-error">{t('PluginEvents.paused', { error: plugin.eventsPaused.error })}</span>
           <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumeEvents', { id: plugin.id }), t('PluginEvents.resumed'), at)}>{t('PluginEvents.resume')}</button>
@@ -140,7 +143,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           {hasPluginSettings(settingsParts) && <MenuItem label={t('PluginSettingsForm.menu')} onSelect={() => { closeMenu(); setSettingsOpen(true) }} />}
           {sources.map((source) => <MenuItem key={source.provider} label={sources.length > 1 ? t('PluginSettings.sourceSettingsOf', { name: source.name }) : t('PluginSettings.sourceSettings')} onSelect={() => { closeMenu(); openSettings(true, settingsSectionOf(source.provider)) }} />)}
           {updatable && <MenuItem label={update ? t('PluginSettings.updateTo', { version: update.latestVersion ?? '' }) : t('PluginSettings.checkAndUpdate')} onSelect={() => { closeMenu(); void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.checkedAndAppliedAvailableUpdates'), at) }} />}
-          {plugin.problem && !plugin.dev && <MenuItem label={t('PluginSettings.retryLoading')} onSelect={() => { closeMenu(); void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded'), at) }} />}
+          {plugin.problem && !plugin.dev && !plugin.manifestRecovery && <MenuItem label={t('PluginSettings.retryLoading')} onSelect={() => { closeMenu(); void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded'), at) }} />}
           {plugin.dev && devMode && <MenuItem label={t('PluginDev.reload')} onSelect={() => { closeMenu(); void run((connection) => connection.call('plugins.reloadDev', { id: plugin.id }), t('PluginDev.reloaded'), at) }} />}
           {more && <MenuSubmenu label={t('PluginSettings.switchVersion')} value={plugin.version} open={versions} onOpen={() => setVersions(true)} onClose={() => setVersions(false)}>
             {plugin.versions.map((version) => <MenuRadioItem key={version} label={`v${version}`} checked={version === plugin.version} onSelect={() => {

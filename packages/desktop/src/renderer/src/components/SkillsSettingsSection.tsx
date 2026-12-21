@@ -2,10 +2,10 @@ import { getLanguage, t } from '../i18n'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, agentDescriptor, knowledgeBaseSkillRefs, skillRepositoryUrl, type RecommendedSkillRepo, type SkillRepo, type SkillSearchResult } from '@antumi/protocol'
 import { useEffect } from 'react'
-import { perform, useCore } from '../core-store'
+import { perform, setChatSettings, useCore } from '../core-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { agentLabel } from '../labels'
-import { Segmented, SettingsGroup, SettingsRow } from './SettingsControls'
+import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { SkillActivationDialog } from './SkillActivationDialog'
 import { SkillRepoSettings } from './SkillRepoSettings'
 import { SettingsEmptyState } from './SettingsEmptyState'
@@ -135,6 +135,8 @@ export function SkillsSettingsSection() {
   const folderSupported = useCore((s) => s.rpc?.features.includes('skills-import-folder') ?? false)
   const base = useCore((s) => s.chatSettings?.knowledgeBase ?? null)
   const repos = useCore((s) => s.skillRepos)
+  const productHelpEnabled = useCore((s) => s.chatSettings?.productHelpEnabled)
+  const [savingProductHelp, setSavingProductHelp] = useState(false)
   // The library keeps every skill in git, so without it nothing can be added.
   const gitMissing = useGitMissing()
   const [recommended, setRecommended] = useState<RecommendedSkillRepo[] | null>(null)
@@ -203,6 +205,16 @@ export function SkillsSettingsSection() {
         <Segmented<SkillTab> labelId={tabLabelId} value={active} options={[{ value: 'installed', label: installedLabel }, ...(localSupported ? [{ value: 'local' as const, label: t('SkillsSettingsSection.localTab') }] : []), ...tabOptions]} onChange={setTab} />
       </div>
       <div hidden={active !== 'installed'}>
+      {productHelpEnabled !== undefined && (
+        <SettingsGroup>
+          <SettingsRow label={t('ProductHelp.setting')} description={t('ProductHelp.settingDescription')} control={(labelId) => (
+            <Toggle labelId={labelId} checked={productHelpEnabled} disabled={savingProductHelp} onChange={(enabled) => {
+              setSavingProductHelp(true)
+              void setChatSettings({ productHelpEnabled: enabled }).finally(() => setSavingProductHelp(false))
+            }} />
+          )} />
+        </SettingsGroup>
+      )}
       <SettingsGroup>
         {repos.length === 0 ? <SettingsEmptyState icon={<BoltIcon />} title={t('SkillsSettingsSection.emptyTitle')} actions={<button type="button" className="button primary" onClick={() => setTab(tabs[0] ?? 'url')}>{tabOptions[0]?.label}</button>}>
           {t('SkillsSettingsSection.emptyHint')}

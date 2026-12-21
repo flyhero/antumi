@@ -1,6 +1,6 @@
 // From the repository root: node packages/desktop/scripts/smoke-chat-edit.mjs
 // Use ANTUMI_CHROMIUM for a locally installed Chromium or Chrome executable.
-// Use --uploads, --drafts, --commands, --resume-commands, --quotes, --team-plan or --interrupt to run one group.
+// Use --uploads, --drafts, --commands, --help-command, --resume-commands, --quotes, --team-plan or --interrupt to run one group.
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -77,6 +77,7 @@ try {
   ]).map((entry) => ({
     ...entry, name: `${entry.upload} from ${entry.fromHistory ? 'history' : 'ordinary'}: ${entry.resolution}, finish ${entry.finish}`
   }))
+  const helpCase = { name: 'built-in /help', leading: 'help', body: '怎么添加账号？' }
   const commandCases = [
     { leading: 'copy', body: '/remote/drops/remote.txt check history.ts', shown: 'remote.txt check history.ts', rich: true, copy: true },
     { leading: 'task-copy', body: '/inspect check history.ts', shown: 'inspect check history.ts', rich: true, task: true, copy: true },
@@ -103,7 +104,7 @@ try {
     { name: 'team plan keeps the focused action', task: true, teamPlan: true }
   ]
   const cases = process.argv.includes('--team-plan') ? planCases : process.argv.includes('--quotes') ? quoteCases : process.argv.includes('--interrupt') ? interruptCases : process.argv.includes('--resume-commands') ? resumeCases : process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases
-    : process.argv.includes('--commands') ? commandCases : [...draftCases, ...uploadCases, ...commandCases, ...resumeCases, ...interruptCases, ...quoteCases, ...planCases]
+    : process.argv.includes('--help-command') ? [helpCase] : process.argv.includes('--commands') ? [...commandCases, helpCase] : [...draftCases, ...uploadCases, ...commandCases, helpCase, ...resumeCases, ...interruptCases, ...quoteCases, ...planCases]
 
   const atMiddle = async (editor) => {
     await editor.press('Home')
@@ -194,6 +195,12 @@ try {
       assert.deepEqual(await quoteNotes(page), ['history note'])
       note = 'edited history note'
       await composer(page).locator('.chat-quote-note').fill(note)
+    } else if (leading === 'help') {
+      await editor.pressSequentially('/help')
+      await page.getByRole('option', { name: /\/help/ }).waitFor()
+      await editor.press('Enter')
+      await page.keyboard.insertText(body)
+      await showText(page, '/help ' + body)
     } else if (typed) {
       await editor.pressSequentially(body)
       await page.getByRole('option', { name: /\/compact/ }).waitFor()
@@ -228,6 +235,14 @@ try {
     if (isRewind) {
       assert.equal(params.itemId, 'u:historical')
       assert.equal(params.stageId, 'a0000000-0000-4000-8000-000000000022')
+    }
+    if (leading === 'help') {
+      assert.match(params.text, /antumi-help/)
+      assert.equal(params.text.split('\n\n').at(-1), body)
+      assert.deepEqual(await quoteNotes(page), [note], 'product help leaves the main conversation quote in the draft')
+      await page.getByRole('link', { name: '打开账号设置' }).click()
+      await page.waitForFunction(() => window.settingsSection() === 'accounts')
+      return
     }
     const quoted = leading === 'literal' || history || !!expanded
     const expectedText = quoted ? `<!-- quote 1 -->\n> ${history ? 'history quote' : 'original quote'}\n\n${note}\n\n\n${actualBody}` : actualBody

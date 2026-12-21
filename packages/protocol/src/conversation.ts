@@ -109,6 +109,13 @@ export const Conversation = z.object({
     // leave it out.
     serviceTier: z.string().nullable().optional()
   }).optional(),
+  // What each other agent this conversation ran keeps for when it takes over again, by agent: its
+  // account (while the agent still has it) and speed tier, as chatOptions has them for its own.
+  // Only agents with one of them kept. Older cores leave it out.
+  agentChoices: z.record(z.string(), z.object({
+    account: z.string().nullable().optional(),
+    serviceTier: z.string().nullable().optional()
+  })).optional(),
   // The task this conversation runs, which keeps it out of the free conversations. Older cores leave it out.
   taskId: z.string().nullable().optional(),
   // Whether its latest stage may only plan: read-only, the plan kept rather than carried out.

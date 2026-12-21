@@ -4769,6 +4769,73 @@ describe('ConversationService', () => {
     expect(service.get(created.id).chatOptions).toMatchObject({ model: 'haiku' })
   })
 
+  it('hands off at the speed tier and on the account picked, refusing ones the agent lacks before stopping anything', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    codex.catalog = vi.fn().mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: ['low'], isDefault: true, serviceTiers: tiers }] })
+    const launch = vi.fn(async () => null)
+    service.setAccounts({ launch, activeOf: () => 'default', exists: (agent, id) => agent === 'codex' && id === 'work' })
+    try {
+      const created = await service.create('claude', [])
+      await expect(service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: 'ultra' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.handoff(created.id, 'codex', '', true, undefined, { account: 'nobody' })).rejects.toMatchObject({ reason: 'account-unknown' })
+      expect(service.get(created.id)).toMatchObject({ agent: 'claude', sessionId: created.sessionId })
+      const session = `pipe-${daemon.spawns.length + 1}`
+      // A start at a tier waits for the models, to check the tier is still offered.
+      const opened = service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: 'priority', account: 'work' })
+      const asked = (method: string) => daemon.written(session).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      while (!asked('initialize')) await settle()
+      daemon.emit(session, { id: 'antumi-init', result: {} })
+      while (!asked('thread/start')) await settle()
+      daemon.emit(session, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+      daemon.emit(session, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: tiers }] } })
+      await opened
+      expect(daemon.written(session).find((frame) => JSON.stringify(frame).includes('thread/start'))).toMatchObject({ params: { serviceTier: 'priority' } })
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority', account: 'work' })
+      expect(launch).toHaveBeenLastCalledWith('codex', 'work')
+      // Back and over again with null: its default speed and its active account.
+      await service.handoff(created.id, 'claude', '', true)
+      await codexOpens(service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: null, account: null }), 'thread-2')
+      expect(service.get(created.id).chatOptions).not.toHaveProperty('serviceTier')
+      expect(service.get(created.id).chatOptions?.account ?? null).toBeNull()
+      expect(launch).toHaveBeenLastCalledWith('codex', undefined)
+    } finally { delete codex.catalog }
+  })
+
+  it('reports the account and speed tier kept for the other agents, and a handoff leaving them out keeps them', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    codex.catalog = vi.fn().mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: ['low'], isDefault: true, serviceTiers: tiers }] })
+    const launch = vi.fn(async () => null)
+    const held = new Set(['work'])
+    service.setAccounts({ launch, activeOf: () => 'default', exists: (agent, id) => agent === 'codex' && held.has(id) })
+    const opens = async <T>(starting: Promise<T>): Promise<T> => {
+      const session = `pipe-${daemon.spawns.length + 1}`
+      const asked = (method: string) => daemon.written(session).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      while (!asked('initialize')) await settle()
+      daemon.emit(session, { id: 'antumi-init', result: {} })
+      while (!asked('thread/start') && !asked('thread/resume')) await settle()
+      daemon.emit(session, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+      daemon.emit(session, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: tiers }] } })
+      return starting
+    }
+    try {
+      const created = await service.create('claude', [])
+      expect(service.get(created.id).agentChoices).toEqual({})
+      await opens(service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: 'priority', account: 'work' }))
+      // Its own agent's are in chatOptions, not here.
+      expect(service.get(created.id).agentChoices).toEqual({})
+      await service.handoff(created.id, 'claude', '', true)
+      expect(service.get(created.id).agentChoices).toEqual({ codex: { account: 'work', serviceTier: 'priority' } })
+      await opens(service.handoff(created.id, 'codex', '', true))
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority', account: 'work' })
+      expect(launch).toHaveBeenLastCalledWith('codex', 'work')
+      expect(daemon.written(`pipe-${daemon.spawns.length}`).find((frame) => JSON.stringify(frame).match(/thread\/(start|resume)/))).toMatchObject({ params: { serviceTier: 'priority' } })
+      await service.handoff(created.id, 'claude', '', true)
+      // An account the agent no longer has is not reported, as it would not be used.
+      held.delete('work')
+      expect(service.get(created.id).agentChoices).toEqual({ codex: { serviceTier: 'priority' } })
+    } finally { delete codex.catalog }
+  })
+
   it('hands off in the permission mode picked, refusing one the agent lacks before stopping anything', async () => {
     const created = await service.create('claude', [])
     await expect(service.handoff(created.id, 'codex', '', true, undefined, { permissionMode: 'auto' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })

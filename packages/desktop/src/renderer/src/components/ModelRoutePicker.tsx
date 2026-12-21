@@ -56,7 +56,7 @@ function RouteSettings({ efforts, effort, tiers, tier, disabled, onEffort, onTie
   )
 }
 
-export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, closeOnProvider = false, accounts = [], account, onAccount, onManage, providersLocked = false, providerFixed = false, split = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'start', placement = 'below', size, onRefresh, refreshing = false, refreshFailed = false }: {
+export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, closeOnProvider = false, accounts = [], account, onAccount, onManage, providersLocked = false, providerFixed = false, split = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, routeLocked = false, title, tone, align = 'start', placement = 'below', size, onRefresh, refreshing = false, refreshFailed = false }: {
   // The agents the route may run on, each with its mark as icon, as a row above the rest; picking one
   // is the caller's to follow with its providers and models. A disabled one says why in description.
   agents?: readonly PickerOption[]
@@ -94,6 +94,9 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   defaultChoice?: ModelDefaultChoice | null
   onDefault?: () => void
   disabled?: boolean
+  // Only the agent can be switched now (another takes the chat over); the rest of the route waits,
+  // as a running turn holds it.
+  routeLocked?: boolean
   title?: string
   tone?: string
   align?: 'start' | 'end'
@@ -104,7 +107,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   refreshing?: boolean
   refreshFailed?: boolean
 }) {
-  const locked = providersLocked || providerFixed
+  const locked = providersLocked || providerFixed || routeLocked
   // One entry is nothing to pick: no column, and the button does not name it.
   const railShown = providers.length > 1 || accounts.length > 0
   const running = models.find((each) => each.value === (resolvedModel ?? model))
@@ -180,6 +183,8 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
       )}
       <div className="model-route-models" role="presentation">
         {models.length === 0 && placeholder ? <p className="menu-note model-route-empty">{placeholder}</p> : <RouteModels
+          key={agent}
+          locked={routeLocked}
           models={models}
           model={model}
           resolvedModel={resolvedModel}
@@ -224,6 +229,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   }
   // No agent yet: its button asks for one, and there is no model to name.
   const unpicked = agents.length > 0 && !current
+  const restLocked = disabled || routeLocked
   const agentShown = agents.length > 0 || railShown
   return (
     <>
@@ -248,7 +254,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
         <PickerShell
           label={t('AgentModelPicker.model')}
           spoken={labelValue(t('AgentModelPicker.model'), modelName)}
-          disabled={disabled}
+          disabled={restLocked}
           title={title}
           align={align}
           placement={placement}
@@ -258,6 +264,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           {(close) => (
             <div className="model-route model-route-models" role="presentation">
               {models.length === 0 ? <p className="menu-note model-route-empty">{placeholder ?? t('ChatPicker.defaultModel')}</p> : <RouteModels
+                key={agent}
                 models={models}
                 model={model}
                 resolvedModel={resolvedModel}
@@ -286,14 +293,14 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           value={effort}
           placeholder={t('ChatOptionsBar.defaultEffort')}
           options={efforts}
-          disabled={disabled}
+          disabled={restLocked}
           title={title}
           align={align}
           placement={placement}
           onChange={onEffort}
         />
       )}
-      {!unpicked && tiers.length > 1 && <SpeedControl tiers={tiers} tier={tier} disabled={disabled} title={title} align={align} placement={placement} onTier={onTier} />}
+      {!unpicked && tiers.length > 1 && <SpeedControl tiers={tiers} tier={tier} disabled={restLocked} title={title} align={align} placement={placement} onTier={onTier} />}
     </>
   )
 }
@@ -366,8 +373,10 @@ function SpeedControl({ tiers, tier, disabled, title, align, placement, onTier }
 
 // The models and, below them, what the one picked takes. A model a running agent has yet to confirm
 // shows its efforts and speeds at once, which wait for it; held only while the menu is open.
-function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts = true, withTiers = true, defaultChoice, onDefault, onModel, onEffort, onTier, close, onRefresh, refreshing, refreshFailed }: {
+function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts = true, withTiers = true, locked = false, defaultChoice, onDefault, onModel, onEffort, onTier, close, onRefresh, refreshing, refreshFailed }: {
   models: readonly RouteModel[]
+  // Shown but not to be picked: ModelRoutePicker's routeLocked.
+  locked?: boolean
   model: string | null
   resolvedModel?: string | null
   effort: string | null
@@ -392,13 +401,13 @@ function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts =
   const tiers = withTiers ? running?.tiers ?? [] : []
   return (
     <ChatModelMenu
-      models={models}
+      models={locked ? models.map((each) => ({ ...each, disabled: true })) : models}
       model={model}
       effort={effort}
       switching={switching}
       efforts={efforts}
-      footer={<RouteSettings efforts={efforts} effort={effort} tiers={tiers} tier={tier} disabled={switching !== null} onEffort={onEffort} onTier={onTier} />}
-      defaultChoice={defaultChoice}
+      footer={<RouteSettings efforts={efforts} effort={effort} tiers={tiers} tier={tier} disabled={locked || switching !== null} onEffort={onEffort} onTier={onTier} />}
+      defaultChoice={locked ? null : defaultChoice}
       onDefault={onDefault}
       onPickModel={(option) => {
         const next = models.find((each) => each.value === option.value)
@@ -407,7 +416,7 @@ function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts =
         if (option.value !== model) onModel(option.value)
       }}
       onEffort={onEffort}
-      onRefresh={onRefresh}
+      onRefresh={locked ? undefined : onRefresh}
       refreshing={refreshing}
       refreshFailed={refreshFailed}
     />

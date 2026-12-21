@@ -9,7 +9,7 @@ import { writeGit } from './git-repository'
 import { GitBlobReader } from './git-blob-reader'
 import { git, gitBytesOrNull, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
-import { buildBundle, MAX_SKILL_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type SkillBundle, type SkillMaterializer } from './skill-bundle'
+import { buildBundle, MAX_SKILL_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type BundledSkill, type SkillBundle, type SkillMaterializer } from './skill-bundle'
 import { decodeSkillText, normalizeSkillMarkdown, readPluginManifest, scanSkills, type SkillSource } from './skill-manifest'
 import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
@@ -81,7 +81,7 @@ export class SkillsLibrary {
     private readonly root: string,
     private readonly changed: (repos: readonly SkillRepo[]) => void,
     // Tests clone local Git repositories. User-supplied Git URLs are HTTPS only.
-    private readonly options: { allowFileUrls?: boolean; legacySkills?: () => readonly SkillRef[] } = {}
+    private readonly options: { allowFileUrls?: boolean; legacySkills?: () => readonly SkillRef[]; builtIn?: () => Promise<BundledSkill | null> } = {}
   ) {}
 
   private get lockFile(): string { return path.join(this.root, 'skills.json') }
@@ -499,7 +499,7 @@ export class SkillsLibrary {
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
       const { materialize, close } = this.commitMaterializer()
       try {
-        return await buildBundle(this.root, this.repos, refs, materialize)
+        return await buildBundle(this.root, this.repos, refs, materialize, await this.options.builtIn?.())
       } finally {
         close()
       }
@@ -522,7 +522,7 @@ export class SkillsLibrary {
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
       const { materialize, close } = this.commitMaterializer()
       try {
-        return await buildBundle(this.root, this.repos, refs, materialize)
+        return await buildBundle(this.root, this.repos, refs, materialize, await this.options.builtIn?.())
       } finally {
         close()
       }

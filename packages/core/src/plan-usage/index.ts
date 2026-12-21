@@ -5,6 +5,10 @@ import { readMiniMaxPlanUsage } from './minimax-plan-usage'
 import type { PlanUsageReader } from './plan-usage-reader'
 
 export type { PlanUsageReader } from './plan-usage-reader'
+export {
+  EXTERNAL_QUOTA_OUTPUT_LIMIT, EXTERNAL_QUOTA_TIMEOUT_MS, externalPlanUsageReader, parseExternalQuotaOutput,
+  readExternalQuota, runExternalQuotaProgram, type ExternalQuotaProcessResult, type ExternalQuotaRunOptions
+} from './external-quota'
 export { PlanUsageService, type PlanUsageTarget } from './plan-usage-service'
 
 // The presets whose plan quota core reads, with the key saved under the provider. To add one, write

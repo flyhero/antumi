@@ -23,10 +23,10 @@ const flush = () => new Promise((resolve) => setImmediate(resolve))
 let service: PlanUsageService | undefined
 afterEach(async () => { await service?.stop(); service = undefined })
 
-function setup(targets: PlanUsageTarget[], reader: PlanUsageReader, clock = { now: 1000 }) {
+function setup(targets: PlanUsageTarget[], reader: PlanUsageReader, clock = { now: 1000 }, externalReader: ((provider: ModelProvider) => PlanUsageReader | null) | null = null) {
   const list = { targets }
   const changes: Array<[string, string, ProviderPlanUsage | undefined]> = []
-  service = new PlanUsageService({ 'minimax-cn': reader }, () => list.targets, (id, identity, usage) => { changes.push([id, identity, usage]) }, () => clock.now)
+  service = new PlanUsageService({ 'minimax-cn': reader }, () => list.targets, (id, identity, usage) => { changes.push([id, identity, usage]) }, () => clock.now, externalReader)
   return { list, changes, service, clock }
 }
 
@@ -99,5 +99,72 @@ describe('PlanUsageService', () => {
     service.sync()
     expect(changes.at(-1)).toEqual(['p', 'a', undefined])
     expect(service.get('p')).toBeUndefined()
+  })
+
+  it('reads an authorized external reader for a custom provider without a model key', async () => {
+    const external = vi.fn<PlanUsageReader>(async () => ({ windows: [window(30)], plan: 'External', wallet: { balance: '5.00', hasCredits: true, unlimited: false } }))
+    const custom = {
+      ...provider('ext', 'custom'), hasKey: false,
+      quotaReader: { enabled: true, command: '/usr/bin/q', args: ['--profile', 'a b'] }, quotaReaderAuthorized: true
+    }
+    const pick = (entry: ModelProvider) => entry.preset === 'custom' && entry.quotaReader?.enabled && entry.quotaReaderAuthorized ? external : null
+    const { changes, service } = setup([{ provider: custom, apiKey: null, identity: 'ext' }], vi.fn(), undefined, pick)
+    service.start()
+    await flush()
+    expect(external).toHaveBeenCalledWith(custom, '')
+    expect(changes).toEqual([['ext', 'ext', {
+      status: 'ok', windows: [window(30)], plan: 'External',
+      wallet: { balance: '5.00', hasCredits: true, unlimited: false }, error: null, updatedAt: 1000
+    }]])
+  })
+
+  it('keeps an external reading marked stale on failure and drops it when disabled or changed in flight', async () => {
+    const reader = vi.fn<PlanUsageReader>()
+      .mockResolvedValueOnce({ windows: [window(40)], plan: 'External', wallet: { balance: '5.00', hasCredits: true, unlimited: false } })
+      .mockRejectedValueOnce(new UsageFetchError('request-failed', '外部额度读取程序超时'))
+    let pendingResolve: (value: { windows: UsageWindow[]; plan: string | null }) => void = () => { throw new Error('no pending read') }
+    const late: PlanUsageReader = () => new Promise((resolve) => { pendingResolve = resolve })
+    let allowPending = false
+    const pick = (entry: ModelProvider) => entry.preset === 'custom' && entry.quotaReader?.enabled && entry.quotaReaderAuthorized
+      ? (allowPending ? late : reader)
+      : null
+    const custom = {
+      ...provider('ext', 'custom'), hasKey: false,
+      quotaReader: { enabled: true, command: '/usr/bin/q', args: [] }, quotaReaderAuthorized: true
+    }
+    const list = { targets: [{ provider: custom, apiKey: null, identity: 'one' }] as PlanUsageTarget[] }
+    const changes: Array<[string, string, ProviderPlanUsage | undefined]> = []
+    let now = 1000
+    service = new PlanUsageService({}, () => list.targets, (id, identity, usage) => { changes.push([id, identity, usage]) }, () => now, pick)
+    service.start()
+    await flush()
+    expect(service.get('ext')).toEqual({
+      status: 'ok', windows: [window(40)], plan: 'External',
+      wallet: { balance: '5.00', hasCredits: true, unlimited: false }, error: null, updatedAt: 1000
+    })
+    now += 60_000
+    await service.refresh()
+    expect(service.get('ext')).toEqual({
+      status: 'error', windows: [window(40)], plan: 'External',
+      wallet: { balance: '5.00', hasCredits: true, unlimited: false }, error: 'request-failed', updatedAt: 1000
+    })
+
+    // Disabling drops the slot at once. Enabling a changed program starts a fresh read; removing
+    // the provider while it runs drops its slot, and the late answer writes nothing.
+    allowPending = true
+    list.targets = [{ provider: { ...custom, quotaReader: { enabled: false, command: '/usr/bin/q', args: [] } }, apiKey: null, identity: 'two' }]
+    service.sync()
+    expect(service.get('ext')).toBeUndefined()
+    expect(changes.at(-1)).toEqual(['ext', 'one', undefined])
+    list.targets = [{ provider: { ...custom, quotaReader: { enabled: true, command: '/usr/bin/q2', args: [] } }, apiKey: null, identity: 'three' }]
+    service.sync()
+    const before = changes.length
+    list.targets = []
+    service.sync()
+    expect(service.get('ext')).toBeUndefined()
+    expect(changes.slice(before)).toEqual([])
+    pendingResolve({ windows: [window(90)], plan: null })
+    await flush()
+    expect(service.get('ext')).toBeUndefined()
   })
 })

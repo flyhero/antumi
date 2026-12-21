@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
-  NewApiThreshold, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
-  type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage
+  NewApiThreshold, ExternalQuotaReader as ExternalQuotaReaderSchema, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
+  type ExternalQuotaReader, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage
 } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
@@ -34,6 +34,10 @@ const Saved = z.object({
   // Absent in files written before them: none, and small jobs on the provider.
   headers: ProviderHeaders.optional(),
   smallJobs: ProviderSmallJobs.optional(),
+  quotaReader: ExternalQuotaReaderSchema.optional(),
+  // Fingerprint of the enabled program and its arguments authorized on this computer; never set
+  // by a save.
+  quotaReaderApproval: z.string().optional(),
   newApiThreshold: NewApiThreshold.optional(),
   keyRef: z.string().nullable(),
   revision: z.number().int(),
@@ -50,10 +54,13 @@ export type ResolvedModelProvider = { provider: ModelProvider; apiKey: string }
 
 export function modelProvidersFor(connection: Pick<Connection, 'mobile'>, providers: ModelProvider[]): ModelProvider[] {
   if (!connection.mobile) return providers
-  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet.
-  return providers.map((provider) => provider.preset === 'deepseek' && provider.planUsage
-    ? { ...provider, planUsage: undefined }
-    : provider)
+  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet. A phone never configures
+  // or authorizes a local quota reader either.
+  return providers.map((provider) => {
+    const { quotaReader: _reader, quotaReaderAuthorized: _authorized, ...rest } = provider
+    const shown: ModelProvider = provider.quotaReader === undefined && provider.quotaReaderAuthorized === undefined ? provider : rest
+    return provider.preset === 'deepseek' && provider.planUsage ? { ...shown, planUsage: undefined } : shown
+  })
 }
 
 const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
@@ -215,8 +222,9 @@ export class ModelProviderStore {
   }
 
   // allowMissingKey: an import brings a provider without the key it had elsewhere, for the user to
-  // fill in here; id: the target id an import creates it under.
-  save(input: ModelProviderInput, options: { allowMissingKey?: boolean; id?: string } = {}): Promise<ModelProvider> {
+  // fill in here; id: the target id an import creates it under; fromImport: an import never gains
+  // or keeps local trust in an external quota reader.
+  save(input: ModelProviderInput, options: { allowMissingKey?: boolean; id?: string; fromImport?: boolean } = {}): Promise<ModelProvider> {
     return this.serially(async () => {
       // Saving would write the file over with what was read of it, nothing: the providers in it, and their keys, gone.
       if (this.unreadable) throw new Rejection('model-providers-unreadable', `读不了服务商配置文件 ${this.file}，为了不覆盖里面的服务商，暂时不能保存。修好或删除这个文件后重启 Antumi 再试`)
@@ -245,6 +253,16 @@ export class ModelProviderStore {
       // The preset's own list, kept as the preset's so it follows the table; the user's, as given.
       const preset = input.preset === 'custom' ? null : MODEL_PROVIDER_PRESETS[input.preset]
       const follows = preset !== null && sameModels(input.models, preset.models)
+      const quotaReader = input.preset === 'custom'
+        ? normalizeQuotaReader(input.quotaReader === undefined ? previous?.quotaReader : input.quotaReader)
+        : null
+      const readerKey = quotaReaderKey(quotaReader)
+      const previousKey = previous ? quotaReaderKey(normalizeQuotaReader(previous.quotaReader)) : null
+      // Trust survives an edit that leaves the enabled program and its arguments alone, never an
+      // import; disabling, changing the program or clearing it asks for a fresh local approval.
+      const quotaReaderApproval = !options.fromImport && readerKey !== null && previousKey === readerKey
+        ? previous?.quotaReaderApproval
+        : undefined
       const saved: Saved = {
         id, name: input.name, preset: input.preset,
         anthropic: input.preset === 'custom' ? endpoints.anthropic : null,
@@ -258,6 +276,8 @@ export class ModelProviderStore {
         newApiThreshold: input.newApiThreshold === undefined ? previous?.newApiThreshold : input.newApiThreshold,
         headers: input.headers ?? previous?.headers ?? {},
         smallJobs: input.smallJobs ?? previous?.smallJobs ?? 'provider',
+        ...(quotaReader ? { quotaReader } : {}),
+        ...(quotaReaderApproval ? { quotaReaderApproval } : {}),
         keyRef, revision, createdAt: previous?.createdAt ?? now, updatedAt: now
       }
       await this.write(previous ? this.providers.map((each) => (each.id === id ? saved : each)) : [...this.providers, saved])
@@ -265,6 +285,37 @@ export class ModelProviderStore {
       // An edit that left the key alone changes no key, so nothing has to be stopped.
       if (keyRef !== (previous?.keyRef ?? null)) await this.keyChanged(id)
       return this.shown(saved)
+    })
+  }
+
+  // Trusts the exact external quota program saved for a custom provider to run on this computer.
+  // Only an explicit local action calls this; saving and importing never do.
+  authorizeQuotaReader(id: string, command: string, args: readonly string[]): Promise<ModelProvider> {
+    return this.serially(async () => {
+      const saved = this.require(id)
+      const reader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
+      if (!reader) throw new Rejection('model-provider-quota-reader-missing', '这个服务商还没有配置外部额度读取程序')
+      if (!reader.enabled) throw new Rejection('model-provider-quota-reader-disabled', '外部额度读取程序未启用')
+      const key = quotaReaderKey(reader)
+      if (key === null || reader.command !== command || !sameArgs(reader.args, args)) {
+        throw new Rejection('model-provider-quota-reader-changed', '读取程序已改动，请确认后重新授权')
+      }
+      if (saved.quotaReaderApproval === key) return this.shown(saved)
+      const next: Saved = { ...saved, quotaReaderApproval: key, updatedAt: Date.now() }
+      await this.write(this.providers.map((each) => (each.id === id ? next : each)))
+      return this.shown(next)
+    })
+  }
+
+  revokeQuotaReader(id: string): Promise<ModelProvider> {
+    return this.serially(async () => {
+      const saved = this.require(id)
+      if (saved.quotaReaderApproval === undefined) return this.shown(saved)
+      const next: Saved = { ...saved }
+      delete next.quotaReaderApproval
+      next.updatedAt = Date.now()
+      await this.write(this.providers.map((each) => (each.id === id ? next : each)))
+      return this.shown(next)
     })
   }
 
@@ -289,9 +340,11 @@ export class ModelProviderStore {
   }
 
   private shown(saved: Saved): ModelProvider {
-    const { keyRef: _keyRef, newApiThreshold: _newApiThreshold, ...rest } = saved
+    const { keyRef: _keyRef, newApiThreshold: _newApiThreshold, quotaReader: savedReader, quotaReaderApproval, ...rest } = saved
     const preset = saved.preset === 'custom' ? null : MODEL_PROVIDER_PRESETS[saved.preset]
     const threshold = monitoredThreshold(saved)
+    const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(savedReader) : null
+    const authorized = quotaReader !== null && quotaReaderApproval === quotaReaderKey(quotaReader)
     const models = saved.models ?? (preset ? [...preset.models] : [])
     const ids = models.map((model) => model.id)
     // A model chosen from the preset's list that a release retired gives way to the preset's own.
@@ -301,6 +354,7 @@ export class ModelProviderStore {
       ...(threshold !== undefined && { newApiThreshold: threshold }),
       ...(this.quotas.has(saved.id) && { newApiQuota: this.quotas.get(saved.id) }),
       ...(this.planUsage.has(saved.id) && { planUsage: this.planUsage.get(saved.id) }),
+      ...(quotaReader && { quotaReader, quotaReaderAuthorized: authorized }),
       anthropic: preset ? preset.anthropic : saved.anthropic,
       openai: preset ? preset.openai : saved.openai,
       gemini: saved.gemini ?? null,
@@ -371,9 +425,27 @@ function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'o
     : { anthropic: MODEL_PROVIDER_PRESETS[input.preset].anthropic, openai: MODEL_PROVIDER_PRESETS[input.preset].openai, gemini: null }
 }
 
-// What a plan reading depends on: a reading taken under another is dropped.
+// What a plan reading depends on: a reading taken under another is dropped. The external quota
+// program, whether it is enabled and whether it is authorized all count.
 function planIdentity(saved: Saved): string {
-  return JSON.stringify([saved.preset, saved.keyRef, saved.anthropic?.baseUrl ?? null, saved.headers ?? {}])
+  const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
+  const authorized = quotaReader !== null && saved.quotaReaderApproval === quotaReaderKey(quotaReader)
+  return JSON.stringify([saved.preset, saved.keyRef, saved.anthropic?.baseUrl ?? null, saved.headers ?? {}, quotaReader, authorized])
+}
+
+function normalizeQuotaReader(reader: ExternalQuotaReader | null | undefined): ExternalQuotaReader | null {
+  if (!reader) return null
+  const command = reader.command.trim()
+  if (!command) return null
+  return { enabled: reader.enabled ?? true, command, args: [...reader.args] }
+}
+
+function quotaReaderKey(reader: ExternalQuotaReader | null): string | null {
+  return reader ? JSON.stringify([reader.enabled, reader.command, reader.args]) : null
+}
+
+function sameArgs(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((arg, index) => arg === right[index])
 }
 
 // A preset is the vendor's own endpoint, never a New API site: a threshold saved on one (the

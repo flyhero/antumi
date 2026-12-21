@@ -41,6 +41,12 @@ import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
 import { holdToChannelTools, ownsChannelTools, readsAgent, readsTask } from './rpc-server'
+
+// A local quota program is trusted only by the computer's own explicit action, never by a phone
+// or a conversation's channel tools.
+function requireLocalTrust(connection: Pick<Connection, 'mobile' | 'channelTools'>): void {
+  if (connection.mobile || connection.channelTools) throw new Rejection('model-provider-local-only', '外部额度读取程序只能在这台电脑上授权')
+}
 import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
 import type { TaskService } from './task-service'
@@ -988,6 +994,14 @@ export function createRpcHandlers(
     'config.previewImport': ({ content, pathMappings }) => transferService().preview(content, { pathMappings }),
     'config.import': (request) => transferService().import(request),
     'modelProviders.refreshQuota': ({ id }) => modelProviderStore().refreshQuota(id),
+    'modelProviders.authorizeQuotaReader': ({ id, command, args }, connection) => {
+      requireLocalTrust(connection)
+      return modelProviderStore().authorizeQuotaReader(id, command, args)
+    },
+    'modelProviders.revokeQuotaReader': ({ id }, connection) => {
+      requireLocalTrust(connection)
+      return modelProviderStore().revokeQuotaReader(id)
+    },
     'accounts.list': () => accountStore().list(),
     'accounts.add': ({ agent, label, key, site, browserEdition }) => accountStore().add(agent, label, key, site, browserEdition),
     'accounts.setKey': ({ agent, id, key }) => accountStore().setKey(agent, id, key),

@@ -81,6 +81,88 @@ describe('ModelProviderStore', () => {
     expect(store.planUsageTargets()[0]?.identity).not.toBe(first?.identity)
   })
 
+  it('authorizes an exact external quota reader locally and drops trust and readings when it changes', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
+    const saved = await store.save(custom({ quotaReader }))
+    expect(saved).toMatchObject({ quotaReader, quotaReaderAuthorized: false })
+    expect(JSON.parse(await readFile(file, 'utf8')).providers[0]).toMatchObject({ quotaReader })
+    expect(JSON.parse(await readFile(file, 'utf8')).providers[0].quotaReaderApproval).toBeUndefined()
+    await expect(store.authorizeQuotaReader(saved.id, quotaReader.command, ['--profile', 'other']))
+      .rejects.toMatchObject({ reason: 'model-provider-quota-reader-changed' })
+
+    expect((await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)).quotaReaderAuthorized).toBe(true)
+    const reloaded = new ModelProviderStore(file, credentials)
+    await reloaded.load()
+    expect(reloaded.get(saved.id)?.quotaReaderAuthorized).toBe(true)
+
+    // Renaming or an older client that leaves the reader out keeps the same local approval.
+    expect((await store.save(custom({ id: saved.id, name: 'Renamed', apiKey: null }))).quotaReaderAuthorized).toBe(true)
+    const target = store.planUsageTargets()[0]
+    if (!target) throw new Error('expected a plan target')
+    const reading: ProviderPlanUsage = { status: 'ok', windows: [], plan: 'External', error: null, updatedAt: 1 }
+    store.setPlanUsage(saved.id, target.identity, reading)
+    expect(store.get(saved.id)?.planUsage).toEqual(reading)
+    await store.save(custom({ id: saved.id, apiKey: null, name: 'Renamed again' }))
+    expect(store.get(saved.id)?.planUsage).toEqual(reading)
+
+    // Changing the arguments drops trust and the reading, and a reply of the old identity is refused.
+    const changedArgs = ['--profile', 'b']
+    const changed = await store.save(custom({ id: saved.id, apiKey: null, quotaReader: { ...quotaReader, args: changedArgs } }))
+    expect(changed.quotaReaderAuthorized).toBe(false)
+    expect(store.get(saved.id)?.planUsage).toBeUndefined()
+    store.setPlanUsage(saved.id, target.identity, reading)
+    expect(store.get(saved.id)?.planUsage).toBeUndefined()
+
+    await store.authorizeQuotaReader(saved.id, quotaReader.command, changedArgs)
+    const beforeDisable = store.planUsageTargets().find((entry) => entry.provider.id === saved.id)
+    if (!beforeDisable) throw new Error('expected a plan target')
+    store.setPlanUsage(saved.id, beforeDisable.identity, reading)
+    expect(store.get(saved.id)?.planUsage).toEqual(reading)
+    const disabled = await store.save(custom({ id: saved.id, apiKey: null, quotaReader: { ...quotaReader, args: changedArgs, enabled: false } }))
+    expect(disabled.quotaReaderAuthorized).toBe(false)
+    expect(store.get(saved.id)?.planUsage).toBeUndefined()
+    await expect(store.authorizeQuotaReader(saved.id, quotaReader.command, changedArgs))
+      .rejects.toMatchObject({ reason: 'model-provider-quota-reader-disabled' })
+    expect((await store.save(custom({ id: saved.id, apiKey: null, quotaReader: { ...quotaReader, args: changedArgs } }))).quotaReaderAuthorized).toBe(false)
+
+    // Importing never grants or keeps local trust, even with the same program and arguments.
+    await store.authorizeQuotaReader(saved.id, quotaReader.command, changedArgs)
+    const imported = await store.save(custom({ id: saved.id, apiKey: null, quotaReader: { ...quotaReader, args: changedArgs } }), { fromImport: true })
+    expect(imported.quotaReaderAuthorized).toBe(false)
+    const freshImport = await store.save(custom({ name: 'Imported', quotaReader: { ...quotaReader, args: changedArgs } }), { fromImport: true })
+    expect(freshImport).toMatchObject({ quotaReader: { ...quotaReader, args: changedArgs }, quotaReaderAuthorized: false })
+
+    await store.authorizeQuotaReader(saved.id, quotaReader.command, changedArgs)
+    expect((await store.revokeQuotaReader(saved.id)).quotaReaderAuthorized).toBe(false)
+
+    await store.authorizeQuotaReader(saved.id, quotaReader.command, changedArgs)
+    const activeTarget = store.planUsageTargets().find((entry) => entry.provider.id === saved.id)
+    if (!activeTarget) throw new Error('expected a plan target')
+    store.setPlanUsage(saved.id, activeTarget.identity, reading)
+    const switched = await store.save(preset({ id: saved.id, apiKey: 'sk-new-key-5678' }))
+    expect(switched.quotaReader).toBeUndefined()
+    expect(switched.planUsage).toBeUndefined()
+    const importedTarget = store.planUsageTargets().find((entry) => entry.provider.id === freshImport.id)
+    if (!importedTarget) throw new Error('expected a plan target')
+    store.setPlanUsage(freshImport.id, importedTarget.identity, reading)
+    expect(store.get(freshImport.id)?.planUsage).toEqual(reading)
+    await store.remove(freshImport.id)
+    expect(store.get(freshImport.id)).toBeNull()
+    await store.remove(saved.id)
+    expect(store.get(saved.id)).toBeNull()
+    expect(store.planUsageTargets().some((entry) => entry.provider.id === saved.id)).toBe(false)
+  })
+
+  it('keeps the external quota program and its local authorization off phones', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: [] }
+    const saved = await store.save(custom({ quotaReader }))
+    const authorized = await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)
+    const [onPhone] = modelProvidersFor({ mobile: { deviceId: 'phone', access: 'view' } }, [authorized])
+    expect(onPhone?.quotaReader).toBeUndefined()
+    expect(onPhone?.quotaReaderAuthorized).toBeUndefined()
+    expect(modelProvidersFor({}, [authorized])[0]).toEqual(authorized)
+  })
+
   it('keeps DeepSeek selectable on phones without sending its balance or refresh errors', async () => {
     const deepSeek = await store.save(preset({ name: 'DeepSeek', preset: 'deepseek', agents: ['claude'] }))
     const miniMax = await store.save(preset({ name: 'MiniMax', preset: 'minimax-cn', agents: ['claude'] }))

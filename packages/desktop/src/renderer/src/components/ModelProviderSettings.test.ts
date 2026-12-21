@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, MODEL_PROVIDER_PRESETS, type ModelProvider, type ModelProviderProbe, type RpcConnection } from '@antumi/protocol'
-import { refreshModelProviderQuota, useCore } from '../core-store'
+import { authorizeProviderQuotaReader, refreshModelProviderQuota, revokeProviderQuotaReader, useCore } from '../core-store'
 import { useProviderProbes } from '../provider-probes'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
@@ -428,5 +428,93 @@ describe('ModelProviderSettings rows', () => {
     expect(html).toContain('agent-install-card provider-start-card')
     expect(html).toContain('从 CC Switch 导入')
     expect(html).not.toContain('agent-item')
+  })
+})
+
+describe('ModelProviderSettings external quota reader', () => {
+  const reader = { enabled: true, command: '/usr/bin/quota-reader', args: ['--profile', 'a b'] }
+  const withReader = (changes: Partial<ModelProvider> = {}): ModelProvider => customProvider({
+    quotaReader: reader, quotaReaderAuthorized: false, newApiThreshold: undefined, newApiQuota: undefined, ...changes
+  })
+  const features = ['model-providers', 'model-provider-models', 'model-provider-headers', 'provider-model-images', 'model-provider-gemini', 'new-api-quota', 'external-quota-reader']
+  const form = (initial: ReturnType<typeof draftOfPreset>) => renderToStaticMarkup(createElement(ProviderForm, { initial, onDone() {} }))
+
+  it('reads the saved program into the form and sends it only for custom providers on a supporting core', () => {
+    connect(features)
+    const draft = draftOf(withReader({ quotaReaderAuthorized: true }))
+    expect(draft).toMatchObject({
+      quotaReaderEnabled: true, quotaReaderCommand: '/usr/bin/quota-reader', quotaReaderArgs: '--profile\na b', quotaReaderAuthorized: true
+    })
+    expect(inputOf(draft, true, true, true, true, true).quotaReader).toEqual(reader)
+    expect(inputOf({ ...draft, quotaReaderEnabled: false }, true, true, true, true, true).quotaReader).toEqual({ ...reader, enabled: false })
+    expect(inputOf({ ...draft, quotaReaderCommand: '   ' }, true, true, true, true, true).quotaReader).toBeNull()
+    expect('quotaReader' in inputOf(draft, true, true, true, true, false)).toBe(false)
+    expect('quotaReader' in inputOf({ ...draftOfPreset('volcengine-agent-plan'), quotaReaderCommand: '/usr/bin/quota-reader' }, true, true, true, true, true)).toBe(false)
+  })
+
+  it('shows the program, arguments and local trust states', () => {
+    connect(features)
+    const blank = { ...draftOfPreset('custom'), quotaReaderEnabled: true, quotaReaderCommand: '/usr/bin/quota-reader', quotaReaderArgs: '--profile\na b' }
+    const fresh = form(blank)
+    expect(fresh).toContain('外部额度读取')
+    expect(fresh).toContain('程序路径或名称')
+    expect(fresh).toContain('--profile\na b')
+    expect(fresh).toContain('保存后，在本机确认授权后才会运行这个程序。')
+    expect(fresh).not.toContain('授权并允许运行')
+
+    const unauthorized = form(draftOf(withReader()))
+    expect(unauthorized).toContain('尚未授权，本机不会运行这个程序。')
+    expect(unauthorized).toContain('授权并允许运行')
+    expect(unauthorized).not.toContain('撤销授权')
+
+    const authorized = form(draftOf(withReader({ quotaReaderAuthorized: true })))
+    expect(authorized).toContain('已在本机授权')
+    expect(authorized).toContain('撤销授权')
+    expect(authorized).not.toContain('授权并允许运行')
+
+    const disabled = form({ ...draftOf(withReader({ quotaReaderAuthorized: true })), quotaReaderEnabled: false })
+    expect(disabled).toContain('已停用，不会运行读取程序')
+    expect(disabled).not.toContain('程序路径或名称')
+    expect(disabled).not.toContain('已在本机授权')
+
+    const invalid = form({ ...blank, quotaReaderCommand: '' })
+    expect(invalid).toContain('程序不能为空')
+    expect(invalid).toMatch(/<button type="submit" class="button primary" disabled="">保存并测试<\/button>/)
+  })
+
+  it('hides the section on older cores and on presets', () => {
+    connect(features.filter((feature) => feature !== 'external-quota-reader'))
+    expect(form(draftOf(withReader()))).not.toContain('外部额度读取')
+    connect(features)
+    expect(form({ ...draftOfPreset('volcengine-agent-plan'), quotaReaderCommand: '/usr/bin/quota-reader' })).not.toContain('外部额度读取')
+  })
+
+  it('summarizes the reader state in the provider row', () => {
+    useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: makeRpc(features) }, true)
+    useCore.setState({ modelProviders: [withReader()] })
+    expect(renderSettings()).toContain('外部额度读取程序：/usr/bin/quota-reader（未授权，不会运行）')
+    useCore.setState({ modelProviders: [withReader({ quotaReaderAuthorized: true })] })
+    expect(renderSettings()).toContain('外部额度读取程序：/usr/bin/quota-reader（已授权）')
+    useCore.setState({ modelProviders: [withReader({ quotaReader: { ...reader, enabled: false } })] })
+    expect(renderSettings()).toContain('外部额度读取程序已停用。')
+  })
+
+  it('authorizes and revokes through the local RPC methods', async () => {
+    const sent: Array<{ method: string; params: unknown }> = []
+    const authorized = withReader({ quotaReaderAuthorized: true })
+    const rpc = makeRpc(features, (frame, client) => {
+      sent.push({ method: frame.method, params: frame.params })
+      client.receive(JSON.stringify({
+        jsonrpc: '2.0', id: frame.id,
+        result: frame.method === 'modelProviders.authorizeQuotaReader' ? authorized : { ...authorized, quotaReaderAuthorized: false }
+      }))
+    })
+    useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc }, true)
+    expect((await authorizeProviderQuotaReader('custom-1', '/usr/bin/quota-reader', ['--profile', 'a b']))?.quotaReaderAuthorized).toBe(true)
+    expect((await revokeProviderQuotaReader('custom-1'))?.quotaReaderAuthorized).toBe(false)
+    expect(sent).toEqual([
+      { method: 'modelProviders.authorizeQuotaReader', params: { id: 'custom-1', command: '/usr/bin/quota-reader', args: ['--profile', 'a b'] } },
+      { method: 'modelProviders.revokeQuotaReader', params: { id: 'custom-1' } }
+    ])
   })
 })

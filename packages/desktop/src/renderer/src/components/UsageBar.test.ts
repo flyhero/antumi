@@ -122,4 +122,27 @@ describe('status bar usage visibility', () => {
     expect(html).toContain('Key 无效或已过期')
     expect(html).not.toContain('Claude Code')
   })
+
+  it('shows an external quota reader\'s windows and balance and marks failed reads stale', () => {
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
+    const wallet = { balance: '12.50 USD', toppedUp: '10.00 USD', granted: '2.50 USD', hasCredits: true, unlimited: false }
+    const reading = plan({ plan: 'Synthetic Plan', windows: [{ ...session, kind: 'session', usedPercent: 40 }], wallet })
+    const external = {
+      ...provider(reading),
+      id: 'external-1', name: 'Synthetic Relay', preset: 'custom' as const,
+      quotaReader: { enabled: true, command: '/usr/bin/quota-reader', args: [] }, quotaReaderAuthorized: true
+    }
+    useCore.setState({ modelProviders: [external] })
+    const ok = render()
+    expect(ok).toContain('Synthetic Relay')
+    expect(ok).toContain('40%')
+    expect(ok).toContain('12.50 USD')
+    expect(ok).not.toContain('usage-stale')
+    useCore.setState({ modelProviders: [{ ...external, planUsage: { ...reading, status: 'error', error: 'request-failed' } }] })
+    const stale = render()
+    expect(stale).toContain('usage-stale')
+    expect(stale).toContain('40%')
+    expect(stale).toContain('12.50 USD')
+    expect(stale).toContain('读取失败，稍后自动重试')
+  })
 })

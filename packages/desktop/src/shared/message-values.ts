@@ -6016,6 +6016,23 @@ export interface MessageValues {
   "ModelProviderSettings.removeWarning": NoValues
   "ModelProviderSettings.intro": NoValues
   "ModelProviderSettings.add": NoValues
+  "ModelProviderSettings.quotaReader": NoValues
+  "ModelProviderSettings.quotaReaderHint": NoValues
+  "ModelProviderSettings.quotaReaderEnable": NoValues
+  "ModelProviderSettings.quotaReaderCommand": NoValues
+  "ModelProviderSettings.quotaReaderArgs": NoValues
+  "ModelProviderSettings.quotaReaderArgsHint": NoValues
+  "ModelProviderSettings.quotaReaderInvalid": NoValues
+  "ModelProviderSettings.quotaReaderSaveFirst": NoValues
+  "ModelProviderSettings.quotaReaderUnauthorized": NoValues
+  "ModelProviderSettings.quotaReaderAuthorize": NoValues
+  "ModelProviderSettings.quotaReaderAuthorized": NoValues
+  "ModelProviderSettings.quotaReaderRevoke": NoValues
+  "ModelProviderSettings.quotaReaderReauthorizeAfterSave": NoValues
+  "ModelProviderSettings.quotaReaderDisabledHint": NoValues
+  "ModelProviderSettings.quotaReaderSummaryAuthorized": { value1: unknown }
+  "ModelProviderSettings.quotaReaderSummaryUnauthorized": { value1: unknown }
+  "ModelProviderSettings.quotaReaderSummaryDisabled": NoValues
   "CcSwitchImport.notFound": NoValues
   "CcSwitchImport.readFailed": NoValues
   "CcSwitchImport.expired": NoValues

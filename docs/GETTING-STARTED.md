@@ -203,6 +203,8 @@ Agent 可通过自己的账号或兼容的模型服务商使用；具体需求�
 
 导入是一次性复制，之后可在 Antumi 独立选择服务商；CC Switch 后续改动不会自动同步。没有保存模型名的条目会在导入时尝试获取 `/models`，失败只影响该项，结果页会标明；可在 CC Switch 补充模型配置后重试。导入不调用模型或自动执行连接测试，「标题、翻译、提交说明」默认关闭。官方订阅、OAuth 托管或暂不兼容的条目会注明原因，仍可通过「本机配置」使用。
 
+**外部额度读取程序。** 自定义服务商可以可选地接入一个本机程序，按统一 JSON 输出套餐窗口、重置时间或余额：在表单里勾选 **读取外部额度**，填写程序路径和参数（每行一个，不经过 shell），保存后重新打开编辑表单，点 **授权并允许运行**。程序按参数列表直接启动，不经过 shell，不传服务商 API Key，单次最多 10 秒、256 KB 输出；读取不需要模型 Key。授权只绑定这台电脑上当前保存的启用程序和参数，保存、导入、手机、插件都不能代替本机确认；改动程序或参数、停用或导入后要重新授权。读到的窗口和余额显示在状态栏底栏和「设置 → 用量额度」，可点 **立即刷新**；失败时保留上次成功的数字并标为已过时。约定、限制和无需改源码的接入示例见 [外部额度读取程序](https://github.com/flyhero/antumi/blob/main/docs/EXTERNAL-QUOTA.md)。
+
 **本机代理（CLIProxyAPI 等）。** 选 **CLIProxyAPI**，地址按默认端口 8317 填好，Key 填它配置里 `access.api-keys` 的一个，再点 **从接口获取模型**。其他代理选 **自定义**：Claude Code 要填 Anthropic 协议地址，Codex 要填 Responses 地址，OpenCode 填哪种都行；接口没列出上下文大小的，在模型表格的 **上下文**、**最大输出** 两列按实际上限填；能看图的模型勾上 **支持图片**。
 
 **风险提示。** 通过代理使用 Claude、Gemini 等订阅账号可能违反其服务条款并导致封号，长时间无人值守、多个会话同时跑时更容易触发。CLIProxyAPI 默认不让标题、翻译这类 Antumi 自己发的小请求走它（**标题、翻译、提交说明** 一项）；代理要靠请求头认客户端的，在 **额外请求头** 里填。
@@ -657,6 +659,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 | Claude Code 的自动压缩窗口、让它用你的 Chrome；Claude Code 的「提示词建议」和 Codex 的「显示预测消息」（回答后用灰字预测你的下一条消息） | 设置 → 外部智能体，点对应 Agent 那一行的齿轮 |
 | 加账号、额度用完自动换号 | [设置 → 账号](antumi:settings/accounts) |
 | 用第三方编程套餐、中转 API，导入 CC Switch | [设置 → 服务商](antumi:settings/model-providers) |
+| 给自定义服务商接入本机外部额度读取程序，显示套餐窗口或余额 | [设置 → 服务商](antumi:settings/model-providers)（见[外部额度读取程序](https://github.com/flyhero/antumi/blob/main/docs/EXTERNAL-QUOTA.md)） |
 | 限制同时运行的 Agent 数量；Agent 工作时保持电脑唤醒 | [设置 → 运行与权限 → 运行](antumi:settings/run) |
 | 新建会话默认用哪种权限模式；预约、定时运行用什么权限 | [设置 → 运行与权限 → 权限](antumi:settings/permissions) |
 | 决定 Agent 能用哪些 Antumi 自带的工具：终端、Pull Request、内置浏览器、待办、读取 Antumi 记录，以及管理智能体、团队、预约、技能等 | [设置 → 运行与权限 → 内置工具](antumi:settings/antumi-tools)。关掉的工具不再占 Agent 的上下文，从 Agent 下次启动起生效 |

@@ -62,6 +62,23 @@ describe('config transfer protocol', () => {
     for (const method of ['config.export', 'config.previewImport', 'config.import']) expect(Object.keys(MOBILE_METHODS)).not.toContain(method)
   })
 
+  it('carries a provider\'s quota reader program without its local authorization', () => {
+    const parsed = ConfigTransferBundle.parse({
+      ...empty,
+      modelProviders: [{
+        sourceId: 'custom-1', name: 'Relay', preset: 'custom',
+        anthropic: { baseUrl: 'https://relay.example.com/v1', auth: 'api_key', env: {} }, openai: null,
+        models: [{ id: 'm', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
+        defaultModel: 'm', smallModel: 'm', agents: ['claude'], headers: [], smallJobs: 'provider',
+        quotaReader: { enabled: true, command: '/usr/bin/q', args: ['--profile', 'a b'] },
+        quotaReaderAuthorized: true,
+        hasKey: true, revision: 1, createdAt: 1, updatedAt: 1
+      }]
+    })
+    expect(parsed.modelProviders[0]?.quotaReader).toEqual({ enabled: true, command: '/usr/bin/q', args: ['--profile', 'a b'] })
+    expect('quotaReaderAuthorized' in (parsed.modelProviders[0] ?? {})).toBe(false)
+  })
+
   it('is a feature and an RPC a client can find', () => {
     expect(CORE_FEATURES).toContain('config-transfer')
   })

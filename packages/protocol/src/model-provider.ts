@@ -127,6 +127,23 @@ export const GeminiEndpoint = z.object({
 })
 export type GeminiEndpoint = z.infer<typeof GeminiEndpoint>
 
+// A local program a custom provider's quota can be read from. The command and arguments are run
+// as an argv array, never through a shell; it runs only after this computer authorized the exact
+// command and arguments.
+export const EXTERNAL_QUOTA_COMMAND_MAX = 2048
+export const EXTERNAL_QUOTA_ARGS_MAX = 32
+export const EXTERNAL_QUOTA_ARG_MAX = 1024
+const noNul = (text: string) => !text.includes('\0')
+export const ExternalQuotaProgram = z.object({
+  command: z.string().trim().min(1).max(EXTERNAL_QUOTA_COMMAND_MAX).refine(noNul),
+  args: z.array(z.string().max(EXTERNAL_QUOTA_ARG_MAX).refine(noNul)).max(EXTERNAL_QUOTA_ARGS_MAX).default([])
+})
+export type ExternalQuotaProgram = z.infer<typeof ExternalQuotaProgram>
+export const ExternalQuotaReader = ExternalQuotaProgram.extend({
+  enabled: z.boolean().default(true)
+})
+export type ExternalQuotaReader = z.infer<typeof ExternalQuotaReader>
+
 export const NewApiThreshold = z.number().finite().nonnegative().nullable()
 export const NewApiQuota = z.discriminatedUnion('status', [
   z.object({ status: z.literal('ok'), key: z.number().nullable(), balance: z.number().nullable() }),
@@ -141,6 +158,9 @@ export const ModelProvider = z.object({
   // newer core sends that this client cannot parse (a window kind it does not know) is dropped
   // rather than failing the whole list.
   planUsage: ProviderPlanUsage.optional().catch(undefined),
+  // Custom providers only: a local quota program, and whether this computer authorized it.
+  quotaReader: ExternalQuotaReader.optional(),
+  quotaReaderAuthorized: z.boolean().optional(),
   id: ModelProviderId,
   name: z.string().trim().min(1).max(60),
   // A preset a newer core knows reads as custom: its endpoints come resolved, and one unknown id
@@ -187,6 +207,9 @@ export const ModelProviderInput = z.object({
   smallModel: z.string().trim().min(1),
   agents: z.array(AgentKind),
   apiKey: z.string().trim().min(1).max(4096).nullable(),
+  // Left out (an older client), what was saved stays; null clears it. A changed program or
+  // arguments loses authorization; no save or import ever grants it.
+  quotaReader: ExternalQuotaReader.nullable().optional(),
   // Left out (an older client), what was saved stays.
   headers: ProviderHeaders.optional(),
   smallJobs: ProviderSmallJobs.optional()

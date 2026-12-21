@@ -14,7 +14,8 @@ export type PlanUsageTarget = { provider: ModelProvider; apiKey: string | null; 
 // slot's, so one started before an edit or a removal writes nothing.
 type Slot = { identity: string; token: object; usage: ProviderPlanUsage | undefined }
 
-// Each provider's plan usage, for those a reader is registered for and a key is saved.
+// Each provider's plan usage: a preset with a registered reader and a saved key, or a custom
+// provider whose external reader is enabled and authorized.
 export class PlanUsageService {
   private readonly slots = new Map<string, Slot>()
   private readonly reads = new Set<Promise<void>>()
@@ -27,8 +28,16 @@ export class PlanUsageService {
     private readonly readers: Partial<Record<ModelProviderPreset, PlanUsageReader>>,
     private readonly targets: () => PlanUsageTarget[],
     private readonly onChange: (id: string, identity: string, usage: ProviderPlanUsage | undefined) => void,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly externalReader: ((provider: ModelProvider) => PlanUsageReader | null) | null = null
   ) {}
+
+  private readerFor(target: PlanUsageTarget): PlanUsageReader | null {
+    const external = target.provider.preset === 'custom' ? this.externalReader?.(target.provider) ?? null : null
+    if (external) return external
+    if (target.apiKey === null) return null
+    return this.readers[target.provider.preset] ?? null
+  }
 
   start(): void {
     this.running = true
@@ -68,9 +77,9 @@ export class PlanUsageService {
     }
   }
 
-  // The providers there is a reader and a key for; a slot of any other, or of an older identity, goes.
+  // The providers there is a reader for; a slot of any other, or of an older identity, goes.
   private readable(): PlanUsageTarget[] {
-    const targets = this.targets().filter((target) => target.apiKey !== null && this.readers[target.provider.preset] !== undefined)
+    const targets = this.targets().filter((target) => this.readerFor(target) !== null)
     const kept = new Map(targets.map((target) => [target.provider.id, target.identity]))
     for (const [id, slot] of [...this.slots]) {
       if (kept.get(id) === slot.identity) continue
@@ -89,14 +98,14 @@ export class PlanUsageService {
 
   private async read(target: PlanUsageTarget): Promise<void> {
     const id = target.provider.id
-    const reader = this.readers[target.provider.preset]
-    if (!reader || target.apiKey === null) return
+    const reader = this.readerFor(target)
+    if (!reader) return
     const token = {}
     const before = this.slots.get(id)
     this.slots.set(id, { identity: target.identity, token, usage: before?.identity === target.identity ? before.usage : undefined })
     let reading: Awaited<ReturnType<PlanUsageReader>> | UsageFetchError
     try {
-      reading = await reader(target.provider, target.apiKey)
+      reading = await reader(target.provider, target.apiKey ?? '')
     } catch (error) {
       console.error(`[antumi-core] ${target.provider.name} plan usage refresh failed:`, error instanceof Error ? error.message : error)
       reading = error instanceof UsageFetchError ? error : new UsageFetchError('request-failed', String(error))

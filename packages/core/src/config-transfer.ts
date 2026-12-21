@@ -252,6 +252,7 @@ export class ConfigTransferService {
         agents: provider.agents,
         headers,
         smallJobs: provider.smallJobs,
+        quotaReader: provider.quotaReader,
         newApiThreshold: provider.newApiThreshold
       }
     }) : []
@@ -411,10 +412,11 @@ export class ConfigTransferService {
       try {
         const previous = match.target
         const sameAddress = previous !== null && addressesOf(previous) === addressesOf(provider)
-        const saved = await this.deps.providers.save(providerInput(provider, previous?.id ?? null, sameAddress ? previous : null), { allowMissingKey: true, id: provider.sourceId })
+        const saved = await this.deps.providers.save(providerInput(provider, previous?.id ?? null, sameAddress ? previous : null), { allowMissingKey: true, id: provider.sourceId, fromImport: true })
         providerTargets.set(provider.sourceId, saved.id)
         if (match.action === 'conflict') kept('modelProviders', provider.sourceId, provider.name, match)
         result.imported.push({ category: 'modelProviders', sourceId: provider.sourceId, targetId: saved.id, action: previous ? 'updated' : 'created' })
+        if (saved.quotaReader) note('needs-completion', '外部额度读取程序不会自动执行，请在本机确认后授权。')
         if (!saved.hasKey) note('credential-missing', '服务商需要在这台电脑上重新填写 API Key。')
         else if (previous && !sameAddress) note('credential-missing', '服务商的地址变了，需要重新填写 API Key。')
         else if (previous) note('credential-preserved', '服务商沿用这台电脑上已保存的 API Key。')
@@ -745,6 +747,7 @@ export class ConfigTransferService {
       const sameAddress = target !== null && addressesOf(target) === addressesOf(provider)
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
+      if (provider.quotaReader) notes.push({ code: 'needs-completion', message: '外部额度读取程序不会自动执行，导入后需要在这台电脑上确认授权。' })
       if (target?.hasKey && sameAddress) notes.push({ code: 'credential-preserved', message: '沿用这台电脑上已保存的 API Key。' })
       else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
       else notes.push({ code: 'credential-missing', message: 'API Key 不会随配置文件过来，导入后要在这台电脑上填写。' })
@@ -775,6 +778,7 @@ export class ConfigTransferService {
   private staticNotes(bundle: Bundle): ConfigTransferNote[] {
     const notes: ConfigTransferNote[] = []
     if (bundle.modelProviders.length) notes.push({ code: 'credential-missing', message: 'API Key 和请求头的值留在原来的电脑上；地址没变的同名服务商会沿用本机已有的值。' })
+    if (bundle.modelProviders.some((provider) => provider.quotaReader)) notes.push({ code: 'needs-completion', message: '外部额度读取程序不会随配置文件获得执行授权，导入后需要在这台电脑上确认。' })
     if (bundle.mcpServers.length) notes.push({ code: 'credential-missing', message: 'MCP 的环境变量和请求头的值留在原来的电脑上；命令或地址没变的同名服务器会沿用本机已有的值。' })
     return notes
   }
@@ -955,6 +959,7 @@ function providerInput(provider: ConfigTransferModelProvider, id: string | null,
     // Left out keeps this home's headers; cleared where the address changed. Names travel only.
     headers: previous ? undefined : {},
     smallJobs: provider.smallJobs,
+    quotaReader: provider.quotaReader ?? null,
     newApiThreshold: provider.newApiThreshold
   }
 }

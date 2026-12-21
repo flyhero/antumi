@@ -332,6 +332,44 @@ describe('portable config transfer', () => {
     ]))
   })
 
+  it('carries an external quota reader on import without granting or keeping local trust', async () => {
+    const quotaReader = { enabled: true, command: '/usr/bin/synthetic-quota', args: ['--profile', 'a b'] }
+    const source = harness()
+    const created = await source.providers.save({
+      id: null, name: 'Loopback Relays', preset: 'custom', apiKey: API_KEY, agents: ['claude'],
+      anthropic: { baseUrl: 'https://relay.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one', quotaReader
+    })
+    await source.providers.authorizeQuotaReader(created.id, quotaReader.command, quotaReader.args)
+    expect(source.providers.get(created.id)?.quotaReaderAuthorized).toBe(true)
+    const exported = source.service.export(['modelProviders'])
+    expect(exported.modelProviders[0]?.quotaReader).toEqual(quotaReader)
+    expect('quotaReaderAuthorized' in (exported.modelProviders[0] ?? {})).toBe(false)
+
+    const target = harness()
+    const content = JSON.stringify(exported)
+    const preview = target.service.preview(content)
+    expect(preview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+    ]))
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(result.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+    ]))
+    const imported = target.providers.list()[0]
+    if (!imported) throw new Error('expected an imported provider')
+    expect(imported.quotaReader).toEqual(quotaReader)
+    expect(imported.quotaReaderAuthorized).toBe(false)
+    expect(imported.planUsage).toBeUndefined()
+
+    // A provider already trusted here is asked for a fresh local approval after any import.
+    await target.providers.authorizeQuotaReader(imported.id, quotaReader.command, quotaReader.args)
+    const again = target.service.preview(content)
+    await target.service.import({ token: again.token })
+    expect(target.providers.get(imported.id)?.quotaReaderAuthorized).toBe(false)
+  })
+
   it('asks for an upgrade when a newer app wrote a value this one does not know', () => {
     const target = harness('0.23.1')
     const file = { schemaVersion: 1, kind: 'antumi-config', createdAt: 1, source: { appVersion: '0.24.0' }, agents: [{ sourceId: '00000000-0000-4000-8000-000000000001', groupName: null, fields: { name: 'New', agent: 'future-agent' } }] }

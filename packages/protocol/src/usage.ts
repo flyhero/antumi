@@ -132,6 +132,45 @@ export const ProviderPlanUsage = z.object({
 })
 export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
 
+// What a custom provider's external quota reader prints as JSON on stdout: plan windows and/or a
+// wallet. Times are Unix milliseconds and window lengths minutes, as in UsageWindow.
+export const ExternalQuotaWindow = z.object({
+  kind: UsageWindowKind,
+  model: z.string().trim().min(1).max(200).nullable().default(null),
+  usedPercent: z.number().finite().min(0).max(100),
+  windowMinutes: z.number().int().positive(),
+  resetsAt: z.number().int().nonnegative().nullable().default(null)
+})
+export type ExternalQuotaWindow = z.infer<typeof ExternalQuotaWindow>
+
+export const ExternalQuotaWallet = z.object({
+  balance: z.string().max(200).nullable(),
+  hasCredits: z.boolean(),
+  unlimited: z.boolean(),
+  toppedUp: z.string().max(200).optional(),
+  granted: z.string().max(200).optional()
+})
+export type ExternalQuotaWallet = z.infer<typeof ExternalQuotaWallet>
+
+export const ExternalQuotaOutput = z.object({
+  plan: z.string().trim().max(120).nullable().optional(),
+  windows: z.array(ExternalQuotaWindow).max(20).default([]),
+  wallet: ExternalQuotaWallet.nullable().optional()
+}).superRefine((output, ctx) => {
+  if (output.windows.length === 0 && output.wallet == null) {
+    ctx.addIssue({ code: 'custom', message: 'a quota reading needs a window or a wallet', path: ['windows'] })
+  }
+  const seen = new Set<string>()
+  output.windows.forEach((window, index) => {
+    const key = `${window.kind}\u0000${window.model ?? ''}`
+    if (seen.has(key)) {
+      ctx.addIssue({ code: 'custom', message: 'duplicate window', path: ['windows', index] })
+    }
+    seen.add(key)
+  })
+})
+export type ExternalQuotaOutput = z.infer<typeof ExternalQuotaOutput>
+
 // What judging a reading takes, so an agent's usage and a provider's plan are judged alike.
 export type QuotaReading = Pick<AgentUsage, 'status' | 'windows' | 'updatedAt'> & {
   wallet?: UsageWallet | null

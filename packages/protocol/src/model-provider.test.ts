@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { MODEL_PROVIDER_PRESETS } from './model-provider-presets'
 import { CORE_FEATURES, rpcSchemas } from './rpc'
-import { AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESET_IDS, ModelProvider, OpenAiEndpoint, ProviderModel, ProviderUrl, providerEndpoint, providerRouteKey, providerUrlProblem, providerWireFor } from './model-provider'
+import { AnthropicEndpoint, EXTERNAL_QUOTA_ARG_MAX, EXTERNAL_QUOTA_ARGS_MAX, EXTERNAL_QUOTA_COMMAND_MAX, ExternalQuotaProgram, ExternalQuotaReader, GeminiEndpoint, MODEL_PROVIDER_PRESET_IDS, ModelProvider, ModelProviderInput, OpenAiEndpoint, ProviderModel, ProviderUrl, providerEndpoint, providerRouteKey, providerUrlProblem, providerWireFor } from './model-provider'
+import { ExternalQuotaOutput } from './usage'
 
 const provider = (changes: Partial<ModelProvider> = {}): ModelProvider => ({
   id: 'p1', name: 'P', preset: 'custom',
@@ -123,4 +124,88 @@ it('declares new-api-quota-refresh feature and validates modelProviders.refreshQ
     ...provider({ newApiThreshold: 1000, newApiQuota: { status: 'ok', key: 5000, balance: 10000 } })
   })
   expect(parsed.newApiQuota).toEqual({ status: 'ok', key: 5000, balance: 10000 })
+})
+
+describe('external quota reader contract', () => {
+  const session = { kind: 'session', model: null, usedPercent: 12.5, windowMinutes: 300, resetsAt: 1_800_000_000_000 }
+  const weekly = { kind: 'weekly', model: 'model-a', usedPercent: 0, windowMinutes: 10_080, resetsAt: null }
+
+  it('validates windows, reset times in Unix milliseconds and a wallet', () => {
+    expect(ExternalQuotaOutput.parse({
+      plan: ' Pro ', windows: [session, weekly],
+      wallet: { balance: '$12.34', hasCredits: true, unlimited: false, toppedUp: '$10.00', granted: '$2.34' }
+    })).toEqual({
+      plan: 'Pro', windows: [session, weekly],
+      wallet: { balance: '$12.34', hasCredits: true, unlimited: false, toppedUp: '$10.00', granted: '$2.34' }
+    })
+    expect(ExternalQuotaOutput.parse({ windows: [{ kind: 'daily', usedPercent: 100, windowMinutes: 1440 }] }).windows)
+      .toEqual([{ kind: 'daily', model: null, usedPercent: 100, windowMinutes: 1440, resetsAt: null }])
+    expect(ExternalQuotaOutput.parse({ wallet: { balance: null, hasCredits: false, unlimited: true } }))
+      .toEqual({ windows: [], wallet: { balance: null, hasCredits: false, unlimited: true } })
+  })
+
+  it('requires a window or wallet and refuses duplicates', () => {
+    for (const raw of [{}, { windows: [] }, { windows: [], wallet: null }, { plan: 'Pro' }]) {
+      expect(ExternalQuotaOutput.safeParse(raw).success, JSON.stringify(raw)).toBe(false)
+    }
+    expect(ExternalQuotaOutput.safeParse({ windows: [session, { ...session, usedPercent: 20 }] }).success).toBe(false)
+    expect(ExternalQuotaOutput.safeParse({ windows: [session, { ...session, model: 'model-b' }] }).success).toBe(true)
+  })
+
+  it.each([
+    ['percent below zero', { windows: [{ ...session, usedPercent: -1 }] }],
+    ['percent above 100', { windows: [{ ...session, usedPercent: 100.1 }] }],
+    ['non-finite percent', { windows: [{ ...session, usedPercent: Number.NaN }] }],
+    ['zero-length window', { windows: [{ ...session, windowMinutes: 0 }] }],
+    ['fractional window', { windows: [{ ...session, windowMinutes: 1.5 }] }],
+    ['negative reset time', { windows: [{ ...session, resetsAt: -1 }] }],
+    ['fractional reset time', { windows: [{ ...session, resetsAt: 1.5 }] }],
+    ['unknown window kind', { windows: [{ ...session, kind: 'hourly' }] }],
+    ['empty model name', { windows: [{ ...session, model: ' ' }] }],
+    ['oversized plan', { plan: 'p'.repeat(121), windows: [session] }],
+    ['too many windows', { windows: Array.from({ length: 21 }, (_, index) => ({ ...session, model: `m-${index}` })) }],
+    ['oversized balance', { wallet: { balance: '9'.repeat(201), hasCredits: true, unlimited: false } }],
+    ['wallet missing flags', { wallet: { balance: '1' } }]
+  ])('refuses %s', (_label, raw) => {
+    expect(ExternalQuotaOutput.safeParse(raw).success).toBe(false)
+  })
+
+  it('defaults and limits a provider\'s reader setting', () => {
+    expect(ExternalQuotaReader.parse({ command: ' /usr/bin/quota ' })).toEqual({ enabled: true, command: '/usr/bin/quota', args: [] })
+    expect(ExternalQuotaProgram.parse({ command: 'q', args: ['--profile', 'a b'] })).toEqual({ command: 'q', args: ['--profile', 'a b'] })
+    for (const raw of [
+      { command: '' }, { command: '   ' }, { command: 'q\0x' }, { command: 'q'.repeat(EXTERNAL_QUOTA_COMMAND_MAX + 1) },
+      { command: 'q', args: Array.from({ length: EXTERNAL_QUOTA_ARGS_MAX + 1 }, () => 'a') },
+      { command: 'q', args: ['a'.repeat(EXTERNAL_QUOTA_ARG_MAX + 1)] }, { command: 'q', args: ['a\0b'] }
+    ]) {
+      expect(ExternalQuotaReader.safeParse(raw).success, JSON.stringify(raw)).toBe(false)
+    }
+  })
+
+  it('advertises the feature and gates local authorization methods', () => {
+    expect(CORE_FEATURES).toContain('external-quota-reader')
+    const params = rpcSchemas['modelProviders.authorizeQuotaReader'].params.parse({ id: 'custom-1', command: ' /usr/bin/q ', args: ['--a', 'b c'] })
+    expect(params).toEqual({ id: 'custom-1', command: '/usr/bin/q', args: ['--a', 'b c'] })
+    expect(rpcSchemas['modelProviders.authorizeQuotaReader'].params.safeParse({ id: '../bad', command: 'q' }).success).toBe(false)
+    expect(rpcSchemas['modelProviders.revokeQuotaReader'].params.parse({ id: 'custom-1' })).toEqual({ id: 'custom-1' })
+    const parsed = rpcSchemas['modelProviders.authorizeQuotaReader'].result.parse(provider({
+      quotaReader: { enabled: true, command: '/usr/bin/q', args: ['--a'] }, quotaReaderAuthorized: true
+    }))
+    expect(parsed.quotaReader).toEqual({ enabled: true, command: '/usr/bin/q', args: ['--a'] })
+    expect(parsed.quotaReaderAuthorized).toBe(true)
+  })
+
+  it('never lets a generic provider save carry local authorization', () => {
+    const input = ModelProviderInput.parse({
+      newApiThreshold: null, id: null, name: 'Relay', preset: 'custom',
+      anthropic: { baseUrl: 'https://relay.example.com/anthropic', auth: 'auth_token', env: {} }, openai: null,
+      models: [{ id: 'm', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
+      defaultModel: 'm', smallModel: 'm', agents: ['claude'], apiKey: null,
+      quotaReader: { enabled: true, command: '/usr/bin/q', args: ['--a'] },
+      quotaReaderAuthorized: true, quotaReaderApproval: 'approved'
+    })
+    expect(input.quotaReader).toEqual({ enabled: true, command: '/usr/bin/q', args: ['--a'] })
+    expect('quotaReaderAuthorized' in input).toBe(false)
+    expect('quotaReaderApproval' in input).toBe(false)
+  })
 })

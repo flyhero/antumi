@@ -7,11 +7,12 @@ import {
   AGENT_KINDS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
   type AgentKind, type GeminiAuth, type GeminiProxy, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ProviderSmallJobs, type ModelProviderPreset, type ModelProviderPresetId, type ModelProviderProbe, type ProviderModel, type ProviderWire
 } from '@antumi/protocol'
-import { perform, refreshModelProviderQuota, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
+import { authorizeProviderQuotaReader, perform, refreshModelProviderQuota, revokeProviderQuotaReader, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { formatTokens, pickedIds } from '../provider-model-limits'
 import { blankRow, modelsOfRows, rowOf, rowProblems, withListedRows, withPastedRows, type ModelRow, type RowProblem } from '../provider-model-rows'
 import { formatProviderHeaders, parseProviderHeaders } from '../provider-headers'
+import { formatQuotaReaderArgs, parseQuotaReaderArgs, quotaReaderProblems } from '../provider-quota-reader'
 import { Segmented } from './SettingsControls'
 import { ProviderMark } from './ProviderMark'
 import { SettingsEmptyState } from './SettingsEmptyState'
@@ -28,6 +29,11 @@ type Draft = {
   apiKey: string
   hasKey: boolean
   quotaThreshold: string | null
+  // A local external quota program, its arguments one per line, and whether this computer trusts it.
+  quotaReaderEnabled: boolean
+  quotaReaderCommand: string
+  quotaReaderArgs: string
+  quotaReaderAuthorized: boolean
   // The models, one a row of the table.
   rows: readonly ModelRow[]
   // Extra request headers, one `Name: value` a line, and where small jobs go.
@@ -65,7 +71,7 @@ const presetName = (id: ModelProviderPresetId) => contentText({ zh: MODEL_PROVID
 const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => contentText(note))
 
 export function draftOfPreset(preset: ModelProviderPreset): Draft {
-  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
+  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, quotaReaderEnabled: false, quotaReaderCommand: '', quotaReaderArgs: '', quotaReaderAuthorized: false, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
   if (preset === 'custom') return { ...blank, name: '', preset, rows: [blankRow()], defaultModel: '', smallModel: '', agents: [] }
   const entry = MODEL_PROVIDER_PRESETS[preset]
   return {
@@ -92,6 +98,10 @@ export function draftOf(provider: ModelProvider): Draft {
   return {
     id: provider.id, template: null, name: provider.name, preset: provider.preset, apiKey: '', hasKey: provider.hasKey, headers: formatProviderHeaders(provider.headers ?? {}), smallJobs: provider.smallJobs ?? 'provider',
     quotaThreshold: provider.newApiThreshold == null ? null : String(provider.newApiThreshold),
+    quotaReaderEnabled: provider.quotaReader?.enabled ?? false,
+    quotaReaderCommand: provider.quotaReader?.command ?? '',
+    quotaReaderArgs: formatQuotaReaderArgs(provider.quotaReader?.args ?? []),
+    quotaReaderAuthorized: provider.quotaReaderAuthorized === true,
     rows: provider.models.map(rowOf),
     defaultModel: provider.defaultModel, smallModel: provider.smallModel, agents: [...provider.agents],
     anthropicUrl: provider.anthropic?.baseUrl ?? '', anthropicAuth: provider.anthropic?.auth ?? 'auth_token',
@@ -127,11 +137,17 @@ function withRows(draft: Draft, rows: readonly ModelRow[]): Draft {
 }
 
 // An older core keeps neither headers nor where small jobs go: they are sent only to one that does.
-export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean): ModelProviderInput {
+export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean, canExternalQuota = false): ModelProviderInput {
   const endpoints = endpointsOf(draft, canGemini)
   const { gemini: _gemini, ...baseEndpoints } = endpoints
+  const quotaReaderCommand = draft.quotaReaderCommand.trim()
   return {
     ...(canQuota && draft.preset === 'custom' && { newApiThreshold: draft.quotaThreshold === null ? null : Number(draft.quotaThreshold) }),
+    ...(canExternalQuota && draft.preset === 'custom' && {
+      quotaReader: quotaReaderCommand
+        ? { enabled: draft.quotaReaderEnabled, command: quotaReaderCommand, args: parseQuotaReaderArgs(draft.quotaReaderArgs) }
+        : null
+    }),
     ...(extras ? { headers: parseProviderHeaders(draft.headers).headers, smallJobs: draft.smallJobs } : {}),
     id: draft.id, name: draft.name.trim(), preset: draft.preset, ...(draft.preset === 'custom' ? (canGemini ? endpoints : baseEndpoints) : {}),
     models: modelsOf(draft, images), defaultModel: draft.defaultModel, smallModel: draft.smallModel,
@@ -295,11 +311,13 @@ const ROWS_SHOWN_FOLDED = 8
 export function ProviderForm({ initial, choosing = false, onDone }: { initial: Draft; choosing?: boolean; onDone: (saved: ModelProvider | null, retest?: boolean) => void }) {
   const [draft, setDraft] = useState(initial)
   const [saving, setSaving] = useState(false)
+  const [quotaTrustBusy, setQuotaTrustBusy] = useState(false)
   const [listing, setListing] = useState<Listing | 'running' | null>(null)
   const canList = useCore((s) => s.rpc?.features.includes('model-provider-models') ?? false)
   const canExtras = useCore((s) => s.rpc?.features.includes('model-provider-headers') ?? false)
   const canImages = useCore((s) => s.rpc?.features.includes('provider-model-images') ?? false)
   const canQuota = useCore((s) => s.rpc?.features.includes('new-api-quota') ?? false)
+  const canExternalQuota = useCore((s) => s.rpc?.features.includes('external-quota-reader') ?? false)
   const canGemini = useCore((s) => s.rpc?.features.includes('model-provider-gemini') ?? false)
   const [pasting, setPasting] = useState<string | null>(null)
   const [focusKey, setFocusKey] = useState<string | null>(null)
@@ -316,6 +334,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const agentsId = useId()
   const addressesId = useId()
   const plansId = useId()
+  const quotaReaderId = useId()
   const form = useRef<HTMLFormElement>(null)
   useLayoutEffect(() => { form.current?.closest('.settings-content')?.scrollTo({ top: 0 }) }, [])
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
@@ -342,7 +361,13 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const { headers: typedHeaders, bad: badHeaders } = parseProviderHeaders(draft.headers)
   const keyReady = Boolean(draft.apiKey.trim() || (draft.hasKey && !moved))
   const validThreshold = draft.quotaThreshold === null || (draft.quotaThreshold.trim() !== '' && Number.isFinite(Number(draft.quotaThreshold)) && Number(draft.quotaThreshold) >= 0)
-  const ready = validThreshold && draft.name.trim() && keyReady && ids.includes(draft.defaultModel) && ids.includes(draft.smallModel)
+  const quotaReaderPresent = draft.quotaReaderCommand.trim() !== ''
+  const quotaReaderIssue = quotaReaderProblems(draft.quotaReaderCommand, draft.quotaReaderArgs)
+  const validQuotaReader = !(canExternalQuota && draft.preset === 'custom')
+    || ((!draft.quotaReaderEnabled || quotaReaderPresent) && (!quotaReaderPresent || (!quotaReaderIssue.command && !quotaReaderIssue.args)))
+  const quotaReaderAccepted = quotaReaderPresent && draft.quotaReaderCommand.trim() === initial.quotaReaderCommand.trim()
+    && parseQuotaReaderArgs(draft.quotaReaderArgs).join('\u0000') === parseQuotaReaderArgs(initial.quotaReaderArgs).join('\u0000')
+  const ready = validThreshold && validQuotaReader && draft.name.trim() && keyReady && ids.includes(draft.defaultModel) && ids.includes(draft.smallModel)
     && draft.agents.some((agent) => servable.includes(agent)) && badUrls.length === 0 && hasEndpoint && problems.size === 0 && ids.length <= MODEL_LIMIT && !(canExtras && badHeaders.length)
   const canFetch = canList && hasEndpoint && badUrls.length === 0 && keyReady && listing !== 'running'
   const keyNotes = [...(presetId ? presetNotes(presetId) : []), ...(draft.template === 'cliproxyapi' ? [t('ModelProviderSettings.cliProxyNote')] : [])]
@@ -380,11 +405,21 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     })
     setListing(null)
   }
+  const trustQuotaReader = async (authorize: boolean) => {
+    if (!draft.id || quotaTrustBusy) return
+    setQuotaTrustBusy(true)
+    const command = initial.quotaReaderCommand.trim()
+    const updated = authorize
+      ? await authorizeProviderQuotaReader(draft.id, command, parseQuotaReaderArgs(initial.quotaReaderArgs))
+      : await revokeProviderQuotaReader(draft.id)
+    setQuotaTrustBusy(false)
+    if (updated) set({ quotaReaderAuthorized: updated.quotaReaderAuthorized === true })
+  }
   const save = async (event?: FormEvent) => {
     event?.preventDefault()
     if (!ready || saving) return
     setSaving(true)
-    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota)))
+    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota, canExternalQuota)))
     setSaving(false)
     // Tested again only where a test could answer differently: each test is requests the provider sees.
     const retest = draft.id === null || Boolean(draft.apiKey.trim()) || addressesOf(draft, canGemini) !== addressesOf(initial, canGemini) || draft.anthropicAuth !== initial.anthropicAuth
@@ -563,6 +598,46 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         )}
         <UnservableHint servable={servable} custom={draft.preset === 'custom'} canGemini={canGemini} />
       </section>
+      {canExternalQuota && draft.preset === 'custom' && (
+        <section className="provider-form-section" aria-labelledby={quotaReaderId}>
+          <div className="provider-form-section-head"><h4 id={quotaReaderId}>{t('ModelProviderSettings.quotaReader')}</h4><InfoTip text={t('ModelProviderSettings.quotaReaderHint')} /></div>
+          <label className="provider-quota-reader-toggle">
+            <input type="checkbox" checked={draft.quotaReaderEnabled} onChange={(event) => set({ quotaReaderEnabled: event.target.checked })} /> {t('ModelProviderSettings.quotaReaderEnable')}
+          </label>
+          {draft.quotaReaderEnabled && (
+            <>
+              <label className="chat-command-field">
+                <span>{t('ModelProviderSettings.quotaReaderCommand')}</span>
+                <input className="input mono" value={draft.quotaReaderCommand} onChange={(event) => set({ quotaReaderCommand: event.target.value })} placeholder="/usr/local/bin/quota-reader" spellCheck={false} aria-invalid={quotaReaderIssue.command && quotaReaderPresent ? true : undefined} />
+              </label>
+              <label className="chat-command-field">
+                <span>{t('ModelProviderSettings.quotaReaderArgs')}</span>
+                <textarea className="input mono mcp-args" rows={3} value={draft.quotaReaderArgs} onChange={(event) => set({ quotaReaderArgs: event.target.value })} placeholder={'--profile\ndefault'} spellCheck={false} aria-invalid={quotaReaderIssue.args && quotaReaderPresent ? true : undefined} />
+                <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderArgsHint')}</span>
+              </label>
+              {!validQuotaReader && <span className="chat-command-hint warning">{t('ModelProviderSettings.quotaReaderInvalid')}</span>}
+              {quotaReaderPresent && (
+                <div className="provider-quota-reader-trust">
+                  {draft.id === null || initial.quotaReaderCommand.trim() === '' ? <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderSaveFirst')}</span>
+                    : !quotaReaderAccepted ? <span className="chat-command-hint warning">{t('ModelProviderSettings.quotaReaderReauthorizeAfterSave')}</span>
+                    : draft.quotaReaderAuthorized ? (
+                      <>
+                        <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderAuthorized')}</span>
+                        <button type="button" className="button" disabled={quotaTrustBusy} onClick={() => void trustQuotaReader(false)}>{t('ModelProviderSettings.quotaReaderRevoke')}</button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="chat-command-hint warning">{t('ModelProviderSettings.quotaReaderUnauthorized')}</span>
+                        <button type="button" className="button" disabled={quotaTrustBusy || !validQuotaReader} onClick={() => void trustQuotaReader(true)}>{t('ModelProviderSettings.quotaReaderAuthorize')}</button>
+                      </>
+                    )}
+                </div>
+              )}
+            </>
+          )}
+          {!draft.quotaReaderEnabled && quotaReaderPresent && <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderDisabledHint')}</span>}
+        </section>
+      )}
       {advancedParts.length > 0 && (
         <details open={advancedOpen || advancedInvalid} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)} className="settings-disclosure provider-advanced">
           <summary>{t('ModelProviderSettings.advanced')}<span>{advancedParts.join(' · ')}</span><ChevronDownIcon /></summary>
@@ -720,6 +795,13 @@ function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProb
       <div id={bodyId} className="agent-item-body" hidden={!open}>
         {probe && <ProbeResult probe={probe} />}
         <p className="settings-row-description">{t('ModelProviderSettings.summary', { value1: agents, value2: provider.defaultModel })}</p>
+        {provider.quotaReader && (
+          <p className="settings-row-description">
+            {provider.quotaReader.enabled
+              ? t(provider.quotaReaderAuthorized ? 'ModelProviderSettings.quotaReaderSummaryAuthorized' : 'ModelProviderSettings.quotaReaderSummaryUnauthorized', { value1: provider.quotaReader.command })
+              : t('ModelProviderSettings.quotaReaderSummaryDisabled')}
+          </p>
+        )}
         {provider.newApiThreshold != null && newApiQuotaText(provider.newApiQuota, getLocale() !== 'en').map((line) =>
           <p className="settings-row-description" key={line}>{line}</p>)}
         {canRefreshQuota && (

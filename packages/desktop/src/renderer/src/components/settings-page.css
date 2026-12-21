@@ -442,6 +442,9 @@
 .provider-advanced[open] > summary > svg { transform: rotate(180deg); }
 .provider-advanced > .chat-command-field + .chat-command-field { margin-top: 16px; }
 .provider-advanced[open] { padding-bottom: 8px; }
+.provider-quota-reader-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.provider-quota-reader-trust { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-quota-reader-trust .chat-command-hint { flex: 1 1 220px; }
 /* Pinned to the foot of the scrolling settings page; what is focused scrolls clear of it. */
 .provider-form-actions { position: sticky; bottom: 0; z-index: 1; margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--border); background: var(--surface-sticky); }
 .settings-content:has(.provider-form-actions) { scroll-padding-bottom: 72px; }

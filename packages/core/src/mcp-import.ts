@@ -5,14 +5,14 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { McpEnvKey, McpHeaderName, McpServerName, type AgentKind, type McpImportCandidate, type McpImportItem, type McpServer, type McpServerInput, type McpTransport } from '@antumi/protocol'
 import { planLaunch, readJsonIfExists } from '@antumi/protocol/node'
-import type { ResolvedMcpServer } from './mcp-servers'
 import { Rejection } from './rejection'
 import { geminiHome } from './agents/gemini/gemini-cli'
 import { kiroHome } from './agents/kiro/kiro-cli'
 
 // A server as an agent's own configuration has it, values and all: read again at import, never
 // kept, never sent to a client.
-export type FoundMcpServer = { source: AgentKind; name: string; transport: ResolvedMcpServer['transport'] | null; problem: string | null }
+export type FoundMcpServer = { source: AgentKind; name: string; transport: FoundTransport | null; problem: string | null }
+type FoundTransport = { type: 'stdio'; command: string; args: string[]; cwd: string | null; env: Record<string, string> } | { type: 'http'; url: string; headers: Record<string, string> }
 
 type Where = { env?: NodeJS.ProcessEnv; homedir?: string; codex?: () => Promise<string> }
 
@@ -135,7 +135,7 @@ export function suggestedMcpName(name: string): string | null {
 }
 
 // Keys an env or a header must have to be kept; a server with another is not taken in whole.
-function badKeys(transport: ResolvedMcpServer['transport']): string | null {
+function badKeys(transport: FoundTransport): string | null {
   const keys = transport.type === 'stdio' ? Object.keys(transport.env) : Object.keys(transport.headers)
   const valid = transport.type === 'stdio' ? McpEnvKey : McpHeaderName
   const bad = keys.filter((key) => !valid.safeParse(key).success)

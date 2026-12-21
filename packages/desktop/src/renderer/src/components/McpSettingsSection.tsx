@@ -2,7 +2,7 @@ import { SupportActions } from './ContactAuthor'
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, agentDescriptor, McpServerName, type AgentKind, type McpImportCandidate, type McpProbe, type McpServer, type McpServerInput } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { beginMcpSignIn, mcpSignInState, perform, showError, signOutMcpServer, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
@@ -23,10 +23,11 @@ type Draft = {
   args: string
   cwd: string
   url: string
+  clientId: string
   secrets: Secret[]
 }
 
-const NEW_DRAFT: Draft = { previousName: null, name: '', enabled: true, agents: [...TAKERS], type: 'stdio', command: '', args: '', cwd: '', url: '', secrets: [] }
+const NEW_DRAFT: Draft = { previousName: null, name: '', enabled: true, agents: [...TAKERS], type: 'stdio', command: '', args: '', cwd: '', url: '', clientId: '', secrets: [] }
 
 function draftOf(server: McpServer): Draft {
   const { transport } = server
@@ -41,6 +42,7 @@ function draftOf(server: McpServer): Draft {
     args: transport.type === 'stdio' ? transport.args.join('\n') : '',
     cwd: transport.type === 'stdio' ? transport.cwd ?? '' : '',
     url: transport.type === 'http' ? transport.url : '',
+    clientId: transport.type === 'http' ? transport.clientId ?? '' : '',
     secrets: keys.map((key) => ({ key, value: '', stored: true }))
   }
 }
@@ -51,7 +53,7 @@ function inputOf(draft: Draft): McpServerInput {
   const base = { name: draft.name.trim(), previousName: draft.previousName, enabled: draft.enabled, agents: draft.agents }
   return draft.type === 'stdio'
     ? { ...base, transport: { type: 'stdio', command: draft.command.trim(), args: draft.args.split('\n').map((arg) => arg.trim()).filter(Boolean), cwd: draft.cwd.trim() || null, env: secrets } }
-    : { ...base, transport: { type: 'http', url: draft.url.trim(), headers: secrets } }
+    : { ...base, transport: { type: 'http', url: draft.url.trim(), headers: secrets, clientId: draft.clientId.trim() || undefined } }
 }
 
 // One server from JSON as the agents write theirs: { "mcpServers": { name: {...} } }, or the entry alone.
@@ -78,6 +80,7 @@ function draftFromJson(text: string, current: Draft): Draft | string {
     args: Array.isArray(args) ? args.filter((arg) => typeof arg === 'string').join('\n') : '',
     cwd: typeof cwd === 'string' ? cwd : '',
     url: typeof url === 'string' ? url : '',
+    clientId: '',
     secrets: Object.entries(values).map(([key, value]) => ({ key, value, stored: false }))
   }
 }
@@ -173,6 +176,13 @@ function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: strin
           <span className={`chat-command-hint${/^http:/i.test(draft.url.trim()) ? ' warning' : ''}`}>{t('McpSettingsSection.streamableHttpPlainHttpSendsHeadersInTheClear')}</span>
         </label>
       )}
+      {draft.type === 'http' && (
+        <label className="chat-command-field">
+          <span>{t('McpSettingsSection.clientId')}</span>
+          <input className="input mono" value={draft.clientId} onChange={(event) => set({ clientId: event.target.value })} placeholder={t('McpSettingsSection.clientIdOptional')} spellCheck={false} />
+          <span className="chat-command-hint">{t('McpSettingsSection.clientIdHint')}</span>
+        </label>
+      )}
       <div className="chat-command-field">
         <span>{what}</span>
         {draft.secrets.map((secret, index) => (
@@ -206,6 +216,7 @@ function ProbeResult({ probe }: { probe: McpProbe | 'running' | 'unavailable' })
     return (
       <div className="mcp-probe" data-ok="false">
         <p className="settings-status" role="status">{tr('McpSettingsSection.connectionFailed', { value1: probe.error })}<SupportActions error={probe.error ?? t('McpSettingsSection.connectionFailed', { value1: '' })} /></p>
+        {probe.signInRequired && <p className="settings-note warning">{t('McpSettingsSection.signInRequired')}</p>}
         {probe.stderr && <pre className="mcp-probe-output">{probe.stderr}</pre>}
       </div>
     )
@@ -222,6 +233,45 @@ function ProbeResult({ probe }: { probe: McpProbe | 'running' | 'unavailable' })
   )
 }
 
+// The sign-in to a remote MCP server that asks for one: core waits for the browser to come back (up to five minutes); the page
+// is opened by the browser of this computer, and can be opened or copied from here as well.
+function McpSignIn({ name, onClose, onSignedIn }: { name: string; onClose: () => void; onSignedIn: () => void }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [state, setState] = useState<{ state: string; error: string | null }>({ state: 'waiting', error: null })
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    void beginMcpSignIn(name).then((page) => {
+      if (stopped) return
+      if (!page) { setState({ state: 'failed', error: '' }); return }
+      setUrl(page)
+      window.open(page, '_blank', 'noopener')
+      const look = async () => {
+        const now = await mcpSignInState(name)
+        if (stopped) return
+        if (now) setState(now)
+        if (now?.state === 'done') { onSignedIn(); return }
+        if (!now || now.state === 'waiting') timer = setTimeout(() => void look(), 2000)
+      }
+      timer = setTimeout(() => void look(), 2000)
+    })
+    return () => { stopped = true; if (timer) clearTimeout(timer) }
+  }, [name])
+  return (
+    <div className="account-sign-in-link">
+      {url && state.state === 'waiting' && <>
+        <a className="button" href={url} target="_blank" rel="noreferrer">{t('AgentAccounts.browserOpen')}</a>
+        <button type="button" className="button ghost" onClick={() => void navigator.clipboard.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }, () => showError(t('fileActions.copyFailedTryAgain')))}>{copied ? t('AgentAccounts.signInLinkCopied') : t('AgentAccounts.browserCopy')}</button>
+      </>}
+      <span className="settings-row-description" role="status">
+        {state.state === 'done' ? t('McpSettingsSection.signInDone') : state.state === 'failed' ? tr('AgentAccounts.browserFailed', { value1: state.error ?? '' }) : t('AgentAccounts.browserWaiting')}
+      </span>
+      <button type="button" className="button ghost" onClick={onClose}>{t('AgentAccounts.browserClose')}</button>
+    </div>
+  )
+}
+
 function summary(server: McpServer): string {
   const { transport } = server
   return transport.type === 'stdio' ? [transport.command, ...transport.args].join(' ') : transport.url
@@ -230,7 +280,10 @@ function summary(server: McpServer): string {
 function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; probe: McpProbe | 'running' | 'unavailable' | undefined; onProbe: () => void; onEdit: () => void }) {
   const labelId = useId()
   const [removing, setRemoving] = useState(false)
+  const [signingIn, setSigningIn] = useState(false)
   const [busy, setBusy] = useState(false)
+  const remote = server.transport.type === 'http'
+  const needsSignIn = probe !== undefined && probe !== 'running' && probe !== 'unavailable' && probe.signInRequired === true
   const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -243,6 +296,7 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
           <div className="settings-entry-title"><span id={labelId} className="settings-row-label mono">{server.name}</span>
             <span className="settings-state-pill">{server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
             <span className="settings-state-pill">{server.enabled ? t('McpSettingsSection.enabled') : t('McpSettingsSection.disabled')}</span>
+            {server.signedIn && <span className="settings-state-pill">{t('McpSettingsSection.signedIn')}</span>}
             {server.pluginId && <PluginOriginPill pluginId={server.pluginId} />}
           </div>
           <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>
@@ -255,8 +309,11 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
       </div>
       <div className="mcp-server-feedback">
       {probe ? <ProbeResult probe={probe} /> : <p className="settings-note">{t('McpSettingsSection.notTested')}</p>}
+      {signingIn && remote && <McpSignIn name={server.name} onClose={() => setSigningIn(false)} onSignedIn={onProbe} />}
       <div className="settings-inline-actions">
         <button type="button" className="button" disabled={busy || probe === 'running'} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
+        {remote && needsSignIn && !server.signedIn && <button type="button" className="button primary" disabled={busy} onClick={() => setSigningIn(true)}>{t('McpSettingsSection.signIn')}</button>}
+        {remote && server.signedIn && <button type="button" className="button ghost" disabled={busy} onClick={() => void run(() => signOutMcpServer(server.name).then(() => onProbe()))}>{t('McpSettingsSection.signOut')}</button>}
         {!server.pluginId && <>
             <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
             <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>

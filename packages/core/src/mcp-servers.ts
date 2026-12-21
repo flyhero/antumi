@@ -5,6 +5,7 @@ import { AGENT_KINDS, agentDescriptor, McpServer, type AgentKind, type McpImport
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
 import { findAgentMcpServers, importCandidate, importInput, type FoundMcpServer } from './mcp-import'
+import { MCP_SIGN_IN, McpSignIns, readAuth, renewSignIn, type McpAuth } from './mcp-oauth'
 import { probeMcpServer } from './mcp-probe'
 import { Rejection } from './rejection'
 
@@ -30,7 +31,8 @@ export type ResolvedMcpServer = {
   name: string
   transport:
     | { type: 'stdio'; command: string; args: string[]; cwd: string | null; env: Record<string, string> }
-    | { type: 'http'; url: string; headers: Record<string, string> }
+    // auth: the user's sign-in to a remote server (McpSignIns), sent as the bearer token.
+    | { type: 'http'; url: string; headers: Record<string, string>; auth: McpAuth | null }
 }
 
 // The user's MCP servers. Settings sit in one file, the values of their env and headers in the
@@ -46,8 +48,13 @@ export class McpServerStore {
     private readonly credentials: CredentialStore,
     private readonly changed: (servers: readonly McpServer[]) => void = () => {},
     // Where the agents' own servers are read from; tests give their own.
-    private readonly find: () => Promise<FoundMcpServer[]> = () => findAgentMcpServers()
-  ) {}
+    private readonly find: () => Promise<FoundMcpServer[]> = () => findAgentMcpServers(),
+    private readonly oauth: { fetchImpl?: typeof fetch; now?: () => number } = {}
+  ) {
+    this.signIns = new McpSignIns(credentials, () => this.announce(), oauth.fetchImpl, oauth.now)
+  }
+
+  private readonly signIns: McpSignIns
 
   async load(): Promise<void> {
     try {
@@ -63,11 +70,20 @@ export class McpServerStore {
     }
   }
 
-  list(): readonly McpServer[] { return this.servers }
+  list(): readonly McpServer[] { return this.servers.map((server) => this.signedIn(server)) }
 
   // What an agent of this kind is handed at its start.
   forAgent(agent: AgentKind): McpServer[] {
-    return this.servers.filter((server) => server.enabled && server.agents.includes(agent))
+    return this.servers.filter((server) => server.enabled && server.agents.includes(agent)).map((server) => this.signedIn(server))
+  }
+
+  // A remote server the user has signed in to says so, and is reached through Antumi's launcher, which holds the tokens.
+  private signedIn(server: McpServer): McpServer {
+    return server.transport.type === 'http' && this.credentials.get(MCP_SIGN_IN, server.name) ? { ...server, signedIn: true } : server
+  }
+
+  private announce(): void {
+    this.changed(this.list())
   }
 
   resolve(name: string): ResolvedMcpServer | null {
@@ -86,7 +102,7 @@ export class McpServerStore {
         ? server.pluginId
           ? { type: 'stdio', command: process.execPath, args: transport.args, cwd: transport.cwd, env: { ELECTRON_RUN_AS_NODE: '1' } }
           : { type: 'stdio', command: transport.command, args: transport.args, cwd: transport.cwd, env: pick(transport.envKeys, envKey) }
-        : { type: 'http', url: transport.url, headers: pick(transport.headerKeys, headerKey) }
+        : { type: 'http', url: transport.url, headers: pick(transport.headerKeys, headerKey), auth: readAuth(this.credentials.get(MCP_SIGN_IN, server.name)?.payload) }
     }
   }
 
@@ -107,12 +123,34 @@ export class McpServerStore {
     return saved
   }
 
-  // Reached as an agent would reach it, with its secrets.
-  probe(name: string): Promise<McpProbe> {
+  // Reached as an agent would reach it, with its secrets. A sign-in whose token was refused is renewed once and tried again.
+  async probe(name: string): Promise<McpProbe> {
     this.require(name)
     const server = this.resolve(name)
     if (!server) throw new Rejection('mcp-unknown', '没有这个 MCP 服务器')
-    return probeMcpServer(server)
+    const result = await probeMcpServer(server)
+    const { transport } = server
+    if (!result.signInRequired || transport.type !== 'http' || !transport.auth?.refresh) return result
+    const renewed = await renewSignIn(async () => this.credentials, name, transport.auth?.access ?? '', Date.now(), this.oauth.fetchImpl).catch(() => null)
+    return renewed ? probeMcpServer({ ...server, transport: { ...transport, auth: renewed } }) : result
+  }
+
+  // The sign-in of a remote server that asks for one (McpSignIns): the page for the user to sign in at, and how it stands.
+  async signIn(name: string): Promise<{ url: string }> {
+    const server = this.require(name)
+    if (server.transport.type !== 'http') throw new Rejection('mcp-sign-in-unsupported', '只有远程地址的 MCP 服务器需要登录')
+    return this.signIns.begin({ name, transport: server.transport })
+  }
+
+  signInState(name: string): { state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null } {
+    this.require(name)
+    return this.signIns.state(name)
+  }
+
+  async signOut(name: string): Promise<void> {
+    this.require(name)
+    await this.signIns.forget(name)
+    this.announce()
   }
 
   private serially<T>(action: () => Promise<T>): Promise<T> {
@@ -131,7 +169,17 @@ export class McpServerStore {
     await writePrivateJson(this.file, { version: 1, servers, ...(held.length > 0 ? { held } : {}) })
     this.servers = servers
     this.held = held
-    this.changed(servers)
+    this.announce()
+  }
+
+  // A sign-in belongs to the address it was made for: it follows a rename, and goes with a server that moves or turns into a command.
+  private async moveSignIn(previous: McpServer | null, next: Pick<McpServer, 'name' | 'transport'>): Promise<void> {
+    if (!previous) return
+    const record = this.credentials.get(MCP_SIGN_IN, previous.name)
+    const before = previous.transport, after = next.transport
+    const stays = record !== null && before.type === 'http' && after.type === 'http' && before.url === after.url
+    if (!stays || previous.name !== next.name) await this.signIns.forget(previous.name)
+    if (stays && record && previous.name !== next.name) await this.credentials.set(MCP_SIGN_IN, next.name, record)
   }
 
   save(input: McpServerInput): Promise<McpServer> {
@@ -156,12 +204,13 @@ export class McpServerStore {
       const given = input.transport
       const transport: McpTransport = given.type === 'stdio'
         ? { type: 'stdio', command: given.command, args: given.args, cwd: given.cwd || null, envKeys: take(given.env, envKey) }
-        : { type: 'http', url: checkUrl(given.url), headerKeys: take(given.headers, headerKey) }
+        : { type: 'http', url: checkUrl(given.url), headerKeys: take(given.headers, headerKey), ...(given.clientId ? { clientId: given.clientId } : {}) }
       if (transport.type === 'stdio' && transport.cwd !== null && !path.isAbsolute(transport.cwd)) {
         throw new Rejection('mcp-relative-cwd', '工作目录要写绝对路径')
       }
       const now = Date.now()
       const server: McpServer = { name: input.name, enabled: input.enabled, agents: [...new Set(input.agents)], transport, createdAt: previous?.createdAt ?? now, updatedAt: now }
+      await this.moveSignIn(previous, { name: server.name, transport })
       // Secrets first: a list that names a server whose secrets were not written would start it without them.
       if (Object.keys(secrets).length > 0) {
         await this.credentials.set(PROVIDER, server.name, { kind: 'mcp', payload: secrets, account: null, updatedAt: now })
@@ -277,7 +326,8 @@ export class McpServerStore {
         throw error
       }
       this.servers = servers
-      this.changed(servers)
+      await this.moveSignIn(previous, server)
+      this.announce()
       return { server, missing: plan.missing }
     })
   }
@@ -300,6 +350,7 @@ export class McpServerStore {
   remove(name: string): Promise<void> {
     return this.serially(async () => {
       if (this.require(name).pluginId) throw new Rejection('mcp-from-plugin', PLUGIN_OWNED)
+      await this.signIns.forget(name)
       await this.write(this.servers.filter((each) => each.name !== name))
       if (this.credentials.get(PROVIDER, name)) await this.credentials.delete(PROVIDER, name)
     })

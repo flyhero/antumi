@@ -69,6 +69,13 @@ it('shows delegation Fast consent only on a supporting core and warns about quot
   expect(render()).toContain('Fast 可能消耗更多额度')
 })
 
+describe('settings sections', () => {
+  it('opens the skills page for the WorkBuddy plugins tab', () => {
+    useCore.setState({ settingsSection: 'workbuddy-plugins', rpc: { ...rpc, features: [...rpc.features, 'skills-library'] } })
+    expect(render()).toContain('data-section="skills"')
+  })
+})
+
 describe('Git installation hints', () => {
   const git = { tool: 'git', status: 'missing', version: null, path: null, signedIn: null } as const
   const environment = { checkedAt: 1, searchPath: [], checks: [git] }

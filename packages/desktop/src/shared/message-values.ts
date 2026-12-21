@@ -883,6 +883,11 @@ export interface MessageValues {
   "ProfileEditor.memoryCount": { count: number | string }
   "ProfileEditor.memoryCountWaiting": { count: unknown; waiting: unknown }
   "ProfileEditor.memorySaveHint": NoValues
+  "ProfileEditor.selectAllTargets": NoValues
+  "ProfileEditor.selectNoTargets": NoValues
+  "ProfileEditor.selectGroup": NoValues
+  "ProfileEditor.clearGroup": NoValues
+  "ProfileEditor.targetLimit": { count: unknown }
   "AgentRoutines.hint": NoValues
   "AgentRoutines.none": NoValues
   "AgentRoutines.create": NoValues
@@ -1092,6 +1097,10 @@ export interface MessageValues {
   "AgentProfiles.audienceLocked": NoValues
   "AgentProfiles.channelsRunHint": NoValues
   "AgentProfiles.discussions": NoValues
+  "AgentProfiles.deleteSelected": NoValues
+  "AgentProfiles.deleteSelectedQuestion": { count: number }
+  "AgentProfiles.deleteSelectedDescription": NoValues
+  "AgentProfiles.deleteSelectedBlocked": { count: number }
   "SchedulePicker.schedule": NoValues
   "SchedulePicker.waitsIfQuotaOrRunSlotsAreUnavailable": NoValues
   "SchedulePicker.whenQuotaResets": NoValues
@@ -2058,6 +2067,14 @@ export interface MessageValues {
   "McpSettingsSection.agentConfigurationsStayUntouchedAndTheirExistingServers": NoValues
   "McpSettingsSection.importFromClaudeCodexCursor": NoValues
   "McpSettingsSection.addServer": NoValues
+  "McpSettingsSection.signIn": NoValues
+  "McpSettingsSection.signOut": NoValues
+  "McpSettingsSection.signedIn": NoValues
+  "McpSettingsSection.signInRequired": NoValues
+  "McpSettingsSection.signInDone": NoValues
+  "McpSettingsSection.clientId": NoValues
+  "McpSettingsSection.clientIdOptional": NoValues
+  "McpSettingsSection.clientIdHint": NoValues
   "SettingsPage.quotaAuthExpired": NoValues
   "SettingsPage.quotaRefreshFailed": NoValues
   "SettingsPage.quotaKeyRejected": NoValues
@@ -3582,6 +3599,10 @@ export interface MessageValues {
   "ChatHandoff.stopTheCurrentAndHandOffTo": { value1: unknown; value2: unknown }
   "ChatHandoff.permissionMode": NoValues
   "ChatHandoff.thisCoreCannotHandOffImagesYet": NoValues
+  "ChatHandoff.memberWorking": NoValues
+  "ChatHandoff.memberImages": NoValues
+  "ChatHandoff.memberQueued": NoValues
+  "ChatHandoff.memberDone": NoValues
   "ChatHandoff.keepsProvider": { value1: unknown }
   "ChatHandoff.ownAccountInstead": { value1: unknown }
   "ChatImages.upToImagesPerMessage": { MAX_CHAT_IMAGES: number | string }
@@ -6132,7 +6153,6 @@ export interface MessageValues {
   "AgentAccounts.onAccount": { value1: unknown }
   "WorkbuddyPlugins.title": NoValues
   "WorkbuddyPlugins.intro": NoValues
-  "WorkbuddyPlugins.warning": NoValues
   "WorkbuddyPlugins.load": NoValues
   "WorkbuddyPlugins.loading": NoValues
   "WorkbuddyPlugins.search": NoValues
@@ -6143,6 +6163,9 @@ export interface MessageValues {
   "WorkbuddyPlugins.unknownAuthor": NoValues
   "WorkbuddyPlugins.none": NoValues
   "WorkbuddyPlugins.failed": NoValues
+  "WorkbuddyPlugins.manage": NoValues
+  "WorkbuddyPlugins.signIn": NoValues
+  "WorkbuddyPlugins.signInHint": NoValues
   "WorkbuddyPlugins.confirm": { value1: unknown; value2: unknown }
   "WorkbuddyPlugins.confirmUnknownAuthor": { value1: unknown }
   "AccountPicker.label": NoValues

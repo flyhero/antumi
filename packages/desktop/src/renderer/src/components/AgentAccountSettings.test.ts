@@ -34,6 +34,11 @@ describe('account settings availability', () => {
     expect(html.match(/class="account-agent-group"/g)).toHaveLength(2)
   })
 
+  it('links to the plugins of an agent that has marketplaces of its own', () => {
+    useCore.setState({ environment: { ...environment, checks: [...environment.checks, check('workbuddy', 'ok')] }, accounts: { accounts: [account('claude'), account('workbuddy')], active: {}, autoSwitch: true } })
+    expect(render().match(/管理插件/g)).toHaveLength(1)
+  })
+
   it('does not treat a desktop application without its CLI as installed', () => {
     useCore.setState({ environment: { ...environment, detectedAgents: [{ id: 'codebuddy', name: 'CodeBuddy', locations: [{ source: 'application', path: '/Applications/CodeBuddy.app' }] }] } })
     expect(render()).not.toContain('CodeBuddy')

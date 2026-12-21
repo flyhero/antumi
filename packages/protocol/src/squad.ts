@@ -92,6 +92,11 @@ export const SquadWork = z.object({
   changedFiles: z.array(z.string()).optional(),
   changedFilesTruncated: z.boolean().optional(),
   scope: z.array(z.string()).nullable().optional(),
+  // The user handed the failed work it retries to another agent in the same conversation (feature
+  // squad-member-handoff): its start hands the chat over from `from`, with the user's note. A saved
+  // agent's member keeps its skills and MCP servers, but for those the new agent cannot take
+  // (skippedSkills, skippedMcpServers, by name).
+  handoff: z.object({ from: AgentKind, note: z.string().max(10000), skippedSkills: z.array(z.string()).optional(), skippedMcpServers: z.array(z.string()).optional() }).optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

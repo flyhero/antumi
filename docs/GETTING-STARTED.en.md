@@ -27,6 +27,7 @@ When reading it:
 | Phone, WeChat, away from the Wi‑Fi | On your phone |
 | Let colleagues ask on Slack, Feishu or DingTalk | Let colleagues ask on Slack, Feishu or DingTalk |
 | Scheduling, routines, split view, helper, handoff, export | Features |
+| Can't find a setting; keep conversations out of the original client; language, close behavior, launch at login, proxy, auto-archive | Settings reference |
 | Where data is stored, is anything uploaded | Where your data is |
 | Shortcuts | Keyboard shortcuts |
 | A specific question or error | FAQ, Troubleshooting checklist |
@@ -368,7 +369,7 @@ The modes and supported features of the other agents (CodeBuddy, Kiro, Qoder, TR
 - Only you can answer what needs your confirmation: requests from delegated members, team members and background sub-agents all gather in the Overview under “Waiting on me”, and nobody clicks approve for you.
 - A chat platform connection is locked read-only by default: it reads only files of the projects you chose that `.gitignore` does not ignore, and touches nothing else on this computer; only when you set a connection to **Open** does it act with the agent's own permissions.
 - Working style **Coordinates only**: the agent hands out work and does none itself, held to it by its instructions.
-- Under [**Settings → Run & permissions → Permissions**](antumi:settings/permissions) you control whether agents may read your records in Antumi, and the permission used for scheduled runs.
+- Under [**Settings → Run & permissions → Permissions**](antumi:settings/permissions) you set the permission mode new conversations start in and the permission used for scheduled runs; whether agents may read your records in Antumi is the “Read Antumi records” switch on the [**Built-in tools**](antumi:settings/antumi-tools) tab.
 
 ## Task sources
 
@@ -556,7 +557,7 @@ If you started chatting without a project, wait until the current turn ends, the
 
 To build on an earlier discussion, type `@` in the composer, select **Conversations**, and find one by title, project, or agent. Select it and describe what to do. The current agent can read the referenced history as needed and keeps working in its current folder. Click a referenced title in a sent message to open the original conversation.
 
-The Conversations category requires **Let Agents read your Antumi records** in [Settings → Run & permissions → Permissions](antumi:settings/permissions). Enabling provides the reading tools from the agent's next start; disabling blocks reads immediately. Handoff changes the agent working on the current conversation; a conversation reference adds source material.
+The Conversations category requires **Read Antumi records** in [Settings → Run & permissions → Built-in tools](antumi:settings/antumi-tools). Enabling provides the reading tools from the agent's next start; disabling blocks reads immediately. Handoff changes the agent working on the current conversation; a conversation reference adds source material.
 
 ### Scheduling: send when quota resets, or at a set time
 
@@ -619,6 +620,80 @@ Before your first message to the helper, you can tick **Include main conversatio
 | Import sessions | The **Import sessions** entry at the top right of [Settings → Chats](antumi:settings/conversation): bring a half-finished CLI session from the terminal into Antumi and carry on |
 | Usage | [Settings → Usage quota](antumi:settings/usage): usage over a period, and an estimate of when quota runs out |
 | Skills and MCP | [Settings → Skills](antumi:settings/skills) manages the skills library; Settings → MCP connects your own MCP servers |
+
+## Settings reference
+
+Open Settings with the gear at the bottom left or ⌘,. The left column groups pages under Interface, Agents, Workspace, Integrations, Extensions and Other, and the search box at the top jumps to a page from a word such as “isolation”, “proxy”, “login” or “archive”. A few pages appear only when the backend supports them; if one is missing, check the version in [Settings → Updates](antumi:settings/about) first.
+
+### Keep conversations out of the original client: session isolation
+
+By default an agent writes the conversations Antumi starts into its own history folder, so the agent's own desktop client or command line lists them too. To keep them apart, turn on [**Settings → Chats → Session isolation**](antumi:settings/conversation-isolation):
+
+- There is one switch per agent, off by default. When it is on, that agent's **new conversations** appear only in Antumi, and their history is stored under `~/.antumi/agent-homes/<agent>/`.
+- Existing conversations are left alone and keep their original history folders; turning the switch off does not move anything back.
+- The page lists only the agents that support it, such as Codex, Kimi, DeepSeek Harness, OpenCode, Pi, omp, Gemini, Hermes, MiniMax Code, Kiro, CodeBuddy, WorkBuddy and Qoder; trust what you see there. Claude Code is not one of them for now.
+- Gemini and Hermes OAuth sign-ins, and the sign-in stored in OpenCode's database, have to be done once more inside the isolated folder; OpenCode can still use a provider configured in Antumi.
+
+### Interface
+
+| To do this | Go to |
+| --- | --- |
+| Switch light / dark, change colors, chat and terminal fonts and sizes, chat width, the Markdown theme, or set a custom background | [Settings → Appearance](antumi:settings/appearance) |
+| Change the interface language; pause looping animations in the background to save resources | [Settings → General](antumi:settings/general) |
+| Launch Antumi at login; choose whether the close button minimizes to the tray, quits, or asks | Settings → General (“Startup” and “Window & tray”; not on every system) |
+| See how much disk attachments and images use, clear the unused ones, switch automatic clearing | Settings → General → “Storage” |
+| System notifications, the island at the top of the screen (Off / When needed / Always), danmaku | [Settings → Notifications](antumi:settings/notifications) |
+| Send “needs you”, “turn finished” and “work failed” alerts to a DingTalk, Feishu, Lark, WeCom or Slack group | Settings → Notifications → Webhook; up to 5, each set to say only that something happened, or to include the title or an excerpt |
+| Desktop pet: switch pet, size, opacity, do-not-disturb, status panel, permission bubbles; import Antumi or Codex format pets | [Settings → Pet](antumi:settings/pet) |
+| Show usage in the status bar or not, which agents it covers, and whether the percentage means “Used” or “Remaining” | [Settings → Usage quota](antumi:settings/usage) |
+| Change keyboard shortcuts | [Settings → Keyboard shortcuts](antumi:settings/keyboard-shortcuts) |
+
+### Agents
+
+| To do this | Go to |
+| --- | --- |
+| Check which agents are installed and signed in, re-detect, hide agents you do not use | [Settings → External agents](antumi:settings/agents) |
+| Send agents through a proxy (Clash and similar): follow the system, enter an address, or no proxy; set it per agent and test the connection | Settings → External agents → “Proxy” |
+| Claude Code's auto-compaction window and its use of your Chrome; Claude Code's “Prompt suggestions” and Codex's “Show predictions” (a gray guess at your next message) | Settings → External agents, the gear on that agent's row |
+| Add accounts, switch automatically when quota runs out | [Settings → Accounts](antumi:settings/accounts) |
+| Use a third-party coding plan or relay API, import from CC Switch | [Settings → Model providers](antumi:settings/model-providers) |
+| Limit how many agents run at once; keep the computer awake while agents work | [Settings → Run & permissions → Run](antumi:settings/run) |
+| The permission mode new conversations start in; the permission scheduled and routine runs use | [Settings → Run & permissions → Permissions](antumi:settings/permissions) |
+| Choose which built-in Antumi tools agents can use: terminal, pull requests, the built-in browser, to-dos, reading Antumi records, and managing agents, teams, schedules, skills and more | [Settings → Run & permissions → Built-in tools](antumi:settings/antumi-tools). A tool that is off no longer takes up agent context, from the agent's next start |
+
+### Workspace
+
+| To do this | Go to |
+| --- | --- |
+| Manage recent projects, rename them and pick the icon style; set the files copied into a new worktree (such as `.env`), the setup command run after creating it, and the check command run before submitting for review | [Settings → Project](antumi:settings/projects), then “Project configuration” on the project's row |
+| Write one set of coding rules shared by every agent, global or for one project | Settings → Project → “Coding rules” |
+| Have AI title conversations (first turn or every turn); auto-archive long-idle conversations; choose where worktrees live; auto-clean unused worktrees; mark a task done once its PR merges; translation; the model for quick tasks | [Settings → Chats → General](antumi:settings/conversation) |
+| Look through archived conversations and delete several for good | Settings → Chats → “Archived” |
+| Save frequently used prompts as chat commands | Settings → Chats → “Chat commands” |
+| Bring in a half-finished terminal session | “Import sessions” at the top right of the Chats page |
+| Dictate with the microphone: local offline model or an OpenAI-compatible API, hold to talk or toggle, which microphone | [Settings → Voice input](antumi:settings/voice) |
+| On Windows, run the backend inside WSL, or on a Linux server | [Settings → Runtime location](antumi:settings/backend-location) |
+
+### Integrations and extensions
+
+| To do this | Go to |
+| --- | --- |
+| Install, update or remove plugins, including task-source plugins | [Settings → Plugins](antumi:settings/plugins) |
+| Set up GitHub, Jira, Linear or ZenTao: site, filters and sign-in, synced into the inbox | Settings → Task sources |
+| Let agents read a Markdown folder or Obsidian vault and take notes when asked; it can be read-only | [Settings → Knowledge base](antumi:settings/knowledge) |
+| Whether the browser shows itself when an agent opens a page; which sites are always allowed | [Settings → Browser](antumi:settings/browser) |
+| Pair a phone, reach the computer from outside, personal WeChat, phone push | [Settings → Phone](antumi:settings/mobile) |
+| Install, update or turn off skills | [Settings → Skills](antumi:settings/skills) |
+| Connect MCP servers and choose which agents may use them | Settings → MCP |
+| Move to another computer: export agents, teams, group-chat setups, chat commands, providers and MCP to a file, preview it on the other computer, then import | Settings → Transfer settings |
+
+### Other
+
+| To do this | Go to |
+| --- | --- |
+| See the version, check for updates, choose automatic updates or prereleases; see Git and backend connection status | [Settings → Updates](antumi:settings/about) |
+| Report a problem, join the community group, share or sponsor Antumi | Settings → Support & feedback |
+| Chase an odd agent problem: record the raw data between Antumi and agents | Settings → Debug (off by default; the record keeps growing, so turn it off when done) |
 
 ## Where your data is
 
@@ -685,6 +760,10 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 
 **The AppImage will not open on Linux?** On Ubuntu 22.04 or later, run `sudo apt install libfuse2` first; on Ubuntu 23.10 or later, if it fails with a sandbox error, use the deb, or add `--no-sandbox`.
 
+**An agent can't reach the network; do I need a proxy?** On the “Proxy” tab of [Settings → External agents](antumi:settings/agents), choose “Follow system” or enter an address, and press “Test proxy” to confirm it works; a single agent can also be set to use or skip the proxy. New agent processes pick it up immediately; running conversations need a restart or a new chat.
+
+**I want the close button to quit, or Antumi not to launch at login.** Change “When closing the window” and “Launch Antumi at login” in [Settings → General](antumi:settings/general). The interface language and pausing background animations are on the same page.
+
 **How do I run it from source?** You need Node ≥ 22.14 and pnpm 12: `git clone`, `pnpm install`, then `ANTUMI_HOME=~/.antumi-demo pnpm dev`. Point `ANTUMI_HOME` at a test folder so your real data is not touched.
 
 ### Tasks and conversations
@@ -698,6 +777,8 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 **Do worktrees take a lot of disk? Are they deleted automatically?** A worktree may hold the only copy of an agent's work, so one is removed only when you clean it, or when it is sure nothing is in it, and always without force and with its branch kept.
 
 **Can I run several tasks at once? Is there a limit?** Yes. Actual concurrency is bounded by agent quota and by the concurrency limit under Settings → Run & permissions → Run; delegations, team calls and tasks one conversation has open at once add up to at most 10.
+
+**How do I keep Antumi's conversations out of the agent's original client?** Turn on the switch for that agent in [Settings → Chats → Session isolation](antumi:settings/conversation-isolation). Conversations you start afterwards stay in Antumi; existing ones are not moved. Claude Code is not supported yet; see the Settings reference.
 
 **Can a task's or conversation's chat be exported?** A task's can: **More actions → Export chat as Markdown** at the top right of the task details or chat. An ordinary conversation has no export yet; use an `@` reference to bring it into a new chat.
 

@@ -903,7 +903,12 @@
     "memoryOff": "Off",
     "memoryCount": "{count} {count, plural, one {entry} other {entries}}",
     "memoryCountWaiting": "{count} kept · {waiting} to review",
-    "memorySaveHint": "Changes to entries take effect at once; “Saved memories apply at once” is saved with the agent."
+    "memorySaveHint": "Changes to entries take effect at once; “Saved memories apply at once” is saved with the agent.",
+    "selectAllTargets": "Select all",
+    "selectNoTargets": "Clear",
+    "selectGroup": "Select group",
+    "clearGroup": "Clear group",
+    "targetLimit": "Up to {count} can be called, so the rest stay unselected."
   },
   "AgentRoutines": {
     "hint": "Made and edited on the routines page.",
@@ -1130,7 +1135,11 @@
     "audienceChannelsDetail": "Channel runs read only selected projects and never use local skills, MCP servers or delegation. Local use can be enabled too.",
     "audienceLocked": "Remove connected channels below before disabling the chat platform entry.",
     "channelsRunHint": "On a chat platform it is always read-only, with no command line and none of the external agent's own settings, skills or MCP servers.",
-    "discussions": "Group chat configs"
+    "discussions": "Group chat configs",
+    "deleteSelected": "Delete",
+    "deleteSelectedQuestion": "Permanently delete {count, plural, one {# agent} other {# agents}}?",
+    "deleteSelectedDescription": "Their configurations and memories will be permanently deleted, and the names will be available again. Chats, task history, and working files will be kept. Archive them instead if you may need them back.",
+    "deleteSelectedBlocked": "{count, plural, one {# agent was} other {# agents were}} not deleted because work or settings still use {count, plural, one {it} other {them}}:"
   },
   "SchedulePicker": {
     "schedule": "Schedule",
@@ -2172,7 +2181,15 @@
     "import_1237": "Import {value1}",
     "agentConfigurationsStayUntouchedAndTheirExistingServers": "Agent configurations stay untouched and their existing servers still load. Changes apply at next start. MCP servers can access data and the network; add only trusted ones. Calls requiring approval appear in chat.",
     "importFromClaudeCodexCursor": "Import from Claude / Codex / Cursor",
-    "addServer": "Add server"
+    "addServer": "Add server",
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "signedIn": "Signed in",
+    "signInRequired": "This server asks you to sign in before it can be reached.",
+    "signInDone": "Signed in. Antumi renews the token by itself.",
+    "clientId": "Client ID",
+    "clientIdOptional": "Optional",
+    "clientIdHint": "Needed only where the sign-in service does not register clients itself: the client ID it gave you. Leave it empty otherwise."
   },
   "SettingsPage": {
     "quotaAuthExpired": "Sign-in expired. Sign in again; existing readings may be outdated.",
@@ -3825,6 +3842,10 @@
     "stopTheCurrentAndHandOffTo": "Stop the current {value1} and hand off to {value2}?",
     "permissionMode": "Permission mode",
     "thisCoreCannotHandOffImagesYet": "This core cannot hand off images yet. Update core first.",
+    "memberWorking": "The member is working. Stop it first, then hand its work over.",
+    "memberImages": "A team member's work is handed over without images. Remove them first.",
+    "memberQueued": "This work is queued. Hand it over once it has started.",
+    "memberDone": "This work is done; there is nothing to hand over.",
     "keepsProvider": "Keeps {value1}",
     "ownAccountInstead": "Its own account: {value1} does not serve it"
   },
@@ -6714,8 +6735,7 @@
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy plugins",
-    "intro": "WorkBuddy's own skills and expert tools, from its two plugin marketplaces. Installed in a place of WorkBuddy's own that every WorkBuddy account shares, apart from CodeBuddy. A new WorkBuddy chat picks them up.",
-    "warning": "Plugins are third-party code that WorkBuddy chats run. Install only plugins from authors you trust.",
+    "intro": "WorkBuddy's skills and expert tools, shared by every account. New chats pick them up.",
     "load": "Browse the marketplaces",
     "loading": "Downloading the marketplaces…",
     "search": "Search plugins",
@@ -6726,6 +6746,9 @@
     "unknownAuthor": "Author not given",
     "none": "No plugins match",
     "failed": "Could not read the marketplaces; try again later",
+    "manage": "Manage plugins",
+    "signIn": "Sign in",
+    "signInHint": "Not signed in to WorkBuddy; sign in to use them in chats.",
     "confirm": "Install {value1}? It is third-party code by {value2} that WorkBuddy chats run.",
     "confirmUnknownAuthor": "Install {value1}? It is third-party code that WorkBuddy chats run; its author is not given."
   },

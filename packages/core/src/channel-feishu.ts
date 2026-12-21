@@ -181,7 +181,13 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
     })
-    const json: unknown = await response.json().catch(() => null)
+    const raw = await response.text()
+    const json: unknown = parse(raw)
+    if (response.status === 403 && Reply.safeParse(json).data?.code == null) {
+      const safeHeader = (name: string) => (response.headers.get(name) ?? 'none').slice(0, 80).replace(/[^a-zA-Z0-9 ._/-]/g, '_')
+      const kind = /cloudflare/i.test(raw) ? 'cloudflare' : /access denied/i.test(raw) ? 'access-denied' : /forbidden/i.test(raw) ? 'forbidden' : json === null ? 'non-json' : 'json'
+      console.error(`[channel-feishu] unrecognized 403 (server=${safeHeader('server')}, type=${safeHeader('content-type')}, kind=${kind})`)
+    }
     const parsed = shape.safeParse(json)
     const code = Reply.safeParse(json).data?.code ?? null
     const limited = response.status === 429 || (code !== null && RATE_LIMITED.has(code))
@@ -476,6 +482,8 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
         if (answer.reply?.code === 0) return { ok: true, platformId: answer.reply.data?.message_id ?? (job.op === 'update' ? job.target : null), retryAfterMs: null, error: null }
         if (answer.status === 0 && !answer.error) return deliveryFailed('retry', 'channel-delivery-no-token')
         if (answer.error || (answer.status < 500 && answer.status !== 408 && answer.code !== null && answer.code !== 0) || httpRefused(answer.status)) {
+          // Keep only numeric platform diagnostics; message bodies and platform text can contain secrets.
+          console.error(`[channel-feishu] delivery refused (http=${answer.status}, code=${answer.code ?? 'unknown'}, op=${job.op})`)
           return deliveryFailed('permanent', 'channel-delivery-refused')
         }
         return deliveryFailed('unknown', 'channel-delivery-unconfirmed')

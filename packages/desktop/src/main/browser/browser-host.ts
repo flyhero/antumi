@@ -11,7 +11,7 @@ import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
 import { TabRegistry, type Tab } from './tabs'
-import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent, type SiteUserAgent } from './user-agent'
+import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, nextSiteUserAgent, siteUserAgent, type SiteUserAgent, type SiteUserAgents } from './user-agent'
 import { applyViewport, deviceOf } from './viewport'
 import type { WindowSlot } from './window-slot'
 import { bindBrowserShortcuts } from './browser-shortcuts'
@@ -37,8 +37,8 @@ const GOOGLE_REQUESTS = ['*://google.com/*', '*://*.google.com/*', '*://accounts
 // followSiteUserAgent; requests to Google say Chrome here, and every request from a tab on Google's
 // sign-in says Android, so a page never contradicts itself. Set up once a session: Electron keeps
 // one header listener per session.
-const sessionAgents = new WeakMap<Session, Record<SiteUserAgent, string>>()
-function siteUserAgents(target: Session): Record<SiteUserAgent, string> {
+const sessionAgents = new WeakMap<Session, SiteUserAgents>()
+function siteUserAgents(target: Session): SiteUserAgents {
   const known = sessionAgents.get(target)
   if (known) return known
   const own = target.getUserAgent()
@@ -59,7 +59,9 @@ function siteUserAgents(target: Session): Record<SiteUserAgent, string> {
 // it once the redirect is under way makes Chromium reload the page it came from.
 // heldAtSize: whether the tab is held at a phone's or a tablet's size, which already passes for
 // Android (applyViewport) and keeps doing so.
-function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean): void {
+// keepAndroid: a popup that has taken Android on Google's sign-in keeps it after leaving Google;
+// reloading that redirect to switch names back would drop the window.opener its login answers on.
+function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean, keepAndroid = false): void {
   const agents = siteUserAgents(contents.session)
   const become = (agent: string) => {
     const wasAndroid = contents.getUserAgent() === agents.android
@@ -72,11 +74,11 @@ function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean): 
   }
   contents.on('did-start-navigation', (details) => {
     if (!details.isMainFrame || details.isSameDocument) return
-    const agent = agents[siteUserAgent(details.url)]
+    const agent = nextSiteUserAgent(agents, contents.getUserAgent(), details.url, keepAndroid)
     if (contents.getUserAgent() !== agent) become(agent)
   })
   contents.on('will-redirect', (details) => {
-    const agent = agents[siteUserAgent(details.url)]
+    const agent = nextSiteUserAgent(agents, contents.getUserAgent(), details.url, keepAndroid)
     if (!details.isMainFrame || contents.getUserAgent() === agent) return
     details.preventDefault()
     setImmediate(() => {
@@ -199,7 +201,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     })
     const contents = popup.webContents
     contents.setUserAgent(opener.getUserAgent())
-    followSiteUserAgent(contents, () => deviceOf(tab.viewport) !== 'desktop')
+    followSiteUserAgent(contents, () => deviceOf(tab.viewport) !== 'desktop', true)
     contents.setWindowOpenHandler((details) => opensFromPage(tab, contents, details))
     contents.on('input-event', (_event, input) => {
       if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })

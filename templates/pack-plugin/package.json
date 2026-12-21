@@ -12,7 +12,7 @@
     "check": "npm run build"
   },
   "devDependencies": {
-    "@antumi/plugin-sdk": "^0.15.0",
+    "@antumi/plugin-sdk": "^0.15.1",
     "fflate": "0.8.2"
   }
 }

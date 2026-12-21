@@ -12,6 +12,14 @@ export function opensAsPopup(details: Pick<HandlerDetails, 'disposition' | 'feat
   return /(?:^|,)\s*(?:width|height)\s*=/i.test(details.features)
 }
 
+// Whether a page's window.open gets a window of its own rather than a tab: one the user just
+// clicked for, or one an agent action asked for in the tab the user is looking at, so a sign-in
+// the agent started can still finish in the popup its page needs. A page opening one on its own,
+// or an agent working in a tab off screen, keeps the tab path.
+export function opensAsWindow(details: Pick<HandlerDetails, 'disposition' | 'features'>, input: { byUser: boolean; agentActing: boolean; shown: boolean }): boolean {
+  return opensAsPopup(details) && (input.byUser || (input.agentActing && input.shown))
+}
+
 // A popup smaller than this is no window at all.
 const MIN_POPUP = 320
 // What a page asking for no size gets, about what Chrome draws for a sign-in.

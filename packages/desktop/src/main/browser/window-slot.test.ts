@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { Rectangle } from 'electron'
 import { WindowSlot, type SlotWindow } from './window-slot'
 
-function fakeWindow(): SlotWindow & { views: { setBounds(bounds: Rectangle): void; setVisible(visible: boolean): void }[]; sent: [string, unknown][]; focused: () => number; close(): void } {
+function fakeWindow(): SlotWindow & { views: { setBounds(bounds: Rectangle): void; setVisible(visible: boolean): void }[]; sent: [string, unknown][]; focused: () => number; close(): void; minimize(minimized: boolean): void } {
   const views: { setBounds(bounds: Rectangle): void; setVisible(visible: boolean): void }[] = []
   const sent: [string, unknown][] = []
   let focused = 0
+  let minimized = false
   const onClosed: (() => void)[] = []
   const window: SlotWindow = {
     isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => minimized,
     contentView: {
       get children() { return views },
       addChildView(view) { views.push(view) },
@@ -23,7 +26,7 @@ function fakeWindow(): SlotWindow & { views: { setBounds(bounds: Rectangle): voi
     },
     once(_event, listener) { onClosed.push(listener) }
   }
-  return Object.assign(window, { views, sent, focused: () => focused, close: () => { for (const listener of onClosed.splice(0)) listener() } })
+  return Object.assign(window, { views, sent, focused: () => focused, close: () => { for (const listener of onClosed.splice(0)) listener() }, minimize: (next: boolean) => { minimized = next } })
 }
 
 function page(bounds: Rectangle | null = null, webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }) {
@@ -186,6 +189,22 @@ describe('window slot', () => {
     browser.close()
     expect(browser.views).toEqual([])
     expect(slot.shownTabId()).toBeNull()
+  })
+
+  it('counts the tab on show as on screen only while its window is up and uncovered', () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 0, y: 0, width: 10, height: 10 })
+    slot.show(main, 'tab', page(), null)
+    expect(slot.visibleTabId()).toBe('tab')
+    main.minimize(true)
+    expect([slot.shownTabId(), slot.visibleTabId()]).toEqual(['tab', null])
+    main.minimize(false)
+    slot.setOccluded(main, true)
+    expect(slot.visibleTabId()).toBeNull()
+    slot.setOccluded(main, false)
+    expect(slot.visibleTabId()).toBe('tab')
   })
 })
 

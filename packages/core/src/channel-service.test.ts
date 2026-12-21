@@ -1337,7 +1337,7 @@ describe('ChannelService', () => {
     expect(channels.hasChannels(profile.id)).toBe(false)
   })
 
-  it('sends a single Feishu/Lark reply card with collapsible process and context footer', async () => {
+  it('sends a single Feishu/Lark reply card, and process and usage only when the connection asks for them', async () => {
     const lark = await channels.save({
       profileId: profile.id,
       platform: 'lark',
@@ -1345,12 +1345,14 @@ describe('ChannelService', () => {
       projectPaths: [repo],
       allowedUsers: ['ou_1'],
       allowedPlaces: ['oc_1'],
+      showExecutionStats: true,
       statsThresholds: { durationSec: 5, totalTokens: 1000, toolCalls: 2 }
     })
     fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
-    // Saving without statsThresholds preserves the configured thresholds.
-    const { statsThresholds: _omit, ...withoutThresholds } = lark
-    const resaved = await channels.save(withoutThresholds)
+    // Saving without the stats fields preserves what was chosen.
+    const { statsThresholds: _omit, showExecutionStats: _stats, ...withoutStats } = lark
+    const resaved = await channels.save(withoutStats)
+    expect(resaved.showExecutionStats).toBe(true)
     expect(resaved.statsThresholds).toEqual({ durationSec: 5, totalTokens: 1000, toolCalls: 2 })
 
     daemon.reply = () => {}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_CHANNEL_ANSWER_CHARS } from '@antumi/protocol'
-import { buildChannelStatsCard, buildFeishuApprovalCard, buildFeishuReplyCard, channelMessages, formatChannelStatsFooter, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
+import { buildFeishuApprovalCard, buildFeishuReplyCard, channelMessages, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
 
 describe('what is posted for an agent', () => {
   it('hides what looks like a secret, and the values it is told to', () => {
@@ -80,87 +80,24 @@ describe('what is posted for an agent', () => {
     expect(channelMessages('slack', 'key ghp_abcdefghijklmnopqrstuvwxyz0123', { home: '/h', roots: [], hide: [] })).toEqual({ messages: ['key [已隐藏]'], redacted: true })
   })
 
-  it('formats a compact Feishu/Lark execution stats footer with cache hit rate', () => {
-    const footer = formatChannelStatsFooter({
-      durationMs: 26_763,
-      usage: { input: 101_766, output: 1_768 },
-      metering: {
-        models: [{ model: 'gemini', input: 101_766, output: 1_768, cacheRead: 69_491, cacheWrite: 0, cacheWrite1h: null, costUsd: null }],
-        calls: null,
-        callsEstimated: false,
-        reportedCostUsd: null
-      },
-      totalTokens: 103_534,
-      toolCalls: 5
-    })
-    expect(footer).toBe('📊 耗时 26.8 秒 · Token 输入 101,766 / 输出 1,768 / 合计 103,534 · 缓存命中 68.3% · 工具调用 5 次')
-  })
-
-  it('appends optimization warning when default or custom thresholds are exceeded', () => {
-    const overTokens = formatChannelStatsFooter({
-      durationMs: 10_000,
-      usage: { input: 140_000, output: 15_000 },
+  it('keeps a Feishu/Lark reply card to status and body unless execution stats are on', () => {
+    const card = buildFeishuReplyCard({
+      body: '这条链接复测正常。',
+      durationMs: 54_200,
+      usage: { input: 100_000, output: 1_500 },
       metering: null,
-      totalTokens: 155_000,
-      toolCalls: 3
-    })
-    expect(overTokens).toContain('⚠️ 建议优化')
-
-    const customOk = formatChannelStatsFooter({
-      durationMs: 70_000,
-      usage: { input: 140_000, output: 15_000 },
-      metering: null,
-      totalTokens: 155_000,
-      toolCalls: 25,
-      thresholds: { durationSec: 120, totalTokens: 200_000, toolCalls: 30 }
-    })
-    expect(customOk).not.toContain('⚠️ 建议优化')
-
-    const customExceeded = formatChannelStatsFooter({
-      durationMs: 35_000,
-      usage: null,
-      metering: null,
-      totalTokens: null,
-      toolCalls: 1,
-      thresholds: { durationSec: 30 }
-    })
-    expect(customExceeded).toBe('📊 耗时 35.0 秒 · 工具调用 1 次\n⚠️ 建议优化：耗时超过 30 秒')
-  })
-
-  it('builds a standalone Feishu/Lark execution stats card with green/orange tone', () => {
-    const okCard = buildChannelStatsCard({
-      durationMs: 22_200,
-      usage: { input: 48_363, output: 766 },
-      metering: {
-        models: [{ model: 'gemini', input: 48_363, output: 766, cacheRead: 21_908, cacheWrite: 0, cacheWrite1h: null, costUsd: null }],
-        calls: null,
-        callsEstimated: false,
-        reportedCostUsd: null
-      },
-      totalTokens: 49_129,
-      toolCalls: 1
-    })
-    expect(okCard).toEqual({
-      title: '✅ 已完成 · 22.2s',
-      tone: 'green',
-      sections: ['Token 输入 48,363 / 输出 766 / 合计 49,129 · 缓存命中 45.3% · 工具调用 1 次'],
-      buttons: []
-    })
-
-    const warnCard = buildChannelStatsCard({
-      durationMs: 65_000,
-      usage: { input: 100, output: 50 },
-      metering: null,
-      totalTokens: 150,
+      totalTokens: 101_500,
       toolCalls: 2,
-      thresholds: { durationSec: 60 }
+      toolSteps: [{ name: 'Read', title: 'src/auth.ts', status: 'done' }]
     })
-    expect(warnCard).toEqual({
-      title: '⚠️ 已完成 · 65.0s',
-      tone: 'orange',
-      sections: ['Token 输入 100 / 输出 50 / 合计 150 · 工具调用 2 次'],
-      buttons: [],
-      note: '⚠️ 建议优化：耗时超过 60 秒'
+    expect(card).toMatchObject({
+      schema: '2.0',
+      body: {
+        elements: [
+          { tag: 'markdown', content: '✅ **已完成**' },
+          { tag: 'markdown', content: '这条链接复测正常。' }
+        ]
+      }
     })
   })
 
@@ -182,7 +119,8 @@ describe('what is posted for an agent', () => {
         { name: 'Bash', title: 'pnpm test', status: 'done' }
       ],
       context: { used: 117_800, window: 1_000_000 },
-      cumulativeUsage: { input: 4_400_000, output: 34_800 }
+      cumulativeUsage: { input: 4_400_000, output: 34_800 },
+      showExecutionStats: true
     })
     expect(card).toMatchObject({
       schema: '2.0',
@@ -207,18 +145,28 @@ describe('what is posted for an agent', () => {
     const pending = buildFeishuApprovalCard({
       toolTitle: 'qa-jira-assistant / jira_qa_check_connection',
       detail: '{}',
-      approverLabel: 'Bruce宝子',
+      approverLabel: '主人',
       allowToken: 'perm:allow:abc',
       denyToken: 'perm:deny:abc'
     }) as { schema: string; config: Record<string, unknown>; body: { elements: Array<Record<string, unknown>> } }
     expect(pending.schema).toBe('2.0')
     expect(pending.config.update_multi).toBe(true)
-    expect(pending.body.elements[0]).toEqual({ tag: 'markdown', content: '🔐 **需要 Bruce宝子 确认**' })
+    expect(pending.body.elements[0]).toEqual({ tag: 'markdown', content: '🔐 **需要 主人 确认**' })
     expect(pending.body.elements[1]).toEqual({ tag: 'markdown', content: '**操作**：`qa-jira-assistant / jira_qa_check_connection`' })
+
+    const escaped = buildFeishuApprovalCard({
+      toolTitle: 'Bash <at user_id="all">',
+      detail: 'see <at user_id="ou_1">',
+      approverLabel: '主人',
+      allowToken: 'perm:allow:abc',
+      denyToken: 'perm:deny:abc'
+    }) as { body: { elements: Array<{ content?: string }> } }
+    expect(escaped.body.elements[1]?.content).toContain('<\u200bat')
+    expect(escaped.body.elements[1]?.content).not.toContain('<at ')
 
     const resolved = buildFeishuApprovalCard({
       toolTitle: 'qa-jira-assistant / jira_qa_check_connection',
-      approverLabel: 'Bruce宝子',
+      approverLabel: '主人',
       allowToken: 'perm:allow:abc',
       denyToken: 'perm:deny:abc',
       resolved: 'allow'

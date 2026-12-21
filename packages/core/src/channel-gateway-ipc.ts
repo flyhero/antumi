@@ -106,7 +106,6 @@ export const ChannelEvent = z.object({
   thread: Ref.nullable(),
   messageId: Ref,
   user: Ref,
-  userName: z.string().max(120).optional(),
   // Written by a bot (this one included), or an edit or deletion rather than a new message.
   ignorable: z.boolean(),
   text: z.string().max(40_000),

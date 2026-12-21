@@ -520,6 +520,8 @@ export function createRpcHandlers(
     conversations.userAnswers(id, requestId)
     await conversations.respond(id, requestId, answer)
     sources.automatic?.answered(id)
+    if (answer.decision === 'allow' || answer.decision === 'allowForSession') channels?.approvalSettled(id, requestId, 'allow')
+    else if (answer.decision === 'deny') channels?.approvalSettled(id, requestId, 'deny')
     return OK
   }
   const continueAsUser = (id: string, allowBypass?: boolean, skipProjectSetup?: boolean, beforeStart?: () => void) => {

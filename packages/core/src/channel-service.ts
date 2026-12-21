@@ -213,9 +213,7 @@ export class ChannelService {
   // Questions whose asker was told their answer waits on the owner: once is enough.
   private readonly toldWaiting = new Set<string>()
   // Pending Feishu/Lark approval cards keyed by callback token.
-  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; place: string; toolTitle: string; detail: string | null; approverLabel: string; resolved: boolean }>()
-  // Cached platform user display names keyed by user ID (e.g. Feishu open_id).
-  private readonly userNames = new Map<string, string>()
+  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; place: string; toolTitle: string; detail: string | null; approverLabel: string; resolved: boolean; settled: 'allow' | 'deny' | null; outboxId: string; messageId: string | null }>()
 
   constructor(private readonly store: ChannelStore, private readonly options: ChannelServiceOptions) {
     this.now = options.now ?? Date.now
@@ -301,6 +299,7 @@ export class ChannelService {
     const taskProfileId = fields.taskProfileId !== undefined ? fields.taskProfileId : existing?.taskProfileId
     const openTurnTimeoutSec = fields.openTurnTimeoutSec !== undefined ? fields.openTurnTimeoutSec : existing?.openTurnTimeoutSec
     const statsThresholds = fields.statsThresholds !== undefined ? fields.statsThresholds : existing?.statsThresholds
+    const showExecutionStats = fields.showExecutionStats !== undefined ? fields.showExecutionStats : existing?.showExecutionStats
     if (taskProfileId && taskProfileId !== existing?.taskProfileId) {
       const unfit = checkTaskProfile(this.options.profile(taskProfileId))
       if (unfit) throw new Rejection(unfit, 'the agent its tasks are given to cannot take a task')
@@ -327,7 +326,8 @@ export class ChannelService {
         throw new Rejection('channel-credential-invalid', 'Bot ID / Secret')
       }
       if (fields.allowTaskCreation || fields.reportTasks || fields.taskCards || fields.ownerUsers?.length ||
-        fields.platformTools?.length || fields.docLocation || fields.docAccess || fields.followUps) {
+        fields.platformTools?.length || fields.docLocation || fields.docAccess || fields.followUps ||
+        fields.showExecutionStats || fields.statsThresholds) {
         throw new Rejection('invalid-params', 'WeCom supports project questions only')
       }
       if (this.savingBots.has(botId) || this.store.channels().some((other) => other.platform === 'wecom' && other.id !== id &&
@@ -355,6 +355,7 @@ export class ChannelService {
       open,
       // Left out keeps it, as a client from before leaves it; null clears it.
       ...(openTurnTimeoutSec != null ? { openTurnTimeoutSec } : {}),
+      ...(showExecutionStats ? { showExecutionStats: true } : {}),
       ...(statsThresholds != null ? { statsThresholds } : {}),
       tenant: botId ? `wecom:${botId}` : reconnects ? null : existing.tenant, tenantName: reconnects ? null : existing.tenantName, botUserId: reconnects ? null : existing.botUserId,
       id: existing?.id ?? randomUUID(), profileId: fields.profileId, platform: fields.platform, createdAt: existing?.createdAt ?? now, updatedAt: now
@@ -469,6 +470,27 @@ export class ChannelService {
   instructions(conversationId: string): string | null {
     const channel = this.channelOf(conversationId)
     return channel && givenTools(channel.platform, channel.platformTools).length ? platformRules(named(channel.platform)) : null
+  }
+
+  // Whether this conversation's owner can settle a tool approval on a Feishu/Lark card.
+  ownerApproves(conversationId: string): boolean {
+    const channel = this.channelOf(conversationId)
+    if (!channel || (channel.platform !== 'feishu' && channel.platform !== 'lark')) return false
+    return this.approvalOwners(channel).length > 0
+  }
+
+  // The desktop (or another path) settled an approval: grey the Feishu card and drop the pending click.
+  approvalSettled(conversationId: string, requestId: string, decision: 'allow' | 'deny'): void {
+    for (const [token, pending] of this.pendingApprovals) {
+      if (pending.conversationId !== conversationId || pending.requestId !== requestId || pending.resolved) continue
+      pending.resolved = true
+      pending.settled = decision
+      const channel = this.store.channel(pending.channelId)
+      if (!channel || !pending.messageId) return
+      this.pendingApprovals.delete(token)
+      this.updateApprovalCard(channel, token, pending, decision, pending.messageId)
+      return
+    }
   }
 
   // The tools as its MCP server lists them. The platform's are described as the platform last
@@ -662,9 +684,7 @@ export class ChannelService {
   }
 
   private approvalOwners(channel: StoredChannel): readonly string[] {
-    if (channel.ownerUsers && channel.ownerUsers.length > 0) return channel.ownerUsers
-    if (channel.allowedUsers.length === 1) return channel.allowedUsers
-    return []
+    return channel.ownerUsers ?? []
   }
 
   // waiting: a request a member it delegated to left for the owner, by a key of its own. Said
@@ -696,8 +716,23 @@ export class ChannelService {
         }
       } catch { /* fall back to generic title */ }
       const token = randomUUID().replace(/-/g, '')
-      const askerName = this.userNames.get(request.asker)
-      const approverLabel = askerName ? `${askerName}宝子` : '宝子'
+      const approverLabel = '主人'
+      const card = buildFeishuApprovalCard({
+        toolTitle,
+        detail,
+        approverLabel,
+        allowToken: `perm:allow:${token}`,
+        denyToken: `perm:deny:${token}`
+      })
+      const outboxId = this.enqueue(answering.channel, running ? request.id : null, 'card', {
+        place: reply.place,
+        thread: reply.thread,
+        target: null,
+        text: null,
+        emoji: null,
+        card,
+        cardId: null
+      })
       this.pendingApprovals.set(token, {
         channelId: answering.channel.id,
         conversationId: targetConvId,
@@ -706,23 +741,10 @@ export class ChannelService {
         toolTitle,
         detail,
         approverLabel,
-        resolved: false
-      })
-      const card = buildFeishuApprovalCard({
-        toolTitle,
-        detail,
-        approverLabel,
-        allowToken: `perm:allow:${token}`,
-        denyToken: `perm:deny:${token}`
-      })
-      this.enqueue(answering.channel, running ? request.id : null, 'card', {
-        place: reply.place,
-        thread: reply.thread,
-        target: null,
-        text: null,
-        emoji: null,
-        card,
-        cardId: null
+        resolved: false,
+        settled: null,
+        outboxId,
+        messageId: null
       })
       return
     }
@@ -940,7 +962,6 @@ export class ChannelService {
     const fresh = this.store.claimEvent(channelId, eventKey, this.now())
     this.link?.send({ type: 'accepted', channelId, eventKey })
     if (!fresh) return
-    if (event.userName) this.userNames.set(event.user, event.userName)
     const outcome = (word: string) => this.store.eventOutcome(channelId, eventKey, word)
     if (!channel?.enabled) return outcome('dropped:off')
     if (event.ignorable || event.user === channel.botUserId) return outcome('dropped:ignorable')
@@ -1029,7 +1050,7 @@ export class ChannelService {
   private async handleApprovalClick(event: ChannelAction): Promise<{ kind: 'info' | 'success' | 'warning' | 'error'; text: string }> {
     const match = /^perm:(allow|deny):([a-zA-Z0-9]+)$/.exec(event.token)
     if (!match) return { kind: 'error', text: '无效的审批操作。' }
-    const decision = match[1] as 'allow' | 'deny'
+    const decision = match[1] === 'allow' ? 'allow' as const : 'deny' as const
     const token = match[2]!
     const pending = this.pendingApprovals.get(token)
     if (!pending || pending.resolved || pending.channelId !== event.channelId) {
@@ -1052,25 +1073,30 @@ export class ChannelService {
       return { kind: 'info', text: '该审批已在 Antumi 端处理或已失效。' }
     }
     pending.resolved = true
+    pending.settled = decision
     this.pendingApprovals.delete(token)
-    const updatedCard = buildFeishuApprovalCard({
-      toolTitle: pending.toolTitle,
-      detail: pending.detail,
-      approverLabel: pending.approverLabel,
-      allowToken: `perm:allow:${token}`,
-      denyToken: `perm:deny:${token}`,
-      resolved: decision
-    })
+    this.updateApprovalCard(channel, token, pending, decision, event.messageId)
+    return { kind: 'success', text: decision === 'allow' ? '已允许，正在继续执行。' : '已拒绝本次操作。' }
+  }
+
+  private updateApprovalCard(channel: StoredChannel, token: string, pending: { place: string; toolTitle: string; detail: string | null; approverLabel: string }, decision: 'allow' | 'deny', messageId: string | null): void {
+    if (!messageId) return
     this.enqueue(channel, null, 'update', {
       place: pending.place,
       thread: null,
-      target: event.messageId,
+      target: messageId,
       text: null,
       emoji: null,
-      card: updatedCard,
+      card: buildFeishuApprovalCard({
+        toolTitle: pending.toolTitle,
+        detail: pending.detail,
+        approverLabel: pending.approverLabel,
+        allowToken: `perm:allow:${token}`,
+        denyToken: `perm:deny:${token}`,
+        resolved: decision
+      }),
       cardId: null
     })
-    return { kind: 'success', text: decision === 'allow' ? '已允许，正在继续执行。' : '已拒绝本次操作。' }
   }
 
   private takesFollowUps(channel: StoredChannel): boolean {
@@ -1146,8 +1172,7 @@ export class ChannelService {
     }
     if (!conversationId) {
       const title = `${queued.asker}：${queued.text || '（图片）'}`.replace(/\s+/g, ' ').slice(0, TITLE_CHARS)
-      const askerName = this.userNames.get(queued.asker)
-      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, ...(askerName ? { askerName } : {}), place: queued.place }
+      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
       const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
       let created: Conversation
       // As the connection is set now: a thread begun before it was changed goes on as it began.
@@ -1372,7 +1397,8 @@ export class ChannelService {
         toolSteps: sanitizedSteps,
         context: stats?.context ?? null,
         cumulativeUsage: stats?.cumulativeUsage ?? null,
-        thresholds: channel.statsThresholds
+        thresholds: channel.statsThresholds,
+        showExecutionStats: channel.showExecutionStats === true
       })
       : null
     const postPieces = replyCard ? pieces.slice(1) : pieces
@@ -1483,9 +1509,11 @@ export class ChannelService {
     ready(result)
   }
 
-  private enqueue(channel: StoredChannel, requestId: string | null, op: OutboxOp, payload: OutboxPayload, reportId: string | null = null): void {
-    this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId, reportId, op, payload }, this.now())
+  private enqueue(channel: StoredChannel, requestId: string | null, op: OutboxOp, payload: OutboxPayload, reportId: string | null = null): string {
+    const id = randomUUID()
+    this.store.addOutbox({ id, channelId: channel.id, requestId, reportId, op, payload }, this.now())
     this.pump()
+    return id
   }
 
   // Hands the gateway what is due: in order, one at a time to each place, no faster than the
@@ -1561,6 +1589,17 @@ export class ChannelService {
     if (ok) {
       this.store.outboxSent(outboxId, platformId)
       if (row.op === 'card' && row.payload.cardId) this.store.updateCard(row.payload.cardId, { messageId: platformId }, this.now())
+      if (row.op === 'card' && platformId) {
+        for (const [token, pending] of this.pendingApprovals) {
+          if (pending.outboxId !== outboxId) continue
+          pending.messageId = platformId
+          if (pending.resolved && pending.settled) {
+            this.pendingApprovals.delete(token)
+            const channel = this.store.channel(pending.channelId)
+            if (channel) this.updateApprovalCard(channel, token, pending, pending.settled, platformId)
+          }
+        }
+      }
     } else {
       const outcome = failure ?? 'unknown'
       if (outcome === 'retry' && row.op !== 'react' && row.attempts + 1 < OUTBOX_ATTEMPTS) {

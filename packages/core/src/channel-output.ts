@@ -1,5 +1,4 @@
 import { CHANNEL_STATS_DEFAULTS, MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChannelStatsThresholds, type ChatContextUse, type ChatItem, type ModelMetering } from '@antumi/protocol'
-import type { ChannelCard } from './channel-cards'
 
 // What an agent answered, made fit to post where a stranger reads it: nothing that looks like a
 // secret, no path that tells of the machine, nothing the platform would read as a mention or a
@@ -271,29 +270,6 @@ function evaluateChannelStats(input: ChannelStatsFooterInput): {
   return { durationSecText, metricParts, exceeded }
 }
 
-// Compact execution summary text, with an optimization warning when any threshold is exceeded.
-export function formatChannelStatsFooter(input: ChannelStatsFooterInput): string {
-  const { metricParts, exceeded } = evaluateChannelStats(input)
-  const parts: string[] = []
-  if (input.durationMs !== null) parts.push(`耗时 ${(Math.max(0, input.durationMs) / 1000).toFixed(1)} 秒`)
-  parts.push(...metricParts)
-  return `📊 ${parts.join(' · ')}${exceeded.length ? `\n⚠️ 建议优化：${exceeded.join('、')}` : ''}`
-}
-
-// Standalone execution stats card sent before the reply body on Feishu/Lark.
-export function buildChannelStatsCard(input: ChannelStatsFooterInput): ChannelCard {
-  const { durationSecText, metricParts, exceeded } = evaluateChannelStats(input)
-  const warning = exceeded.length > 0
-  const prefix = warning ? '⚠️ 已完成' : '✅ 已完成'
-  return {
-    title: durationSecText ? `${prefix} · ${durationSecText}` : prefix,
-    tone: warning ? 'orange' : 'green',
-    sections: [metricParts.join(' · ')],
-    buttons: [],
-    ...(warning ? { note: `⚠️ 建议优化：${exceeded.join('、')}` } : {})
-  }
-}
-
 export type FeishuReplyToolStep = {
   name: string
   title: string
@@ -305,6 +281,8 @@ export type FeishuReplyCardInput = ChannelStatsFooterInput & {
   toolSteps?: readonly FeishuReplyToolStep[]
   context?: ChatContextUse | null
   cumulativeUsage?: { input: number; output: number } | null
+  // Duration, tool steps and usage. Absent or false: status and the reply body only.
+  showExecutionStats?: boolean
 }
 
 function formatCompactTokens(value: number): string {
@@ -324,10 +302,10 @@ const MAX_CARD_TOOL_TITLE_CHARS = 120
 function formatToolStepsMarkdown(steps: readonly FeishuReplyToolStep[]): string {
   const shown = steps.slice(0, MAX_CARD_TOOL_STEPS).map((step, index) => {
     const mark = step.status === 'failed' ? '✗' : step.status === 'interrupted' ? '⊘' : '✓'
-    const cleanName = step.name.replaceAll('`', "'").trim() || 'tool'
+    const cleanName = toFeishu(step.name.replaceAll('`', "'").trim() || 'tool')
     const rawTitle = step.title.replace(/\s+/g, ' ').trim()
     const clipped = rawTitle.length > MAX_CARD_TOOL_TITLE_CHARS ? `${rawTitle.slice(0, MAX_CARD_TOOL_TITLE_CHARS)}…` : rawTitle
-    const titlePart = clipped ? ` \`${clipped.replaceAll('`', "'")}\`` : ''
+    const titlePart = clipped ? ` \`${toFeishu(clipped.replaceAll('`', "'"))}\`` : ''
     return `${index + 1}. **${cleanName}**${titlePart} ${mark}`
   })
   if (steps.length > MAX_CARD_TOOL_STEPS) {
@@ -339,11 +317,12 @@ function formatToolStepsMarkdown(steps: readonly FeishuReplyToolStep[]): string 
 // Single-card Feishu/Lark Schema 2.0 reply: status + duration, markdown body, collapsible tool
 // process panel, and compact context / cumulative token / cache hit footer.
 export function buildFeishuReplyCard(input: FeishuReplyCardInput): Record<string, unknown> {
+  const stats = input.showExecutionStats === true
   const { durationSecText, exceeded } = evaluateChannelStats(input)
   const { inputTokens, output, total, cacheHitRate } = summarizeTurnTokens(input)
-  const warning = exceeded.length > 0
+  const warning = stats && exceeded.length > 0
   const statusIcon = warning ? '⚠️' : '✅'
-  const statusLine = durationSecText ? `${statusIcon} **已完成 · ${durationSecText}**` : `${statusIcon} **已完成**`
+  const statusLine = stats && durationSecText ? `${statusIcon} **已完成 · ${durationSecText}**` : `${statusIcon} **已完成**`
 
   const elements: Record<string, unknown>[] = [
     { tag: 'markdown', content: statusLine },
@@ -352,7 +331,7 @@ export function buildFeishuReplyCard(input: FeishuReplyCardInput): Record<string
 
   const steps = input.toolSteps ?? []
   const toolCount = Math.max(input.toolCalls, steps.length)
-  if (toolCount > 0) {
+  if (stats && toolCount > 0) {
     const panelBody = steps.length > 0 ? formatToolStepsMarkdown(steps) : `本轮共执行 ${toolCount} 次工具调用。`
     elements.push({
       tag: 'collapsible_panel',
@@ -390,7 +369,7 @@ export function buildFeishuReplyCard(input: FeishuReplyCardInput): Record<string
   if (cacheHitRate !== null) {
     footerParts.push(`缓存命中 ${cacheHitRate.toFixed(1).replace(/\.0$/, '')}%`)
   }
-  if (footerParts.length > 0 || warning) {
+  if (stats && (footerParts.length > 0 || warning)) {
     const lines: string[] = []
     if (footerParts.length > 0) lines.push(footerParts.join(' · '))
     if (warning) lines.push(`⚠️ 建议优化：${exceeded.join('、')}`)
@@ -422,16 +401,17 @@ export type FeishuApprovalCardInput = {
  * When `resolved` is set, buttons are disabled (grayed out) and the status header is updated.
  */
 export function buildFeishuApprovalCard(input: FeishuApprovalCardInput): Record<string, unknown> {
-  const label = input.approverLabel?.trim() || '宝子'
+  const label = toFeishu(input.approverLabel?.trim() || '主人')
   const headerText = input.resolved === 'allow'
     ? '✅ **已允许执行**'
     : input.resolved === 'deny'
       ? '❌ **已拒绝执行**'
       : `🔐 **需要 ${label} 确认**`
-  const summaryLines = [`**操作**：\`${input.toolTitle.replace(/`/g, '')}\``]
+  const summaryLines = [`**操作**：\`${toFeishu(input.toolTitle.replace(/`/g, ''))}\``]
   const rawDetail = input.detail?.trim() ?? ''
   if (rawDetail && rawDetail !== '{}' && rawDetail !== '[]') {
-    summaryLines.push(rawDetail.length > 300 ? `${rawDetail.slice(0, 300)}…` : rawDetail)
+    const clipped = rawDetail.length > 300 ? `${rawDetail.slice(0, 300)}…` : rawDetail
+    summaryLines.push(toFeishu(clipped))
   }
   const resolved = Boolean(input.resolved)
   const elements: Record<string, unknown>[] = [

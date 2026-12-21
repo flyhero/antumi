@@ -705,6 +705,9 @@ export interface MessageValues {
   "AgentChannels.stepTasksHint": NoValues
   "AgentChannels.taskCreationChip": NoValues
   "AgentChannels.ownersHint": NoValues
+  "AgentChannels.ownersApprovalHint": NoValues
+  "AgentChannels.showExecutionStats": NoValues
+  "AgentChannels.showExecutionStatsHint": NoValues
   "AgentChannels.cardStartHint": NoValues
   "AgentChannels.cardReviewOwnerOrAskerHint": NoValues
   "AgentChannels.cardReviewOwnerHint": NoValues

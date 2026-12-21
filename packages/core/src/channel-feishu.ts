@@ -52,7 +52,6 @@ const TenantReply = Reply.extend({ data: z.object({ tenant: z.object({ name: z.s
 const EndpointReply = Reply.extend({ data: z.object({ URL: z.string().optional(), ClientConfig: z.object({ PingInterval: z.number().optional() }).loose().nullish() }).loose().nullish() })
 const Sent = Reply.extend({ data: z.object({ message_id: z.string().optional() }).loose().optional() })
 const Pong = z.object({ PingInterval: z.number().optional() }).loose()
-const UserReply = Reply.extend({ data: z.object({ user: z.object({ name: z.string().optional(), en_name: z.string().optional() }).loose().optional() }).loose().optional() })
 // Any event's header names the company the app belongs to, whoever wrote what it carries.
 const Owner = z.object({ header: z.object({ tenant_key: z.string().min(1) }).loose() }).loose()
 
@@ -171,19 +170,6 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
   const clicks = new Map<string, { answer: ((body: Record<string, unknown>) => void)[]; timer: NodeJS.Timeout }>()
   const pieces = new Map<string, { parts: (Uint8Array | undefined)[]; at: number }>()
   const files = new Map<string, string>()
-  const userNames = new Map<string, string | null>()
-  async function resolveUserName(openId: string): Promise<string | undefined> {
-    if (userNames.has(openId)) return userNames.get(openId) ?? undefined
-    try {
-      const answer = await call('GET', `/open-apis/contact/v3/users/${encodeURIComponent(openId)}?user_id_type=open_id`, null, UserReply)
-      const name = answer.reply?.code === 0 ? (answer.reply.data?.user?.name || answer.reply.data?.user?.en_name || null) : null
-      userNames.set(openId, name)
-      return name ?? undefined
-    } catch {
-      userNames.set(openId, null)
-      return undefined
-    }
-  }
 
   const state = (next: 'connecting' | 'connected' | 'failed', error: string | null = null) =>
     emit({ type: 'state', channelId: channel.id, state: next, error, ...(tenant ? { tenant: tenant.id, tenantName: tenant.name, botUserId: botOpenId } : {}) })
@@ -324,7 +310,7 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
       const waiting = unaccepted.get(event.eventKey)
       if (waiting) waiting.acknowledge.push(acknowledge)
       else unaccepted.set(event.eventKey, { acknowledge: [acknowledge], at: Date.now() })
-      void resolveUserName(event.user).then((userName) => emit({ type: 'event', ...event, ...(userName ? { userName } : {}) }))
+      emit({ type: 'event', ...event })
     })
     ws.on('error', () => {})
     ws.on('close', () => {

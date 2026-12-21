@@ -145,7 +145,7 @@ describe('a channel conversation', () => {
       for (const gone of ['--restricted', '--system-prompt', '--disable-slash-commands']) expect(args, gone).not.toContain(gone)
       const prompt = args[args.indexOf('--append-system-prompt') + 1]!
       expect(prompt).toContain('你是用户配置的智能体「答疑」。\n回答不超过 100 字。')
-      for (const line of ['回复时请称呼对方为「宝子」', 'ID 是 `U1`，提问来自 `C1`', '最后一条消息会作为回复', '没有人能批准你的操作', '你还可以用 lark_ 开头的工具。']) expect(prompt, line).toContain(line)
+      for (const line of ['提问的人不是这台电脑的主人', 'ID 是 `U1`，提问来自 `C1`', '最后一条消息会作为回复', '没有人能批准你的操作', '你还可以用 lark_ 开头的工具。']) expect(prompt, line).toContain(line)
       expect(prompt).not.toContain('task_create')
     })
 

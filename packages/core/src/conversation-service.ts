@@ -550,8 +550,8 @@ export class ConversationService {
   // What a conversation opened for a chat platform's asker starts with in place of everything
   // above: Antumi's MCP server serving only these tools. Without it none can start.
   // A locked-down agent's tools and what it is told of them, as its channel gives them now.
-  private channelTools: { mcp(conversationId: string): McpServer; tools(conversationId: string): readonly string[]; instructions?(conversationId: string): string | null } | null = null
-  setChannelTools(provider: { mcp(conversationId: string): McpServer; tools(conversationId: string): readonly string[]; instructions?(conversationId: string): string | null }): void {
+  private channelTools: { mcp(conversationId: string): McpServer; tools(conversationId: string): readonly string[]; instructions?(conversationId: string): string | null; ownerApproves?(conversationId: string): boolean } | null = null
+  setChannelTools(provider: { mcp(conversationId: string): McpServer; tools(conversationId: string): readonly string[]; instructions?(conversationId: string): string | null; ownerApproves?(conversationId: string): boolean }): void {
     this.channelTools = provider
   }
 
@@ -2777,7 +2777,7 @@ export class ConversationService {
     const delegates = this.delegatesFrom(conversation)
     // Opened for a chat platform's asker (a locked one has channelPrompt instead): whom it answers there.
     if (conversation.channel && !isLocked(conversation)) {
-      notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create'), delegates))
+      notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create'), delegates, this.channelTools?.ownerApproves?.(conversation.id) === true))
     }
     // One of an agent that only reads, as its own: told so, as no mode holds it to reading.
     if (conversation.readOnlyByInstruction && conversation.profile?.capability === 'readOnly' && ownEntry(conversation)) notes.push(READ_ONLY_NOTE)

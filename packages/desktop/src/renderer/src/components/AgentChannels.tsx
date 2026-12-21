@@ -147,6 +147,7 @@ type Draft = {
   reportTasks: boolean | undefined
   taskProfileId: string | null
   cards: boolean; owners: string; cardStart: boolean; cardReview: TaskCardReview | 'none'
+  showExecutionStats: boolean
   tools: string[]; docKind: DocLocation['kind']; docValue: string; docAccess: DocAccess
   followUps: boolean
   dailyPerUser: string; dailyTotal: string; maxConcurrent: string; turnTimeoutSec: string
@@ -201,6 +202,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     cards: !!channel?.taskCards, owners: (channel?.ownerUsers ?? []).join('\n'),
     cardStart: channel?.taskCards?.start ?? true,
     cardReview: channel?.taskCards ? channel.taskCards.review ?? 'none' : 'ownerOrAsker',
+    showExecutionStats: channel?.showExecutionStats === true,
     followUps: channel?.followUps ?? false,
     tools: channel?.platformTools ?? [], docKind: channel?.docLocation?.kind ?? 'wikiNode', docValue: channel?.docLocation?.value ?? '', docAccess: channel?.docAccess ?? 'edit',
     dailyPerUser: String(channel?.dailyPerUser ?? CHANNEL_DEFAULTS.dailyPerUser), dailyTotal: String(channel?.dailyTotal ?? CHANNEL_DEFAULTS.dailyTotal),
@@ -240,7 +242,8 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       } : {}),
       ...(cardsSupported ? {
         ownerUsers: lines(draft.owners),
-        taskCards: draft.cards ? { start: draft.cardStart, review: draft.cardReview === 'none' ? null : draft.cardReview } : null
+        taskCards: draft.cards ? { start: draft.cardStart, review: draft.cardReview === 'none' ? null : draft.cardReview } : null,
+        showExecutionStats: draft.showExecutionStats
       } : {}),
       dailyPerUser: Number(draft.dailyPerUser), dailyTotal: Number(draft.dailyTotal), maxConcurrent: Number(draft.maxConcurrent), turnTimeoutSec: Number(draft.turnTimeoutSec),
       // Left out where it is not offered, which keeps what the channel has.
@@ -332,6 +335,12 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       <p className="squad-block-hint muted">{t(`AgentChannels.${platform}.ids`)}</p>
       <Option checked={draft.allowDirect} onChange={(allowDirect) => setDraft({ ...draft, allowDirect })} label={t('AgentChannels.allowDirect')} />
       {followUpsSupported && <Option checked={draft.followUps} onChange={(followUps) => setDraft({ ...draft, followUps })} label={t('AgentChannels.followUps')} info={t('AgentChannels.followUpsHint')} />}
+      {cardsSupported && <Option checked={draft.showExecutionStats} onChange={(showExecutionStats) => setDraft({ ...draft, showExecutionStats })} label={t('AgentChannels.showExecutionStats')} info={t('AgentChannels.showExecutionStatsHint')} />}
+      {cardsSupported && <div className="squad-field">
+        <span className="agent-channel-option"><label htmlFor={`${formId}-owners`}>{t('AgentChannels.owners')}</label><InfoTip text={t('AgentChannels.ownersHint')} /></span>
+        <textarea id={`${formId}-owners`} className="input" rows={2} spellCheck={false} value={draft.owners} onChange={(event) => setDraft({ ...draft, owners: event.target.value })} />
+        {lines(draft.owners).length === 0 && <p className="squad-block-hint muted">{t('AgentChannels.ownersApprovalHint')}</p>}
+      </div>}
       {followUpsSupported && draft.followUps && descriptor.followUpScopes && <div className="agent-channel-needs">
         <p className="squad-block-hint muted">{t('AgentChannels.followUpsScope', { scope: descriptor.followUpScopes.join(t('labels.listSeparator')) })}</p>
         <CopyButton text={JSON.stringify({ scopes: { tenant: descriptor.followUpScopes, user: [] } }, null, 2)} label={t('AgentChannels.copyScopes')}>{t('AgentChannels.copyScopes')}</CopyButton>
@@ -357,12 +366,8 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       {reportsSupported && (draft.allowTaskCreation || draft.reportTasks) && <Option checked={draft.reportTasks ?? false} onChange={(reportTasks) => setDraft({ ...draft, reportTasks })} label={t('AgentChannels.reportTasks')} info={t('AgentChannels.reportTasksHint')} />}
       {/* Cards are a kind of report: with reports off there is nothing to put on them. */}
       {cardsSupported && draft.reportTasks && <Option checked={draft.cards} onChange={(cards) => setDraft({ ...draft, cards })} label={t('AgentChannels.cards')} info={t('AgentChannels.cardsHint')} />}
+      {cardsSupported && draft.reportTasks && draft.cards && lines(draft.owners).length === 0 && <p className="squad-block-hint agent-channel-warning">{t('AgentChannels.ownersMissing')}</p>}
       {cardsSupported && draft.reportTasks && draft.cards && <div className="agent-channel-grid">
-        <div className="squad-field">
-          <span className="agent-channel-option"><label htmlFor={`${formId}-owners`}>{t('AgentChannels.owners')}</label><InfoTip text={t('AgentChannels.ownersHint')} /></span>
-          <textarea id={`${formId}-owners`} className="input" rows={2} spellCheck={false} value={draft.owners} onChange={(event) => setDraft({ ...draft, owners: event.target.value })} />
-          {lines(draft.owners).length === 0 && <p className="squad-block-hint agent-channel-warning">{t('AgentChannels.ownersMissing')}</p>}
-        </div>
         <div className="squad-field">
           <Option checked={draft.cardStart} onChange={(cardStart) => setDraft({ ...draft, cardStart })} label={t('AgentChannels.cardStart')} info={t('AgentChannels.cardStartHint')} />
           <span>{t('AgentChannels.cardReview')}</span>

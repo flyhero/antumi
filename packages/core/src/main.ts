@@ -995,7 +995,7 @@ channels = new ChannelService(channelStore, {
   handedOutBy: (conversation) => taskCalls?.handedOutBy(conversation) ?? squadCalls?.handedOutBy(conversation) ?? null
 })
 profiles.setChannelGuard((id) => channels?.openings(id) ?? [])
-conversations.setChannelTools({ mcp: (id) => antumiChannelMcpServer(paths.home, id), tools: (id) => channels?.toolNames(id) ?? CHANNEL_TOOL_NAMES, instructions: (id) => channels?.instructions(id) ?? null })
+conversations.setChannelTools({ mcp: (id) => antumiChannelMcpServer(paths.home, id), tools: (id) => channels?.toolNames(id) ?? CHANNEL_TOOL_NAMES, instructions: (id) => channels?.instructions(id) ?? null, ownerApproves: (id) => channels?.ownerApproves(id) ?? false })
 conversations.setOwnerAsked((id, requests) => channels?.requestsLeft(id, requests))
 // The backend each agent with several runs new conversations on: told to its adapter at start and
 // on every change, which then reaches its catalog, accounts, check and usage anew.

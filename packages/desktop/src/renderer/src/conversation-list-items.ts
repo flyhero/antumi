@@ -110,7 +110,7 @@ function primaryProject(item: ListItem): string | undefined {
 }
 
 // Projects go by name, with what has no project last.
-export function groupOf(item: ListItem, by: Exclude<GroupBy, 'none'>): { label: string; rank: number } {
+export function groupOf(item: ListItem, by: Exclude<GroupBy, 'none'>): { key?: string; label: string; rank: number } {
   switch (by) {
     case 'project': {
       const project = primaryProject(item)
@@ -122,10 +122,22 @@ export function groupOf(item: ListItem, by: Exclude<GroupBy, 'none'>): { label: 
         : { label: t('DiscussionView.groupChat_910'), rank: AGENT_KINDS.length }
     case 'status':
       return itemRunning(item) ? { label: t('ConversationList.running'), rank: 0 } : { label: t('ConversationList.stopped'), rank: 1 }
+    case 'month': {
+      const date = new Date(fields(item).updatedAt)
+      const year = date.getFullYear()
+      const month = date.getMonth() + 1
+      return {
+        key: `month:${year}-${String(month).padStart(2, '0')}`,
+        label: new Intl.DateTimeFormat(getLocale(), { year: 'numeric', month: 'long' }).format(date),
+        rank: year * 12 + month
+      }
+    }
   }
 }
 
 export function groupKey(item: ListItem, by: Exclude<GroupBy, 'none'>): string {
+  const monthly = by === 'month' ? groupOf(item, by).key : undefined
+  if (monthly) return monthly
   const project = by === 'project' ? primaryProject(item) : undefined
   return project ? `project:${project}` : `group:${groupOf(item, by).label}`
 }
@@ -166,10 +178,10 @@ export type ItemGroup = { key: string; label: string | null; rank: number; items
 
 // Pinned ones come first, in a group of their own, whatever the grouping. Only a project's group
 // nests rows under their source, and not while searching (`flat`), where each hit stands alone.
-export function arrangeItems(items: readonly ListItem[], by: GroupBy, sort: SortBy, { flat = false }: { flat?: boolean } = {}): ItemGroup[] {
+export function arrangeItems(items: readonly ListItem[], by: GroupBy, sort: SortBy, { flat = false, separatePinned = true }: { flat?: boolean; separatePinned?: boolean } = {}): ItemGroup[] {
   const sorted = sortItems(items, sort)
-  const pinned = sorted.filter(itemPinned)
-  const rest = sorted.filter((item) => !itemPinned(item))
+  const pinned = separatePinned ? sorted.filter(itemPinned) : []
+  const rest = separatePinned ? sorted.filter((item) => !itemPinned(item)) : sorted
   const top: ItemGroup[] = pinned.length > 0 ? [{ key: 'pinned', label: t('ConversationList.pinned'), rank: -1, items: pinned, families: flatFamilies(pinned) }] : []
   if (by === 'none') return rest.length > 0 ? [...top, { key: 'all', label: null, rank: 0, items: rest, families: flatFamilies(rest) }] : top
   const groups = new Map<string, ItemGroup>()
@@ -183,7 +195,7 @@ export function arrangeItems(items: readonly ListItem[], by: GroupBy, sort: Sort
     groups.set(key, group)
   }
   for (const group of groups.values()) group.families = itemFamilies(group.items, { nest: by === 'project' && !flat, sort })
-  return [...top, ...[...groups.values()].sort((a, b) => a.rank - b.rank || (a.label ?? '').localeCompare(b.label ?? '', getLanguage()))]
+  return [...top, ...[...groups.values()].sort((a, b) => (by === 'month' ? b.rank - a.rank : a.rank - b.rank) || (a.label ?? '').localeCompare(b.label ?? '', getLanguage()))]
 }
 
 // A group shows its first few rows, and a few more each time it is asked; the open one stays in

@@ -42,9 +42,11 @@ export function MemberForm({ discussion, onDone }: { discussion: Discussion; onD
   const profilesSupported = useDiscussionProfilesSupported()
   const providers = useCore((state) => state.modelProviders)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((state) => state.accounts)
   const provider = providersSupported ? providerFor(providers, modelProvider, agent) : null
   const catalog = useAgentCatalog(agent, true, provider, modelProvider)
-  const agentDefault = agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog)
+  const agentDefault = agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog, accounts, null)
   const resolved = resolveModel(catalog, resolveEffectiveModelChoice({ model, effort }, agentDefault))
   const names = discussion.members.map((member) => member.name)
   const shownName = profile?.name ?? name ?? freeName(defaultMemberName(agent, model ?? null), names)

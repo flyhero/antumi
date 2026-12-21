@@ -2846,6 +2846,9 @@ export interface MessageValues {
   "InstalledAgentsSettings.defaultModelFollow": NoValues
   "InstalledAgentsSettings.defaultModelFollowHint": NoValues
   "InstalledAgentsSettings.defaultModelOverrideHint": NoValues
+  "InstalledAgentsSettings.defaultModelByEdition": NoValues
+  "InstalledAgentsSettings.defaultModelNoAccount": NoValues
+  "InstalledAgentsSettings.defaultModelByAccount": NoValues
   "InstalledAgentsSettings.details": NoValues
   "InstalledAgentsSettings.ready": NoValues
   "InstalledAgentsSettings.needsSignIn": NoValues

@@ -332,7 +332,7 @@ export function ConversationDraft() {
     ? draftChoiceFor(agent, rememberedProvider, draftChoices, providerDraftChoices)
     : undefined
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
-  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, undefined, accounts, pickedAccount)
   const { pick, selectedModel, modelId, effort, selectedEffort } = resolveDraftModel(picks, agent, providerId, profile, remembered, catalog, agentDefault)
   const model = catalog?.models.find((each) => each.id === modelId)
   const unlistedModel = modelId && catalog && !model ? modelId : null
@@ -425,7 +425,7 @@ export function ConversationDraft() {
   const modelFor = (kind: AgentKind) => {
     const found = kind === agent ? catalog : catalogs[catalogKey(kind, providerOf(kind), accounts && accountsSupported(kind) ? activeAccount(accounts, kind) : null)]
     const models = found && typeof found !== 'string' ? found.models : []
-    const id = (kind === agent ? modelId : picks[`${kind}|${providerId ?? ''}`]?.model ?? agentDefaultModelChoice(kind, providerId, agentDefaultModels, found && typeof found !== 'string' ? found : null)?.model)
+    const id = (kind === agent ? modelId : picks[`${kind}|${providerId ?? ''}`]?.model ?? agentDefaultModelChoice(kind, providerId, agentDefaultModels, found && typeof found !== 'string' ? found : null, accounts, null)?.model)
       ?? models.find((each) => each.isDefault)?.id
     return modelText(models.find((each) => each.id === id))
   }

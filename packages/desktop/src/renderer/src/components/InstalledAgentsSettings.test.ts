@@ -6,7 +6,7 @@ import { createRpcClient, initialAgentCliStatus, ModelProvider, type AgentCliSta
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
-import { clearDraftModelChoice, InstalledAgentsSettings, RunSettingsDialog } from './InstalledAgentsSettings'
+import { clearDraftModelChoice, InstalledAgentsSettings, overrideOf, RunSettingsDialog } from './InstalledAgentsSettings'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -180,6 +180,53 @@ describe('InstalledAgentsSettings', () => {
     expect(overrideHtml).toContain('gpt-6.3-astra')
     expect(overrideHtml).toContain('高')
     expect(overrideHtml).toContain('仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。')
+  })
+
+  it('keeps the inherited model for effort changes but clears an explicit reset', () => {
+    expect(overrideOf({ effort: 'high' }, 'inherited')).toEqual({ model: 'inherited', effort: 'high' })
+    expect(overrideOf({ model: 'picked' }, 'inherited')).toEqual({ model: 'picked' })
+    expect(overrideOf({}, 'inherited')).toBeNull()
+  })
+
+  it('keeps a single account override editable and flags an edition without an account', () => {
+    useCore.setState({
+      chatSettings: { promptSuggestions: true, agentDefaultModels: { workbuddy: { byAccount: { one: { model: 'saved-model' } } } } },
+      accounts: {
+        accounts: [{ id: 'one', agent: 'workbuddy', label: '国内号', email: null, plan: null, signedIn: true, authState: 'signed-in', createdAt: 0, edition: 'china' }],
+        active: { workbuddy: 'one' }, autoSwitch: true
+      }
+    })
+    const dialog = renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'workbuddy', model: true, extra: false, fetchCatalog: false, onClose() {} }))
+    expect(dialog).toContain('按账号')
+    expect(dialog).toContain('saved-model')
+    expect(dialog.match(/添加此版本或站点的账号后可查看可用模型/g)).toHaveLength(1)
+  })
+
+  it('offers per-edition and per-account default model overrides for a multi-account agent', () => {
+    const account = (id: string, edition: string, label: string) => ({ id, agent: 'workbuddy' as const, label, email: null, plan: null, signedIn: true, authState: 'signed-in' as const, createdAt: 0, edition })
+    useCore.setState({
+      chatSettings: {
+        promptSuggestions: true,
+        agentDefaultModels: {
+          workbuddy: {
+            model: 'deepseek-v4.1-flash',
+            byEdition: { international: { model: 'deepseek-v4.1-flash-sg', effort: 'high' } },
+            byAccount: { 'wb-2': { model: 'deepseek-v4.1-flash-max' } }
+          }
+        }
+      },
+      accounts: { accounts: [account('wb-1', 'china', '国内号'), account('wb-2', 'international', '国际号')], active: { workbuddy: 'wb-1' }, autoSwitch: true }
+    })
+    const dialog = renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'workbuddy', model: true, extra: false, fetchCatalog: false, onClose() {} }))
+    expect(dialog).toContain('按版本或站点')
+    expect(dialog).toContain('国内版（workbuddy.cn）')
+    expect(dialog).toContain('国际版（workbuddy.ai）')
+    expect(dialog).toContain('按账号')
+    expect(dialog).toContain('国内号')
+    expect(dialog).toContain('国际号')
+    expect(dialog).toContain('deepseek-v4.1-flash')
+    expect(dialog).toContain('deepseek-v4.1-flash-sg')
+    expect(dialog).toContain('deepseek-v4.1-flash-max')
   })
 
   it('sums up updates in the installed heading and gives each row one action for its state', () => {

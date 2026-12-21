@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, AgentDefaultModelChoice, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -533,6 +533,25 @@ export class ConversationService {
     this.agentDefaultModels = next
   }
 
+  // The default model and effort an agent starts on for one account: an override for that account
+  // wins over one for its edition/site, which wins over the top-level choice; with none, or on a
+  // model provider route, no default applies.
+  private defaultModelChoice(agent: AgentKind, account?: string | null): AgentDefaultModelChoice | null {
+    const configured = this.agentDefaultModels[agent]
+    if (!configured) return null
+    const id = account ?? this.catalogAccount(agent)
+    if (id) {
+      const byAccount = configured.byAccount?.[id]
+      if (byAccount) return byAccount
+      const edition = this.accounts?.editionOf?.(agent, id)
+      if (edition) {
+        const byEdition = configured.byEdition?.[edition]
+        if (byEdition) return byEdition
+      }
+    }
+    return configured.model ? { model: configured.model, ...(configured.effort ? { effort: configured.effort } : {}) } : null
+  }
+
   // The skills bundle an agent's start gets, from the library, or null for none; asked at each
   // start. A bundle that cannot be built keeps no agent from starting: it is noted and left out.
   // skipped: chosen skills left out of the bundle, which the chat is told of.
@@ -565,9 +584,9 @@ export class ConversationService {
 
   // The user's model providers, for a conversation started on one; without them none can be.
   private providers: ModelProviderStore | null = null
-  private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>> | null = null
+  private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home' | 'editionOf'>> | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
-  setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
+  setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home' | 'editionOf'>>): void { this.accounts = accounts }
 
   // What the agent started beside its own process on this home, asked to go before the home itself does:
   // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
@@ -1282,12 +1301,12 @@ export class ConversationService {
   // the agent's configured default on its own account (falling back to the catalog's own default
   // only when the catalog is fresh and provably complete so an incomplete or stale list never
   // misattributes the CLI default's capabilities to a kept configured default).
-  private catalogModel(agent: AgentKind, catalog: ChatCatalog | null | undefined, model: string | null | undefined, onProvider: boolean, adapter?: AgentAdapter): ChatModel | undefined {
+  private catalogModel(agent: AgentKind, catalog: ChatCatalog | null | undefined, model: string | null | undefined, onProvider: boolean, adapter?: AgentAdapter, account?: string | null): ChatModel | undefined {
     const models = catalog?.models ?? []
     if (model != null) {
       return models.find((each) => each.id === model) ?? (onProvider ? adapter?.matchProviderModel?.(model, models) : undefined)
     }
-    const configured = !onProvider ? this.agentDefaultModels[agent]?.model : undefined
+    const configured = !onProvider ? this.defaultModelChoice(agent, account)?.model : undefined
     if (configured) {
       const listed = models.find((each) => each.id === configured)
       if (listed) return listed
@@ -1314,9 +1333,9 @@ export class ConversationService {
       // An agent the provider does not serve runs on its own account (decideRoute).
       const catalog = await this.chatCatalog(agent, onProvider ? providerId : undefined, false, account)
       const models = catalog?.models ?? []
-      const configuredDefault = !onProvider && model == null ? this.agentDefaultModels[agent]?.model : undefined
+      const configuredDefault = !onProvider && model == null ? this.defaultModelChoice(agent, account)?.model : undefined
       const unverifiedDefault = Boolean(configuredDefault && !models.some((each) => each.id === configuredDefault) && !isAuthoritativeCatalog(catalog))
-      const picked = this.catalogModel(agent, catalog, model, onProvider, adapter)
+      const picked = this.catalogModel(agent, catalog, model, onProvider, adapter, account)
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
       if (effort && !unverifiedDefault && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
       // With no list to go by, or when an unverified configured default is kept, the start's own check still holds.
@@ -2436,7 +2455,7 @@ export class ConversationService {
     const previousMode = this.store.chatOptions(id).permissionMode
     const retiredMode = Object.entries(agentDescriptor(agent).legacyPermissionModes ?? {}).find(([mode, replacement]) => mode === previousMode && replacement === null)
     // Only a fresh, provably complete catalog is evidence that a configured model was removed.
-    const configuredDefault = !stage.route && !this.store.chatOptions(id)[agent]?.model ? this.agentDefaultModels[agent] : undefined
+    const configuredDefault = !stage.route && !this.store.chatOptions(id)[agent]?.model ? this.defaultModelChoice(agent, stage.account) : undefined
     const configuredModel = configuredDefault?.model
     const catalog = configuredModel ? await this.chatCatalog(agent, undefined, false, stage.account ?? undefined).catch(() => null) : null
     const effectiveDefault = configuredDefault && (!isAuthoritativeCatalog(catalog) || catalog!.models.some((model) => model.id === configuredModel)) ? configuredDefault : null
@@ -2845,7 +2864,7 @@ export class ConversationService {
       providerId: stage.route.providerId, models: stage.route.models, defaultModel: stage.route.defaultModel,
       endpoint: { wire: stage.route.wire, baseUrl: stage.route.baseUrl }
     }) ?? [] : undefined
-    const defaultChoice = stage.route ? undefined : launchDefault === undefined ? this.agentDefaultModels[stage.agent] : launchDefault ?? undefined
+    const defaultChoice = stage.route ? undefined : launchDefault === undefined ? this.defaultModelChoice(stage.agent, stage.account) : launchDefault ?? undefined
     const picked = chosen[stage.agent]
     const stageChoice = picked?.model
       ? picked
@@ -3127,7 +3146,7 @@ export class ConversationService {
     const current = chosen[agent] ?? {}
     const model = (name: string | null | undefined) => models.find((each) => each.id === name)
     const effectiveCatalog = catalog?.models.length ? catalog : state?.models.length ? { models: state.models, source: 'stage' as const, complete: false } : null
-    const effectiveModel = current.model ?? state?.model ? model(current.model ?? state?.model) : this.catalogModel(agent, effectiveCatalog, null, onProvider)
+    const effectiveModel = current.model ?? state?.model ? model(current.model ?? state?.model) : this.catalogModel(agent, effectiveCatalog, null, onProvider, undefined, account)
     const permissionModes = !backendModes && state?.permissionModes.length
       ? state.permissionModes
       : conversation.planOnly ? ['plan'] : startModes(agent, effectiveModel, backend, onProvider)

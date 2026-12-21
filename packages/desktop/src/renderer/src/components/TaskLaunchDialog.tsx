@@ -89,7 +89,9 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
 
   const activeBackend = useAgentBackend(agent, Boolean(provider))
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
-  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, catalog)
+
+  const accounts = useCore((s) => s.accounts)
+  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, catalog, accounts, null)
   const picked = agent ? choices[key] ?? {} : {}
   // A saved agent's model (or the installed agent's configured default) shows until one is picked
   // here, and only an explicit pick goes to the task so unpicked launches stay dynamic.

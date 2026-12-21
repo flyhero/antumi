@@ -41,7 +41,23 @@ export type UnattendedMode = z.infer<typeof UnattendedMode>
 export const TitleNaming = z.enum(['off', 'first', 'latest'])
 export type TitleNaming = z.infer<typeof TitleNaming>
 
-export const AgentDefaultModel = z.object({ model: z.string().trim().min(1).max(200), effort: z.string().trim().min(1).max(40).optional() })
+// One model and effort a run starts on: a default model, or an account/edition override of one.
+export const AgentDefaultModelChoice = z.object({ model: z.string().trim().min(1).max(200), effort: z.string().trim().min(1).max(40).optional() })
+export type AgentDefaultModelChoice = z.infer<typeof AgentDefaultModelChoice>
+
+// Default model and effort new conversations, delegations and tasks start on when none is picked
+// explicitly and no provider is used. The top-level model is the fallback; byAccount (an account id)
+// and byEdition (an account's edition or site, e.g. workbuddy's international/china, trae's cn/intl)
+// override it for the accounts they match, with byAccount winning over byEdition. With no matching
+// override and no top-level model the agent's own default applies.
+export const AgentDefaultModel = z.object({
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.string().trim().min(1).max(40).optional(),
+  byAccount: z.record(z.string().trim().min(1).max(40), AgentDefaultModelChoice).optional(),
+  byEdition: z.record(z.string().trim().min(1).max(40), AgentDefaultModelChoice).optional()
+}).refine((value) => value.model !== undefined || Object.keys(value.byAccount ?? {}).length > 0 || Object.keys(value.byEdition ?? {}).length > 0, {
+  message: 'a default model needs a model or an account/edition override'
+})
 export type AgentDefaultModel = z.infer<typeof AgentDefaultModel>
 
 // Default model and effort new conversations, delegations and tasks start on when none is picked

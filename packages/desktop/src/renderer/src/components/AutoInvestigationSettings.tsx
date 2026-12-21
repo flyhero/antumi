@@ -148,6 +148,8 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   const dialog = useRef<HTMLDialogElement>(null)
   const providerChanged = useRef(false)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((s) => s.accounts)
   const backend = useAgentBackend(choice.agent)
   useOccludesBrowser()
   useEffect(() => {
@@ -161,7 +163,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   const unavailable = Boolean(choice.squadId && (!squad || checkHubSquad(squad)))
   const bare = !choice.squadId && !profile
   const descriptor = agent ? agentDescriptor(agent) : null
-  const available = agent ? startModes(agent, resolveModel(catalog, resolveEffectiveModelChoice(choice, agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog))).model, backend) : []
+  const available = agent ? startModes(agent, resolveModel(catalog, resolveEffectiveModelChoice(choice, agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog, accounts, null))).model, backend) : []
   const modes = restrictPermissions ? available.filter((mode) => mode === descriptor?.readOnlyMode || mode === descriptor?.discussionMode) : available
   const configuredMode = descriptor ? bareHubRunMode(choice.permissionMode, descriptor.discussionMode, configuredPermissions) : choice.permissionMode
   const mode = restrictPermissions && !modes.some((mode) => mode === configuredMode) ? descriptor?.readOnlyMode : configuredMode
@@ -212,7 +214,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
         </div>
         {bare && agent && <div className="modal-field">
           <span className="modal-label">{t(descriptor && descriptor.capabilities.modelProviders.length > 0 ? 'ProfileEditor.route' : 'AgentModelPicker.model')}</span>
-          <AgentRoutePicker size="field" agent={agent} catalog={catalog} choice={choice} defaultSelection={agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog)} modelProvider={choice.modelProvider ?? null} remember={false}
+          <AgentRoutePicker size="field" agent={agent} catalog={catalog} choice={choice} defaultSelection={agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog, accounts, null)} modelProvider={choice.modelProvider ?? null} remember={false}
             onProvider={(value) => {
               if (value === (choice.modelProvider ?? null)) return
               providerChanged.current = true

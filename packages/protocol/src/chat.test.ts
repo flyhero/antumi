@@ -46,6 +46,19 @@ describe('per-agent limits in the settings', () => {
       promptSuggestions: true,
       agentDefaultModels: { claude: { model: '' } }
     }).success).toBe(false)
+
+    // Account and edition overrides parse with or without a top-level model; an entry with neither is invalid.
+    const override = {
+      workbuddy: {
+        model: 'deepseek-v4.1-flash',
+        byEdition: { international: { model: 'deepseek-v4.1-flash-sg', effort: 'high' } },
+        byAccount: { '23420cf2': { model: 'deepseek-v4.1-pro' } }
+      }
+    }
+    expect(ChatSettings.parse({ promptSuggestions: true, agentDefaultModels: override }).agentDefaultModels).toEqual(override)
+    expect(ChatSettings.parse({ promptSuggestions: true, agentDefaultModels: { workbuddy: { byEdition: { china: { model: 'hy4std' } } } } }).agentDefaultModels)
+      .toEqual({ workbuddy: { byEdition: { china: { model: 'hy4std' } } } })
+    expect(ChatSettings.safeParse({ promptSuggestions: true, agentDefaultModels: { workbuddy: { effort: 'high' } } }).success).toBe(false)
   })
 })
 

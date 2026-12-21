@@ -369,6 +369,15 @@ export class AgentAccountStore {
     return this.autoSwitch
   }
 
+  // The edition (WorkBuddy, CodeBuddy) or site (TRAE) an account belongs to, as its descriptor names
+  // it; null for an agent without them or an account whose edition is not known yet. The user's own
+  // account has no saved site: the one its sign-in says stands in, once known.
+  editionOf(agent: AgentKind, id: string): string | null {
+    if (!accountsSupported(agent)) return null
+    const account = this.find(agent, id)
+    return account?.edition ?? account?.site ?? this.signedInSites.get(key(agent, id)) ?? null
+  }
+
   activeOf(agent: AgentKind): string {
     const id = activeAccount({ active: this.active }, agent)
     return this.find(agent, id) ? id : DEFAULT_ACCOUNT

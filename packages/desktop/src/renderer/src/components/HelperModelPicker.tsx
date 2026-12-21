@@ -73,10 +73,12 @@ export function HelperStartOptions({ conversation }: { conversation: Conversatio
   const providerId = helperProvider(conversation)
   const catalog = useHelperCatalog(conversation.agent, providerId)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((state) => state.accounts)
   const activeBackend = useAgentBackend(conversation.agent)
   const set = (option: 'permissionMode' | 'model' | 'effort', value: string) => void perform((rpc) => rpc.call('conversations.setOption', { id: conversation.id, option, value }))
   const model = conversation.chatOptions?.model ?? null
-  const agentDefault = !model ? agentDefaultModelChoice(conversation.agent, providerId, agentDefaultModels, catalog) : undefined
+  const agentDefault = !model ? agentDefaultModelChoice(conversation.agent, providerId, agentDefaultModels, catalog, accounts, conversation.chatOptions?.account ?? null) : undefined
   const effectiveModel = model ?? agentDefault?.model ?? null
   const effort = conversation.chatOptions?.effort ?? (!model ? agentDefault?.effort ?? null : null)
   const offered = helperModes(conversation.agent, catalog, effectiveModel, activeBackend)

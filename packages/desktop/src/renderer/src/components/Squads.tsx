@@ -238,6 +238,8 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((state) => state.accounts)
   const providersSupported = useCore((state) => state.rpc?.features.includes('provider-selection-v2') ?? false)
   const profile = member.profileId ? profiles[member.profileId] : null
   const effectiveAgent = profile ? profile.agent : member.agent
@@ -293,7 +295,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
             <div className="squad-field squad-field-route">{t('AgentProfiles.engineRoute')}
               <AgentRoutePicker agent={effectiveAgent} agents={agents}
                 onAgent={(agent) => { if (agent !== member.agent) onChange({ ...member, agent, model: null, effort: null, modelProvider: null }) }}
-                catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
+                catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog, accounts, null)} size="field" disabled={Boolean(profile) || disabled}
                 modelProvider={modelProvider} providerLocked={Boolean(profile)}
                 onProvider={providersSupported ? (value) => onChange({ ...member, modelProvider: value, model: null, effort: null }) : undefined}
                 onRefresh={profile || disabled ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
@@ -307,7 +309,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
                 onChange={(value) => onChange({ ...member, capability: value === 'develop' ? 'develop' : 'readOnly' })} /> })}</div>}
             {/* A developer's own; its pick goes back to the agent's default where a new agent lacks it. */}
             {modesSupported && !leader && member.capability === 'develop' && <div className="squad-field">{tr('Squads.permissionMode', { value1: <MemberModePicker
-                agent={effectiveAgent} model={resolveModel(catalog, resolveEffectiveModelChoice({ model: effectiveModel ?? undefined }, agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog))).model} onProvider={Boolean(provider)} loading={catalog === undefined}
+                agent={effectiveAgent} model={resolveModel(catalog, resolveEffectiveModelChoice({ model: effectiveModel ?? undefined }, agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog, accounts, null))).model} onProvider={Boolean(provider)} loading={catalog === undefined}
                 value={member.permissionMode ?? undefined} size="field" placement="below" disabled={disabled}
                 offer={(modes) => modes.filter((mode) => squadTeamModes(true).includes(mode))}
                 settle={(offered) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, offered)}

@@ -7094,6 +7094,59 @@ describe('ConversationService', () => {
     }
   })
 
+  it('resolves default model overrides by account, then by edition/site, then the top-level default', async () => {
+    service.setAccounts({
+      activeOf: () => 'default',
+      exists: (_agent, id) => ['default', 'work', 'china-account', 'intl-account'].includes(id),
+      editionOf: (_agent, id) => id === 'work' || id === 'intl-account' ? 'international' : id === 'china-account' ? 'china' : null,
+      launch: async (_agent, picked) => ({ id: picked ?? 'default', env: null })
+    })
+    const catalog = vi.spyOn(service, 'chatCatalog').mockResolvedValue({
+      source: 'probe', complete: true, observedAt: Date.now(),
+      models: [
+        { id: 'base-model', label: 'Base', description: null, efforts: ['low', 'high'], isDefault: true },
+        { id: 'intl-model', label: 'International', description: null, efforts: ['low', 'high', 'max'], isDefault: false },
+        { id: 'work-model', label: 'Work', description: null, efforts: ['low', 'high', 'max'], isDefault: false }
+      ]
+    })
+    const argsOf = async (options: Parameters<typeof service.create>[3] = {}) => {
+      await service.create('claude', [], false, options)
+      return daemon.spawns.at(-1)?.args ?? []
+    }
+    try {
+      service.setAgentDefaultModels({ claude: {
+        model: 'base-model', effort: 'low',
+        byEdition: { international: { model: 'intl-model', effort: 'high' } },
+        byAccount: { work: { model: 'work-model', effort: 'max' } }
+      } })
+      // The account override wins over its edition's override.
+      expect(await argsOf({ account: 'work' })).toEqual(expect.arrayContaining(['--model', 'work-model', '--effort', 'max']))
+      // Another account of the same edition follows the edition override.
+      expect(await argsOf({ account: 'intl-account' })).toEqual(expect.arrayContaining(['--model', 'intl-model', '--effort', 'high']))
+      // An account whose edition has no override follows the top-level default.
+      expect(await argsOf({ account: 'china-account' })).toEqual(expect.arrayContaining(['--model', 'base-model', '--effort', 'low']))
+      expect(await argsOf()).toEqual(expect.arrayContaining(['--model', 'base-model', '--effort', 'low']))
+      // An explicit model wins without inheriting the override's effort; an explicit effort keeps its model.
+      const explicit = await argsOf({ account: 'work', model: 'base-model' })
+      expect(explicit).toEqual(expect.arrayContaining(['--model', 'base-model']))
+      expect(explicit).not.toContain('--effort')
+      expect(await argsOf({ account: 'work', effort: 'low' })).toEqual(expect.arrayContaining(['--model', 'work-model', '--effort', 'low']))
+
+      // Validation checks effort against the model the account actually resolves to.
+      await expect(service.validateStartOptions('claude', { effort: 'max' }, undefined, 'work')).resolves.toBeUndefined()
+      await expect(service.validateStartOptions('claude', { effort: 'max' }, undefined, 'china-account')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+
+      // Overrides without a top-level model leave unmatched accounts on the agent's own default.
+      service.setAgentDefaultModels({ claude: { byEdition: { international: { model: 'intl-model', effort: 'high' } } } })
+      const unmatched = await argsOf({ account: 'china-account' })
+      expect(unmatched).not.toContain('--model')
+      expect(unmatched).not.toContain('--effort')
+      expect(await argsOf({ account: 'intl-account' })).toEqual(expect.arrayContaining(['--model', 'intl-model', '--effort', 'high']))
+    } finally {
+      catalog.mockRestore()
+    }
+  })
+
   it('marks stage-reused native catalogs as non-authoritative so an older stage never retires a configured default', async () => {
     const prior = store.create('claude', root, [root], randomUUID(), {})
     const stage = store.startStage(prior.id, 'claude', 'prior-session', Date.now() - 1000)

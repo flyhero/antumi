@@ -33,6 +33,8 @@ export function useTaskLaunch(task: Task, dependencies: readonly Task[], enabled
   const supported = useTaskLaunchSupported() && enabled
   const providers = useCore((state) => state.modelProviders)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((state) => state.accounts)
   const profile = useTaskProfile(task)
   const runs = taskRunsOn(task.launch, profile)
   const provider = useCore((state) => task.conversationId && state.conversations[task.conversationId] ? state.conversations[task.conversationId]?.modelProvider ?? null : runs.modelProvider)
@@ -40,7 +42,7 @@ export function useTaskLaunch(task: Task, dependencies: readonly Task[], enabled
   const activeBackend = useAgentBackend(task.agent ?? null, Boolean(activeProvider))
   const catalog = useProviderCatalog(task.agent, provider, supported && task.status === 'pending')
   if (!supported || !task.agent) return null
-  const agentDefault = agentDefaultModelChoice(task.agent, provider, agentDefaultModels, catalog)
+  const agentDefault = agentDefaultModelChoice(task.agent, provider, agentDefaultModels, catalog, accounts, null)
   const defaultSelection = profile
     ? resolveEffectiveModelChoice({ model: profile.model ?? undefined, effort: profile.effort ?? undefined }, agentDefault)
     : agentDefault

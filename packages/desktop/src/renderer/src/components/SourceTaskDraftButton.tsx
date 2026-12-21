@@ -74,9 +74,11 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
   const given = useCore((s) => profileId ? s.agentProfiles[profileId] : undefined)
   const unattended = useCore((s) => squadId ? s.chatSettings?.unattendedMode : undefined)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((s) => s.accounts)
   if (!showStart || !source || !tasks) return started && configured ? { configured } : null
 
-  const agentDefault = agentDefaultModelChoice(agent, launch?.modelProvider, agentDefaultModels, catalog)
+  const agentDefault = agentDefaultModelChoice(agent, launch?.modelProvider, agentDefaultModels, catalog, accounts, null)
   const { model } = resolveModel(catalog, resolveEffectiveModelChoice({ model: launch?.model ?? undefined }, agentDefault))
   const offered = squadId && rpc?.features.includes('squad-member-modes') ? squadTeamModes(true) : squadId
     ? squad && profiles ? squadModes({ members: resolveSquadRoster(squad, profiles) }, true) : []

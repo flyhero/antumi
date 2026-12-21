@@ -87,7 +87,9 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   const modelProvider = direct ? providerPick !== undefined ? providerPick : direct.modelProvider ?? null : selected?.profileId ? profiles[selected.profileId]?.modelProvider ?? null : null
   const catalog = useProviderCatalog(selected?.agent ?? null, modelProvider)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
-  const agentDefault = agentDefaultModelChoice(selected?.agent, modelProvider, agentDefaultModels, catalog)
+
+  const accounts = useCore((state) => state.accounts)
+  const agentDefault = agentDefaultModelChoice(selected?.agent, modelProvider, agentDefaultModels, catalog, accounts, null)
   const choice = direct ? modelChoice : { model: selected?.profileId ? profiles[selected.profileId]?.model ?? undefined : undefined,
     effort: selected?.profileId ? profiles[selected.profileId]?.effort ?? undefined : undefined }
   const effectiveChoice = resolveEffectiveModelChoice(choice, agentDefault)

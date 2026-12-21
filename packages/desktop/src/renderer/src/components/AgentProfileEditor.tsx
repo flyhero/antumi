@@ -119,6 +119,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const formId = useId()
   const installed = useInstalledAgents()
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((s) => s.accounts)
   const draft = useAgentProfileDraft(profile, seed, template?.id, startingAgent(installed), copyFrom, draftKey)
   const { fields, setFields, replaceBaseline } = draft
   // Until its first save the page is only the form: what the other sections hold needs a saved agent,
@@ -435,7 +437,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <SettingRow id={`${formId}-model`} label={t('ProfileEditor.engineRoute')} hint={t('ProfileEditor.engineRouteHint')} tip={[template ? t('AgentTemplates.modelHint') : null, agentDescriptor(fields.agent).capabilities.keepsOwnMemory ? t('AgentProfiles.engineOwnMemory', { agent: agentLabel(fields.agent) }) : null].filter(Boolean).join(' ') || null}>
         <AgentRoutePicker agent={fields.agent} agents={agents} onAgent={(agent) => { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) }}
           agentBlocker={(agent) => channelsEnabled && channelAgentChoices(fields, [agent], opens)[0]?.blocker ? t(ownedChannels.length > 0 ? 'ProfileEditor.agentUnfitForConnections' : 'labels.agentNoLockdown') : null}
-          catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} defaultSelection={agentDefaultModelChoice(fields.agent, fields.modelProvider, agentDefaultModels, catalog)} modelProvider={fields.modelProvider ?? null} size="field" disabled={busy} onRefresh={busy || readOnlyUnsupported ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
+          catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} defaultSelection={agentDefaultModelChoice(fields.agent, fields.modelProvider, agentDefaultModels, catalog, accounts, null)} modelProvider={fields.modelProvider ?? null} size="field" disabled={busy} onRefresh={busy || readOnlyUnsupported ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
           onProvider={hasProviders ? (modelProvider) => { setImportedModelCheck(false); setFields({ ...fields, modelProvider, model: null, effort: null }); setModelPending(Boolean(template)) } : undefined}
           onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} />
       </SettingRow>

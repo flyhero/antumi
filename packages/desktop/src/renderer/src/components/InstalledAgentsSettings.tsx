@@ -1,9 +1,11 @@
 import { SupportActions } from './ContactAuthor'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { AGENT_KINDS, type ChatSettings, AUTO_BACKEND, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
+import { AGENT_KINDS, type AgentAccount, type AgentDefaultModel, type AgentDefaultModelChoice, type ChatSettings, AUTO_BACKEND, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
 import { refreshAgentCli, upgradeAgentCli, cancelAgentCliUpgrade, selectConversation, installAgentCli, refreshEnvironment, showTerminal, setChatSettings, useCore } from '../core-store'
 import { agentsInOrder, reorderAgents } from '../installed-agents'
+import { accountName, accountsOf } from '../agent-accounts'
+import { accountDetail } from './AccountPicker'
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText, cliCompatibilityText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
 import { agentLabel, reasonText } from '../labels'
@@ -18,7 +20,7 @@ import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
 import { ClaudeRuntimeFields, claudeRuntimeShown } from './ClaudeRuntimeSettings'
 import { CodexRuntimeFields, promptSuggestionsShown } from './PromptSuggestionsSetting'
-import { useAgentCatalog } from '../agent-models'
+import { useAgentCatalog, type ModelChoice } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { StatusDot, type RowStatus } from './RowStatus'
 
@@ -142,36 +144,128 @@ export function clearDraftModelChoice(kind: AgentKind): void {
   setPreference('draftChoices', next)
 }
 
+// Sets or removes one account/edition override of an agent's default model, keeping the rest of the
+// entry; null when nothing is left to store.
+function setDefaultModelOverride(entry: AgentDefaultModel | undefined, key: 'byAccount' | 'byEdition', id: string, choice: AgentDefaultModelChoice | null): AgentDefaultModel | null {
+  const next: AgentDefaultModel = { ...(entry ?? {}) }
+  const overrides = { ...(next[key] ?? {}) }
+  if (choice) overrides[id] = choice
+  else delete overrides[id]
+  if (Object.keys(overrides).length > 0) {
+    if (key === 'byAccount') next.byAccount = overrides
+    else next.byEdition = overrides
+  } else if (key === 'byAccount') delete next.byAccount
+  else delete next.byEdition
+  const hasOverrides = Object.keys(next.byAccount ?? {}).length > 0 || Object.keys(next.byEdition ?? {}).length > 0
+  return next.model || hasOverrides ? next : null
+}
+
+// Effort-only changes pin the inherited model, just like the global default picker.
+export function overrideOf(choice: ModelChoice, inheritedModel?: string): AgentDefaultModelChoice | null {
+  const model = choice.model ?? (choice.effort ? inheritedModel : undefined)
+  return model ? { model, ...(choice.effort ? { effort: choice.effort } : {}) } : null
+}
+
+// One edition/site or account of an agent: its own default model, following what it inherits when
+// left on the picker's default.
+function DefaultModelOverrideRow({ kind, label, detail, accountId, choice, fallback, fetchCatalog, onChange }: {
+  kind: AgentKind
+  label: string
+  detail?: string | null
+  accountId: string | null
+  choice: ModelChoice
+  fallback?: ModelChoice
+  fetchCatalog: boolean
+  onChange: (choice: AgentDefaultModelChoice | null) => void
+}) {
+  // A missing edition must not borrow the active account's catalog.
+  const catalog = useAgentCatalog(accountId ? kind : null, fetchCatalog, null, null, accountId)
+  const inheritedModel = fallback?.model ?? catalog?.models.find((each) => each.isDefault)?.id
+  return (
+    <div className="agent-install-actions">
+      <span className="settings-row-description" title={detail ?? undefined}>{detail ? `${label} · ${detail}` : label}</span>
+      <AgentRoutePicker agent={kind} catalog={fetchCatalog ? catalog : catalog ?? null} choice={choice} defaultSelection={fallback}
+        onChange={(next) => onChange(overrideOf(next, inheritedModel))} size="field" />
+      {accountId === null && <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModelNoAccount')}</span>}
+    </div>
+  )
+}
+
 // Default model Antumi starts an external agent on when no conversation, profile or delegation
-// picks one explicitly; unset follows the agent's own default and shows it by name.
+// picks one explicitly; unset follows the agent's own default and shows it by name. An edition/site
+// or a single account can override the top-level default.
 function DefaultModelControl({ kind, fetchCatalog }: { kind: AgentKind; fetchCatalog: boolean }) {
   const settings = useCore((s) => s.chatSettings)
+  const accounts = useCore((s) => s.accounts)
   const catalog = useAgentCatalog(kind, fetchCatalog)
   if (!settings?.agentDefaultModels) return null
-  const saved = settings.agentDefaultModels[kind] ?? null
+  const saved = settings.agentDefaultModels[kind] ?? undefined
   const nativeDefault = catalog?.models.find((each) => each.isDefault)
   const resolved = saved?.model ?? nativeDefault?.id ?? null
   // Following the agent's own default, the picker already names its model: say only that it follows.
-  const description = saved
+  const description = saved?.model
     ? t('InstalledAgentsSettings.defaultModelOverrideHint')
     : nativeDefault
       ? null
       : t('InstalledAgentsSettings.defaultModelFollowHint')
+  const save = (next: AgentDefaultModel | null) => {
+    clearDraftModelChoice(kind)
+    void setChatSettings({ agentDefaultModels: { [kind]: next } })
+  }
+  const saveGlobal = (next: ModelChoice) => {
+    const model = next.model ?? resolved
+    const entry: AgentDefaultModel = { ...(saved ?? {}) }
+    if (!next.model && !next.effort) {
+      delete entry.model
+      delete entry.effort
+    } else if (model) {
+      entry.model = model
+      if (next.effort) entry.effort = next.effort
+      else delete entry.effort
+    } else return
+    const has = Boolean(entry.model) || Object.keys(entry.byAccount ?? {}).length > 0 || Object.keys(entry.byEdition ?? {}).length > 0
+    save(has ? entry : null)
+  }
+  const descriptor = agentDescriptor(kind, getLocale())
+  const editions = descriptor.accountKeys?.editions ?? descriptor.accountSites ?? []
+  const ownAccounts = accountsOf(accounts ?? null, kind)
+  const globalDefault: AgentDefaultModelChoice | undefined = saved?.model ? { model: saved.model, ...(saved.effort ? { effort: saved.effort } : {}) } : undefined
+  const editionOf = (account: AgentAccount) => account.edition ?? account.site ?? null
   return (
     <div>
       <div className="agent-install-actions">
         <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModel')}</span>
         {/* Not fetched, the list is not on its way: the picker names the agent's default rather than loading. */}
         <AgentRoutePicker agent={kind} catalog={fetchCatalog ? catalog : catalog ?? null} choice={{ model: saved?.model, effort: saved?.effort }}
-          onChange={(next) => {
-            const model = next.model ?? resolved
-            clearDraftModelChoice(kind)
-            if (!next.model && !next.effort) void setChatSettings({ agentDefaultModels: { [kind]: null } })
-            else if (model) void setChatSettings({ agentDefaultModels: { [kind]: { model, ...(next.effort ? { effort: next.effort } : {}) } } })
-          }} />
-        {!saved && nativeDefault && <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModelFollow')}</span>}
+          onChange={saveGlobal} />
+        {!saved?.model && nativeDefault && <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModelFollow')}</span>}
       </div>
       {description && <p className="settings-row-description">{description}</p>}
+      {editions.length > 0 && (
+        <div>
+          <p className="settings-row-description">{t('InstalledAgentsSettings.defaultModelByEdition')}</p>
+          {editions.map((edition) => (
+            <DefaultModelOverrideRow key={edition.id} kind={kind} label={edition.label}
+              accountId={ownAccounts.find((account) => editionOf(account) === edition.id)?.id ?? null}
+              fetchCatalog={fetchCatalog} choice={saved?.byEdition?.[edition.id] ?? {}} fallback={globalDefault}
+              onChange={(choice) => save(setDefaultModelOverride(saved, 'byEdition', edition.id, choice))} />
+          ))}
+        </div>
+      )}
+      {(ownAccounts.length > 1 || ownAccounts.some((account) => saved?.byAccount?.[account.id])) && (
+        <div>
+          <p className="settings-row-description">{t('InstalledAgentsSettings.defaultModelByAccount')}</p>
+          {ownAccounts.map((account) => {
+            const edition = editionOf(account)
+            const inherited = (edition ? saved?.byEdition?.[edition] : undefined) ?? globalDefault
+            return (
+              <DefaultModelOverrideRow key={account.id} kind={kind} label={accountName(account)} detail={accountDetail(account)}
+                accountId={account.id} fetchCatalog={fetchCatalog} choice={saved?.byAccount?.[account.id] ?? {}} fallback={inherited}
+                onChange={(choice) => save(setDefaultModelOverride(saved, 'byAccount', account.id, choice))} />
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

@@ -2,7 +2,7 @@ import { Children, isValidElement, type ComponentProps, type ReactNode } from 'r
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatCatalog } from '@antumi/protocol'
+import type { AgentAccount, ChatCatalog } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, type ModelChoice } from '../agent-models'
 import { setLocale } from '../i18n'
 import { AgentRoutePicker } from './AgentRoutePicker'
@@ -199,6 +199,40 @@ describe('AgentRoutePicker model choices', () => {
     expect(resolveEffectiveModelChoice({ model: 'haiku' }, fallback)).toEqual({ model: 'haiku' })
     expect(resolveEffectiveModelChoice({ effort: 'low' }, fallback)).toEqual({ model: 'sonnet', effort: 'low' })
     expect(resolveEffectiveModelChoice({ effort: 'low' }, undefined)).toEqual({ effort: 'low' })
+  })
+
+  it('resolves account overrides over edition/site overrides over the agent default', () => {
+    const account = (id: string, agent: AgentAccount['agent'], extra: Partial<AgentAccount>): AgentAccount => ({
+      id, agent, label: null, email: null, plan: null, signedIn: true, authState: 'signed-in', createdAt: 0, ...extra
+    })
+    const defaults = {
+      workbuddy: {
+        model: 'base', effort: 'high',
+        byEdition: { international: { model: 'sg' } },
+        byAccount: { work: { model: 'work', effort: 'low' } }
+      }
+    }
+    const accounts = {
+      active: { workbuddy: 'intl' },
+      accounts: [
+        account('cn', 'workbuddy', { edition: 'china' }),
+        account('intl', 'workbuddy', { edition: 'international' }),
+        account('work', 'workbuddy', { edition: 'international' })
+      ]
+    }
+    // The active account's edition override applies unless an account override is present.
+    expect(agentDefaultModelChoice('workbuddy', null, defaults, null, accounts, null)).toEqual({ model: 'sg' })
+    expect(agentDefaultModelChoice('workbuddy', null, defaults, null, accounts, 'intl')).toEqual({ model: 'sg' })
+    expect(agentDefaultModelChoice('workbuddy', null, defaults, null, accounts, 'work')).toEqual({ model: 'work', effort: 'low' })
+    expect(agentDefaultModelChoice('workbuddy', null, defaults, null, accounts, 'cn')).toEqual({ model: 'base', effort: 'high' })
+    expect(agentDefaultModelChoice('workbuddy', 'provider', defaults, null, accounts, 'work')).toBeUndefined()
+
+    // A site (TRAE's cn/intl) stands in for an edition.
+    const trae = { active: { trae: 't-intl' }, accounts: [account('t-intl', 'trae', { site: 'intl' })] }
+    const traeDefaults = { trae: { byEdition: { intl: { model: 'trae-intl' } } } }
+    expect(agentDefaultModelChoice('trae', null, traeDefaults, null, trae, null)).toEqual({ model: 'trae-intl' })
+    const china = { active: { trae: 't-cn' }, accounts: [account('t-cn', 'trae', { site: 'cn' })] }
+    expect(agentDefaultModelChoice('trae', null, traeDefaults, null, china, null)).toBeUndefined()
   })
 
   it('uses the external default only when an authoritative catalog omits the configured default', () => {

@@ -129,7 +129,7 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const account = handoffKept(picked?.account, kept?.account, reported, (value) => ownAccounts?.(value)?.picked ?? null)
   const accountChoice = ownAccounts?.(account.shown) ?? null
   const { catalog, refreshing, refreshFailed, refresh } = useAgentCatalogState(agent, supported.models, targetProvider, providerId, reported ? account.shown : picked?.account)
-  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, catalog)
+  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, catalog, accounts, account.shown)
   const resolved = resolveModel(catalog, resolveEffectiveModelChoice(picked ?? {}, agentDefault))
   const { modelId } = resolveModel(catalog, picked ?? {})
   const onProvider = Boolean(targetProvider)

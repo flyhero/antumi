@@ -215,7 +215,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   }
   const permissionMode = (running ? state?.permissionMode : next?.permissionMode ?? state?.permissionMode) ?? null
   const modelId = (conversation.providerChangePending ? next?.model : running ? state?.model : next?.model ?? state?.model) ?? null
-  const agentDefault = !running && !modelId ? agentDefaultModelChoice(agent, conversation.modelProvider, agentDefaultModels, catalog) : undefined
+  const agentDefault = !running && !modelId ? agentDefaultModelChoice(agent, conversation.modelProvider, agentDefaultModels, catalog, accounts, next?.account ?? null) : undefined
   // A model picked since takes its own default effort unless one was picked for it too.
   const effort = (conversation.providerChangePending ? next?.effort : running ? state?.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort)) ?? (!running && !modelId ? agentDefault?.effort ?? null : null)
   const fallbackModel = (agentDefault ? availableModels.find((each) => each.id === agentDefault.model) : undefined) ?? (agentDefault ? undefined : availableModels.find((each) => each.isDefault))

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { accountsSupported, activeAccount, isAuthoritativeCatalog, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
+import { accountsSupported, activeAccount, isAuthoritativeCatalog, type AgentAccounts, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
 
@@ -7,17 +7,28 @@ import { catalogKey } from './model-provider-choice'
 export type ModelChoice = { model?: string; effort?: string }
 
 // Configured per-agent default model for Antumi runs on the agent's own account; ignored on model
-// provider routes so a native default never leaks onto a provider.
+// provider routes so a native default never leaks onto a provider. With the accounts known and an
+// account picked (or the active one), an override for that account or its edition/site wins, as core
+// resolves it; without them the top-level default stands.
 export function agentDefaultModelChoice(
   agent: AgentKind | null | undefined,
   providerId: string | null | undefined,
   agentDefaultModels: ChatSettings['agentDefaultModels'] | undefined,
-  catalog?: ChatCatalog | null
+  catalog?: ChatCatalog | null,
+  accounts?: Pick<AgentAccounts, 'accounts' | 'active'> | null,
+  accountId?: string | null
 ): ModelChoice | undefined {
   if (!agent || providerId) return undefined
   const configured = agentDefaultModels?.[agent]
-  if (configured && isAuthoritativeCatalog(catalog) && !catalog!.models.some((model) => model.id === configured.model)) return undefined
-  return configured ? { model: configured.model, ...(configured.effort ? { effort: configured.effort } : {}) } : undefined
+  if (!configured) return undefined
+  const account = accounts ? accounts.accounts.find((each) => each.agent === agent && each.id === (accountId ?? activeAccount(accounts, agent))) : undefined
+  const edition = account?.edition ?? account?.site ?? undefined
+  const choice = (account ? configured.byAccount?.[account.id] : undefined)
+    ?? (edition ? configured.byEdition?.[edition] : undefined)
+    ?? (configured.model ? { model: configured.model, ...(configured.effort ? { effort: configured.effort } : {}) } : undefined)
+  if (!choice?.model) return undefined
+  if (isAuthoritativeCatalog(catalog) && !catalog!.models.some((model) => model.id === choice.model)) return undefined
+  return { model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) }
 }
 
 // Effective model and effort matching core's ConversationService.chatStage: an explicit model wins

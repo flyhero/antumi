@@ -54,7 +54,9 @@ function MemberModel({ runId, progress }: { runId: string; progress: MemberProgr
   const providerId = member.modelProvider ?? member.profile?.modelProvider
   const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(member.agent, providerId, open && !busy)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
-  const agentDefault = agentDefaultModelChoice(member.agent, providerId, agentDefaultModels, catalog)
+
+  const accounts = useCore((s) => s.accounts)
+  const agentDefault = agentDefaultModelChoice(member.agent, providerId, agentDefaultModels, catalog, accounts, null)
   const shown = resolveEffectiveModelChoice({ model: member.model ?? undefined, effort: member.effort ?? undefined }, agentDefault)
   const label = [shown.model ?? t('ChatPicker.defaultModel'), shown.effort && effortLabel(shown.effort)].filter(Boolean).join(' · ')
   const change = async ({ model, effort }: ModelChoice) => {

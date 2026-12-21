@@ -77,6 +77,8 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
   const providers = useCore((state) => state.modelProviders)
   const profiles = useCore((state) => state.agentProfiles)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
+
+  const accounts = useCore((state) => state.accounts)
   // A saved agent's member shows the agent as it is now, which is how it joins.
   const member = memberAsJoining(picked, profiles)
   const profile = member.profileId ? profiles[member.profileId] : undefined
@@ -84,7 +86,7 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
   const effectiveProvider = providersSupported ? member.modelProvider : undefined
   const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
   const catalog = useAgentCatalog(member.agent, true, provider, effectiveProvider)
-  const agentDefault = agentDefaultModelChoice(member.agent, effectiveProvider, agentDefaultModels, catalog)
+  const agentDefault = agentDefaultModelChoice(member.agent, effectiveProvider, agentDefaultModels, catalog, accounts, null)
   const { model } = resolveModel(catalog, resolveEffectiveModelChoice({ model: member.model, effort: member.effort }, agentDefault))
   const shownName = member.name ?? defaultMemberName(member.agent, member.model ?? null)
   return (

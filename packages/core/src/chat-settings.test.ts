@@ -372,6 +372,31 @@ describe('ChatSettingsStore', () => {
     })
   })
 
+  it('persists account and edition overrides on a default model, including without a top-level model', async () => {
+    const store = new ChatSettingsStore(file, () => {})
+    await store.load()
+    const workbuddy = {
+      model: 'deepseek-v4.1-flash',
+      effort: 'high',
+      byEdition: { international: { model: 'deepseek-v4.1-flash-sg', effort: 'high' } },
+      byAccount: { '23420cf2': { model: 'deepseek-v4.1-pro' } }
+    }
+    await store.update({ agentDefaultModels: { workbuddy } })
+    expect((await new ChatSettingsStore(file, () => {}).load()).agentDefaultModels).toEqual({ workbuddy })
+
+    // Overrides alone are a valid entry: accounts they do not match follow the agent's own default.
+    await store.update({ agentDefaultModels: { workbuddy: { byEdition: { china: { model: 'hy4std' } } } } })
+    expect((await new ChatSettingsStore(file, () => {}).load()).agentDefaultModels).toEqual({
+      workbuddy: { byEdition: { china: { model: 'hy4std' } } }
+    })
+
+    // An entry with neither a model nor an override is still rejected on read.
+    writeFileSync(file, JSON.stringify({ version: 1, agentDefaultModels: { workbuddy: { effort: 'high' }, codex: { byAccount: { work: { model: 'gpt-work' } } } } }))
+    expect((await new ChatSettingsStore(file, () => {}).load()).agentDefaultModels).toEqual({
+      codex: { byAccount: { work: { model: 'gpt-work' } } }
+    })
+  })
+
   it('keeps known agentDefaultModels and preserves unknown agent entries across disk read/write round-trips', async () => {
     const rawUnknown = { model: 'future-1', effort: 'ultra', futureOption: true }
     writeFileSync(file, JSON.stringify({

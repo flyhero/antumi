@@ -725,6 +725,7 @@ export function ConversationDraft() {
             </div>
             <div
               className="chat-input-card"
+              data-tour-target="composer"
               data-working={busy || undefined}
               onDragOver={files.onDragOver}
               onDropCapture={files.onDropCapture}

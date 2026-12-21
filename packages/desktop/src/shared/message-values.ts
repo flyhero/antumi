@@ -4105,6 +4105,31 @@ export interface MessageValues {
   "ProductHelp.placeholder": NoValues
   "ProductHelp.instruction": { skill: unknown }
   "ProductHelp.introduction": NoValues
+  "FeatureTour.title": NoValues
+  "FeatureTour.stepOf": { current: unknown; total: unknown }
+  "FeatureTour.back": NoValues
+  "FeatureTour.next": NoValues
+  "FeatureTour.finish": NoValues
+  "FeatureTour.skip": NoValues
+  "FeatureTour.escapeHint": NoValues
+  "FeatureTour.overviewTitle": NoValues
+  "FeatureTour.overviewBody": NoValues
+  "FeatureTour.conversationsTitle": NoValues
+  "FeatureTour.conversationsBody": NoValues
+  "FeatureTour.composerTitle": NoValues
+  "FeatureTour.composerBody": NoValues
+  "FeatureTour.groupChatTitle": NoValues
+  "FeatureTour.groupChatBody": NoValues
+  "FeatureTour.tasksTitle": NoValues
+  "FeatureTour.tasksBody": NoValues
+  "FeatureTour.routinesTitle": NoValues
+  "FeatureTour.routinesBody": NoValues
+  "FeatureTour.agentsTitle": NoValues
+  "FeatureTour.agentsBody": NoValues
+  "FeatureTour.panelsTitle": NoValues
+  "FeatureTour.panelsBody": NoValues
+  "FeatureTour.helpTitle": NoValues
+  "FeatureTour.helpBody": NoValues
   "GuideView.guide": NoValues
   "GuideView.backToOverview": NoValues
   "ConversationSplit.rightPane": NoValues

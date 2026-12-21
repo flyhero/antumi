@@ -4419,6 +4419,33 @@
     "instruction": "Use the built-in {skill} skill to answer this Antumi product question. Keep it read-only. If the skill is unavailable, say so and point to Help → User guide.",
     "introduction": "Briefly tell me what I can ask about Antumi."
   },
+  "FeatureTour": {
+    "title": "Feature tour",
+    "stepOf": "{current} of {total}",
+    "back": "Back",
+    "next": "Next",
+    "finish": "Done",
+    "skip": "Skip the tour",
+    "escapeHint": "Press Esc at any time to leave the tour.",
+    "overviewTitle": "Start at the overview",
+    "overviewBody": "Everything that waits for you is here: work to accept, questions to answer, approvals to give. Look here first each day.",
+    "conversationsTitle": "Conversations start here",
+    "conversationsBody": "Click + to start a conversation. Pick an agent and a project, then write: a question, a file to read, a small change.",
+    "composerTitle": "A new conversation",
+    "composerBody": "Choose the agent below, then write the first message. The permission mode decides whether it asks before changing files or running commands.",
+    "groupChatTitle": "Let several agents talk it over",
+    "groupChatBody": "When the approach is not settled, switch to Group chat: 2 to 5 agents discuss one topic, change no code, and the chair sums up at the end.",
+    "tasksTitle": "Hand work over as a task",
+    "tasksBody": "For a change to the code, create a task. It gets a worktree of its own; the agent plans first and changes nothing until you approve the plan, then waits for you to accept the result.",
+    "routinesTitle": "Routines",
+    "routinesBody": "Patrols and reminders that run at set times with nobody watching. Their results come back as conversations and to-dos.",
+    "agentsTitle": "An agent with a name",
+    "agentsBody": "Save a setup you like as an agent of its own, with instructions, memory and permissions. It can take tasks, run at set times and answer colleagues in Slack, Lark or DingTalk.",
+    "panelsTitle": "Watch it work",
+    "panelsBody": "While a task runs, open files, the terminal and the browser from here to see what changed, what ran and which page it opened. Each panel can be dragged into a window of its own.",
+    "helpTitle": "The way back",
+    "helpBody": "This menu has the user guide and lets you ask the AI how to use Antumi, or see this tour again."
+  },
   "GuideView": {
     "guide": "User guide",
     "backToOverview": "Back to Overview"

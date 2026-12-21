@@ -4419,6 +4419,33 @@
     "instruction": "使用内置的 {skill} 技能回答这个 Antumi 使用问题，只做只读解答。若无法使用这个技能，请说明情况，并指向「帮助 → 使用指南」。",
     "introduction": "简单介绍一下我可以问哪些 Antumi 使用问题。"
   },
+  "FeatureTour": {
+    "title": "功能导览",
+    "stepOf": "{current} / {total}",
+    "back": "上一步",
+    "next": "下一步",
+    "finish": "完成",
+    "skip": "跳过导览",
+    "escapeHint": "随时按 Esc 退出导览。",
+    "overviewTitle": "先看总览",
+    "overviewBody": "等你处理的事都收在这里：要验收的、要回答的、要批准的。每天打开 Antumi，先看这一页。",
+    "conversationsTitle": "会话从这里开始",
+    "conversationsBody": "点加号新建会话。选好 Agent 和项目就能写：问一句、让它读某个文件、改个小地方。",
+    "composerTitle": "新会话",
+    "composerBody": "在下方选 Agent，再写第一句话。权限模式决定它改文件、跑命令之前问不问你。",
+    "groupChatTitle": "几个 Agent 一起讨论",
+    "groupChatBody": "方案没想清，就切到「群聊讨论」：选 2 到 5 个 Agent 围绕一个主题发言，不改代码，最后由主持人总结。",
+    "tasksTitle": "把活交给任务",
+    "tasksBody": "要它改代码，就建任务。任务有自己独立的 worktree，Agent 先出计划，你批准后才开始改，做完等你验收。",
+    "routinesTitle": "定时任务",
+    "routinesBody": "按点巡视、到点提醒，没人守着也会跑。结果回到会话和待办里。",
+    "agentsTitle": "给 Agent 起个名字",
+    "agentsBody": "把顺手的配置存成智能体：有指令、记忆和权限。它能接任务、到点自动运行，也能在飞书、钉钉、Slack 群里回答同事。",
+    "panelsTitle": "看它怎么干活",
+    "panelsBody": "任务进行时，从这里打开文件、终端和浏览器，看它改了什么、跑了什么、打开了哪个页面。每个面板都能拖成独立窗口。",
+    "helpTitle": "找不到路时回来这里",
+    "helpBody": "这个菜单里有使用指南，可以问 AI 怎么用 Antumi，也能再看一遍导览。"
+  },
   "GuideView": {
     "guide": "使用指南",
     "backToOverview": "回到总览"

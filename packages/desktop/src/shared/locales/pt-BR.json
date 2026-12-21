@@ -4419,6 +4419,33 @@
     "instruction": "Use a habilidade integrada {skill} para responder a esta pergunta sobre o Antumi. Trabalhe somente em modo de leitura. Se a habilidade estiver indisponível, informe isso e indique Ajuda → Guia do usuário.",
     "introduction": "Diga brevemente que tipos de perguntas posso fazer sobre o Antumi."
   },
+  "FeatureTour": {
+    "title": "Tour pelos recursos",
+    "stepOf": "{current} de {total}",
+    "back": "Voltar",
+    "next": "Avançar",
+    "finish": "Concluir",
+    "skip": "Pular o tour",
+    "escapeHint": "Pressione Esc a qualquer momento para sair do tour.",
+    "overviewTitle": "Comece pela visão geral",
+    "overviewBody": "Tudo que espera por você chega aqui: trabalho para aceitar, perguntas para responder, aprovações para dar. Olhe aqui primeiro todos os dias.",
+    "conversationsTitle": "As conversas começam aqui",
+    "conversationsBody": "Clique em + para iniciar uma conversa. Escolha um agente e um projeto e escreva: uma pergunta, um arquivo para ler, uma pequena alteração.",
+    "composerTitle": "Uma nova conversa",
+    "composerBody": "Escolha o agente abaixo e escreva a primeira mensagem. O modo de permissão decide se ele pergunta antes de alterar arquivos ou executar comandos.",
+    "groupChatTitle": "Deixe vários agentes conversarem",
+    "groupChatBody": "Quando a abordagem ainda não está decidida, mude para Bate-papo em grupo: de 2 a 5 agentes discutem um tema, não alteram código, e o moderador resume no final.",
+    "tasksTitle": "Entregue o trabalho como uma tarefa",
+    "tasksBody": "Para alterar o código, crie uma tarefa. Ela ganha um worktree próprio; o agente planeja primeiro e não muda nada até você aprovar o plano, e depois espera você aceitar o resultado.",
+    "routinesTitle": "Rotinas",
+    "routinesBody": "Rondas e lembretes que rodam em horários fixos, sem ninguém acompanhando. Os resultados voltam como conversas e pendências.",
+    "agentsTitle": "Um agente com nome",
+    "agentsBody": "Salve uma configuração de que você gosta como um agente próprio, com instruções, memória e permissões. Ele pode assumir tarefas, rodar em horários fixos e responder colegas no Slack, no Lark ou no DingTalk.",
+    "panelsTitle": "Veja ele trabalhar",
+    "panelsBody": "Enquanto uma tarefa roda, abra aqui arquivos, o terminal e o navegador para ver o que mudou, o que foi executado e qual página foi aberta. Cada painel pode ser arrastado para uma janela própria.",
+    "helpTitle": "O caminho de volta",
+    "helpBody": "Este menu tem o guia do usuário, permite perguntar à IA como usar o Antumi e mostra este tour de novo."
+  },
   "GuideView": {
     "guide": "Guia do usuário",
     "backToOverview": "Voltar à visão geral"

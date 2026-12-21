@@ -156,6 +156,8 @@ const Preferences = z.object({
   // unasked again.
   guideSeen: z.boolean().catch(false),
   setup: SetupProgress,
+  // Set once the feature tour has shown a step, so it starts by itself no more.
+  featureTourSeen: z.boolean().catch(false),
   // On, the menu shrinks to icons and the conversation list stands beside it, a column of its own.
   sidebarMenuCollapsed: z.boolean().catch(false),
   // On, that list is put away and only the icons stay. Ignored while the menu is expanded.

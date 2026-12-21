@@ -87,6 +87,8 @@ It is the same CLI underneath. An agent adds a fixed identity: its instructions,
 
 ## Where things are
 
+It starts by itself the first time Antumi is opened, walking you through the overview, conversations (one agent and group chat), tasks, routines, agents and the workbench panels in the status bar, ringing each one and saying what it is and what clicking it does. The setup check begins once it is finished or closed. To see it again, open **Feature tour** in the Help menu at the bottom left.
+
 ### Overview: look here first each day
 
 The home page. A row of five counts across the top: Waiting on me, To-dos, Running, Up next, Unread (the To-dos count is absent when the to-do feature is off). Below is **Needs me**, listing conversations waiting for your reply and conversations or tasks that exited abnormally, each with a **Respond** button that opens it directly. Questions and approvals from delegated members and team members also collect here.
@@ -107,7 +109,7 @@ Entries from top to bottom:
 
 ### The status bar at the bottom
 
-- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Check your setup**, **Ask AI about Antumi**), and “N updates available”.
+- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), and “N updates available”.
 - Middle: the current account's quota, for example the 5-hour and weekly windows, so you see how long it can still run; accounts can be switched here.
 - Right: entries for the Files, Git, Browser, Terminal and Ports panels (Files, Terminal and Browser can each be dragged into their own window); the coffee cup is **Keep computer awake**; “N schedules” opens the list to view, reschedule or cancel.
 

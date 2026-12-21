@@ -8,6 +8,7 @@ import { setPreference, usePreferences } from '../preferences'
 import { useProviderProbes } from '../provider-probes'
 import { useReducedMotion } from '../reduced-motion'
 import { updateSetup } from '../setup-controller'
+import { useFeatureTour } from '../feature-tour-controller'
 import { configuredSources, preferredSetupAgent, setupResumable, setupStep } from '../setup-progress'
 import { useExternalSessionsWhen } from '../external-sessions'
 import { ChatPicker } from './ChatPicker'
@@ -36,6 +37,8 @@ export function SetupGuide() {
   const newTaskOpen = useCore((state) => state.newTaskOpen)
   const settingsOpen = useCore((state) => state.settingsOpen)
   const readingGuide = useCore((state) => state.guideOpen && state.overviewOpen && !state.settingsOpen)
+  // The tour shows the interface around; the guide's card would talk over it.
+  const touring = useFeatureTour((state) => state.step !== null)
   const features = useCore((state) => state.rpc?.features)
   const probes = useProviderProbes((state) => state.probes)
   const reduced = useReducedMotion()
@@ -45,7 +48,7 @@ export function SetupGuide() {
   // Looked for from the start, so it is there by the time the agent is.
   const sessions = useExternalSessionsWhen(progress.status === 'active')
 
-  if (progress.status !== 'active' || readingGuide) return null
+  if (progress.status !== 'active' || readingGuide || touring) return null
   const situation = { environment, disabled, providers, sources, probes, sessions }
   const agent = progress.agent ?? preferredSetupAgent(situation)
   const readiness = agent ? agentReadiness(agent, environment, disabled, providers, probes) : null

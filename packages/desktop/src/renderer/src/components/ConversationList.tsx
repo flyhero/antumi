@@ -894,7 +894,7 @@ export function ConversationList() {
         <ViewMenuButton label={t('ConversationList.groupAndSort')}>
           {(props) => <ViewMenu {...props} archived={free.filter(itemArchived).length} kinds={kindChoices} />}
         </ViewMenuButton>
-        <button type="button" className="icon-button task-list-add sidebar-add" aria-label={t('ConversationList.newConversation')} onClick={() => newConversation()}><PlusIcon /></button>
+        <button type="button" className="icon-button task-list-add sidebar-add" aria-label={t('ConversationList.newConversation')} data-tour-target="new-conversation" onClick={() => newConversation()}><PlusIcon /></button>
       </header>
       {query !== null && (
         <SidebarSearchField label={t('ConversationList.searchConversations')} placeholder={t('ConversationList.titleProjectNameOrChatContent')} query={query} onChange={setQuery} />

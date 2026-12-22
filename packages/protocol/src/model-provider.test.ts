@@ -39,6 +39,14 @@ describe('model provider presets', () => {
     }
   })
 
+  it('lists MiniMax-M3.1-Flash with its 1M context on both MiniMax presets, as their small model', () => {
+    for (const id of ['minimax-cn', 'minimax'] as const) {
+      const preset = MODEL_PROVIDER_PRESETS[id]
+      expect(preset.models.find((model) => model.id === 'MiniMax-M3.1-Flash')).toMatchObject({ contextWindow: 1_000_000 })
+      expect(preset.smallModel).toBe('MiniMax-M3.1-Flash')
+    }
+  })
+
   it('reads a provider of a preset it does not know as a custom one, keeping its endpoints', () => {
     const read = ModelProvider.parse({ ...provider(), preset: 'some-later-plan' })
     expect(read).toMatchObject({ preset: 'custom', anthropic: provider().anthropic, openai: provider().openai })

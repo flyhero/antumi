@@ -43,10 +43,13 @@ export function FeatureTour() {
   const [spot, setSpot] = useState<Spot | null>(null)
   const [placement, setPlacement] = useState<(TourPlacement & { step: number }) | null>(null)
   const [size, setSize] = useState<Size | null>(null)
+  // The step whose target went off the page after it showed, the user having gone elsewhere.
+  const [lost, setLost] = useState<number | null>(null)
   const card = useRef<HTMLElement>(null)
   const restore = useRef<{ from: HTMLElement | null } | null>(null)
   const current = step === null ? undefined : tourStep(step)
   const shown = spot && spot.step === step ? spot : null
+  const adrift = !shown && lost !== null && lost === step
   const ready = placement !== null && placement.step === step
 
   // The step's target, looked for each frame until it shows; a step whose target never shows is passed over.
@@ -55,6 +58,7 @@ export function FeatureTour() {
     if (step === null || !target) return
     let frame = 0
     let waited = 0
+    setLost(null)
     const look = () => {
       const targets = findTourTargets(target)
       if (targets.length > 0) {
@@ -71,10 +75,38 @@ export function FeatureTour() {
     return () => cancelAnimationFrame(frame)
   }, [step, current?.target])
 
+  // A target that went off the page is looked for again as the page changes; it shows once more
+  // when the user goes back to it, and the step is not passed over meanwhile.
+  useEffect(() => {
+    const target = current?.target
+    if (!adrift || step === null || !target) return
+    let frame = 0
+    const look = () => {
+      frame = 0
+      const targets = findTourTargets(target)
+      if (targets.length === 0) return
+      setLost(null)
+      setSpot({ step, targets, rect: tourRectOf(targets) })
+    }
+    const wake = () => { if (!frame) frame = requestAnimationFrame(look) }
+    const changed = new MutationObserver((records) => {
+      if (records.some((record) => !(record.target instanceof Element) || !record.target.closest('.feature-tour'))) wake()
+    })
+    changed.observe(document.body, { childList: true, subtree: true, attributes: true })
+    window.addEventListener('resize', wake)
+    wake()
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      changed.disconnect()
+      window.removeEventListener('resize', wake)
+    }
+  }, [adrift, step, current?.target])
+
   // The ring follows its target. Scroll, resize and change wake a watch that goes frame by frame
   // while things move and rests once they are still, so an idle tour costs nothing.
   useEffect(() => {
     const watched = shown?.targets
+    const watchedStep = shown?.step ?? null
     if (!watched) return
     const sizeOf = (): Size => ({ width: card.current?.offsetWidth ?? 0, height: card.current?.offsetHeight ?? 0 })
     const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height
@@ -85,6 +117,12 @@ export function FeatureTour() {
     const track = () => {
       frame = 0
       const nextRect = tourRectOf(watched)
+      // Gone from the page, or hidden: what it measures is nothing, so ring and card let go of it.
+      if (watched.some((element) => !element.isConnected) || (nextRect.width === 0 && nextRect.height === 0)) {
+        setSpot(null)
+        setLost(watchedStep)
+        return
+      }
       const nextSize = sizeOf()
       if (!sameTourRect(nextRect, rect) || !sameSize(nextSize, cardSize)) {
         rect = nextRect
@@ -167,7 +205,7 @@ export function FeatureTour() {
   }, [step])
 
   if (step === null || !current) return null
-  const placed = ready ? placement : null
+  const placed = ready && !adrift ? placement : null
   const ring = shown ? inflateTourRect(shown.rect, TOUR_RING) : null
   const last = step === TOUR_STEPS.length - 1
   const cardStyle: CardStyle | undefined = placed ? { left: placed.left, top: placed.top, '--tour-arrow': `${placed.arrow}px` } : undefined
@@ -178,7 +216,7 @@ export function FeatureTour() {
       <aside
         ref={card}
         className="feature-tour-card"
-        data-side={placed?.side}
+        data-side={adrift ? 'none' : placed?.side}
         data-pet-avoid
         tabIndex={-1}
         aria-live="polite"

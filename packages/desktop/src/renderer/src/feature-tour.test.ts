@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TOUR_STEPS, inflateTourRect, mergeTourRects, placeTourCard, sameTourRect, tourArrow, tourRoute, type TourRect } from './feature-tour'
+import { TOUR_STEPS, inflateTourRect, onTourPage, type TourView, mergeTourRects, placeTourCard, sameTourRect, tourArrow, tourRoute, type TourRect } from './feature-tour'
 
 const viewport = { width: 1200, height: 800 }
 const card = { width: 300, height: 140 }
@@ -132,5 +132,28 @@ describe('sameTourRect', () => {
     expect(sameTourRect(rect, entry(1, 2, 3, 4))).toBe(true)
     expect(sameTourRect(rect, entry(1, 2, 3, 5))).toBe(false)
     expect(sameTourRect(rect, entry(2, 2, 3, 4))).toBe(false)
+  })
+})
+
+describe('onTourPage', () => {
+  const view = (patch: Partial<TourView>): TourView => ({
+    section: 'tasks', overviewOpen: false, settingsOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false,
+    selectedId: null, conversationDraft: false, agentProfilesTab: 'profiles', selectedSquadId: null, squadDraft: false, ...patch
+  })
+
+  it('knows each page by what shows', () => {
+    expect(onTourPage('overview', view({ overviewOpen: true }))).toBe(true)
+    expect(onTourPage('conversation', view({ section: 'conversations', conversationDraft: true }))).toBe(true)
+    expect(onTourPage('tasks', view({}))).toBe(true)
+    expect(onTourPage('agents', view({ section: 'squads' }))).toBe(true)
+  })
+
+  it('is off the page once the user went elsewhere', () => {
+    expect(onTourPage('tasks', view({ overviewOpen: true }))).toBe(false)
+    expect(onTourPage('tasks', view({ selectedId: 'task-1' }))).toBe(false)
+    expect(onTourPage('conversation', view({ section: 'conversations', conversationDraft: false }))).toBe(false)
+    expect(onTourPage('conversation', view({ section: 'conversations', conversationDraft: true, routinesOpen: true }))).toBe(false)
+    expect(onTourPage('agents', view({ section: 'squads', agentProfilesTab: 'squads' }))).toBe(false)
+    expect(onTourPage('overview', view({ overviewOpen: true, settingsOpen: true }))).toBe(false)
   })
 })

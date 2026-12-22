@@ -50,6 +50,17 @@
   visibility: hidden;
 }
 
+/* Its target gone from the page: the card waits in a corner, pointing at nothing, until the user
+   goes back to it or moves on. */
+.feature-tour-card[data-side='none'] {
+  right: 16px;
+  bottom: 48px;
+}
+
+.feature-tour-card[data-side='none']::before {
+  display: none;
+}
+
 /* The corner of the card on the side that faces the target, --tour-arrow along that side. */
 .feature-tour-card::before {
   content: '';

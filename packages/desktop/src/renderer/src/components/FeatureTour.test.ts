@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { useCore } from '../core-store'
+import { openOverview, selectConversation, useCore } from '../core-store'
 import {
   endFeatureTour,
   featureTourTargetFound,
@@ -139,6 +139,34 @@ describe('FeatureTour', () => {
     for (let passed = 0; passed < TOUR_STEPS.length; passed += 1) passFeatureTourStep()
     expect(useFeatureTour.getState().step).toBeNull()
     expect(page().overview).toBe(true)
+  })
+
+  it('passes over a missing step the way the user is going', () => {
+    startFeatureTour()
+    for (let step = 0; step < 5; step += 1) nextFeatureTour()
+    expect(useFeatureTour.getState().step).toBe(5)
+    previousFeatureTour()
+    passFeatureTourStep()
+    expect(useFeatureTour.getState().step).toBe(3)
+    expect(page().conversation).toBe(true)
+    nextFeatureTour()
+    passFeatureTourStep()
+    expect(useFeatureTour.getState().step).toBe(5)
+  })
+
+  it('opens the next step\'s page again when the user left it meanwhile', () => {
+    startFeatureTour()
+    nextFeatureTour()
+    nextFeatureTour()
+    expect(page().conversation).toBe(true)
+    openOverview()
+    nextFeatureTour()
+    expect(useFeatureTour.getState().step).toBe(3)
+    expect(page()).toEqual({ overview: false, conversation: true, tasks: false, agents: false })
+    useCore.setState({ conversations: {} })
+    selectConversation('conversation-1')
+    previousFeatureTour()
+    expect(page()).toEqual({ overview: false, conversation: true, tasks: false, agents: false })
   })
 
   it('is marked seen once a step has shown, so it does not start by itself again', () => {

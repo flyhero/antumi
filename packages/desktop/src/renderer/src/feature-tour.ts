@@ -54,6 +54,31 @@ export function tourRoute(from: number | null, to: number): readonly TourPage[] 
   return current && current.page !== 'overview' ? ['overview', target.page] : [target.page]
 }
 
+// What of the app's state says which page shows; the tour checks it is still on its step's page,
+// since the page stays usable and the user may have gone elsewhere meanwhile.
+export type TourView = {
+  section: string
+  overviewOpen: boolean
+  settingsOpen: boolean
+  inboxOpen: boolean
+  worktreesOpen: boolean
+  routinesOpen: boolean
+  selectedId: string | null
+  conversationDraft: boolean
+  agentProfilesTab: string
+  selectedSquadId: string | null
+  squadDraft: boolean
+}
+
+export function onTourPage(page: TourPage, view: TourView): boolean {
+  if (view.settingsOpen) return false
+  if (page === 'overview') return view.overviewOpen
+  if (view.overviewOpen || view.inboxOpen || view.worktreesOpen || view.routinesOpen) return false
+  if (page === 'conversation') return view.section === 'conversations' && view.conversationDraft
+  if (page === 'tasks') return view.section === 'tasks' && view.selectedId === null
+  return view.section === 'squads' && view.agentProfilesTab === 'profiles' && view.selectedSquadId === null && !view.squadDraft
+}
+
 // The one rect that holds them all.
 export function mergeTourRects(rects: readonly TourRect[]): TourRect | null {
   if (rects.length === 0) return null

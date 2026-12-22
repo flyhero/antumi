@@ -311,6 +311,28 @@ describe('FeatureTour on the page', () => {
     expect(card().style.top).toBe('99px')
   })
 
+  it('lets go of a target the user left, and rings it again on coming back', async () => {
+    const target = page.show('overview', { left: 12, top: 300, width: 160, height: 28 })
+    await act(async () => { startFeatureTour() })
+    await frames(1)
+    expect(card().getAttribute('data-side')).toBe('right')
+    page.hide('overview')
+    page.fire('resize')
+    await frames(1)
+    // Not ringed in a corner: the card waits aside, and the step stays.
+    expect(card().getAttribute('data-side')).toBe('none')
+    expect(card().style.left).toBe('')
+    expect(target.getAttribute('data-tour-ring')).toBeNull()
+    await frames(40)
+    expect(useFeatureTour.getState().step).toBe(0)
+    const again = page.show('overview', { left: 12, top: 300, width: 160, height: 28 })
+    page.fire('resize')
+    await frames(1)
+    expect(card().getAttribute('data-side')).toBe('right')
+    expect(card().style.left).toBe('187px')
+    expect(again.getAttribute('data-tour-ring')).toBe('')
+  })
+
   it('leaves nothing behind once it ends', async () => {
     const trigger = page.show('help', { left: 8, top: 760, width: 30, height: 30 })
     trigger.focus()

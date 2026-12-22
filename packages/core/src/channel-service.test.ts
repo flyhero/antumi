@@ -1414,4 +1414,100 @@ describe('ChannelService', () => {
     })
     expect(channels.requests(lark.id, null, 1).items[0]?.delivery).toEqual({ state: 'sent', sent: 1, total: 1, error: null })
   })
+
+  it('keeps a long Feishu/Lark reply in one card when it fits, and falls back wholly to plain-text pieces when over the card limit', async () => {
+    const lark = await channels.save({
+      profileId: profile.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_2', appSecret: 'sec_2' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_1'],
+      allowedPlaces: ['oc_2']
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark2', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+
+    // 6000 ASCII chars exceeds the 4000-char plain-text limit, yet fits in one 28 KB card.
+    const medium = 'a'.repeat(6_000)
+    daemon.reply = (sessionId) => {
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'u_med', message: { id: 'm_med_a', content: [{ type: 'text', text: medium }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: medium, terminal_reason: 'completed', duration_ms: 5 })
+    }
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLarkMedium', kind: 'mention', tenant: 'T_lark2', place: 'oc_2', thread: null, messageId: 'm_med', user: 'ou_1', ignorable: false, text: 'medium', images: [], otherFiles: 0 })
+    await settle()
+    await deliverAll()
+    const mediumSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
+    expect(mediumSent.map((message) => message.op)).toEqual(['card'])
+    expect(JSON.stringify(mediumSent[0]?.card)).toContain(medium)
+
+    // 11000 CJK chars (~33 KB UTF-8) exceeds the card byte limit: fall back wholly to plain-text pieces.
+    const huge = '中'.repeat(11_000)
+    daemon.reply = (sessionId) => {
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'u_huge', message: { id: 'm_huge_a', content: [{ type: 'text', text: huge }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: huge, terminal_reason: 'completed', duration_ms: 5 })
+    }
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLarkHuge', kind: 'mention', tenant: 'T_lark2', place: 'oc_2', thread: null, messageId: 'm_huge', user: 'ou_1', ignorable: false, text: 'huge', images: [], otherFiles: 0 })
+    await settle()
+    await deliverAll()
+    const hugeSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post')).slice(mediumSent.length)
+    expect(hugeSent.length).toBeGreaterThan(1)
+    expect(hugeSent.every((message) => message.op === 'post')).toBe(true)
+  })
+
+  it('sends Feishu approval cards to each owner by DM, tells the asker it waits, and settles every owner card through the shared responder', async () => {
+    const dev = AgentProfile.parse({ ...profile, capability: 'develop', permissions: { mode: 'ask' } })
+    profiles = [dev]
+    const lark = await channels.save({
+      profileId: dev.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_3', appSecret: 'sec_3' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_asker'],
+      allowedPlaces: ['oc_group'],
+      ownerUsers: ['ou_owner_1', 'ou_owner_2'],
+      open: true
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark3', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+    const responded: Array<{ id: string; requestId: string; decision: 'allow' | 'deny' }> = []
+    channels.setApprovalResponder(async (id, requestId, decision) => {
+      responded.push({ id, requestId, decision })
+      conversations.userAnswers(id, requestId)
+      await conversations.respond(id, requestId, { decision })
+      channels.approvalSettled(id, requestId, decision)
+    })
+
+    daemon.reply = () => {}
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvApprove1', kind: 'mention', tenant: 'T_lark3', place: 'oc_group', thread: null, messageId: 'm_ask_1', user: 'ou_asker', ignorable: false, text: 'run cmd', images: [], otherFiles: 0 })
+    await settle()
+    const [request] = channels.requests(lark.id, null, 1).items
+    const sessionId = conversations.get(request!.conversationId!).sessionId!
+    daemon.emit(sessionId, { type: 'control_request', request_id: 'ask-dm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo secret' }, tool_use_id: 'toolu_dm_1' } })
+    await settle()
+    channels.requestsLeft(request!.conversationId!, [{ requestId: 'ask-dm-1', kind: 'approval' }])
+    await deliverAll()
+
+    const afterAsk = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
+    const cards = afterAsk.filter((message) => message.op === 'card')
+    const posts = afterAsk.filter((message) => message.op === 'post')
+    // Approval cards go by DM to each owner, never to the group chat.
+    expect(cards.map((message) => ({ place: message.place, thread: message.thread, recipient: message.recipient }))).toEqual([
+      { place: 'user:ou_owner_1', thread: null, recipient: 'ou_owner_1' },
+      { place: 'user:ou_owner_2', thread: null, recipient: 'ou_owner_2' }
+    ])
+    // The group thread gets only the waiting notice.
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({ place: 'oc_group', thread: 'm_ask_1' })
+    expect(posts[0]?.text).toContain('需要主人确认')
+
+    const tokenMatch = /perm:allow:([a-zA-Z0-9]+)/.exec(JSON.stringify(cards[0]?.card))
+    expect(tokenMatch).not.toBeNull()
+    fromGateway({ type: 'action', channelId: lark.id, eventKey: 'ActAllow1', tenant: 'T_lark3', user: 'ou_owner_1', messageId: 'p-1', token: `perm:allow:${tokenMatch![1]}`, values: {} })
+    await settle()
+    await deliverAll()
+
+    expect(responded).toEqual([{ id: request!.conversationId!, requestId: 'ask-dm-1', decision: 'allow' }])
+    expect(sent('actionReply').at(-1)).toMatchObject({ toast: { kind: 'success' } })
+    const updates = sent('deliver').filter((message) => message.channelId === lark.id && message.op === 'update')
+    expect(updates).toHaveLength(2)
+    expect(updates.map((message) => message.place).sort()).toEqual(['user:ou_owner_1', 'user:ou_owner_2'])
+  })
 })

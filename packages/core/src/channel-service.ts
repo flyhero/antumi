@@ -40,7 +40,7 @@ import {
 } from '@antumi/protocol'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { buildFeishuApprovalCard, buildFeishuReplyCard, channelMessages, channelNotice, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
+import { FEISHU_CARD_MAX_BYTES, buildFeishuApprovalCard, buildFeishuReplyCard, channelMessages, channelNotice, formatChannelAnswer, inPieces, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
@@ -128,7 +128,7 @@ export const forkChannelGateway: ChannelGatewayLauncher = (onMessage, onExit) =>
 }
 
 export type ChannelServiceOptions = {
-  conversations: Pick<ConversationService, 'create' | 'get' | 'continue' | 'send' | 'interrupt' | 'replyOf' | 'chatPage' | 'delete' | 'capacityAvailable' | 'stop' | 'unattendedStartMode' | 'markUnattended' | 'markHeld' | 'awaitsApproval' | 'turnOver'> & Partial<Pick<ConversationService, 'respond'>>
+  conversations: Pick<ConversationService, 'create' | 'get' | 'continue' | 'send' | 'interrupt' | 'replyOf' | 'chatPage' | 'delete' | 'capacityAvailable' | 'stop' | 'unattendedStartMode' | 'markUnattended' | 'markHeld' | 'awaitsApproval' | 'turnOver'> & Partial<Pick<ConversationService, 'respond' | 'userAnswers'>>
   // The agent a channel speaks as; null once it is gone.
   profile: (id: string) => AgentProfile | null
   // The mode the user holds an agent to, as its agent has it (AgentProfileService.heldMode): what an
@@ -212,8 +212,9 @@ export class ChannelService {
   private readonly retooled = new Set<string>()
   // Questions whose asker was told their answer waits on the owner: once is enough.
   private readonly toldWaiting = new Set<string>()
-  // Pending Feishu/Lark approval cards keyed by callback token.
-  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; place: string; toolTitle: string; detail: string | null; approverLabel: string; resolved: boolean; settled: 'allow' | 'deny' | null; outboxId: string; messageId: string | null }>()
+  // Pending Feishu/Lark approval cards keyed by callback token (one DM delivery per owner).
+  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; toolTitle: string; detail: string | null; approverLabel: string; resolved: boolean; settled: 'allow' | 'deny' | null; deliveries: Array<{ place: string; outboxId: string; messageId: string | null }> }>()
+  private approvalResponder: ((conversationId: string, requestId: string, decision: 'allow' | 'deny') => Promise<void>) | null = null
 
   constructor(private readonly store: ChannelStore, private readonly options: ChannelServiceOptions) {
     this.now = options.now ?? Date.now
@@ -479,16 +480,41 @@ export class ChannelService {
     return this.approvalOwners(channel).length > 0
   }
 
-  // The desktop (or another path) settled an approval: grey the Feishu card and drop the pending click.
+  // Shared owner-approval path (same as desktop conversations.respond): wired by rpc-handlers.
+  setApprovalResponder(responder: (conversationId: string, requestId: string, decision: 'allow' | 'deny') => Promise<void>): void {
+    this.approvalResponder = responder
+  }
+
+  private canRespondApproval(): boolean {
+    return Boolean(this.approvalResponder || this.options.conversations.respond)
+  }
+
+  private async respondApproval(conversationId: string, requestId: string, decision: 'allow' | 'deny'): Promise<void> {
+    if (this.approvalResponder) {
+      await this.approvalResponder(conversationId, requestId, decision)
+      return
+    }
+    if (!this.options.conversations.respond) throw new Rejection('approval-unavailable', 'no approval responder')
+    this.options.conversations.userAnswers?.(conversationId, requestId)
+    await this.options.conversations.respond(conversationId, requestId, { decision })
+    this.approvalSettled(conversationId, requestId, decision)
+  }
+
+  // The desktop or a Feishu card settled an approval: grey every owner's card and drop the pending click.
   approvalSettled(conversationId: string, requestId: string, decision: 'allow' | 'deny'): void {
     for (const [token, pending] of this.pendingApprovals) {
       if (pending.conversationId !== conversationId || pending.requestId !== requestId || pending.resolved) continue
       pending.resolved = true
       pending.settled = decision
       const channel = this.store.channel(pending.channelId)
-      if (!channel || !pending.messageId) return
-      this.pendingApprovals.delete(token)
-      this.updateApprovalCard(channel, token, pending, decision, pending.messageId)
+      if (channel) {
+        for (const delivery of pending.deliveries) {
+          if (delivery.messageId) this.updateApprovalCard(channel, token, delivery.place, pending, decision, delivery.messageId)
+        }
+      }
+      if (!channel || pending.deliveries.every((delivery) => delivery.messageId !== null)) {
+        this.pendingApprovals.delete(token)
+      }
       return
     }
   }
@@ -703,7 +729,7 @@ export class ChannelService {
     const isFeishu = answering.channel.platform === 'feishu' || answering.channel.platform === 'lark'
     const targetConvId = approvalConversationId ?? conversationId
     const approvers = this.approvalOwners(answering.channel)
-    if (isFeishu && approvalRequestId && this.options.conversations.respond && approvers.length > 0) {
+    if (isFeishu && approvalRequestId && this.canRespondApproval() && approvers.length > 0) {
       let toolTitle = '工具调用'
       let detail: string | null = null
       try {
@@ -724,29 +750,32 @@ export class ChannelService {
         allowToken: `perm:allow:${token}`,
         denyToken: `perm:deny:${token}`
       })
-      const outboxId = this.enqueue(answering.channel, running ? request.id : null, 'card', {
-        place: reply.place,
-        thread: reply.thread,
-        target: null,
-        text: null,
-        emoji: null,
-        card,
-        cardId: null
-      })
+      const deliveries: Array<{ place: string; outboxId: string; messageId: string | null }> = []
+      for (const owner of approvers) {
+        const place = `user:${owner}`
+        const outboxId = this.enqueue(answering.channel, null, 'card', {
+          place,
+          thread: null,
+          target: null,
+          text: null,
+          emoji: null,
+          card,
+          cardId: null,
+          recipient: owner
+        })
+        deliveries.push({ place, outboxId, messageId: null })
+      }
       this.pendingApprovals.set(token, {
         channelId: answering.channel.id,
         conversationId: targetConvId,
         requestId: approvalRequestId,
-        place: reply.place,
         toolTitle,
         detail,
         approverLabel,
         resolved: false,
         settled: null,
-        outboxId,
-        messageId: null
+        deliveries
       })
-      return
     }
     // On WeCom a message of its own, leaving the reply's stream open for the answer.
     this.enqueue(answering.channel, running ? request.id : null, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
@@ -1062,27 +1091,26 @@ export class ChannelService {
     if (!approvers.includes(event.user)) {
       return { kind: 'error', text: '仅限主人本人审批。' }
     }
-    if (!this.options.conversations.respond) {
+    if (!this.canRespondApproval()) {
       return { kind: 'error', text: '请在 Antumi 桌面端处理。' }
     }
+    const clickedPlace = `user:${event.user}`
+    const clickedDelivery = pending.deliveries.find((delivery) => delivery.place === clickedPlace && delivery.messageId === null)
+    if (clickedDelivery && event.messageId) clickedDelivery.messageId = event.messageId
     try {
-      await this.options.conversations.respond(pending.conversationId, pending.requestId, { decision })
+      await this.respondApproval(pending.conversationId, pending.requestId, decision)
     } catch {
       pending.resolved = true
       this.pendingApprovals.delete(token)
       return { kind: 'info', text: '该审批已在 Antumi 端处理或已失效。' }
     }
-    pending.resolved = true
-    pending.settled = decision
-    this.pendingApprovals.delete(token)
-    this.updateApprovalCard(channel, token, pending, decision, event.messageId)
     return { kind: 'success', text: decision === 'allow' ? '已允许，正在继续执行。' : '已拒绝本次操作。' }
   }
 
-  private updateApprovalCard(channel: StoredChannel, token: string, pending: { place: string; toolTitle: string; detail: string | null; approverLabel: string }, decision: 'allow' | 'deny', messageId: string | null): void {
+  private updateApprovalCard(channel: StoredChannel, token: string, place: string, pending: { toolTitle: string; detail: string | null; approverLabel: string }, decision: 'allow' | 'deny', messageId: string | null): void {
     if (!messageId) return
     this.enqueue(channel, null, 'update', {
-      place: pending.place,
+      place,
       thread: null,
       target: messageId,
       text: null,
@@ -1371,7 +1399,9 @@ export class ChannelService {
     const secret = current.wecom ? this.options.credentials.get(credentialProvider(channel), channel.id)?.payload.secret : null
     const hide = [email, secret].filter((value): value is string => !!value)
     const body = [text, ...current.notes].join('\n\n')
-    const { messages, redacted } = channelMessages(channel.platform, body, { home: this.home, roots, hide })
+    const formatted = formatChannelAnswer(channel.platform, body, { home: this.home, roots, hide })
+    const messages = inPieces(formatted.text, channelPlatform(channel.platform).textLimit, channelPlatform(channel.platform).textBytes)
+    const redacted = formatted.redacted
     const pieces = redacted ? [...messages, SAY.redactedNote] : messages.length ? messages : [SAY.noAnswer]
     const addressed = this.replyTo(request, thread)
     const isFeishu = channel.platform === 'feishu' || channel.platform === 'lark'
@@ -1386,9 +1416,12 @@ export class ChannelService {
       ...step,
       title: redact(withoutMachinePaths(step.title, this.home, roots), hide).text
     }))
-    const replyCard = isFeishu
+    const cardBody = formatted.text.trim()
+      ? (redacted ? `${formatted.text}\n\n${SAY.redactedNote}` : formatted.text)
+      : (redacted ? SAY.redactedNote : SAY.noAnswer)
+    const candidateCard = isFeishu
       ? buildFeishuReplyCard({
-        body: pieces[0] ?? SAY.noAnswer,
+        body: cardBody,
         durationMs,
         usage: stats?.turnUsage ?? null,
         metering: stats?.turnMetering ?? null,
@@ -1401,7 +1434,11 @@ export class ChannelService {
         showExecutionStats: channel.showExecutionStats === true
       })
       : null
-    const postPieces = replyCard ? pieces.slice(1) : pieces
+    // Keep the whole reply in one card when it fits; otherwise fall back wholly to plain-text pieces.
+    const replyCard = candidateCard && Buffer.byteLength(JSON.stringify(candidateCard), 'utf8') <= FEISHU_CARD_MAX_BYTES
+      ? candidateCard
+      : null
+    const postPieces = replyCard ? [] : pieces
     this.store.transaction(() => {
       this.store.updateRequest(request.id, { state: 'answered', endedAt, totalTokens, redacted })
       if (replyCard) {
@@ -1591,12 +1628,13 @@ export class ChannelService {
       if (row.op === 'card' && row.payload.cardId) this.store.updateCard(row.payload.cardId, { messageId: platformId }, this.now())
       if (row.op === 'card' && platformId) {
         for (const [token, pending] of this.pendingApprovals) {
-          if (pending.outboxId !== outboxId) continue
-          pending.messageId = platformId
+          const delivery = pending.deliveries.find((each) => each.outboxId === outboxId)
+          if (!delivery) continue
+          delivery.messageId = platformId
           if (pending.resolved && pending.settled) {
-            this.pendingApprovals.delete(token)
             const channel = this.store.channel(pending.channelId)
-            if (channel) this.updateApprovalCard(channel, token, pending, pending.settled, platformId)
+            if (channel) this.updateApprovalCard(channel, token, delivery.place, pending, pending.settled, platformId)
+            if (pending.deliveries.every((each) => each.messageId !== null)) this.pendingApprovals.delete(token)
           }
         }
       }
@@ -1608,6 +1646,14 @@ export class ChannelService {
         const unknown = outcome === 'unknown'
         this.store.outboxTerminal(outboxId, unknown ? 'unknown' : 'failed',
           error ?? (unknown ? 'channel-delivery-unconfirmed' : 'channel-delivery-refused'))
+        if (row.op === 'card') {
+          for (const [token, pending] of this.pendingApprovals) {
+            const index = pending.deliveries.findIndex((each) => each.outboxId === outboxId)
+            if (index < 0) continue
+            pending.deliveries.splice(index, 1)
+            if (pending.resolved && pending.deliveries.every((each) => each.messageId !== null)) this.pendingApprovals.delete(token)
+          }
+        }
       }
     }
     if (row.reportId) this.options.reports?.posted(row.reportId)

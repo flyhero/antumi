@@ -189,11 +189,17 @@ export function inPieces(text: string, limit: number, bytes = false): string[] {
 
 export const TOO_LONG = '\n\n（回答过长，已截断）'
 
-// An agent's answer as the messages to post for it.
-export function channelMessages(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { messages: string[]; redacted: boolean } {
+// An agent's answer formatted for a platform, before splitting into messages.
+export function formatChannelAnswer(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { text: string; redacted: boolean } {
   const cut = answer.length > MAX_CHANNEL_ANSWER_CHARS ? answer.slice(0, MAX_CHANNEL_ANSWER_CHARS).replace(/[\uD800-\uDBFF]$/, '') + TOO_LONG : answer
   const safe = redact(withoutMachinePaths(cut, context.home, context.roots), context.hide)
-  return { messages: inPieces(FORMATTERS[platform](safe.text), channelPlatform(platform).textLimit, channelPlatform(platform).textBytes), redacted: safe.redacted }
+  return { text: FORMATTERS[platform](safe.text), redacted: safe.redacted }
+}
+
+// An agent's answer as the messages to post for it.
+export function channelMessages(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { messages: string[]; redacted: boolean } {
+  const { text, redacted } = formatChannelAnswer(platform, answer, context)
+  return { messages: inPieces(text, channelPlatform(platform).textLimit, channelPlatform(platform).textBytes), redacted }
 }
 
 // A sentence of core's own (a refusal, a failure), which needs no more than escaping.
@@ -295,6 +301,9 @@ function formatCompactTokens(value: number): string {
   }
   return String(Math.max(0, Math.round(value)))
 }
+
+// Feishu/Lark interactive cards cap their JSON content at 30 KB; stay below it with margin.
+export const FEISHU_CARD_MAX_BYTES = 28_000
 
 const MAX_CARD_TOOL_STEPS = 25
 const MAX_CARD_TOOL_TITLE_CHARS = 120

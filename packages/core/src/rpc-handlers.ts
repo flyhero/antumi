@@ -552,6 +552,9 @@ export function createRpcHandlers(
     },
     respond: respondAsUser
   })
+  channels?.setApprovalResponder(async (id, requestId, decision) => {
+    await respondAsUser(id, requestId, { decision })
+  })
   const squadService = () => {
     if (!squads) throw new Rejection('squad-unavailable')
     return squads

@@ -1753,6 +1753,11 @@ export async function accountCheckinStatus(agent: AgentKind, id: string): Promis
   return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
 }
 
+// Today's check-in of a single-account agent whose status core only reads (Doubao's); null when this core cannot read one.
+export async function nativeAccountCheckinStatus(agent: AgentKind): Promise<AccountCheckin | null> {
+  return await perform((rpc) => rpc.call('accounts.nativeCheckinStatus', { agent }))
+}
+
 // Claims today's, waiting for core to read the balance again when it did.
 export async function claimAccountCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim | null> {
   return await perform((rpc) => rpc.call('accounts.claimCheckin', { agent, id }))
@@ -1765,6 +1770,11 @@ export function useAccountCheckinStatusSupported(): boolean {
 // Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
 export function useAccountOwnCheckinSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
+}
+
+// Whether core reads today's check-in of a single-account agent without claiming it (accounts.nativeCheckinStatus).
+export function useAccountNativeCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-native-checkin-status') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).

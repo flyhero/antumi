@@ -13,7 +13,7 @@ export type AgentDescriptor = {
   shortLabel?: string
   // Required in system.hello reads before sending this agent to a client with a closed enum.
   clientRead?: string
-  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin'>> }
+  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin' | 'nativeCheckin'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
   // How Antumi delivers start-up instructions to this agent. Unset means 'first-message'
@@ -131,6 +131,10 @@ export type AgentDescriptor = {
   // that claims it every day says of it; deviceMissing: what this computer needs before it can claim one (AccountCheckin.blocked);
   // signInUnsupported: what an account is told whose kind of sign-in has no check-in to read (AccountCheckin.unsupported).
   accountCheckin?: { sites: readonly string[]; enable: { label: string; hint: string }; hint: string; deviceMissing: string; signInUnsupported?: string }
+  // For a single-account agent whose check-in status is only read, never claimed (Doubao's): signInUnsupported is what an
+  // account is told where its sign-in cannot be read to show the status; deviceMissing: what this computer needs before it
+  // can be read; appUrl: the link that opens the app the user checks in in.
+  nativeCheckin?: { signInUnsupported: string; deviceMissing: string; appUrl: string }
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.

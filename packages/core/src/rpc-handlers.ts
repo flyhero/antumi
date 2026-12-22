@@ -31,6 +31,7 @@ import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-v
 import { ConversationPreviews } from './conversation-previews'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import { readNativeCheckinStatus } from './native-checkin'
 import { sendSourceRunMessage } from './source-run-reconcile'
 import { localSkillFolders } from './local-skills'
 import type { PluginService } from './plugin-service'
@@ -1007,6 +1008,7 @@ export function createRpcHandlers(
     'accounts.setCheckin': ({ agent, id, checkin }) => accountStore().setCheckin(agent, id, checkin),
     'accounts.setCheckinEnabled': ({ agent, enabled }) => accountStore().setCheckinEnabled(agent, enabled),
     'accounts.checkinStatus': ({ agent, id }) => accountStore().checkinStatus(agent, id),
+    'accounts.nativeCheckinStatus': ({ agent }) => readNativeCheckinStatus(agent),
     'accounts.claimCheckin': async ({ agent, id }) => {
       const result = await accountStore().claimCheckin(agent, id)
       // Refresh the balance before replying so both readings update together.

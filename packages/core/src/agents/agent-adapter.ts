@@ -88,6 +88,15 @@ export type CheckinClaim =
   | { claimed: true; credit: number | null; streakDays: number | null }
   | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' | CheckinBlock }
 
+// Today's check-in of a single-account agent that only reads it from its own sign-in and never claims
+// it (Doubao's): null where it is not signed in, and a CheckinReading that may have active true.
+export type NativeCheckinSupport = {
+  timezone: string
+  // 'unsupported-sign-in' where this computer cannot read the agent's sign-in for it, 'device-missing' where it lacks the
+  // app the status is read with.
+  status(): Promise<CheckinReading | 'unsupported-sign-in' | 'device-missing' | null>
+}
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
@@ -299,6 +308,8 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
+  // Read-only daily check-in status for a single-account agent without managed account folders (Doubao's).
+  readonly nativeCheckin?: NativeCheckinSupport
   nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.

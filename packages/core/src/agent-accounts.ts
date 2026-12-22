@@ -133,6 +133,16 @@ function support(agent: AgentKind): AccountSupport {
   return accounts
 }
 
+// A single-account agent whose card keeps a local label (Doubao's): its default slot exists for rename and
+// check-in status, though it has no managed account folders.
+function hasNativeAccountSlot(agent: AgentKind): boolean {
+  return !accountsSupported(agent) && Boolean(agentDescriptor(agent).nativeCheckin && adapterOf(agent).nativeCheckin)
+}
+
+function hasAccountSlot(agent: AgentKind, id: string): boolean {
+  return accountsSupported(agent) || (id === DEFAULT_ACCOUNT && hasNativeAccountSlot(agent))
+}
+
 // One account as usage polling sees it: its folder, what the store already knows of its sign-in, and
 // a way to read that again before a reading, so a slot that changed hands does not keep old numbers.
 export type AccountUsageHome = {
@@ -328,9 +338,10 @@ export class AgentAccountStore {
   }
 
   private allSlots(): Saved[] {
-    return AGENT_KINDS.filter(accountsSupported).flatMap((agent) => {
+    return AGENT_KINDS.filter((agent) => accountsSupported(agent) || hasNativeAccountSlot(agent)).flatMap((agent) => {
       const own = this.saved.find((each) => each.agent === agent && each.id === DEFAULT_ACCOUNT)
-      return [own ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, createdAt: 0 }, ...this.saved.filter((each) => each.agent === agent && each.id !== DEFAULT_ACCOUNT)]
+      const rest = accountsSupported(agent) ? this.saved.filter((each) => each.agent === agent && each.id !== DEFAULT_ACCOUNT) : []
+      return [own ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, createdAt: 0 }, ...rest]
     })
   }
 
@@ -1106,7 +1117,7 @@ export class AgentAccountStore {
   }
 
   async rename(agent: AgentKind, id: string, label: string | null): Promise<AgentAccount> {
-    support(agent)
+    if (!hasAccountSlot(agent, id)) support(agent)
     return this.serially(async () => {
       this.require(agent, id)
       // What the file keeps of it, not what the list shows (a site its sign-in says, which it never signs in with).
@@ -1295,7 +1306,7 @@ export class AgentAccountStore {
       void this.deps.waitForExit(terminal.id).then(async (exitCode) => {
         try {
           if (exitCode === 0) await accounts?.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
-          const reading = accounts ? await this.check(agent, id) : null
+          const reading = accounts || hasAccountSlot(agent, id) ? await this.check(agent, id) : null
           if (added) {
             const same = this.signedIn.get(key(agent, id)) ? sameSignIn(this.list().accounts, this.require(agent, id), this.signedIn) : null
             // Only a reading that says it is not signed in drops it: one that could not tell (its CLI being
@@ -1449,7 +1460,7 @@ export class AgentAccountStore {
   }
 
   private find(agent: AgentKind, id: string): Saved | null {
-    if (!accountsSupported(agent)) return null
+    if (!hasAccountSlot(agent, id)) return null
     return this.saved.find((each) => each.agent === agent && each.id === id) ??
       (id === DEFAULT_ACCOUNT ? { id, agent, label: null, email: null, plan: null, createdAt: 0 } : null)
   }

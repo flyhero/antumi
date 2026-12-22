@@ -154,6 +154,8 @@ declare global {
       voiceEnsurePermission?(): Promise<unknown>
       voiceTranscribe?(request: unknown): Promise<unknown>
       voiceOpenExternal?(url: string): Promise<unknown>
+      // Opens the agent's own app where the user does its check-in; absent from a main older than the renderer.
+      openCheckinApp?(agent: string): Promise<unknown>
       onVoiceInstallState?(listener: (state: unknown) => void): () => void
     }
   }
@@ -828,4 +830,9 @@ export function onDesktopPetAction(listener: (value: DesktopPetAction) => void):
 
 export function onDesktopPetMainState(listener: (alive: boolean) => void): () => void {
   return window.antumi?.onDesktopPetMainState?.(listener) ?? (() => {})
+}
+
+// Opens the agent's own app (Windows only) where the user does the check-in themselves; false where it cannot.
+export async function openCheckinApp(agent: string): Promise<boolean> {
+  return (await window.antumi?.openCheckinApp?.(agent).catch(() => false)) === true
 }

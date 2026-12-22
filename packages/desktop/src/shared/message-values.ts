@@ -6173,6 +6173,9 @@ export interface MessageValues {
   "AgentAccounts.checkinSignInMissing": NoValues
   "AgentAccounts.checkinSignInExpired": NoValues
   "AgentAccounts.checkinSignInClaimExpired": NoValues
+  "AgentAccounts.checkinOpenApp": { value1: unknown }
+  "AgentAccounts.checkinOpenAppFailed": { value1: unknown }
+  "AgentAccounts.checkinReadOnlyHint": { value1: unknown }
   "AgentAccounts.browserSignIn": NoValues
   "AgentAccounts.browserSignInAgain": NoValues
   "AgentAccounts.browserOpen": NoValues

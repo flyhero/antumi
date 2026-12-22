@@ -67,6 +67,53 @@ describe('account settings availability', () => {
     expect(render()).not.toContain('>登录</button>')
   })
 
+  it('shows the Doubao native account with balance, rename menu and read-only check-in row', () => {
+    const doubaoCheck = { ...check('doubao', 'ok'), nativeAccountLogin: true as const, signedIn: true }
+    const usage: AgentUsage = {
+      agent: 'doubao',
+      account: 'default',
+      status: 'ok',
+      plan: '免费体验',
+      error: null,
+      updatedAt: Date.now(),
+      resetCredits: null,
+      windows: [],
+      wallet: { balance: '9865', hasCredits: true, unlimited: false }
+    }
+    useCore.setState({
+      rpc: { features: ['account-native-checkin-status'] } as never,
+      environment: { ...environment, checks: [doubaoCheck] },
+      accounts: { accounts: [account('doubao', { label: '我的豆包', signedIn: true, plan: '免费体验' })], active: {}, autoSwitch: true },
+      accountUsage: [usage]
+    })
+    const html = render()
+    expect(html).toContain('aria-label="豆包"')
+    expect(html).toContain('我的豆包')
+    expect(html).toContain('9865')
+    expect(html).toContain('今日签到')
+    expect(html).toContain('正在查询签到状态…')
+    expect(html).toContain('aria-haspopup="menu"')
+    expect(html).not.toContain('添加豆包账号')
+    expect(html).not.toContain('每天自动签到')
+    expect(html).not.toContain('启用豆包签到')
+  })
+
+  it('keeps the Doubao sign-in unknown where core cannot tell, and shows no balance line where none is read', () => {
+    const doubaoCheck = { ...check('doubao', 'ok'), nativeAccountLogin: true as const, signedIn: null }
+    useCore.setState({
+      environment: { ...environment, checks: [doubaoCheck] },
+      accounts: { accounts: [account('doubao', { signedIn: false, authState: 'failed' })], active: {}, autoSwitch: true },
+      accountUsage: []
+    })
+    expect(render()).not.toContain('未登录')
+    useCore.setState({
+      environment: { ...environment, checks: [{ ...doubaoCheck, signedIn: true }] },
+      accounts: { accounts: [account('doubao', { signedIn: true })], active: {}, autoSwitch: true }
+    })
+    expect(render()).toContain('已登录')
+    expect(render()).not.toContain('settings-quota-note')
+  })
+
   it('waits for installation checks before offering sign-in', () => {
     useCore.setState({ environment: null })
     expect(render()).toContain('正在读取账号')

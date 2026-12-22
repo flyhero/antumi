@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +10,7 @@ import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { CredentialStore } from './credential-store'
 import { fakeChatDaemon } from './fake-chat-agent'
+import { PlanUsageService, PLAN_USAGE_READERS, externalPlanUsageReader } from './plan-usage'
 import { ProjectRegistry } from './project-registry'
 import { QuotaAlerts } from './quota-alerts'
 import { ModelProviderStore, modelProvidersFor } from './model-providers'
@@ -294,6 +295,105 @@ describe('ModelProviderStore', () => {
       expect((await reloaded.save(custom({ id: broken.id, name: 'Renamed Broken', apiKey: null }))).name).toBe('Renamed Broken')
     } finally {
       log.mockRestore()
+    }
+  })
+
+  it('binds external reader approval and plan identity to each provider instance', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
+    const first = await store.save(custom({ name: 'First Reader', apiKey: null, quotaReader }), { allowMissingKey: true })
+    const second = await store.save(custom({ name: 'Second Reader', apiKey: null, quotaReader }), { allowMissingKey: true })
+    await store.authorizeQuotaReader(first.id, quotaReader.command, quotaReader.args)
+    expect(store.get(first.id)?.quotaReaderAuthorized).toBe(true)
+    expect(store.get(second.id)?.quotaReaderAuthorized).toBe(false)
+    // Copying one instance's approval onto another with the same program and addresses grants nothing.
+    const raw = JSON.parse(await readFile(file, 'utf8')) as { providers: Array<{ id: string; quotaReaderApproval?: string }> }
+    const from = raw.providers.find((provider) => provider.id === first.id)
+    const to = raw.providers.find((provider) => provider.id === second.id)
+    if (!from?.quotaReaderApproval || !to) throw new Error('expected two saved providers')
+    to.quotaReaderApproval = from.quotaReaderApproval
+    await writeFile(file, JSON.stringify(raw))
+    const reloaded = new ModelProviderStore(file, credentials)
+    await reloaded.load()
+    expect(reloaded.get(first.id)?.quotaReaderAuthorized).toBe(true)
+    expect(reloaded.get(second.id)?.quotaReaderAuthorized).toBe(false)
+    await reloaded.authorizeQuotaReader(second.id, quotaReader.command, quotaReader.args)
+    const targets = reloaded.planUsageTargets()
+    expect(targets.find((entry) => entry.provider.id === first.id)?.identity)
+      .not.toBe(targets.find((entry) => entry.provider.id === second.id)?.identity)
+  })
+
+  it('keeps an authorized external reader reading across key, header and API auth changes at the same URLs', async () => {
+    const statePath = path.join(dir, 'reader-state.json')
+    const logPath = path.join(dir, 'reader-runs.log')
+    const readerScript = path.join(dir, 'synthetic-reader.mjs')
+    writeFileSync(readerScript, `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      const [statePath, logPath] = process.argv.slice(-2)
+      appendFileSync(logPath, 'run\\n')
+      const state = JSON.parse(readFileSync(statePath, 'utf8'))
+      if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs))
+      process.stdout.write(JSON.stringify(state.output))
+    `)
+    const output = { plan: 'External Plan', windows: [{ kind: 'session', usedPercent: 25, windowMinutes: 300, resetsAt: null }] }
+    writeFileSync(statePath, JSON.stringify({ output }))
+    const runs = () => existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).length : 0
+    const clock = { now: 1_000 }
+    let planUsage: PlanUsageService | undefined
+    store = new ModelProviderStore(file, credentials, () => planUsage?.sync(), (kind) => `${kind}-${++seq}`)
+    await store.load()
+    const reader = { enabled: true, command: process.execPath, args: [readerScript, statePath, logPath] }
+    const saved = await store.save(custom({ name: 'External Relay', quotaReader: reader, headers: { 'X-Client': 'one' } }))
+    await store.authorizeQuotaReader(saved.id, reader.command, reader.args)
+    planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => store.planUsageTargets(), (id, identity, usage) => store.setPlanUsage(id, identity, usage), () => clock.now, externalPlanUsageReader)
+    planUsage.start()
+    const target = () => store.planUsageTargets().find((entry) => entry.provider.id === saved.id)
+    try {
+      await vi.waitFor(() => expect(store.get(saved.id)?.planUsage).toMatchObject({ status: 'ok', plan: 'External Plan', updatedAt: 1_000 }))
+      expect(runs()).toBe(1)
+      const first = store.get(saved.id)?.planUsage
+      const identity = target()?.identity
+
+      // Another key and another header set the same external reader, add no run and keep the reading.
+      clock.now = 2_000
+      const rotated = await store.save(custom({ id: saved.id, name: 'External Relay', apiKey: 'sk-new-key-654', headers: { 'X-Client': 'two' } }))
+      expect(rotated.quotaReaderAuthorized).toBe(true)
+      expect(rotated.planUsage).toEqual(first)
+      expect(planUsage.get(saved.id)).toEqual(first)
+      expect(target()?.identity).toBe(identity)
+      expect(runs()).toBe(1)
+
+      // Changing how the model API authenticates at the same URL is not a reader change either.
+      clock.now = 2_500
+      const movedAuth = await store.save(custom({
+        id: saved.id, name: 'External Relay', apiKey: null, headers: { 'X-Client': 'two' },
+        anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'api_key', env: { API_TIMEOUT_MS: '1500' } }
+      }))
+      expect(movedAuth.quotaReaderAuthorized).toBe(true)
+      expect(movedAuth.planUsage).toEqual(first)
+      expect(planUsage.get(saved.id)).toEqual(first)
+      expect(target()?.identity).toBe(identity)
+      expect(runs()).toBe(1)
+
+      // A read already in flight when an ordinary save rotates fields it does not depend on still
+      // belongs to this instance, and no second run starts.
+      writeFileSync(statePath, JSON.stringify({ delayMs: 300, output: { ...output, plan: 'Late Plan' } }))
+      await store.revokeQuotaReader(saved.id)
+      expect(store.get(saved.id)?.planUsage).toBeUndefined()
+      clock.now = 3_000
+      await store.authorizeQuotaReader(saved.id, reader.command, reader.args)
+      const authorizedTarget = target()?.identity
+      await vi.waitFor(() => expect(runs()).toBe(2))
+      const inFlight = await store.save(custom({
+        id: saved.id, name: 'External Relay', apiKey: 'sk-new-key-9999', headers: { 'X-Client': 'three' },
+        anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'api_key', env: { API_TIMEOUT_MS: '1500' } }
+      }))
+      expect(inFlight.quotaReaderAuthorized).toBe(true)
+      expect(target()?.identity).toBe(authorizedTarget)
+      await vi.waitFor(() => expect(store.get(saved.id)?.planUsage).toMatchObject({ status: 'ok', plan: 'Late Plan', updatedAt: 3_000 }))
+      expect(planUsage.get(saved.id)).toEqual(store.get(saved.id)?.planUsage)
+      expect(runs()).toBe(2)
+    } finally {
+      await planUsage.stop()
     }
   })
 

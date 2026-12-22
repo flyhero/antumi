@@ -546,6 +546,95 @@ describe('portable config transfer', () => {
     }
   })
 
+  it('keeps local reader trust, cache and import notes aligned when an import omits the reader and only clears a dead key or changes API auth', async () => {
+    let planUsage: PlanUsageService | undefined
+    const h = harness('test', () => planUsage?.sync())
+    const statePath = path.join(h.dir, 'reader-state.json')
+    const logPath = path.join(h.dir, 'reader-runs.log')
+    const scriptPath = path.join(h.dir, 'synthetic-reader.mjs')
+    writeFileSync(scriptPath, `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      const [statePath, logPath] = process.argv.slice(-2)
+      appendFileSync(logPath, 'run\\n')
+      const state = JSON.parse(readFileSync(statePath, 'utf8'))
+      if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs))
+      process.stdout.write(JSON.stringify(state.output))
+    `)
+    const output = { plan: 'Imported Plan', windows: [{ kind: 'session', usedPercent: 10, windowMinutes: 300, resetsAt: null }] }
+    writeFileSync(statePath, JSON.stringify({ output }))
+    const runs = () => existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).length : 0
+    const reader = { enabled: true, command: process.execPath, args: [scriptPath, statePath, logPath] }
+    try {
+      const local = await h.providers.save({
+        id: null, name: 'Local Relay', preset: 'custom', apiKey: 'sk-initial-key-654', agents: ['claude'],
+        anthropic: { baseUrl: 'https://relay.example.com/anthropic', auth: 'auth_token', env: {} }, openai: null, gemini: null,
+        models, defaultModel: 'model-one', smallModel: 'model-one', quotaReader: reader
+      })
+      await h.providers.authorizeQuotaReader(local.id, reader.command, reader.args)
+      planUsage = new PlanUsageService({}, () => h.providers.planUsageTargets(), (id, identity, usage) => h.providers.setPlanUsage(id, identity, usage), () => Date.now(), externalPlanUsageReader)
+      planUsage.start()
+      await vi.waitFor(() => expect(planUsage?.get(local.id)).toMatchObject({ status: 'ok', plan: 'Imported Plan' }))
+      expect(runs()).toBe(1)
+      const before = h.providers.get(local.id)?.planUsage
+      if (!before) throw new Error('expected a reading')
+      const identity = h.providers.planUsageTargets().find((entry) => entry.provider.id === local.id)?.identity
+
+      // An import without a reader that clears a keyRef whose credential is gone keeps the local
+      // program, authorization and cached reading, and runs nothing new.
+      const ref = h.credentials.instances('model-provider').find((entry) => entry.startsWith(`${local.id}.`))
+      if (!ref) throw new Error('expected a saved model provider credential')
+      await h.credentials.delete('model-provider', ref)
+      expect(h.providers.get(local.id)?.hasKey).toBe(false)
+      const exported = h.service.export(['modelProviders'])
+      expect(exported.modelProviders[0]?.quotaReader).toBeUndefined()
+      const entry = exported.modelProviders[0]
+      if (!entry) throw new Error('expected an exported provider')
+      const deadPreview = h.service.preview(JSON.stringify(exported))
+      expect(deadPreview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('配置和授权') }),
+        expect.objectContaining({ code: 'credential-missing', message: expect.stringContaining('API Key') })
+      ]))
+      const deadResult = await h.service.import({ token: deadPreview.token })
+      expect(deadResult.failed).toEqual([])
+      expect(deadResult.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('配置和授权') })
+      ]))
+      expect(h.providers.get(local.id)).toMatchObject({ hasKey: false, quotaReader: reader, quotaReaderAuthorized: true, planUsage: before })
+      expect(planUsage.get(local.id)).toEqual(before)
+      expect(h.providers.planUsageTargets().find((entry) => entry.provider.id === local.id)?.identity).toBe(identity)
+      expect(runs()).toBe(1)
+
+      // Changing only how the model API authenticates at the same URL keeps the reader's trust,
+      // cache and timestamp; the preview, receipt and final state all say the same thing.
+      const changedAuth = { ...entry, anthropic: { ...entry.anthropic!, auth: 'api_key' as const, env: { API_TIMEOUT_MS: '1500' } } }
+      const authBundle = JSON.stringify({ ...exported, modelProviders: [changedAuth] })
+      const authPreview = h.service.preview(authBundle)
+      const authPreviewNotes = authPreview.items.find((item) => item.category === 'modelProviders')?.notes
+      expect(authPreviewNotes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('配置和授权') })
+      ]))
+      expect(authPreviewNotes).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+      ]))
+      const authResult = await h.service.import({ token: authPreview.token })
+      expect(authResult.failed).toEqual([])
+      expect(authResult.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('配置和授权') })
+      ]))
+      expect(authResult.notes).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+      ]))
+      expect(h.providers.get(local.id)).toMatchObject({
+        anthropic: changedAuth.anthropic, quotaReader: reader, quotaReaderAuthorized: true, planUsage: before
+      })
+      expect(planUsage.get(local.id)).toEqual(before)
+      expect(h.providers.planUsageTargets().find((entry) => entry.provider.id === local.id)?.identity).toBe(identity)
+      expect(runs()).toBe(1)
+    } finally {
+      await planUsage?.stop()
+    }
+  })
+
   it('asks for an upgrade when a newer app wrote a value this one does not know', () => {
     const target = harness('0.23.1')
     const file = { schemaVersion: 1, kind: 'antumi-config', createdAt: 1, source: { appVersion: '0.24.0' }, agents: [{ sourceId: '00000000-0000-4000-8000-000000000001', groupName: null, fields: { name: 'New', agent: 'future-agent' } }] }

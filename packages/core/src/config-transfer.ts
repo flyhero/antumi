@@ -47,7 +47,7 @@ import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
 import type { DiscussionPresetService } from './discussion-preset-service'
 import type { McpServerStore } from './mcp-servers'
-import type { ModelProviderStore } from './model-providers'
+import { providerAddresses, type ModelProviderStore } from './model-providers'
 import { Rejection } from './rejection'
 import type { SquadService } from './squad-service'
 
@@ -411,7 +411,7 @@ export class ConfigTransferService {
       }
       try {
         const previous = match.target
-        const sameAddress = previous !== null && addressesOf(previous) === addressesOf(provider)
+        const sameAddress = previous !== null && providerAddresses(previous) === providerAddresses(provider)
         const sameProvider = previous !== null && previous.preset === provider.preset && sameAddress
         const saved = await this.deps.providers.save(providerInput(provider, previous?.id ?? null, sameAddress ? previous : null), { allowMissingKey: true, id: provider.sourceId, fromImport: true })
         providerTargets.set(provider.sourceId, saved.id)
@@ -763,7 +763,7 @@ export class ConfigTransferService {
       const provider = bundle.modelProviders.find((entry) => entry.sourceId === sourceId)
       if (!provider) return notes
       const target = match.targetId ? this.deps.providers.list().find((entry) => entry.id === match.targetId) ?? null : null
-      const sameAddress = target !== null && addressesOf(target) === addressesOf(provider)
+      const sameAddress = target !== null && providerAddresses(target) === providerAddresses(provider)
       const sameProvider = target !== null && target.preset === provider.preset && sameAddress
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
@@ -965,10 +965,6 @@ function withoutUserinfo(text: string): string {
   } catch {
     return text
   }
-}
-
-function addressesOf(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
-  return JSON.stringify([provider.anthropic?.baseUrl ?? null, provider.openai?.chatUrl ?? null, provider.openai?.responsesUrl ?? null, provider.gemini?.baseUrl ?? null])
 }
 
 // Values are kept only where they were saved to go; a new or moved destination gets none.

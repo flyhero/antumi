@@ -236,7 +236,7 @@ export class ModelProviderStore {
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)
       if (input.apiKey === null && previous && !options.allowMissingKey) this.keptKey(previous.id, endpoints)
-      const keyKept = input.apiKey === null && previous !== null && this.keyOf(previous) !== null && addresses(this.shown(previous)) === addresses(endpoints)
+      const keyKept = input.apiKey === null && previous !== null && this.keyOf(previous) !== null && providerAddresses(this.shown(previous)) === providerAddresses(endpoints)
       const ids = input.models.map((model) => model.id)
       if (new Set(ids).size !== ids.length) throw new Rejection('model-provider-model-missing', '模型列表里有重复的名字')
       for (const model of [input.defaultModel, input.smallModel]) {
@@ -410,7 +410,7 @@ export class ModelProviderStore {
     const saved = id === null ? null : this.require(id)
     const apiKey = saved ? this.keyOf(saved) : null
     if (!saved || !apiKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
-    if (addresses(this.shown(saved)) !== addresses(endpoints)) throw new Rejection('model-provider-key-missing', '换了接口地址，要重新填 API Key')
+    if (providerAddresses(this.shown(saved)) !== providerAddresses(endpoints)) throw new Rejection('model-provider-key-missing', '换了接口地址，要重新填 API Key')
     return apiKey
   }
 
@@ -462,20 +462,24 @@ function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'o
     : { anthropic: MODEL_PROVIDER_PRESETS[input.preset].anthropic, openai: MODEL_PROVIDER_PRESETS[input.preset].openai, gemini: null }
 }
 
-// What a plan reading depends on: a reading taken under another is dropped. Every endpoint address
-// (Anthropic, OpenAI chat/responses and Gemini), the external quota program, whether it is enabled
-// and whether it is authorized all count.
+// What a plan reading depends on: a reading taken under another is dropped. A preset's plan is read
+// with its key and headers, so those count. A custom provider's external program is read without
+// the model key: its instance, preset, endpoint addresses, program, enabled state and authorization
+// count, while the key, headers and how the model API authenticates do not.
 function planIdentity(saved: Saved): string {
   const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
   const authorized = quotaReader !== null && saved.quotaReaderApproval === quotaReaderApprovalKey(saved, quotaReader)
+  if (saved.preset === 'custom') return JSON.stringify([saved.id, providerScope(saved), quotaReader, authorized])
   return JSON.stringify([providerScope(saved), saved.keyRef, saved.headers ?? {}, quotaReader, authorized])
 }
 
 type ProviderScopeFields = Pick<Saved, 'preset' | 'anthropic' | 'openai'> & { gemini?: Saved['gemini'] }
+type ApprovalFields = ProviderScopeFields & Pick<Saved, 'id'>
 
-// The provider a quota reader belongs to: its preset and every endpoint address.
+// The provider a quota reader belongs to: its preset and every endpoint address, not how the model
+// API authenticates or what headers it sends.
 function providerScope(provider: ProviderScopeFields): string {
-  return JSON.stringify([provider.preset, provider.anthropic ?? null, provider.openai ?? null, provider.gemini ?? null])
+  return JSON.stringify([provider.preset, providerAddresses(provider)])
 }
 
 function normalizeQuotaReader(reader: ExternalQuotaReader | null | undefined): ExternalQuotaReader | null {
@@ -489,9 +493,9 @@ function quotaReaderKey(reader: ExternalQuotaReader | null): string | null {
   return reader ? JSON.stringify([reader.enabled, reader.command, reader.args]) : null
 }
 
-function quotaReaderApprovalKey(provider: ProviderScopeFields, reader: ExternalQuotaReader | null): string | null {
-  const key = quotaReaderKey(reader)
-  return key === null ? null : JSON.stringify([key, providerScope(provider)])
+function quotaReaderApprovalKey(provider: ApprovalFields, reader: ExternalQuotaReader | null): string | null {
+  if (reader === null) return null
+  return JSON.stringify([provider.id, providerScope(provider), reader.enabled, reader.command, reader.args])
 }
 
 function sameArgs(left: readonly string[], right: readonly string[]): boolean {
@@ -504,8 +508,8 @@ function monitoredThreshold(saved: Saved): number | null | undefined {
   return saved.preset === 'custom' ? saved.newApiThreshold : undefined
 }
 
-// Where a key would be sent: what keeps one may differ in anything else.
-function addresses(endpoints: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
+// Every endpoint address (Anthropic, OpenAI chat/responses and Gemini), shared with config transfer.
+export function providerAddresses(endpoints: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
   return JSON.stringify([endpoints.anthropic?.baseUrl ?? null, endpoints.openai?.chatUrl ?? null, endpoints.openai?.responsesUrl ?? null, endpoints.gemini?.baseUrl ?? null])
 }
 

@@ -1,4 +1,4 @@
-import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, PeerAuditEvent, RemoteWork, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLanguage, t } from './i18n'
@@ -265,6 +265,13 @@ export type CoreState = {
   // And the page of what runs later: its routines, or its reservations (预约).
   routinesOpen: boolean
   routinesTab: RoutinesTab
+  // The node-activity page of cross-host traffic (docs/PRD 跨主机智能体团队, FR-06/FR-10/FR-11):
+  // what this node ran for other nodes, what settled and came back, and the trail of what crossed.
+  nodeActivityOpen: boolean
+  nodeActivityPeerId: string | null
+  nodeActivityKind: string | null
+  nodeActivityWorks: RemoteWork[]
+  nodeActivityAudit: PeerAuditEvent[]
   // The routines as core keeps them, each with how many of its runs the user has yet to look at;
   // empty on a core without them.
   routines: Routine[]
@@ -424,6 +431,11 @@ export const useCore = create<CoreState>()(() => ({
   worktreesOpen: false,
   routinesOpen: false,
   routinesTab: 'routines',
+  nodeActivityOpen: false,
+  nodeActivityPeerId: null,
+  nodeActivityKind: null,
+  nodeActivityWorks: [],
+  nodeActivityAudit: [],
   overviewOpen: true,
   guideOpen: false,
   overviewView: 'now',
@@ -926,7 +938,7 @@ export function toggleFilesPanel(): void {
 // What the user is looking at, which the files panel follows: a key that changes when they look
 // elsewhere, and the folders it has, null where it has none (a page, or nothing selected).
 export function filesContext(s: CoreState): { key: string; scope: FileScope | null } {
-  if (s.settingsOpen || s.overviewOpen || s.inboxOpen || s.worktreesOpen || s.routinesOpen || s.section === 'plugin') return { key: 'page', scope: null }
+  if (s.settingsOpen || s.overviewOpen || s.inboxOpen || s.worktreesOpen || s.routinesOpen || s.nodeActivityOpen || s.section === 'plugin') return { key: 'page', scope: null }
   if (s.section === 'discussions') {
     const discussion = s.selectedDiscussionId ? s.discussions[s.selectedDiscussionId] : undefined
     return { key: `discussion:${s.selectedDiscussionId ?? ''}`, scope: discussion?.projectPaths.length ? { conversationId: null, roots: discussion.projectPaths } : null }
@@ -999,7 +1011,7 @@ export function selectConversation(id: string | null): void {
   setSplitPanes(panesAfterSelect(savedPanes(), current, id))
   useCore.setState((s) => {
     const { [id ?? '']: _seen, ...unseen } = s.unseen
-    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, chatTodoReveal: s.section === 'conversations' && s.selectedConversationId === id ? s.chatTodoReveal : null, settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: false, unseen }
+    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, chatTodoReveal: s.section === 'conversations' && s.selectedConversationId === id ? s.chatTodoReveal : null, settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, nodeActivityOpen: false, conversationDraft: false, unseen }
   })
   if (id) markRoutineRunSeen(id)
 }
@@ -1104,12 +1116,13 @@ export function visibleConversationIds(
     | 'routinesOpen'
     | 'overviewOpen'
     | 'inboxOpen'
+    | 'nodeActivityOpen'
     | 'conversationDraft'
   >,
   splitPanes?: readonly string[]
 ): ReadonlySet<string> {
   const ids = new Set<string>()
-  if (s.settingsOpen || s.worktreesOpen || s.routinesOpen || s.overviewOpen || s.inboxOpen) return ids
+  if (s.settingsOpen || s.worktreesOpen || s.routinesOpen || s.overviewOpen || s.inboxOpen || s.nodeActivityOpen) return ids
   if (s.section === 'conversations') {
     if (s.conversationDraft) return ids
     if (s.selectedConversationId) ids.add(s.selectedConversationId)
@@ -1147,7 +1160,7 @@ export type DraftIssue = { provider: string; instance: string; key: string; titl
 // `projects`: what the page starts with, as from a project's group; without, it starts with none.
 // `issue`: the inbox issue the conversation is opened to look into.
 export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null, profileId: string | null = null, carry: DraftCarry | null = null): void {
-  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: carry, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, discussionDraftPreset: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
+  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, nodeActivityOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: carry, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, discussionDraftPreset: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
 }
 
 export function reusableAgentProfile(profiles: Readonly<Record<string, AgentProfile>>, profileId: string | null | undefined, agent?: AgentKind): AgentProfile | null {
@@ -1182,7 +1195,7 @@ export function closeConversationDraft(): void {
   openOverview()
 }
 
-const PAGES_CLOSED = { settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false } as const
+const PAGES_CLOSED = { settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, nodeActivityOpen: false } as const
 
 export function selectSquad(id: string | null, draft = false): void {
   useCore.setState({ section: 'squads', agentProfilesTab: 'squads', selectedSquadId: id, squadDraft: draft, ...PAGES_CLOSED })
@@ -1417,7 +1430,8 @@ export function setInboxOpen(open: boolean): void {
         settingsOpen: false,
         worktreesOpen: false,
         routinesOpen: false,
-        overviewOpen: false
+        overviewOpen: false,
+        nodeActivityOpen: false
       }
     : OVERVIEW)
 }
@@ -1516,7 +1530,23 @@ export function openUsageCard(agent: AgentKind | null): void {
 
 export function setRoutinesOpen(open: boolean, tab?: RoutinesTab): void {
   if (!open) return openOverview()
-  useCore.setState({ routinesOpen: true, ...(tab ? { routinesTab: tab } : {}), worktreesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false })
+  useCore.setState({ routinesOpen: true, ...(tab ? { routinesTab: tab } : {}), worktreesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false, nodeActivityOpen: false })
+}
+
+// The node-activity page of cross-host traffic (docs/PRD 跨主机智能体团队, FR-06/FR-10/FR-11): the
+// works this node ran for other nodes, the settled results that came back, and the trail of what
+// crossed. Filters (a node, a trail kind) are the page's own; the works and the trail stay live.
+export function setNodeActivityOpen(open: boolean): void {
+  if (!open) return openOverview()
+  useCore.setState({ nodeActivityOpen: true, worktreesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false, routinesOpen: false })
+}
+
+export function setNodeActivityPeerFilter(peerId: string | null): void {
+  useCore.setState({ nodeActivityPeerId: peerId })
+}
+
+export function setNodeActivityKindFilter(kind: string | null): void {
+  useCore.setState({ nodeActivityKind: kind })
 }
 
 export function useSchedulesOpen(): boolean {
@@ -1527,7 +1557,7 @@ export function useSchedulesOpen(): boolean {
 // but a task, which goes back to the task board.
 const OVERVIEW = {
   overviewOpen: true, guideOpen: false, section: 'tasks', selectedId: null, selectedConversationId: null, conversationDraft: false,
-  squadDraft: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false, settingsOpen: false
+  squadDraft: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false, settingsOpen: false, nodeActivityOpen: false
 } as const
 
 export function openOverview(): void {
@@ -2004,7 +2034,7 @@ export function usePastedTextSupported(): boolean {
 // The task board stands where a task would: the tasks section with none open and no page over it.
 export function useTaskBoardOpen(): boolean {
   return useCore((s) => s.section === 'tasks' && s.selectedId === null && !s.inboxOpen && !s.worktreesOpen
-    && !s.routinesOpen && !s.overviewOpen && !s.settingsOpen)
+    && !s.routinesOpen && !s.overviewOpen && !s.settingsOpen && !s.nodeActivityOpen)
 }
 
 // Whether a task's chat can go to another agent (tasks.handoff).
@@ -2408,6 +2438,12 @@ export async function loadAgentProfiles(rpc: RpcConnection): Promise<boolean> {
   }
 }
 
+// Keeps one record of a list by id, replacing it where the id already stands (the node-activity
+// page's live works and trail).
+function upsertById<T extends { id: string }>(list: readonly T[], item: T): T[] {
+  return list.some((each) => each.id === item.id) ? list.map((each) => each.id === item.id ? item : each) : [...list, item]
+}
+
 let environmentRead: Promise<Environment> | null = null
 
 async function loadEnvironment(rpc: RpcConnection, refresh = false): Promise<void> {
@@ -2796,6 +2832,30 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
           rpc.on('codingRules.snapshotsChanged', ({ conversationId }) => {
             if (ruleSnapshotListings.get(rpc)?.has(conversationId)) void loadConversationRuleSnapshots(rpc, conversationId)
+          })
+        }
+        // Cross-host work (feature federated-squads, FR-06/FR-10): the node-activity page keeps
+        // its works and trail live while open, and the audit broadcast arrives from every record.
+        if (full && rpc.features.includes('federated-squads')) {
+          const workChanges = new Map<string, RemoteWork | null>()
+          const auditChanges = new Map<string, PeerAuditEvent | null>()
+          rpc.on('remoteWorks.changed', ({ work }) => {
+            workChanges.set(work.id, work)
+            useCore.setState((s) => s.nodeActivityOpen ? { nodeActivityWorks: upsertById(s.nodeActivityWorks, work) } : s)
+          })
+          rpc.on('peers.auditAppended', ({ event }) => {
+            auditChanges.set(event.id, event)
+            useCore.setState((s) => s.nodeActivityOpen ? { nodeActivityAudit: upsertById(s.nodeActivityAudit, event) } : s)
+          })
+          void optionalStartupRead(rpc.call('remoteWorks.list', {})).then((works) => {
+            if (!works) return
+            useCore.setState((s) => s.rpc === rpc && s.nodeActivityOpen
+              ? { nodeActivityWorks: Object.values(replaySummaryChanges(works, workChanges)).sort((a, b) => b.updatedAt - a.updatedAt) } : s)
+          })
+          void optionalStartupRead(rpc.call('peers.audit', {})).then((audit) => {
+            if (!audit) return
+            useCore.setState((s) => s.rpc === rpc && s.nodeActivityOpen
+              ? { nodeActivityAudit: Object.values(replaySummaryChanges(audit, auditChanges)) } : s)
           })
         }
         if (full) rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))

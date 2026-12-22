@@ -65,7 +65,7 @@ import { DiscussionPreset, DiscussionPresetFields, DiscussionPresetName } from '
 
 import { SquadCall, SquadCallTarget } from './squad-call'
 import { TaskCall, TaskCallBrief, TaskCallMessageText, TaskCallTitle } from './task-call'
-import { Peer, PeerAddFields, Peers, PeerStatus } from './peer'
+import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, Peers, PeerStatus } from './peer'
 import { RemoteWork, RemoteWorkDispatch, RemoteWorkResult } from './remote-work'
 import { SyncedTeam, SyncedTeamCopy } from './team-sync'
 import { Squad, SquadFields, SquadRun, SquadWork, SquadPlanRef } from './squad'
@@ -583,6 +583,10 @@ export const rpcMethods = {
   // The operator's manual bridge path for a paired peer (design-T9b §5.2 fallback). Local-only:
   // never added to PEER_METHODS. Null path clears the manual override.
   'peers.setBridgePath': { params: z.object({ id: z.string().uuid(), path: z.string().trim().min(1).max(500).nullable() }), result: Peer },
+  // This node's cross-host audit trail (FR-10): the node-activity page reads it by kind, peer or
+  // time; the export hands over everything held. Local-only — never added to PEER_METHODS.
+  'peers.audit': { params: z.object({ kind: z.enum(PEER_AUDIT_KINDS).optional(), peerId: z.string().uuid().optional(), since: z.number().optional() }), result: PeerAuditEvents },
+  'peers.auditExport': { params: z.object({}), result: PeerAuditEvents },
   // Cross-host work (feature federated-squads, FR-03/FR-06): the leader dispatches a member's work
   // to the node it is on; the executor takes it under its ref, once.
   'remoteWorks.dispatch': { params: RemoteWorkDispatch, result: RemoteWork },
@@ -1831,6 +1835,9 @@ export const rpcNotifications = {
   'taskCalls.changed': z.object({ call: TaskCall }),
   // The nodes list (peers.list) whenever one is paired, changed or revoked (feature federated-squads).
   'peers.changed': z.object({ peers: Peers }),
+  // One audit event appended to this node's trail (peers.audit, FR-10): the node-activity page
+  // refreshes without re-reading the whole list. Local-only — never to a phone.
+  'peers.auditAppended': z.object({ event: PeerAuditEvent }),
   // The owner's decision on an open pairing request (design-T9b §3.3): core pushes this to the
   // bridge on this node's machine over the loopback link, once the owner has confirmed or refused.
   // The bridge holds the request open until it arrives. Local-only — never to a phone.

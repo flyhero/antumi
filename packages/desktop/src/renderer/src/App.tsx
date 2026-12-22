@@ -32,6 +32,8 @@ import { SearchPalette } from './components/SearchPalette'
 import { WorktreeManager } from './components/WorktreeManager'
 import { RoutinesView } from './components/RoutinesView'
 import { RoutinesEntry } from './components/RoutinesEntry'
+import { NodeActivityView } from './components/NodeActivityView'
+import { NodeActivityEntry } from './components/NodeActivityEntry'
 import { PluginPageEntries } from './components/PluginPageEntries'
 import { PluginPageStack } from './components/PluginPageStack'
 import { DiscussionView } from './components/DiscussionView'
@@ -101,6 +103,7 @@ export function App() {
   const gitPanelOpen = useCore((s) => s.gitPanelOpen)
   const worktreesOpen = useCore((s) => s.worktreesOpen)
   const routinesOpen = useCore((s) => s.routinesOpen)
+  const nodeActivityOpen = useCore((s) => s.nodeActivityOpen)
   const overviewOpen = useCore((s) => s.overviewOpen)
   const guideOpen = useCore((s) => s.guideOpen)
   useFirstRunSetup()
@@ -161,6 +164,7 @@ export function App() {
                 <OverviewEntry />
                 <InboxEntry />
                 <RoutinesEntry />
+                <NodeActivityEntry />
                 <PluginPageEntries />
                 <SquadsEntry />
               </>}
@@ -178,6 +182,8 @@ export function App() {
               <WorktreeManager />
             ) : routinesOpen ? (
               <RoutinesView />
+            ) : nodeActivityOpen ? (
+              <NodeActivityView />
             ) : section === 'squads' ? (
               <AgentsView />
             ) : section === 'plugin' ? (

@@ -2798,6 +2798,58 @@ export interface MessageValues {
   "PeerSettings.bridgePathPlaceholder": NoValues
   "PeerSettings.bridgePathHint": NoValues
   "PeerSettings.bridgePathSave": NoValues
+  "PeerSettings.nodeActivity": NoValues
+  "PeerSettings.nodeActivityDescription": NoValues
+  "NodeActivityEntry.title": NoValues
+  "NodeActivityView.title": NoValues
+  "NodeActivityView.subtitle": NoValues
+  "NodeActivityView.peerFilter": NoValues
+  "NodeActivityView.allPeers": NoValues
+  "NodeActivityView.kindFilter": NoValues
+  "NodeActivityView.allKinds": NoValues
+  "NodeActivityView.work": NoValues
+  "NodeActivityView.noWorks": NoValues
+  "NodeActivityView.results": NoValues
+  "NodeActivityView.trail": NoValues
+  "NodeActivityView.noTrail": NoValues
+  "NodeActivityView.refuse": NoValues
+  "NodeActivityView.refuseConfirm": NoValues
+  "NodeActivityView.stop": NoValues
+  "NodeActivityView.stopConfirm": NoValues
+  "NodeActivityView.gitError": { error: unknown }
+  "NodeActivityView.gitSummary": { commits: unknown; changes: unknown; branch: unknown }
+  "NodeActivity.stateQueued": NoValues
+  "NodeActivity.stateRunning": NoValues
+  "NodeActivity.stateAwaiting": NoValues
+  "NodeActivity.stateCompleted": NoValues
+  "NodeActivity.stateFailed": NoValues
+  "NodeActivity.stateCancelled": NoValues
+  "NodeActivity.stateDelivered": NoValues
+  "NodeActivity.stateUnreachable": NoValues
+  "NodeActivity.stateAutoConfirmed": NoValues
+  "NodeActivity.attempts": { value1: unknown; value2: unknown }
+  "NodeActivity.retryExhausted": NoValues
+  "NodeActivity.settledAt": { ago: unknown }
+  "NodeActivity.unknownPeer": NoValues
+  "NodeActivity.unknownSquad": NoValues
+  "NodeActivity.kindPairCreated": NoValues
+  "NodeActivity.kindPairRemoved": NoValues
+  "NodeActivity.kindPairRefused": NoValues
+  "NodeActivity.kindDispatched": NoValues
+  "NodeActivity.kindAccepted": NoValues
+  "NodeActivity.kindRefused": NoValues
+  "NodeActivity.kindFailed": NoValues
+  "NodeActivity.kindConfigEdit": NoValues
+  "NodeActivity.kindConfigSynced": NoValues
+  "NodeActivity.kindConfigConflict": NoValues
+  "NodeActivity.kindPermissionWidened": NoValues
+  "NodeActivity.kindQuestionForwarded": NoValues
+  "NodeActivity.kindApprovalHandled": NoValues
+  "NodeActivity.kindAutoConfirmed": NoValues
+  "NodeActivity.kindBranchFetchFailed": NoValues
+  "NodeActivity.kindRateLimited": NoValues
+  "NodeActivity.kindNodeIdMismatch": NoValues
+  "NodeActivity.kindReplayRefused": NoValues
   "StorageSettings.title": NoValues
   "StorageSettings.description": NoValues
   "StorageSettings.attachments": NoValues

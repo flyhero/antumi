@@ -1,4 +1,4 @@
-import { useCore } from '../core-store'
+import { setNodeActivityOpen, useCore } from '../core-store'
 import { attentionSummaryMode } from '../attention-summaries'
 import { taskArchived } from '../conversation-list-items'
 import { t } from '../i18n'
@@ -10,6 +10,7 @@ import { CountBadge } from './CountBadge'
 import { InboxEntry } from './InboxEntry'
 import { OverviewEntry } from './OverviewEntry'
 import { RoutinesEntry } from './RoutinesEntry'
+import { NodeActivityEntry } from './NodeActivityEntry'
 import { SidebarTasks } from './SidebarTasks'
 import { SquadsEntry } from './Squads'
 import { PluginPageEntries } from './PluginPageEntries'
@@ -20,14 +21,14 @@ export function openSidebarConversations(): void {
   // Return without clearing the selected chat, draft or split panes.
   useCore.setState((s) => ({
     section: s.section === 'discussions' ? 'discussions' : 'conversations',
-    settingsOpen: false, overviewOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false
+    settingsOpen: false, overviewOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false, nodeActivityOpen: false
   }))
 }
 
 // A task's chat is a chat too: its row is in the list, which stays beside it.
 export function useConversationsOpen(): boolean {
   return useCore((s) => (s.section === 'conversations' || s.section === 'discussions' || (s.section === 'tasks' && s.selectedId !== null && s.view === 'chat'))
-    && !s.settingsOpen && !s.overviewOpen && !s.inboxOpen && !s.worktreesOpen && !s.routinesOpen)
+    && !s.settingsOpen && !s.overviewOpen && !s.inboxOpen && !s.worktreesOpen && !s.routinesOpen && !s.nodeActivityOpen)
 }
 
 // Beside the icons the list belongs to the conversations entry: another page puts it away for as
@@ -61,6 +62,7 @@ export function SidebarNavigation() {
       <OverviewEntry />
       <InboxEntry />
       <RoutinesEntry />
+      <NodeActivityEntry />
       <PluginPageEntries />
       <SquadsEntry />
       <div className="sidebar-navigation-separator" role="separator" />

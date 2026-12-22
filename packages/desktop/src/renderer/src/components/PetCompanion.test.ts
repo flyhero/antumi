@@ -317,6 +317,7 @@ describe('pet companion CSS and visible conversation guards', () => {
     routinesOpen: false,
     overviewOpen: false,
     inboxOpen: false,
+    nodeActivityOpen: false,
     conversationDraft: false
   }
   const taskState = {
@@ -362,8 +363,11 @@ describe('pet companion CSS and visible conversation guards', () => {
   it('limits draft hiding to conversations after switching to task chat', () => {
     expect([...visibleConversationIds({ ...base, conversationDraft: true }, ['c1', 'c2'])]).toEqual([])
     expect([...visibleConversationIds({ ...taskState, conversationDraft: true })]).toEqual(['c1'])
-    for (const pane of ['settingsOpen', 'worktreesOpen', 'routinesOpen', 'overviewOpen', 'inboxOpen'] as const) {
-      expect([...visibleConversationIds({ ...taskState, conversationDraft: true, [pane]: true })]).toEqual([])
-    }
+    expect([...visibleConversationIds({ ...taskState, conversationDraft: true, settingsOpen: true })]).toEqual([])
+    expect([...visibleConversationIds({ ...taskState, conversationDraft: true, worktreesOpen: true })]).toEqual([])
+    expect([...visibleConversationIds({ ...taskState, conversationDraft: true, routinesOpen: true })]).toEqual([])
+    expect([...visibleConversationIds({ ...taskState, conversationDraft: true, overviewOpen: true })]).toEqual([])
+    expect([...visibleConversationIds({ ...taskState, conversationDraft: true, inboxOpen: true })]).toEqual([])
+    expect([...visibleConversationIds({ ...taskState, conversationDraft: true, nodeActivityOpen: true })]).toEqual([])
   })
 })

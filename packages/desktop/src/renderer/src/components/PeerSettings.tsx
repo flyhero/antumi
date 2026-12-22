@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PeerTarget, type Peer } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { perform, useCore } from '../core-store'
+import { perform, setNodeActivityOpen, useCore } from '../core-store'
 import { t } from '../i18n'
 import { agoText } from '../labels'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
@@ -77,6 +77,15 @@ export function PeerSettings() {
           )}
         />
         {adding && <AddForm onAdd={add} onCancel={() => setAdding(false)} />}
+        <SettingsRow
+          label={t('PeerSettings.nodeActivity')}
+          description={t('PeerSettings.nodeActivityDescription')}
+          control={() => (
+            <button type="button" className="button" onClick={() => setNodeActivityOpen(true)}>
+              {t('PeerSettings.nodeActivity')}
+            </button>
+          )}
+        />
       </SettingsGroup>
 
       {open.length > 0 && (

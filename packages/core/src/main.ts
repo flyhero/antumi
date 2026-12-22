@@ -1690,7 +1690,7 @@ squads.setRemoteMemberCheck((squad) => checkRemoteMembers(squad, {
 const remoteWorkStore = new RemoteWorkStore(paths.database)
 const syncedTeamStore = new SyncedTeamStore(paths.database)
 const remotePermissionStore = new RemoteConfigPermissionStore(paths.database)
-const peerAudit = new PeerAuditStore(paths.database)
+const peerAudit = new PeerAuditStore(paths.database, undefined, Date.now, (event) => server?.broadcast('peers.auditAppended', { event }))
 const peers = new PeerService(
   peerStore, peerAudit, Date.now, randomUUID,
   () => server?.broadcast('peers.changed', { peers: peers.list() }),

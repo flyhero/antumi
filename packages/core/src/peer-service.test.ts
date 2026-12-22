@@ -227,6 +227,38 @@ describe('PeerService', () => {
     service.remove(peer.id)
     expect(() => service.setBridgePath(peer.id, '/opt/x.mjs')).toThrow(/peer-revoked|撤销/)
   })
+
+  it('lists the trail filtered by kind, peer and time (FR-10, the node-activity page)', () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    // The filter's own queries still read the whole trail; the page narrows it.
+    expect(service.auditList({ kind: 'peer_pair_created' })).toHaveLength(1)
+    expect(service.auditList({ peerId: peer.id })).toHaveLength(1)
+    expect(service.auditList({ since: now + 1 })).toHaveLength(0)
+    expect(service.auditList({ since: now })).toHaveLength(1)
+  })
+
+  it('exports the whole trail oldest first (FR-10)', () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    service.remove(peer.id)
+    const exported = service.auditExport()
+    expect(exported.map((event) => event.kind)).toEqual(['peer_pair_created', 'peer_pair_removed'])
+    expect(exported.at(0)!.at).toBeLessThanOrEqual(exported.at(-1)!.at)
+  })
+
+  it('tells the node after every event lands, so its clients refresh without re-reading (FR-10)', () => {
+    const seen: string[] = []
+    const watch = new PeerAuditStore(file, undefined, () => now, (event) => seen.push(event.kind))
+    try {
+      const svc = new PeerService(store, watch, () => now, () => 'node-a')
+      const peer = svc.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+      svc.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+      expect(seen).toEqual(['peer_pair_created'])
+    } finally {
+      watch.close()
+    }
+  })
 })
 
 // The bridge claims the loopback connection it opens as a peer's (design-T9b §6.2/§6.3): core checks

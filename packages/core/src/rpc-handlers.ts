@@ -1020,6 +1020,10 @@ export function createRpcHandlers(
     // refuse. Local-only — the bridge reaches it over loopback, never over a peer channel.
     'peers.answer': (request) => peerService().answerRequest(request),
     'peers.setBridgePath': ({ id, path }) => peerService().setBridgePath(id, path),
+    // This node's cross-host audit trail (FR-10): the node-activity page reads it by kind, peer or
+    // time; the export hands over everything held. Local-only — never a PEER_METHOD, never a phone.
+    'peers.audit': ({ kind, peerId, since }) => peerService().auditList({ kind, peerId, since }),
+    'peers.auditExport': () => peerService().auditExport(),
     // Cross-host work (feature federated-squads, FR-03/FR-05/FR-06). The leader dispatches a
     // member's work to the node it is on; the executor takes it under its ref, once. Every call
     // passes the guard first (FR-07/FR-10): the per-minute ceiling, the replay check and the

@@ -71,6 +71,7 @@ export function AppPet() {
   const routinesOpen = useCore((s) => s.routinesOpen)
   const overviewOpen = useCore((s) => s.overviewOpen)
   const inboxOpen = useCore((s) => s.inboxOpen)
+  const nodeActivityOpen = useCore((s) => s.nodeActivityOpen)
   const conversationDraft = useCore((s) => s.conversationDraft)
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
@@ -154,6 +155,7 @@ export function AppPet() {
         routinesOpen,
         overviewOpen,
         inboxOpen,
+        nodeActivityOpen,
         conversationDraft
       }, splitPanes),
     [
@@ -169,6 +171,7 @@ export function AppPet() {
       routinesOpen,
       overviewOpen,
       inboxOpen,
+      nodeActivityOpen,
       conversationDraft,
       splitPanes
     ]

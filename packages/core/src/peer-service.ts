@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { PeerAddFields, peerPairAccepted, PeerPairAccepted, type Peer } from '@antumi/protocol'
+import { PeerAddFields, peerPairAccepted, PeerPairAccepted, type Peer, type PeerAuditEvent, type PeerAuditKind } from '@antumi/protocol'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerStore } from './peer-store'
 import { Rejection } from './rejection'
@@ -180,5 +180,14 @@ export class PeerService {
 
   private trail(kind: Parameters<PeerAuditStore['record']>[0]['kind'], peerId: string, data: Record<string, unknown>): void {
     this.audit.record({ kind, peerId, data })
+  }
+
+  // This node's audit trail for the node-activity page (FR-10): read-only, filtered by kind, peer
+  // or time; the export hands over everything held. Both stay local — never a PEER_METHOD.
+  auditList(filter: { kind?: PeerAuditKind; peerId?: string; since?: number } = {}): PeerAuditEvent[] {
+    return this.audit.list(filter)
+  }
+  auditExport(): PeerAuditEvent[] {
+    return this.audit.export()
   }
 }

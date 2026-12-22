@@ -122,3 +122,29 @@ export function checkRemoteLeader(squad: { leaderId: string; members: readonly {
   if (!leader || leader.nodeId) return 'squad-leader-remote'
   return null
 }
+
+// The audit trail of cross-host operations (FR-10): kept on this node only, at least 180 days,
+// queryable and exportable. Only the operation's facts and enumerated reasons ride along — never a
+// work's text, never a credential. The kinds live in the protocol so the desktop's node-activity
+// page and core's store agree on one vocabulary.
+export const PEER_AUDIT_KINDS = [
+  'peer_pair_created', 'peer_pair_removed', 'peer_pair_refused',
+  'remote_work_dispatched', 'remote_work_accepted', 'remote_work_refused', 'remote_work_failed',
+  'remote_config_edit', 'remote_config_synced', 'config_conflict', 'permission_widened',
+  'question_forwarded', 'approval_handled', 'auto_confirmed',
+  'branch_fetch_failed', 'rate_limited', 'node_id_mismatch', 'replay_refused'
+] as const
+export type PeerAuditKind = (typeof PEER_AUDIT_KINDS)[number]
+
+export const PeerAuditEvent = z.object({
+  id: z.string().uuid(),
+  at: z.number(),
+  kind: z.enum(PEER_AUDIT_KINDS),
+  peerId: z.string().nullable(),
+  data: z.record(z.string(), z.unknown())
+})
+export type PeerAuditEvent = z.infer<typeof PeerAuditEvent>
+export const PeerAuditEvents = z.array(PeerAuditEvent)
+
+// The retention the PRD fixes (FR-10): at least 180 days.
+export const PEER_AUDIT_RETENTION_MS = 180 * 24 * 60 * 60 * 1000

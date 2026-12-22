@@ -51,7 +51,7 @@ const GLM_NOTES = [
   { zh: 'Coding Plan 的 Key 只能用在编程套餐地址上；填成按量计费的地址会提示余额不足。', en: 'A Coding Plan key works only at the plan\'s addresses; the pay-as-you-go ones report no balance.' }
 ]
 
-const MINIMAX_MODELS: readonly ProviderModel[] = [model('MiniMax-M4', 1_000_000), model('MiniMax-M3.1-Flash', 1_000_000)]
+const MINIMAX_MODELS: readonly ProviderModel[] = [model('MiniMax-M4', 1_000_000), model('DeepSeek-Flash', 1_000_000), model('MiniMax-M3.1-Flash', 1_000_000)]
 
 // Alibaba Cloud Model Studio's Token Plan: personal and team plans share these addresses, each with
 // its own key. auto lets the plan pick the model. Only its Beijing region serves the plan.
@@ -160,7 +160,7 @@ export const MODEL_PROVIDER_PRESETS: Record<ModelProviderPresetId, ModelProvider
     openai: null,
     models: MINIMAX_MODELS,
     defaultModel: 'MiniMax-M4',
-    smallModel: 'MiniMax-M3.1-Flash',
+    smallModel: 'DeepSeek-Flash',
     agents: ['claude', 'opencode', 'pi', 'zcode'],
     keyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
     consoleUrl: 'https://platform.minimaxi.com/user-center/payment/token-plan',
@@ -176,7 +176,7 @@ export const MODEL_PROVIDER_PRESETS: Record<ModelProviderPresetId, ModelProvider
     openai: null,
     models: MINIMAX_MODELS,
     defaultModel: 'MiniMax-M4',
-    smallModel: 'MiniMax-M3.1-Flash',
+    smallModel: 'DeepSeek-Flash',
     agents: ['claude', 'opencode', 'pi', 'zcode'],
     keyUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key',
     consoleUrl: 'https://platform.minimax.io/user-center/payment/token-plan',

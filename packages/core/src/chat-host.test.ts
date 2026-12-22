@@ -1167,6 +1167,23 @@ describe('ChatHost', () => {
     }
   })
 
+  it('lets a per-agent startup timeout override the adapter default', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const host = new ChatHost(daemon, root, attachments, recordingSink().sink, Date.now, null, (agent) => agent === 'claude' ? 5_000 : undefined)
+      daemon.answerInit = false
+      const { sessionId } = await daemon.request('spawnPipe', { command: 'claude', args: [], cwd: '/work/repo', env: {} })
+      let settled = false
+      const opening = host.open(STAGE, sessionId, 0, true).then(() => { settled = true }, (error: unknown) => { settled = true; return error })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await opening).toMatchObject({ reason: 'chat-start-timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('fails the start in plain text, without the colours the agent printed in', async () => {
     const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
     daemon.deliver = (event) => {

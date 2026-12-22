@@ -301,6 +301,7 @@ export class ConversationService {
   private claudeAutoCompactWindow: number | null = null
   private isolatedHistory: Record<string, boolean> = {}
   private agentDefaultModels: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+  private agentStartTimeoutSeconds: Partial<Record<AgentKind, number>> = {}
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
@@ -480,7 +481,10 @@ export class ConversationService {
         this.store.endStage(stage.stageId, null)
         this.handleExit(sessionId, null)
       }
-    }, Date.now, wire)
+    }, Date.now, wire, (agent) => {
+      const seconds = this.agentStartTimeoutSeconds[agent]
+      return seconds === undefined ? undefined : seconds * 1000
+    })
   }
 
   // Takes effect in running chats at once: off pauses their suggestions and takes away the one
@@ -522,6 +526,15 @@ export class ConversationService {
   // Read at each start too.
   setKnowledgeBase(knowledgeBase: KnowledgeBase | null): void {
     this.knowledgeBase = knowledgeBase
+  }
+
+  // Read at each start: a per-agent startup timeout overrides the adapter's own wait.
+  setAgentStartTimeoutSeconds(timeouts: Partial<Record<AgentKind, number | null>>): void {
+    const next: Partial<Record<AgentKind, number>> = {}
+    for (const [kind, seconds] of Object.entries(timeouts)) {
+      if (isAgentKind(kind) && seconds != null) next[kind] = seconds
+    }
+    this.agentStartTimeoutSeconds = next
   }
 
   // Read at each start: applies to external agents when no conversation, profile or delegation
@@ -1207,6 +1220,23 @@ export class ConversationService {
     return this.changePrimaryProject(id, projectPath, (current) => {
       if (!canAddConversationProject(current) || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
     })
+  }
+
+  // A group chat's member starts in Antumi's scratch folder when the group had no project. Binding
+  // the group's first projects moves the member to the primary and adds the rest, as setProjects does.
+  // A member another try already moved to the same primary is left there, so a bind that failed
+  // partway through the group can be tried again.
+  async bindDiscussionProjects(id: string, projectPaths: readonly string[]): Promise<Conversation> {
+    const { projects, picked } = await resolveProjects(projectPaths)
+    const [primary, ...additional] = picked
+    if (!primary) throw new Rejection('missing-repo')
+    const before = this.get(id)
+    if (!before.discussionId) throw new Rejection('conversation-project-fixed')
+    const moved = before.projectPaths.length > 0 && conversationProject(before) === projects[0] ? before
+      : await this.changePrimaryProject(id, primary, (current) => {
+        if (!current.discussionId || !current.managedWorkspace || current.projectPaths.length > 0 || current.archivedAt != null || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
+      })
+    return additional.length > 0 ? this.setAdditionalProjects(id, additional) : moved
   }
 
   // A standalone conversation, projectless or not, moves to another project (conversations.moveToProject).

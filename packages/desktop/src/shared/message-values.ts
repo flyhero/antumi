@@ -1245,6 +1245,22 @@ export interface MessageValues {
   "ChatDelivery.taskRetryUpgrade": NoValues
   "ChatDelivery.taskRetrySyncUpgrade": NoValues
   "SourceAutomation.flow": NoValues
+  "SourceAutomation.filter": NoValues
+  "SourceAutomation.filterRowHint": NoValues
+  "SourceAutomation.filterAny": NoValues
+  "SourceAutomation.filterConfigure": NoValues
+  "SourceAutomation.filterHint": NoValues
+  "SourceAutomation.filterClear": NoValues
+  "SourceAutomation.filterTypes": NoValues
+  "SourceAutomation.filterTypesHint": NoValues
+  "SourceAutomation.filterPriorities": NoValues
+  "SourceAutomation.filterPrioritiesHint": NoValues
+  "SourceAutomation.filterStatuses": NoValues
+  "SourceAutomation.filterStatusesHint": NoValues
+  "SourceAutomation.filterTitleIncludes": NoValues
+  "SourceAutomation.filterTitleIncludesHint": NoValues
+  "SourceAutomation.filterTitleExcludes": NoValues
+  "SourceAutomation.filterTitleExcludesHint": NoValues
   "SourceAutomation.analyze": NoValues
   "SourceAutomation.task": NoValues
   "SourceAutomation.check": NoValues
@@ -2926,6 +2942,10 @@ export interface MessageValues {
   "InstalledAgentsSettings.foundOnThisComputerButCannotRunIn": NoValues
   "InstalledAgentsSettings.antumiSearchesTheseDirectoriesForCommands": { value1: unknown }
   "InstalledAgentsSettings.pathUsedByCoreAndAgentsPlusCommon": NoValues
+  "InstalledAgentsSettings.startupTimeout": NoValues
+  "InstalledAgentsSettings.startupTimeoutHint": NoValues
+  "InstalledAgentsSettings.startupTimeoutDefault": NoValues
+  "InstalledAgentsSettings.startupTimeoutSeconds": NoValues
   "ModelsUnavailable.text": { reason: unknown }
   "ModelsUnavailable.openSettings": NoValues
   "ProblemDetail.view": NoValues
@@ -4430,6 +4450,7 @@ export interface MessageValues {
   "DiscussionView.startAnotherGroupChatWithTheseMembersProjects": NoValues
   "DiscussionView.waitUntilThisRoundEndsToChangeProjects": NoValues
   "DiscussionView.theFirstProjectIsFixedOtherProjectsCan": NoValues
+  "DiscussionView.bindProjectsForAllMembers": NoValues
   "DiscussionView.loadingPosts": { value1: unknown }
   "DiscussionView.groupChat_910": NoValues
   "DiscussionView.posts": NoValues

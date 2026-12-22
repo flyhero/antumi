@@ -140,6 +140,55 @@ describe('Markdown themes in conversations and plans', () => {
 })
 
 describe('chat link presentation', () => {
+  it.each([false, true])('renders Codex file citations as named file links (highlight: %s)', (highlight) => {
+    const desktop = window.antumi
+    Object.assign(window, { antumi: { platform: 'darwin', revealFile: vi.fn() } })
+    try {
+      const path = '/Users/me/Library/Application Support/Kingsoft/WPS Cloud Files/季度报表 (1).xlsx'
+      const text = `文件　:codex-file-citation{path="${path}" artifact_kind="workbook" purpose="source"}，另见**:codex-file-citation{purpose="source" path="D:\\Docs\\A%20B.pdf"}**。`
+      const html = renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight }))
+      expect(html).toContain('文件　<button')
+      expect(html).toContain(`data-file-path="${path}">季度报表 (1).xlsx</button>，另见`)
+      expect(html).toContain('data-file-path="D:\\Docs\\A%20B.pdf">A%20B.pdf</button></strong>。')
+      expect(html).not.toContain('codex-file-citation')
+      expect(html).not.toContain('artifact_kind')
+    } finally {
+      Object.assign(window, { antumi: desktop })
+    }
+  })
+
+  it('keeps a Windows path whose backslashes Markdown would read as escapes', () => {
+    const desktop = window.antumi
+    Object.assign(window, { antumi: { platform: 'win32', revealFile: vi.fn() } })
+    try {
+      const path = 'C:\\Users\\me\\.codex\\[draft] (1).xlsx'
+      const html = render(`> 见 :codex-file-citation{path="${path}"} 和 :codex-file-citation{path="D:\\a\\_x_.md"}`)
+      expect(html).toContain(`data-file-path="${path}">[draft] (1).xlsx</button>`)
+      expect(html).toContain('data-file-path="D:\\a\\_x_.md">_x_.md</button>')
+    } finally {
+      Object.assign(window, { antumi: desktop })
+    }
+  })
+
+  it('shows multiple file names in place when file actions are unavailable', () => {
+    const html = render('See :codex-file-citation{path="/a/first.pdf"} and :codex-file-citation{path="/b/second.xlsx"}.')
+    expect(html).toContain('<p>See first.pdf and second.xlsx.</p>')
+  })
+
+  it('keeps citation examples, incomplete markers and invalid targets literal', () => {
+    const marker = ':codex-file-citation{path="/work/source.xlsx"}'
+    const examples = [
+      `\`${marker}\``,
+      `\`\`\`\n${marker}\n\`\`\``,
+      `[${marker}](/work/doc.md)`,
+      ':codex-file-citation{path="javascript:alert(1)"}',
+      ':codex-file-citation{path="//server/share/file.xlsx"}',
+      ':codex-file-citation{path="/a" path="/b"}',
+      ':codex-file-citation{path="/work/a'
+    ]
+    expect(render(examples.join('\n\n')).match(/:codex-file-citation/g)).toHaveLength(examples.length)
+  })
+
   it.each([true, false])('resolves drive links using the connected backend platform (Windows: %s)', (windows) => {
     const rpc: RpcConnection = {
       ...createRpcClient(() => {}), home: { path: windows ? 'D:/Users/me' : '/home/me', windows },

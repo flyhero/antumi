@@ -746,7 +746,7 @@ describe('DiscussionService', () => {
     expect(prompts(discussion, 'Ann').at(-1)).toContain('speaker="成员 B" round="2"')
   })
 
-  it('changes the projects after the first for every member, and leaves the first and a group without projects as they are', async () => {
+  it('changes the projects after the first for every member, and binds projects to a group that began without any', async () => {
     // Core keeps a project by its real path, which a temp folder's is not on macOS.
     const [app, docs] = ['app', 'docs'].map((name) => {
       const dir = path.join(realpathSync(root), name)
@@ -764,7 +764,28 @@ describe('DiscussionService', () => {
     expect(prompts(discussion, 'Ann').at(-1)).toContain(`相关项目：${app}、${docs}`)
     const bare = await discussions.create(fields())
     await until(() => state(bare.id) === 'done')
-    await expect(discussions.setProjects(bare.id, [app!])).rejects.toMatchObject({ reason: 'discussion-no-projects' })
+    const bound = await discussions.setProjects(bare.id, [app!, docs!])
+    expect(bound.projectPaths).toEqual([app, docs])
+    for (const member of bound.members) expect(conversations.get(member.conversationId).projectPaths).toEqual([app, docs])
+    await discussions.control(bare.id, 'nextRound')
+    await until(() => state(bare.id) === 'done')
+    expect(prompts(bare, 'Ann').at(-1)).toContain(`相关项目：${app}、${docs}`)
+  })
+
+  it('binds a group chat\'s projects again when a first try moved only some members', async () => {
+    const app = path.join(realpathSync(root), 'app')
+    mkdirSync(app)
+    const bare = await discussions.create(fields())
+    await until(() => state(bare.id) === 'done')
+    const bob = by(bare, 'Bob').conversationId
+    const preparing = vi.spyOn(store, 'workspacePreparation').mockImplementation((id) => (id === bob ? ({} as never) : null))
+    await expect(discussions.setProjects(bare.id, [app])).rejects.toMatchObject({ reason: 'conversation-project-fixed' })
+    expect(discussions.get(bare.id).projectPaths).toEqual([])
+    expect(conversations.get(by(bare, 'Ann').conversationId).projectPaths).toEqual([app])
+    preparing.mockRestore()
+    const bound = await discussions.setProjects(bare.id, [app])
+    expect(bound.projectPaths).toEqual([app])
+    for (const member of bound.members) expect(conversations.get(member.conversationId).projectPaths).toEqual([app])
   })
 
   it('names members by code when anonymous', async () => {

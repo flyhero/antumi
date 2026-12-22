@@ -444,9 +444,10 @@ export function onRequestPopupWanted(listener: (wanted: boolean) => void): () =>
 }
 
 // From main: how the card is drawn where it came up. On macOS an island over the menu bar, grown
-// out of the notch when the display has one; elsewhere a plain card under the menu bar.
-export type PopupGeometry = { island: boolean; notch: { width: number; height: number } | null }
-const PopupGeometry = z.object({ island: z.boolean(), notch: z.object({ width: z.number(), height: z.number() }).nullable() })
+// out of the notch when the display has one; elsewhere a plain card under the menu bar. maxHeight
+// is the tallest the card may grow on that display, past which it scrolls inside.
+export type PopupGeometry = { island: boolean; notch: { width: number; height: number } | null; maxHeight: number }
+const PopupGeometry = z.object({ island: z.boolean(), notch: z.object({ width: z.number(), height: z.number() }).nullable(), maxHeight: z.number() })
 export function onRequestPopupGeometry(listener: (geometry: PopupGeometry) => void): () => void {
   return window.antumi?.onRequestPopupGeometry?.((geometry) => {
     const parsed = PopupGeometry.safeParse(geometry)

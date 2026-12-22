@@ -86,7 +86,7 @@ export type DiscussionEvents = {
 
 export type DiscussionDeps = {
   conversations: Pick<ConversationService,
-    'create' | 'get' | 'continue' | 'send' | 'messages' | 'chatPage' | 'replyOf' | 'interrupt' | 'respond' | 'delete' | 'stop' | 'validateStartOptions' | 'capacityAvailable' | 'setAdditionalProjects' | 'delegationReceipt' | 'supportsImageInput' | 'unattendedStartMode'>
+    'create' | 'get' | 'continue' | 'send' | 'messages' | 'chatPage' | 'replyOf' | 'interrupt' | 'respond' | 'delete' | 'stop' | 'validateStartOptions' | 'capacityAvailable' | 'bindDiscussionProjects' | 'setAdditionalProjects' | 'delegationReceipt' | 'supportsImageInput' | 'unattendedStartMode'>
   attachments: AttachmentStore
   sweeper?: AttachmentSweeper
   events: DiscussionEvents
@@ -454,13 +454,20 @@ export class DiscussionService {
     return this.serially(id, async () => {
       const discussion = this.writable(id)
       const blocked = checkEditDiscussionProjects(discussion)
-      if (blocked) throw new Rejection(blocked === 'busy' ? 'discussion-member-busy' : 'discussion-no-projects')
+      if (blocked) throw new Rejection('discussion-member-busy')
       const [primary] = discussion.projectPaths
-      if (projectPaths[0] !== primary) throw new Rejection('primary-fixed', 'the first project stays')
       let settled: readonly string[] = discussion.projectPaths
-      for (const member of discussion.members) {
-        const conversation = await this.deps.conversations.setAdditionalProjects(member.conversationId, projectPaths.slice(1))
-        settled = conversation.projectPaths
+      if (!primary) {
+        for (const member of discussion.members) {
+          const conversation = await this.deps.conversations.bindDiscussionProjects(member.conversationId, projectPaths)
+          settled = conversation.projectPaths
+        }
+      } else {
+        if (projectPaths[0] !== primary) throw new Rejection('primary-fixed', 'the first project stays')
+        for (const member of discussion.members) {
+          const conversation = await this.deps.conversations.setAdditionalProjects(member.conversationId, projectPaths.slice(1))
+          settled = conversation.projectPaths
+        }
       }
       if (settled.join('\n') === discussion.projectPaths.join('\n')) return discussion
       this.write(id, { project_paths: JSON.stringify(settled) })

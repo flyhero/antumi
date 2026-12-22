@@ -2,14 +2,35 @@ import { describe, expect, it } from 'vitest'
 import type { Rectangle } from 'electron'
 import { WindowSlot, type SlotWindow } from './window-slot'
 
-function fakeWindow(): SlotWindow & { views: { setBounds(bounds: Rectangle): void; setVisible(visible: boolean): void }[]; sent: [string, unknown][]; focused: () => number; close(): void; minimize(minimized: boolean): void } {
+function fakeWindow(): SlotWindow & {
+  views: { setBounds(bounds: Rectangle): void; setVisible(visible: boolean): void }[]
+  sent: [string, unknown][]
+  focused: () => number
+  close(): void
+  destroy(): void
+  destroyContents(): void
+  minimize(minimized: boolean): void
+} {
   const views: { setBounds(bounds: Rectangle): void; setVisible(visible: boolean): void }[] = []
   const sent: [string, unknown][] = []
   let focused = 0
   let minimized = false
+  let destroyed = false
+  let contentsDestroyed = false
   const onClosed: (() => void)[] = []
+  const webContents: SlotWindow['webContents'] = {
+    isDestroyed: () => contentsDestroyed,
+    send(channel, payload) {
+      if (contentsDestroyed) throw new TypeError('Object has been destroyed')
+      sent.push([channel, payload])
+    },
+    focus() {
+      if (contentsDestroyed) throw new TypeError('Object has been destroyed')
+      focused += 1
+    }
+  }
   const window: SlotWindow = {
-    isDestroyed: () => false,
+    isDestroyed: () => destroyed,
     isVisible: () => true,
     isMinimized: () => minimized,
     contentView: {
@@ -20,13 +41,21 @@ function fakeWindow(): SlotWindow & { views: { setBounds(bounds: Rectangle): voi
         if (index >= 0) views.splice(index, 1)
       }
     },
-    webContents: {
-      send(channel, payload) { sent.push([channel, payload]) },
-      focus() { focused += 1 }
+    get webContents() {
+      if (destroyed) throw new TypeError('Object has been destroyed')
+      return webContents
     },
     once(_event, listener) { onClosed.push(listener) }
   }
-  return Object.assign(window, { views, sent, focused: () => focused, close: () => { for (const listener of onClosed.splice(0)) listener() }, minimize: (next: boolean) => { minimized = next } })
+  return Object.assign(window, {
+    views,
+    sent,
+    focused: () => focused,
+    close: () => { for (const listener of onClosed.splice(0)) listener() },
+    destroy: () => { destroyed = true; contentsDestroyed = true },
+    destroyContents: () => { contentsDestroyed = true },
+    minimize: (next: boolean) => { minimized = next }
+  })
 }
 
 function page(bounds: Rectangle | null = null, webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }) {
@@ -174,6 +203,37 @@ describe('window slot', () => {
     expect(main.sent).toEqual([['antumi:browser-shortcut', { kind: 'toggle-files' }]])
     slot.focusApp()
     expect(browser.focused()).toBe(1)
+  })
+
+  it('ignores focus and renderer sends once a closing window or its webContents is destroyed', () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    const browser = fakeWindow()
+    slot.attachWindow(main)
+    slot.show(browser, 'tab', page(), null)
+
+    // Detaching a standalone browser window can destroy its webContents and blur the view before closed fires.
+    browser.destroyContents()
+    expect(() => slot.sendToRenderer('antumi:browser-focused', { tabId: 'tab', focused: false })).not.toThrow()
+    expect(() => slot.focusApp()).not.toThrow()
+    expect(main.sent).toEqual([])
+    expect(main.focused()).toBe(0)
+
+    // Shortcuts still reach the live main window while the host window is torn down.
+    browser.destroy()
+    expect(() => slot.sendToRenderer('antumi:browser-focused', { tabId: 'tab', focused: false })).not.toThrow()
+    slot.sendToRenderer('antumi:browser-shortcut', { kind: 'toggle-files' })
+    expect(main.sent).toEqual([['antumi:browser-shortcut', { kind: 'toggle-files' }]])
+
+    // When main is destroyed before closed runs, shortcuts fall back only to a live host and never throw.
+    const other = fakeWindow()
+    slot.show(other, 'tab', page(), null)
+    main.destroy()
+    slot.sendToRenderer('antumi:browser-shortcut', { kind: 'toggle-terminal' })
+    expect(other.sent).toEqual([['antumi:browser-shortcut', { kind: 'toggle-terminal' }]])
+    other.destroy()
+    expect(() => slot.sendToRenderer('antumi:browser-shortcut', { kind: 'toggle-terminal' })).not.toThrow()
+    expect(() => slot.focusApp()).not.toThrow()
   })
 
   it('drops the page when its window closes, not when the main window does', () => {

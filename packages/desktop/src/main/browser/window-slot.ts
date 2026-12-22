@@ -21,6 +21,7 @@ export interface SlotWindow {
     removeChildView(view: HostView): void
   }
   webContents: {
+    isDestroyed(): boolean
     send(channel: string, payload: unknown): void
     focus(): void
   }
@@ -169,12 +170,18 @@ export class WindowSlot {
   // The page's focus stays with the window that shows it. Shortcuts that drive the app go to the
   // main window, which still has the chat.
   sendToRenderer(channel: string, payload: unknown): void {
-    const target = channel === 'antumi:browser-focused' ? (this.host ?? this.main) : (this.main ?? this.host)
+    const target = channel === 'antumi:browser-focused'
+      ? this.live(this.host ?? this.main)
+      : (this.live(this.main) ?? this.live(this.host))
     target?.webContents.send(channel, payload)
   }
 
   focusApp(): void {
-    ;(this.host ?? this.main)?.webContents.focus()
+    this.live(this.host ?? this.main)?.webContents.focus()
+  }
+
+  private live(window: SlotWindow | null): SlotWindow | null {
+    return window && !window.isDestroyed() && !window.webContents.isDestroyed() ? window : null
   }
 
   private place(): void {

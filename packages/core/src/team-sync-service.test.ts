@@ -1,0 +1,104 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SyncedTeam, type SyncedTeamCopy } from '@antumi/protocol'
+import { TaskStore } from './task-store'
+import { SyncedTeamStore } from './synced-team-store'
+import { RemoteConfigPermissionStore } from './remote-config-permission-store'
+import { PeerAuditStore } from './peer-audit-store'
+import { TeamSyncService } from './team-sync-service'
+
+const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+describe('TeamSyncService', () => {
+  let dir: string
+  let file: string
+  let now: number
+  let teams: SyncedTeamStore
+  let permissions: RemoteConfigPermissionStore
+  let audit: PeerAuditStore
+  let service: TeamSyncService
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-sync-'))
+    file = path.join(dir, 'antumi.db')
+    new TaskStore(file).close()
+    now = 1_000
+    teams = new SyncedTeamStore(file, () => now)
+    permissions = new RemoteConfigPermissionStore(file, () => now)
+    audit = new PeerAuditStore(file, undefined, () => now)
+    service = new TeamSyncService(teams, permissions, audit, { now: () => now })
+  })
+  afterEach(() => {
+    teams.close()
+    permissions.close()
+    audit.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  const team = (fields: Partial<SyncedTeam> = {}): SyncedTeam => SyncedTeam.parse({
+    id: id(1), name: 'Delivery', description: '', instructions: '',
+    members: [
+      { id: id(2), name: 'Lead', agent: 'claude', model: null, effort: null, capability: 'readOnly', nodeId: null, allowRemoteEdit: true },
+      { id: id(3), name: 'Build', agent: 'codex', model: null, effort: null, capability: 'develop', nodeId: id(9), allowRemoteEdit: true }
+    ],
+    leaderId: id(2), originPeerId: id(4), version: 1, syncedAt: 0, ...fields
+  })
+
+  it('keeps the copy it accepted and reads it back', () => {
+    const copy = service.push(team())
+    expect(copy.acceptedVersion).toBe(1)
+    expect(copy.team.id).toBe(id(1))
+    expect(service.list()).toHaveLength(1)
+    expect(service.get(id(1))?.team.version).toBe(1)
+    expect(audit.list({ kind: 'remote_config_synced' })).toHaveLength(1)
+  })
+
+  it('keeps the newer version and drops the older (RK-08)', () => {
+    service.push(team({ version: 3 }))
+    // An older push is dropped, never merged.
+    const dropped = service.push(team({ version: 2 }))
+    expect(service.get(id(1))?.team.version).toBe(3)
+    expect(dropped.acceptedVersion).toBe(3)
+  })
+
+  it('refuses a push carrying a field outside the whitelist (FR-09/十一)', () => {
+    const base = team()
+    const smuggled = { ...base, members: [base.members[0], { ...base.members[1], token: 'sk-secret' }] }
+    expect(() => service.push(smuggled as SyncedTeam)).toThrow(/field-not-allowed|白名单/)
+  })
+
+  it('refuses a push carrying a credential-shaped field on the team itself', () => {
+    const smuggled = { ...team(), apiKey: 'sk-secret' }
+    expect(() => service.push(smuggled as SyncedTeam)).toThrow(/field-not-allowed|白名单/)
+  })
+
+  it('refuses a push whose leader is not a member', () => {
+    expect(() => service.push(team({ leaderId: id(7) }))).toThrow(/squad-leader-missing|队长/)
+  })
+
+  it('removes a copy', () => {
+    service.push(team())
+    service.remove(id(1))
+    expect(service.list()).toHaveLength(0)
+  })
+
+  it('defaults a member to allowing remote edits (D7)', () => {
+    expect(service.canEditRemote(id(3))).toBe(true)
+  })
+
+  it('records the switch per member, one row each (D7)', () => {
+    service.setRemoteEditPermission(id(3), id(4), id(5), false)
+    expect(service.canEditRemote(id(3))).toBe(false)
+    // Another member's switch is unaffected.
+    expect(service.canEditRemote(id(2))).toBe(true)
+    expect(audit.list({ kind: 'remote_config_edit' })).toHaveLength(1)
+  })
+
+  it('flips a member back to allowed', () => {
+    service.setRemoteEditPermission(id(3), id(4), id(5), false)
+    service.setRemoteEditPermission(id(3), id(4), id(5), true)
+    expect(service.canEditRemote(id(3))).toBe(true)
+  })
+})

@@ -17,6 +17,7 @@ describe('BACKEND_ENTRIES', () => {
   it('leaves out the Linux-only programs', () => {
     expect(names).not.toContain('backend-tunnel')
     expect(names).not.toContain('backend-control')
+    expect(names).not.toContain('peer-bridge')
   })
 
   it.each(BACKEND_ENTRIES)('%s has an entry file', (name, entry) => {

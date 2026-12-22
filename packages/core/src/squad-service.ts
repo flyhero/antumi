@@ -15,6 +15,7 @@ import type { DelegationWorkspaces, GitLock } from './agent-profile-service'
 import { worktreeRoots } from './worktree-roots'
 import { squadChangedFiles } from './squad-changed-files'
 import { SquadStore } from './squad-store'
+import { checkRemoteMembers } from './squad-remote-validation'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
 type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'cancelStart' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
@@ -82,6 +83,11 @@ export class SquadService {
   constructor(private readonly store: SquadStore, private readonly tasks: TaskService, private readonly chats: Chats, private readonly events: Events, private readonly stopTerminals: (conversationId: string) => Promise<void> = async () => {}) {}
   private profileFor: ((id: string) => AgentProfile) | null = null
   setProfiles(resolve: (id: string) => AgentProfile): void { this.profileFor = resolve }
+  // The remote member check at save time (FR-02): set once the peer store and agent profiles exist.
+  // A team with no remote member passes without it; a remote member is held to its node being
+  // paired and its agent existing, or the save is refused with the reason.
+  private remoteCheck: ((squad: Squad) => void) | null = null
+  setRemoteMemberCheck(check: (squad: Squad) => void): void { this.remoteCheck = check }
   resolve(squad: Squad): Squad {
     return { ...squad, members: squad.members.map((member) => {
       if (!member.profileId) return member
@@ -125,6 +131,9 @@ export class SquadService {
   // agent offers, unless the saved agent it is holds it to another.
   private async validateFields(fields: SquadFields): Promise<void> {
     const squad = this.resolve({ ...SquadFields.parse(fields), id: '', archivedAt: null, createdAt: 0, updatedAt: 0 })
+    // A remote member is held to its node being paired and its agent existing (FR-02), before the
+    // mode check: a member that cannot run at all has no mode to check.
+    this.remoteCheck?.(squad)
     for (const member of squad.members) {
       const mode = member.permissionMode
       if (!mode || member.id === squad.leaderId || member.capability !== 'develop' || squadMemberOwnMode({ profile: member.profile }) !== null) continue
@@ -331,6 +340,15 @@ export class SquadService {
     const run = conversation.taskId ? this.latest(conversation.taskId) : conversation.squadRunId ? this.store.run(conversation.squadRunId) : null
     if (run && !run.leaderConversationId && conversation.taskId === run.taskId && conversation.workspaceReadOnly) return this.announce(this.store.patchRun(run.id, { leaderConversationId: conversation.id }))
     return run
+  }
+  // The primary repository a run works on, for a remote member's dispatch: the executor needs to
+  // know which repository the work is about (FR-03). Null when the run's task holds no repository.
+  primaryRepoPath(runId: string): string | null {
+    try {
+      const run = this.store.run(runId)
+      const repos = this.tasks.get(run.taskId).repos.filter((repo) => !repo.reference)
+      return repos[0]?.worktreePath ?? repos[0]?.path ?? null
+    } catch { return null }
   }
   guardMember(conversation: Conversation): void {
     if (this.closed && conversation.squadRunId) throw new Rejection('core-stopping')

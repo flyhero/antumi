@@ -101,6 +101,7 @@ describe('ConversationService', () => {
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles,
       undefined, undefined, undefined, undefined, undefined, mobile,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined,
       { promptContext })
   }
 

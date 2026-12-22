@@ -125,4 +125,39 @@ describe('squad contracts', () => {
     expect(squad.members[1]?.permissionMode).toBeNull()
     expect(SquadFields.parse(fields()).members[1]?.permissionMode).toBeUndefined()
   })
+
+  it('takes a member\'s node binding, and reads one saved before it (federated-squads)', () => {
+    const remote = Squad.parse({ ...fields(), id: id(4), archivedAt: null, createdAt: 0, updatedAt: 0, members: [
+      { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly' },
+      { id: id(2), name: 'Build', agent: 'codex', capability: 'develop', nodeId: '00000000-0000-4000-8000-000000000009' }
+    ] })
+    expect(remote.members[1]?.nodeId).toBe('00000000-0000-4000-8000-000000000009')
+    // A member from before the field reads as local, and a malformed one falls back to local.
+    expect(Squad.parse({ ...fields(), id: id(4), archivedAt: null, createdAt: 0, updatedAt: 0 }).members[0]?.nodeId).toBeUndefined()
+    expect(Squad.parse({ ...fields(), id: id(4), archivedAt: null, createdAt: 0, updatedAt: 0, members: [
+      { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly' },
+      { id: id(2), name: 'Build', agent: 'codex', capability: 'develop', nodeId: 'not-a-uuid' }
+    ] }).members[1]?.nodeId).toBeNull()
+  })
+
+  it('keeps the leader on this node while any member runs on another (FR-02, D8④)', () => {
+    // A remote member is fine while the lead stays local.
+    expect(SquadFields.safeParse({ ...fields(), members: [
+      { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly' },
+      { id: id(2), name: 'Build', agent: 'codex', capability: 'develop', nodeId: '00000000-0000-4000-8000-000000000009' }
+    ] }).success).toBe(true)
+    // A remote leader is refused, with the reason the channel guard already uses.
+    const parsed = SquadFields.safeParse({ ...fields(), members: [
+      { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly', nodeId: '00000000-0000-4000-8000-000000000009' },
+      { id: id(2), name: 'Build', agent: 'codex', capability: 'develop' }
+    ] })
+    expect(parsed.success).toBe(false)
+    const issue = parsed.error?.issues[0]
+    expect(issue && 'params' in issue ? issue.params : undefined).toMatchObject({ reason: 'squad-leader-remote' })
+    // Every member remote with the lead among them is refused too.
+    expect(SquadFields.safeParse({ ...fields(), members: [
+      { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly', nodeId: '00000000-0000-4000-8000-000000000009' },
+      { id: id(2), name: 'Build', agent: 'codex', capability: 'develop', nodeId: '00000000-0000-4000-8000-000000000009' }
+    ] }).success).toBe(false)
+  })
 })

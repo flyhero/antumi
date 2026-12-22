@@ -1,7 +1,8 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, Squad, SquadRun, Task, createRpcClient, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentProfile, Peer, Squad, SquadFields, SquadRun, Task, createRpcClient, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { readFile } from 'node:fs/promises'
 import { actionableItems, attentionCount, noticesBetween } from './attention'
 import { openAttentionItem, openConversationTarget, selectSquad, useCore } from './core-store'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, resolveSquadMembers, saveSquad, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
@@ -30,6 +31,24 @@ const run = SquadRun.parse({ id: id(6), taskId: 'task', squad, leaderConversatio
 ] })
 const task = Task.parse({ id: 'task', title: 'Export', details: '', status: 'running', agent: 'claude', squadId: squad.id, repos: [], dependsOn: [], conversationId: id(7), awaitingInput: true, createdAt: 0, updatedAt: 0 })
 const conversation: Conversation = { id: id(9), title: 'Build', titleLocked: true, agent: 'codex', workspacePath: '/wt', projectPaths: ['/wt'], managedWorkspace: false, sessionId: 'worker', createdAt: 0, updatedAt: 0, squadRunId: run.id, chat: { turn: 'awaiting', request: { kind: 'approval', requestId: 'approve', title: 'Run tests', tool: 'shell', open: 1, decisions: ['allow', 'deny'] } } }
+
+// The node a remote member runs on (feature federated-squads).
+const peer = Peer.parse({ id: id(20), name: 'Builder node', target: 'build@builder', autoAccept: false, nodeId: 'node-builder', publicKeyFingerprint: 'fp-builder', direction: 'outbound', status: 'paired', createdAt: 0, revokedAt: null, lastContactAt: null })
+
+// A fake core connection answering what the editor asks of it, with the frames the test drives by hand.
+function fakeRpc(features: readonly string[], answer: (method: string, params: Record<string, unknown>) => unknown, onSend?: (frame: Record<string, unknown>) => void): RpcConnection {
+  const client = createRpcClient((frame) => onSend?.(JSON.parse(frame)))
+  return {
+    ...client, features, close() {}, closed: new Promise(() => {}),
+    receive: (frame: string) => {
+      const msg = JSON.parse(frame) as { id?: number; method?: string; params?: Record<string, unknown> }
+      if (msg.method) {
+        const result = answer(msg.method, msg.params ?? {})
+        if (result !== undefined) client.receive(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }))
+      }
+    }
+  }
+}
 
 const labels = { leader: 'Lead', leaderRole: 'Coordinate', developer: 'Build', developerRole: 'Implement', reviewer: 'Review', reviewerRole: 'Verify' }
 const members = (installed: Parameters<typeof defaultSquadMembers>[0]) => {
@@ -462,5 +481,51 @@ describe('each developer in its own mode', () => {
     expect(squadMemberModeSwitchable({ squadRunId: run.id, workspaceReadOnly: true })).toBe(false)
     expect(squadMemberModeSwitchable({ squadRunId: null, parentConversationId: id(9) })).toBe(false)
     expect(squadMemberModeSwitchable({})).toBe(false)
+  })
+})
+
+describe('federated-squads team editor', () => {
+  beforeEach(() => setLocale('zh-CN'))
+  afterAll(() => setLocale('en'))
+
+  it('marks a member bound to another node wherever the team is drawn', () => {
+    const rpc = fakeRpc(['squads', 'federated-squads'], (method) => method === 'peers.list' ? [peer] : undefined)
+    useCore.setState({ rpc })
+    const bound = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, nodeId: peer.id } : member) })
+    useCore.setState({ squads: { [squad.id]: bound }, selectedSquadId: squad.id })
+    // The overview chart marks the bound member as running on another computer.
+    const chart = renderToStaticMarkup(createElement(SquadsView))
+    expect(chart).toContain('data-kind="remote">其他电脑</span>')
+    // The list card marks it too.
+    useCore.setState({ selectedSquadId: null })
+    const list = renderToStaticMarkup(createElement(SquadsView))
+    expect(list).toContain('data-kind="remote">其他电脑</span>')
+  })
+
+  it('refuses a team whose lead runs on another node (FR-02, D8④)', () => {
+    // A team with the lead bound to the paired node: the fields refuse it, naming the reason the
+    // editor shows (Squads.tsx problemText reads params.reason).
+    const fields = { name: squad.name, description: squad.description, instructions: squad.instructions, leaderId: squad.leaderId }
+    const remoteLead = SquadFields.safeParse({ ...fields, members: squad.members.map((member) => member.id === squad.leaderId ? { ...member, nodeId: peer.id } : member) })
+    expect(remoteLead.success).toBe(false)
+    const issue = remoteLead.error?.issues[0]
+    expect(issue && 'params' in issue ? issue.params : undefined).toMatchObject({ reason: 'squad-leader-remote' })
+    // A remote member that is not the lead stays fine.
+    const remoteMember = SquadFields.safeParse({ ...fields, members: squad.members.map((member) => member.id === id(2) ? { ...member, nodeId: peer.id } : member) })
+    expect(remoteMember.success).toBe(true)
+    // The chart still marks the bound member wherever the team is drawn (the editor's own guard).
+    const bound = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, nodeId: peer.id } : member) })
+    useCore.setState({ squads: { [squad.id]: bound }, selectedSquadId: squad.id })
+    const chart = renderToStaticMarkup(createElement(SquadsView))
+    expect(chart).toContain('data-kind="remote">其他电脑</span>')
+  })
+
+  it('offers the node picker to non-lead seats only, and opens the lead seat when the save is refused', async () => {
+    const source = await readFile(new URL('./components/Squads.tsx', import.meta.url), 'utf8')
+    // The picker is offered to the others alone (federated && !leader), and a refused save opens
+    // the lead's seat so the pick is visible where it went wrong.
+    expect(source).toContain("{federated && !leader && <div className=\"squad-field\">")
+    expect(source).toContain("issue.params.reason === 'squad-leader-remote') setOpened(leaderId)")
+    expect(source).toContain("if (reason === 'squad-leader-remote') return t('Squads.leaderRemoteInvalid')")
   })
 })

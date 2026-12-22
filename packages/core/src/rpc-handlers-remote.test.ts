@@ -1,0 +1,202 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SquadRun, SquadWork } from '@antumi/protocol'
+import { AttachmentStore } from './attachment-store'
+import { ConversationService } from './conversation-service'
+import { ConversationStore } from './conversation-store'
+import { fakeChatDaemon, forgetTestChats } from './fake-chat-agent'
+import { PeerAuditStore } from './peer-audit-store'
+import { PeerService } from './peer-service'
+import { PeerStore } from './peer-store'
+import { ProjectRegistry } from './project-registry'
+import { Rejection } from './rejection'
+import { RemoteWorkService } from './remote-work-service'
+import { RemoteWorkStore } from './remote-work-store'
+import { createRpcHandlers, type RemoteWorkForwarder } from './rpc-handlers'
+import { SourceService } from './source-service'
+import { SquadService } from './squad-service'
+import { SquadStore } from './squad-store'
+import { TaskService } from './task-service'
+import { TaskStore } from './task-store'
+import { WorktreeService } from './worktree-service'
+
+const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
+
+// The squads.dispatch reroute (docs/PRD 跨主机智能体团队 §7, FR-02/FR-03): a member bound to
+// another node never enters this node's local queue — its work leaves through the forwarder and the
+// leader's RPC waits on the recorded cross-host work; a local member keeps the local path untouched.
+describe('squads.dispatch cross-host reroute', () => {
+  let root: string
+  let db: string
+  let now: number
+  let tasks: TaskStore
+  let chatsStore: ConversationStore
+  let projects: ProjectRegistry
+  let squads: SquadService
+  let squadStore: SquadStore
+  let taskService: TaskService
+  let chats: ConversationService
+  let worktrees: WorktreeService
+  let peerStore: PeerStore
+  let worksStore: RemoteWorkStore
+  let auditStore: PeerAuditStore
+  let remoteWorks: RemoteWorkService
+  let forwarded: { peerId: string; fields: Record<string, unknown> }[]
+  let forward: ReturnType<typeof vi.fn<RemoteWorkForwarder>>
+  let taskId: string
+  let attachments: AttachmentStore
+  let sources: SourceService
+  const daemon = fakeChatDaemon()
+  const localDispatch = vi.spyOn(SquadService.prototype, 'dispatch')
+
+  beforeEach(async () => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-rpc-remote-')))
+    db = path.join(root, 'antumi.db')
+    now = 1_700_000_000_000
+    mkdirSync(path.join(root, 'attachments'), { recursive: true })
+    attachments = new AttachmentStore(path.join(root, 'attachments'))
+    tasks = new TaskStore(db)
+    chatsStore = new ConversationStore(db)
+    projects = new ProjectRegistry(db)
+    squadStore = new SquadStore(db)
+    peerStore = new PeerStore(db, () => now)
+    worksStore = new RemoteWorkStore(db, () => now)
+    auditStore = new PeerAuditStore(db, undefined, () => now)
+    const peers = new PeerService(peerStore, auditStore, () => now)
+    remoteWorks = new RemoteWorkService(worksStore, peerStore, auditStore, { now: () => now })
+    daemon.reply = () => {}
+    daemon.deliver = (event) => {
+      if (event.event === 'data') chats.handleData(event)
+      else if (event.event === 'exit') chats.handleExit(event.sessionId, event.exitCode)
+      else chats.handleStderr(event.sessionId, event.data)
+    }
+    chats = new ConversationService(chatsStore, daemon, path.join(root, 'sessions'), () => {}, projects, attachments)
+    taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, chats)
+    sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
+    worktrees = new WorktreeService(path.join(root, 'worktrees'), taskService, () => {})
+    squads = new SquadService(squadStore, taskService, chats, { squad: () => {}, run: () => {} })
+    squads.setWorkspaces({ root: path.join(root, 'worktrees'), setup: null })
+    taskService.setSquads(squads)
+    chats.setSquadGuard((conversation) => squads.guardMember(conversation))
+    chats.setSquadLeader((conversation) => squads.leads(conversation))
+    chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
+    forwarded = []
+    forward = vi.fn(async (peerId: string, fields: Record<string, unknown>) => {
+      forwarded.push({ peerId, fields })
+      const record = remoteWorks.dispatch({ ...fields, peerId } as Parameters<RemoteWorkService['dispatch']>[0])
+      return record
+    })
+    // One paired peer to send to, one local member id.
+    const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const squad = await squads.create({
+      name: 'Delivery',
+      leaderId: id(1),
+      instructions: 'Review before submitting.',
+      members: [
+        { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly', role: 'coordinate' },
+        { id: id(2), name: 'Remote build', agent: 'claude', capability: 'develop', role: 'implement', nodeId: peer.id },
+        { id: id(3), name: 'Local build', agent: 'claude', capability: 'develop', role: 'implement' }
+      ]
+    })
+    const repo = path.join(root, 'project')
+    mkdirSync(repo)
+    taskId = taskService.create({ title: 'Feature', details: 'Acceptance criteria', repos: [repo], squadId: squad.id }).id
+    localDispatch.mockClear()
+    await taskService.start(taskId, false, undefined, { permissionMode: 'ask' })
+  })
+
+  afterEach(async () => {
+    forgetTestChats(chats)
+    await squads.close()
+    peerStore.close()
+    worksStore.close()
+    auditStore.close()
+    projects.close()
+    chatsStore.close()
+    tasks.close()
+    rmSync(root, { recursive: true, force: true })
+    localDispatch.mockClear()
+  })
+
+  const leaderId = (): string => taskService.get(taskId).conversationId!
+  // Positional args in createRpcHandlers order: service, conversations, projects, gitFavorites,
+  // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
+  // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
+  // forwarder (63rd, added in task #15).
+  const handlers = (withForwarder: boolean) => createRpcHandlers(
+    taskService, chats, projects,
+    undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
+    undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
+    undefined!, undefined!, undefined!, undefined!, undefined!, squads,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined,
+    withForwarder ? forward : undefined
+  )
+  const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
+    { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
+    { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} }
+  )
+
+  it('sends a remote member\'s work through the forwarder and never through the local queue', async () => {
+    const run = squads.runs(taskId)[0]!
+    const before = run.works.length
+    const work = await dispatch(id(2))
+    expect(forward).toHaveBeenCalledTimes(1)
+    const [peerId, fields] = forward.mock.calls[0]!
+    expect(peerId).toBe(squads.runs(taskId)[0]!.squad.members.find((member) => member.id === id(2))!.nodeId)
+    expect(fields).toMatchObject({
+      squadRunId: run.id,
+      memberId: id(2),
+      ref: `squad:${run.id}:${id(2)}:1`,
+      instruction: 'Do this part and report validation',
+      capability: 'develop'
+    })
+    // The local queue stays untouched: no member conversation, no local work record.
+    expect(localDispatch).not.toHaveBeenCalled()
+    expect(squads.runs(taskId)[0]!.works).toHaveLength(before)
+    // What the leader sees is the cross-host work: its id, its member, its node.
+    expect(work).toMatchObject({ id: forwarded.length ? worksStore.list(run.id)[0]!.id : '', memberId: id(2), delivered: false })
+    expect(worksStore.list(run.id)).toHaveLength(1)
+  })
+
+  it('keeps a local member on the local path, forwarder never called', async () => {
+    const run = squads.runs(taskId)[0]!
+    const before = run.works.length
+    const work = await dispatch(id(3))
+    expect(forward).not.toHaveBeenCalled()
+    expect(localDispatch).toHaveBeenCalledTimes(1)
+    expect(squads.runs(taskId)[0]!.works).toHaveLength(before + 1)
+    expect(work).toMatchObject({ id: squads.runs(taskId)[0]!.works.at(-1)!.id, memberId: id(3), state: 'queued' })
+  })
+
+  it('returns the forwarder\'s refusal to the leader instead of queueing locally', async () => {
+    forward.mockRejectedValueOnce(new Rejection('not-paired', '该节点未配对，不能派发工作'))
+    const run = squads.runs(taskId)[0]!
+    const before = run.works.length
+    await expect(dispatch(id(2))).rejects.toMatchObject({ reason: 'not-paired' })
+    expect(localDispatch).not.toHaveBeenCalled()
+    expect(squads.runs(taskId)[0]!.works).toHaveLength(before)
+    expect(worksStore.list(run.id)).toHaveLength(0)
+  })
+
+  it('stays on the local path when no forwarder is wired, even for a remote member', async () => {
+    // A node without a channel hub (feature off, or hub not assembled) must not lose the dispatch:
+    // the local queue takes it, as before the reroute existed.
+    const run = squads.runs(taskId)[0]!
+    const before = run.works.length
+    const work = await handlers(false)['squads.dispatch'](
+      { id: leaderId(), memberId: id(2), instruction: 'Do this part and report validation', capability: 'develop' },
+      { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} }
+    )
+    expect(forward).not.toHaveBeenCalled()
+    expect(localDispatch).toHaveBeenCalledTimes(1)
+    expect(squads.runs(taskId)[0]!.works).toHaveLength(before + 1)
+    expect(work).toMatchObject({ memberId: id(2), state: 'queued' })
+  })
+})

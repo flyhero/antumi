@@ -1,0 +1,124 @@
+import { z } from 'zod'
+import type { RpcMethod } from './rpc'
+
+// The node allowlist for cross-host traffic (docs/PRD 跨主机智能体团队, FR-01/FR-07/FR-10). Core holds
+// every request of a paired node's connection to it before any handler runs, as with MOBILE_METHODS;
+// a method missing here is refused, so a new RPC stays off the wire until it is added. The list says
+// which features a paired node gets, not a security boundary: a node that operates drives the agents
+// as its own owner does.
+export const PEER_RATE_LIMIT = 60
+
+export const PeerStatus = z.enum(['paired', 'disconnected', 'revoked'])
+export type PeerStatus = z.infer<typeof PeerStatus>
+
+// What a pairing carries between the two nodes: each side's identity, exchanged over the SSH channel.
+export const PeerPairAccepted = z.object({ nodeId: z.string().trim().min(1).max(200), publicKeyFingerprint: z.string().trim().min(1).max(500) })
+export type PeerPairAccepted = z.infer<typeof PeerPairAccepted>
+export function peerPairAccepted(identity: { nodeId: string; publicKeyFingerprint: string }): PeerPairAccepted | null {
+  const parsed = PeerPairAccepted.safeParse(identity)
+  return parsed.success ? parsed.data : null
+}
+
+// An SSH target as REMOTE.md takes one: user@host, a host, or a config alias. No scheme, no path,
+// no whitespace, nothing starting with a dash.
+export const PeerTarget = z.string().trim().min(1).max(500).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$/, 'SSH 目标格式不正确')
+export const PeerName = z.string().trim().min(1).max(80)
+export const PEER_MAX = 40
+
+export const PeerAddFields = z.object({
+  name: PeerName,
+  target: PeerTarget,
+  autoAccept: z.boolean().default(false)
+})
+export type PeerAddFields = z.infer<typeof PeerAddFields>
+
+export const Peer = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).max(80),
+  target: PeerTarget,
+  // Whether this node answers the other's pairing request without asking its owner.
+  autoAccept: z.boolean(),
+  // The other node's own identity, once paired; null while a request is open or after a refusal.
+  nodeId: z.string().trim().min(1).max(200).nullable(),
+  publicKeyFingerprint: z.string().trim().min(1).max(500).nullable(),
+  // Which side started the pairing.
+  direction: z.enum(['outbound', 'inbound']),
+  status: PeerStatus,
+  createdAt: z.number(),
+  revokedAt: z.number().nullable(),
+  lastContactAt: z.number().nullable(),
+  // The operator's manual bridge path for this target (design-T9b §5.2 fallback). Null when the
+  // probe found the archive automatically or no path has been set.
+  bridgePath: z.string().trim().min(1).max(500).nullable().default(null)
+})
+export type Peer = z.infer<typeof Peer>
+export const Peers = z.array(Peer).max(PEER_MAX)
+
+// The methods a paired node may call on this node: what the executor side accepts from the
+// initiator — dispatch a work, cancel one, answer a question, send it back, query what runs, deliver
+// a result back. Every other method is refused, with no hint beyond the refusal.
+export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  'remoteWorks.dispatch',
+  'remoteWorks.cancel',
+  'remoteWorks.query',
+  'remoteWorks.sendBack',
+  'remoteWorks.deliverResult',
+  'teamSync.push',
+  'peers.confirm',
+  'peers.refuse',
+  'projects.list'
+])
+
+export function isPeerMethod(method: string): method is RpcMethod {
+  return PEER_METHODS.has(method as RpcMethod)
+}
+
+// What each side of a pairing may call on the other (FR-07). A paired node that acts as the
+// executor calls back into the initiator with nothing but the work's result; a paired node that acts
+// as the initiator pushes work in, answers a pairing request, and lists the projects it holds.
+// Every other method is refused either way.
+export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult']
+export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
+  'remoteWorks.dispatch',
+  'remoteWorks.cancel',
+  'remoteWorks.query',
+  'remoteWorks.sendBack',
+  'teamSync.push',
+  'peers.confirm',
+  'peers.refuse',
+  'projects.list'
+]
+
+// Whether a paired node may call the method on this node. `direction` says which side of the
+// pairing the caller is: the executor (it accepted work from the initiator and calls back with a
+// result) or the initiator (it pushed work to the executor).
+export type PeerDirection = 'initiator' | 'executor'
+export function peerMayCall(method: RpcMethod, direction: PeerDirection): boolean {
+  if (!PEER_METHODS.has(method)) return false
+  return direction === 'executor' ? PEER_CALLBACK_METHODS.includes(method) : PEER_PUSH_METHODS.includes(method)
+}
+
+// The per-minute call ceiling (FR-10): a node's connection may make at most `limit` calls in any
+// 60 seconds; beyond that every further one is refused until the window rolls. `now` is injected for
+// tests; core passes Date.now.
+export function peerRateLimited(now: () => number = Date.now, limit: number = PEER_RATE_LIMIT): () => boolean {
+  let windowStart = now()
+  let calls = 0
+  return () => {
+    const at = now()
+    if (at - windowStart >= 60_000) {
+      windowStart = at
+      calls = 0
+    }
+    calls++
+    return calls > limit
+  }
+}
+
+// A remote member may not lead (FR-02, D8④): the leader runs on the initiator's node. Returns the
+// refusal reason, or null when the roster holds.
+export function checkRemoteLeader(squad: { leaderId: string; members: readonly { id: string; nodeId?: string | null }[] }): string | null {
+  const leader = squad.members.find((member) => member.id === squad.leaderId)
+  if (!leader || leader.nodeId) return 'squad-leader-remote'
+  return null
+}

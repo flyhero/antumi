@@ -1,0 +1,237 @@
+import { useEffect, useState } from 'react'
+import { PeerTarget, type Peer } from '@antumi/protocol'
+import { askConfirm } from '../confirm-dialog'
+import { perform, useCore } from '../core-store'
+import { t } from '../i18n'
+import { agoText } from '../labels'
+import { SettingsGroup, SettingsRow } from './SettingsControls'
+import { LaptopIcon } from './icons'
+
+// 设置 → 跨主机节点 (docs/PRD 跨主机智能体团队, FR-01): the nodes this computer trusts, each paired
+// over SSH. A pairing starts here (outbound) or arrives from the other node (inbound); the owner
+// confirms or refuses, then the pair stands until one side revokes it.
+
+export function useFederatedSquadsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('federated-squads') ?? false)
+}
+
+export function PeerSettings() {
+  const rpc = useCore((s) => s.rpc)
+  const [peers, setPeers] = useState<Peer[]>([])
+  const [adding, setAdding] = useState(false)
+
+  useEffect(() => {
+    if (!rpc) return
+    let live = true
+    const off = rpc.on('peers.changed', ({ peers: next }) => { if (live) setPeers(next) })
+    void perform((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next) })
+    return () => {
+      live = false
+      off()
+    }
+  }, [rpc])
+
+  const add = async (fields: { name: string; target: string; autoAccept: boolean }) => {
+    const added = await perform((rpc) => rpc.call('peers.add', fields))
+    if (added) setAdding(false)
+  }
+
+  const confirm = async (peer: Peer) => {
+    // The other node's identity rides in the pairing request; the owner only says yes or no.
+    const confirmed = await perform((rpc) => rpc.call('peers.confirm', {
+      requestId: peer.id,
+      nodeId: peer.nodeId ?? '',
+      publicKeyFingerprint: peer.publicKeyFingerprint ?? ''
+    }))
+    if (confirmed) setPeers((held) => held.map((p) => p.id === peer.id ? { ...p, status: 'paired' as const } : p))
+  }
+
+  const refuse = async (peer: Peer) => {
+    const confirmed = await askConfirm({ message: t('PeerSettings.refuseConfirm', { name: peer.name }), confirm: t('PeerSettings.refuse'), danger: true })
+    if (confirmed) await perform((rpc) => rpc.call('peers.refuse', { requestId: peer.id }))
+  }
+
+  const revoke = async (peer: Peer) => {
+    const confirmed = await askConfirm({ message: t('PeerSettings.revokeConfirm', { name: peer.name }), confirm: t('PeerSettings.revoke'), danger: true })
+    if (confirmed) await perform((rpc) => rpc.call('peers.remove', { id: peer.id }))
+  }
+
+  const saveBridgePath = async (peer: Peer, path: string | null) => {
+    await perform((rpc) => rpc.call('peers.setBridgePath', { id: peer.id, path }))
+  }
+
+  const paired = peers.filter((peer) => peer.status === 'paired')
+  const open = peers.filter((peer) => peer.status === 'disconnected' && peer.direction === 'inbound')
+  const outbound = peers.filter((peer) => peer.status === 'disconnected' && peer.direction === 'outbound')
+
+  return (
+    <>
+      <SettingsGroup title={t('PeerSettings.title')} icon={<LaptopIcon />}>
+        <SettingsRow
+          label={t('PeerSettings.add')}
+          description={t('PeerSettings.addDescription')}
+          control={() => (
+            <button type="button" className="button" onClick={() => setAdding(true)}>
+              {t('PeerSettings.add')}
+            </button>
+          )}
+        />
+        {adding && <AddForm onAdd={add} onCancel={() => setAdding(false)} />}
+      </SettingsGroup>
+
+      {open.length > 0 && (
+        <SettingsGroup title={t('PeerSettings.inbound')} icon={<LaptopIcon />}>
+          {open.map((peer) => (
+            <PeerRow key={peer.id} peer={peer} onConfirm={() => void confirm(peer)} onRefuse={() => void refuse(peer)} />
+          ))}
+        </SettingsGroup>
+      )}
+
+      {outbound.length > 0 && (
+        <SettingsGroup title={t('PeerSettings.outbound')} icon={<LaptopIcon />}>
+          {outbound.map((peer) => (
+            <PeerRow key={peer.id} peer={peer} />
+          ))}
+        </SettingsGroup>
+      )}
+
+      {paired.length > 0 && (
+        <SettingsGroup title={t('PeerSettings.paired')} icon={<LaptopIcon />}>
+          {paired.map((peer) => (
+            <PeerRow
+              key={peer.id}
+              peer={peer}
+              onRevoke={() => void revoke(peer)}
+              onBridgePathSave={(path) => void saveBridgePath(peer, path)}
+            />
+          ))}
+        </SettingsGroup>
+      )}
+
+      {peers.length === 0 && !adding && (
+        <p className="settings-row-description mobile-empty">{t('PeerSettings.empty')}</p>
+      )}
+    </>
+  )
+}
+
+function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: string; autoAccept: boolean }) => void; onCancel: () => void }) {
+  const [name, setName] = useState('')
+  const [target, setTarget] = useState('')
+  const [autoAccept, setAutoAccept] = useState(false)
+  const targetValid = PeerTarget.safeParse(target.trim()).success
+  const nameValid = name.trim().length > 0 && name.trim().length <= 80
+
+  return (
+    <form className="mobile-relay-step" onSubmit={(event) => {
+      event.preventDefault()
+      if (!nameValid || !targetValid) return
+      onAdd({ name: name.trim(), target: target.trim(), autoAccept })
+    }}>
+      <p className="settings-row-label">{t('PeerSettings.addForm')}</p>
+      <p className="settings-row-description">{t('PeerSettings.addFormDescription')}</p>
+      <div className="mobile-inline-form">
+        <input
+          className="input"
+          placeholder={t('PeerSettings.namePlaceholder')}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          aria-label={t('PeerSettings.name')}
+        />
+        <input
+          className="input"
+          placeholder={t('PeerSettings.targetPlaceholder')}
+          value={target}
+          onChange={(event) => setTarget(event.target.value)}
+          aria-label={t('PeerSettings.target')}
+        />
+        <button type="submit" className="button primary" disabled={!nameValid || !targetValid}>{t('PeerSettings.add')}</button>
+        <button type="button" className="button ghost" onClick={onCancel}>{t('PeerSettings.cancel')}</button>
+      </div>
+      <div className="mobile-pairing-actions">
+        <label className="mobile-device-name">
+          <input
+            type="checkbox"
+            checked={autoAccept}
+            onChange={(event) => setAutoAccept(event.target.checked)}
+          />
+          <span>{t('PeerSettings.autoAccept')}</span>
+        </label>
+      </div>
+      {target.trim() && !targetValid && (
+        <p className="settings-row-description mobile-field-error" role="alert">{t('PeerSettings.targetInvalid')}</p>
+      )}
+    </form>
+  )
+}
+
+function PeerRow({ peer, onConfirm, onRefuse, onRevoke, onBridgePathSave }: {
+  peer: Peer
+  onConfirm?: () => void
+  onRefuse?: () => void
+  onRevoke?: () => void
+  onBridgePathSave?: (path: string | null) => void
+}) {
+  const statusText = peer.status === 'paired'
+    ? t('PeerSettings.statusPaired')
+    : peer.status === 'disconnected'
+      ? peer.direction === 'inbound' ? t('PeerSettings.statusInbound') : t('PeerSettings.statusOutbound')
+      : t('PeerSettings.statusRevoked')
+
+  const seen = peer.lastContactAt ? t('PeerSettings.lastContact', { ago: agoText(peer.lastContactAt) }) : t('PeerSettings.neverContacted')
+
+  return (
+    <SettingsRow
+      label={peer.name}
+      description={`${peer.target} · ${statusText} · ${seen}`}
+      control={() => (
+        <>
+          <div className="mobile-device-controls">
+            {onConfirm && (
+              <button type="button" className="button primary" onClick={onConfirm}>{t('PeerSettings.confirm')}</button>
+            )}
+            {onRefuse && (
+              <button type="button" className="button ghost" onClick={onRefuse}>{t('PeerSettings.refuse')}</button>
+            )}
+            {onRevoke && (
+              <button type="button" className="button small" onClick={onRevoke}>{t('PeerSettings.revoke')}</button>
+            )}
+          </div>
+          {peer.status === 'paired' && onBridgePathSave && (
+            <BridgePathInput peer={peer} onSave={onBridgePathSave} />
+          )}
+        </>
+      )}
+    />
+  )
+}
+
+function BridgePathInput({ peer, onSave }: { peer: Peer; onSave: (path: string | null) => void }) {
+  const [value, setValue] = useState(peer.bridgePath ?? '')
+  const trimmed = value.trim()
+  const dirty = trimmed !== (peer.bridgePath ?? '')
+
+  return (
+    <div style={{ marginTop: 4 }}>
+      <div className="mobile-inline-form">
+        <input
+          className="input"
+          placeholder={t('PeerSettings.bridgePathPlaceholder')}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          aria-label={t('PeerSettings.bridgePath')}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+        <button
+          type="button"
+          className="button small"
+          disabled={!dirty}
+          onClick={() => { onSave(trimmed.length > 0 ? trimmed : null); }}
+        >
+          {t('PeerSettings.bridgePathSave')}
+        </button>
+      </div>
+      <p className="settings-row-description" style={{ marginTop: 2 }}>{t('PeerSettings.bridgePathHint')}</p>
+    </div>
+  )
+}

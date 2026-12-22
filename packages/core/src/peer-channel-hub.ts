@@ -1,0 +1,93 @@
+import type { Readable, Writable } from 'node:stream'
+import { PeerTransport } from './peer-transport'
+import { nodePeerSshHost, spawnPeerBridge, type PeerSshHost } from './peer-ssh'
+import { resolveBridgeCommand } from './peer-bridge-path'
+import type { PeerService } from './peer-service'
+import type { NodeIdentity } from '@antumi/protocol/node'
+
+// The hub of outbound peer channels (design-T9b §5/§7): one PeerTransport per paired peer, each
+// started over ssh with the bridge path resolved for that target. The bridge path is probed once
+// per peer and cached (design-T9b §5.2); a probe that fails is not cached, so a later connect
+// probes again. The token never rides along: the bridge reads core.json on the target itself.
+
+export type PeerChannelHubOptions = {
+  peers: PeerService
+  identity: () => NodeIdentity
+  // This node's home folder, sent in the bridge config so it can read core.json and node.json.
+  home: string
+  // The operator's manual bridge path for a target, when the probe found none (design-T9b §5.2).
+  manualBridgePath?: (target: string) => string | null
+  host?: PeerSshHost
+}
+
+export class PeerChannelHub {
+  private readonly transports = new Map<string, PeerTransport>()
+  // The bridge command per target, once probed; a failed probe leaves no entry, so a retry probes.
+  private readonly bridgeCommands = new Map<string, string[]>()
+  private readonly host: PeerSshHost
+
+  constructor(private readonly options: PeerChannelHubOptions) {
+    this.host = options.host ?? nodePeerSshHost()
+  }
+
+  // The transport for a peer, dialing it when it is not up. The bridge path is resolved before the
+  // spawn: a target without a backend archive fails the connect with `peer-bridge-missing`.
+  async channel(peerId: string): Promise<PeerTransport> {
+    const held = this.transports.get(peerId)
+    if (held) return held
+    const peer = this.options.peers.get(peerId)
+    const command = await this.bridgeCommand(peer.target)
+    const config = JSON.stringify({
+      identity: this.options.identity(),
+      pairing: { requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept },
+      peer: { id: peer.id, name: peer.name, autoAccept: peer.autoAccept },
+      home: this.options.home
+    })
+    const transport = new PeerTransport(this.options.peers, {
+      identity: this.options.identity,
+      spawn: (target) => {
+        const child = spawnPeerBridge(this.host, target, command, config)
+        return { stdin: child.stdin as Writable, stdout: child.stdout as Readable, stderr: child.stderr as Readable | null }
+      }
+    })
+    this.transports.set(peerId, transport)
+    return transport
+  }
+
+  // The bridge command for a target: the cached one, or a fresh probe. `manual` wins when set.
+  private async bridgeCommand(target: string): Promise<string[]> {
+    const cached = this.bridgeCommands.get(target)
+    if (cached) return cached
+    const command = await resolveBridgeCommand(target, this.options.manualBridgePath?.(target) ?? null)
+    this.bridgeCommands.set(target, command)
+    return command
+  }
+
+  // Drops the cached bridge command for a target and closes any transport whose peer has that
+  // target, so the next connect resolves the path fresh (design-T9b §5.2). Called when the
+  // operator sets or clears a manual bridge path.
+  async invalidate(target: string): Promise<void> {
+    this.bridgeCommands.delete(target)
+    const toClose: string[] = []
+    for (const [peerId] of this.transports) {
+      try {
+        const peer = this.options.peers.get(peerId)
+        if (peer.target === target) toClose.push(peerId)
+      } catch { /* peer gone: nothing to close */ }
+    }
+    await Promise.all(toClose.map((id) => this.close(id)))
+  }
+
+  // Tears one peer's channel down, or every channel when no id is given.
+  async close(peerId?: string): Promise<void> {
+    if (peerId !== undefined) {
+      const held = this.transports.get(peerId)
+      this.transports.delete(peerId)
+      await held?.close()
+      return
+    }
+    const all = [...this.transports.values()]
+    this.transports.clear()
+    await Promise.all(all.map((transport) => transport.close()))
+  }
+}

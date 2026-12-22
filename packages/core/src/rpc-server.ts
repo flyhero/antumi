@@ -12,6 +12,7 @@ import {
   RPC_ERROR,
   RPC_MAX_FRAME_BYTES,
   mobileMayCall,
+  peerMayCall,
   type MobileAccess,
   RpcRequest,
   isRpcMethod,
@@ -44,6 +45,10 @@ export type Connection = {
   // `revoked` is set the moment its device is removed: the gateway closes the link only once the
   // phone has its last answer, and until then core takes nothing more from it.
   mobile?: { deviceId: string; access: MobileAccess; revoked?: boolean }
+  // A paired node's connection (feature federated-squads, FR-01/FR-07): from then on core holds it
+  // to PEER_METHODS for its side of the pairing, and takes nothing else from it. `revoked` is set
+  // the moment the pairing is removed, as with a phone.
+  peer?: { peerId: string; direction: 'initiator' | 'executor'; nodeId: string; revoked?: boolean }
   // Antumi's MCP server for a locked-down conversation: it may call that conversation's tools and nothing else.
   channelTools?: { conversationId: string }
   // Ends the connection from core's side, as when its phone is revoked.
@@ -150,6 +155,14 @@ export function startRpcServer(options: {
     // Before any handler: a phone's request that its device may not make never reaches one.
     if (connection.mobile && !mobileMayCall(method, connection.mobile.access)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available on this phone`, 'mobile-not-allowed')
+    }
+    if (connection.peer?.revoked) {
+      return errorFrame(id, RPC_ERROR.rejected, 'This node is no longer paired', 'peer-revoked')
+    }
+    // Before any handler: a paired node's request that its side of the pairing may not make never
+    // reaches one (FR-07).
+    if (connection.peer && !peerMayCall(method, connection.peer.direction)) {
+      return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to this node`, 'peer-not-allowed')
     }
     if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')

@@ -546,4 +546,46 @@ describe('TaskStore migrations', () => {
     expect(reopened.get(id)?.source).toBeNull()
     reopened.close()
   })
+
+  it('creates the cross-host tables (feature federated-squads)', () => {
+    new TaskStore(file).close()
+    const raw = new DatabaseSync(file)
+    const tables = raw.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN
+      ('peers', 'remote_works', 'synced_teams', 'remote_config_permissions', 'peer_audit') ORDER BY name`).all()
+      .map((row) => String(row.name))
+    expect(tables).toEqual(['peer_audit', 'peers', 'remote_config_permissions', 'remote_works', 'synced_teams'])
+    // peers carries its pairing columns as its own, remote_works its ref uniqueness.
+    const peers = raw.prepare('PRAGMA table_info(peers)').all().map((row) => String(row.name))
+    expect(peers).toEqual(expect.arrayContaining(['id', 'peer_id', 'data', 'status', 'created_at']))
+    const works = raw.prepare('PRAGMA table_info(remote_works)').all().map((row) => String(row.name))
+    expect(works).toEqual(expect.arrayContaining(['id', 'squad_run_id', 'peer_id', 'ref', 'state', 'data']))
+    const audit = raw.prepare('PRAGMA table_info(peer_audit)').all().map((row) => String(row.name))
+    expect(audit).toEqual(expect.arrayContaining(['id', 'at', 'kind', 'peer_id', 'data']))
+    raw.close()
+  })
+
+  it('takes one work per ref per run, and never the same peer twice (防重放)', () => {
+    new TaskStore(file).close()
+    const raw = new DatabaseSync(file)
+    const run = '11111111-1111-4111-8111-111111111111'
+    const peer = '22222222-2222-4222-8222-222222222222'
+    raw.prepare(`INSERT INTO remote_works (id, squad_run_id, peer_id, ref, state, data) VALUES (?, ?, ?, 'r1', 'queued', '{}')`).run('33333333-3333-4333-8333-333333333333', run, peer)
+    expect(() => raw.prepare(`INSERT INTO remote_works (id, squad_run_id, peer_id, ref, state, data) VALUES (?, ?, ?, 'r1', 'queued', '{}')`).run('44444444-4444-4444-8444-444444444444', run, peer)).toThrow()
+    // The same ref on another run is another work.
+    raw.prepare(`INSERT INTO remote_works (id, squad_run_id, peer_id, ref, state, data) VALUES (?, ?, ?, 'r1', 'queued', '{}')`).run('55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666', peer)
+    raw.close()
+  })
+
+  it('keeps one permission row per member, and one synced copy per team', () => {
+    new TaskStore(file).close()
+    const raw = new DatabaseSync(file)
+    const member = '77777777-7777-4777-8777-777777777777'
+    const peer = '22222222-2222-4222-8222-222222222222'
+    raw.prepare(`INSERT INTO remote_config_permissions (member_id, peer_id, data) VALUES (?, ?, '{}')`).run(member, peer)
+    expect(() => raw.prepare(`INSERT INTO remote_config_permissions (member_id, peer_id, data) VALUES (?, ?, '{}')`).run(member, peer)).toThrow()
+    const squad = '88888888-8888-4888-8888-888888888888'
+    raw.prepare(`INSERT INTO synced_teams (squad_id, source_peer_id, version, data) VALUES (?, ?, 1, '{}')`).run(squad, peer)
+    expect(() => raw.prepare(`INSERT INTO synced_teams (squad_id, source_peer_id, version, data) VALUES (?, ?, 2, '{}')`).run(squad, peer)).toThrow()
+    raw.close()
+  })
 })

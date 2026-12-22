@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest'
+import {
+  PeerStatus, PeerAddFields, Peer, Peers, peerPairAccepted, checkRemoteLeader, isPeerMethod,
+  PEER_METHODS, peerMayCall, peerRateLimited, PEER_RATE_LIMIT
+} from './peer'
+import { MOBILE_NOTIFICATIONS } from './mobile-access'
+import { rpcNotificationSchemas, rpcSchemas } from './rpc'
+
+describe('the peer allowlist (FR-07)', () => {
+  it('names only methods that exist', () => {
+    for (const method of Object.keys(PEER_METHODS)) expect(isPeerMethod(method), method).toBe(true)
+  })
+
+  it('keeps the minimal set: dispatch, cancel, query, send back, sync, pair answers, deliver results', () => {
+    expect([...PEER_METHODS].sort()).toEqual([
+      'peers.confirm',
+      'peers.refuse',
+      'projects.list',
+      'remoteWorks.cancel',
+      'remoteWorks.deliverResult',
+      'remoteWorks.dispatch',
+      'remoteWorks.query',
+      'remoteWorks.sendBack',
+      'teamSync.push'
+    ])
+  })
+
+  it('refuses everything outside the list, whatever the pairing', () => {
+    for (const method of ['conversations.send', 'tasks.start', 'mobile.revoke', 'agentProfiles.save', 'squads.start', 'remoteWorks.retry', 'projects.recent'] as const) {
+      expect(peerMayCall(method, 'initiator'), method).toBe(false)
+      expect(peerMayCall(method, 'executor'), method).toBe(false)
+    }
+  })
+
+  it('lets each side call only its own methods', () => {
+    // The paired node acting as the executor calls back into the initiator: it delivers results.
+    expect(peerMayCall('remoteWorks.deliverResult', 'executor')).toBe(true)
+    // The paired node acting as the initiator pushes work into the executor.
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'teamSync.push', 'peers.confirm', 'peers.refuse', 'projects.list'] as const) {
+      expect(peerMayCall(method, 'initiator'), method).toBe(true)
+    }
+    expect(peerMayCall('remoteWorks.dispatch', 'executor'), 'remoteWorks.dispatch').toBe(false)
+    expect(peerMayCall('peers.confirm', 'executor'), 'peers.confirm').toBe(false)
+    expect(peerMayCall('remoteWorks.deliverResult', 'initiator'), 'remoteWorks.deliverResult').toBe(false)
+  })
+})
+
+describe('the rate limit (FR-10)', () => {
+  it('defaults to 60 per minute and refuses the 61st within it', () => {
+    expect(PEER_RATE_LIMIT).toBe(60)
+    const limit = peerRateLimited(() => 0)
+    for (let i = 0; i < PEER_RATE_LIMIT; i++) expect(limit(), `call ${i}`).toBe(false)
+    expect(limit()).toBe(true)
+  })
+
+  it('counts again after a minute passes', () => {
+    let now = 0
+    const limit = peerRateLimited(() => now)
+    for (let i = 0; i < PEER_RATE_LIMIT; i++) expect(limit()).toBe(false)
+    expect(limit()).toBe(true)
+    now = 60_000
+    expect(limit()).toBe(false)
+  })
+
+  it('takes a configurable limit', () => {
+    const limit = peerRateLimited(() => 0, 3)
+    expect(limit()).toBe(false)
+    expect(limit()).toBe(false)
+    expect(limit()).toBe(false)
+    expect(limit()).toBe(true)
+  })
+})
+
+describe('the peer record (FR-01)', () => {
+  const add = { name: ' Studio ', target: ' dev@my-box ', autoAccept: true }
+
+  it('trims its name and ssh target, and takes the target as given', () => {
+    expect(PeerAddFields.parse(add)).toEqual({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+  })
+
+  it('refuses an empty name, a name that is only spaces, or an empty target', () => {
+    expect(PeerAddFields.safeParse({ ...add, name: '   ' }).success).toBe(false)
+    expect(PeerAddFields.safeParse({ ...add, target: '  ' }).success).toBe(false)
+  })
+
+  it('takes a target as user@host, host, or a config alias, and nothing else', () => {
+    for (const target of ['dev@my-box', 'my-box', 'studio-alias', '10.0.0.2', 'user@10.0.0.2']) {
+      expect(PeerAddFields.safeParse({ ...add, target }).success, target).toBe(true)
+    }
+    for (const target of ['ssh://dev@my-box', 'dev@my-box/path', '-bad', 'dev @box', 'user@10.0.0.2:2222', '']) {
+      expect(PeerAddFields.safeParse({ ...add, target }).success, target).toBe(false)
+    }
+  })
+
+  it('refuses more than 40 peers', () => {
+    const many = Array.from({ length: 41 }, (_, i) => Peer.parse({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `n${i}`, target: 'h', autoAccept: false, nodeId: null, publicKeyFingerprint: null, direction: 'outbound', status: 'paired', createdAt: 0, revokedAt: null, lastContactAt: null }))
+    expect(Peers.safeParse(many).success).toBe(false)
+  })
+
+  it('parses a stored peer with its fingerprint and direction', () => {
+    const peer = Peer.parse({ id: '00000000-0000-4000-8000-000000000001', name: 'Studio', target: 'dev@my-box', autoAccept: false, nodeId: 'node-1', publicKeyFingerprint: 'SHA256:abc', direction: 'inbound', status: 'paired', createdAt: 5, revokedAt: null, lastContactAt: 7 })
+    expect(peer.nodeId).toBe('node-1')
+    expect(peer.direction).toBe('inbound')
+    expect(peer.status).toBe('paired')
+  })
+
+  it('defaults bridgePath to null when the field is absent', () => {
+    const peer = Peer.parse({ id: '00000000-0000-4000-8000-000000000002', name: 'Studio', target: 'dev@my-box', autoAccept: false, nodeId: null, publicKeyFingerprint: null, direction: 'outbound', status: 'paired', createdAt: 0, revokedAt: null, lastContactAt: null })
+    expect(peer.bridgePath).toBeNull()
+  })
+
+  it('round-trips a stored bridgePath', () => {
+    const peer = Peer.parse({ id: '00000000-0000-4000-8000-000000000003', name: 'Studio', target: 'dev@my-box', autoAccept: false, nodeId: 'node-1', publicKeyFingerprint: 'fp', direction: 'outbound', status: 'paired', createdAt: 0, revokedAt: null, lastContactAt: null, bridgePath: '/opt/antumi/peer-bridge.mjs' })
+    expect(peer.bridgePath).toBe('/opt/antumi/peer-bridge.mjs')
+  })
+
+  it('accepts a pairing with the exchanged identity', () => {
+    expect(peerPairAccepted({ nodeId: 'node-2', publicKeyFingerprint: 'SHA256:xyz' })).toEqual({ nodeId: 'node-2', publicKeyFingerprint: 'SHA256:xyz' })
+    expect(peerPairAccepted({ nodeId: ' ', publicKeyFingerprint: 'x' })).toBeNull()
+  })
+
+  it('refuses an unknown status', () => {
+    expect(PeerStatus.safeParse('broken').success).toBe(false)
+    expect(PeerStatus.options).toEqual(['paired', 'disconnected', 'revoked'])
+  })
+})
+
+describe('the federated squad rules (FR-02)', () => {
+  it('refuses a remote member as the leader', () => {
+    expect(checkRemoteLeader({ leaderId: 'm1', members: [{ id: 'm1', nodeId: 'peer-1' }, { id: 'm2' }] })).toBe('squad-leader-remote')
+    expect(checkRemoteLeader({ leaderId: 'm1', members: [{ id: 'm1' }, { id: 'm2', nodeId: 'peer-1' }] })).toBeNull()
+    expect(checkRemoteLeader({ leaderId: 'm9', members: [{ id: 'm1' }] })).toBe('squad-leader-remote')
+  })
+})
+
+describe('the peers rpc (FR-01)', () => {
+  it('saves a peer from the add fields', () => {
+    const params = rpcSchemas['peers.add'].params
+    expect(params.parse({ name: 'Studio', target: 'dev@my-box' })).toEqual({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    expect(params.parse({ name: 'Studio', target: 'dev@my-box', autoAccept: true }).autoAccept).toBe(true)
+    expect(params.safeParse({ name: 'x' }).success).toBe(false)
+  })
+
+  it('confirms a pairing request with its identity, or refuses it', () => {
+    const params = rpcSchemas['peers.confirm'].params
+    expect(params.parse({ requestId: 'r1', nodeId: 'node-2', publicKeyFingerprint: 'SHA256:xyz' })).toEqual({ requestId: 'r1', nodeId: 'node-2', publicKeyFingerprint: 'SHA256:xyz' })
+    expect(params.safeParse({ requestId: 'r1', nodeId: ' ', publicKeyFingerprint: 'x' }).success).toBe(false)
+  })
+
+  it('sets the manual bridge path for a peer', () => {
+    const params = rpcSchemas['peers.setBridgePath'].params
+    expect(params.parse({ id: '00000000-0000-4000-8000-000000000001', path: '/opt/antumi/peer-bridge.mjs' })).toEqual({ id: '00000000-0000-4000-8000-000000000001', path: '/opt/antumi/peer-bridge.mjs' })
+    expect(params.parse({ id: '00000000-0000-4000-8000-000000000001', path: null }).path).toBeNull()
+    // trims the path
+    expect(params.parse({ id: '00000000-0000-4000-8000-000000000001', path: '  /opt/x.mjs  ' }).path).toBe('/opt/x.mjs')
+    // refuses empty path (non-null)
+    expect(params.safeParse({ id: '00000000-0000-4000-8000-000000000001', path: '   ' }).success).toBe(false)
+    // refuses bad uuid
+    expect(params.safeParse({ id: 'not-a-uuid', path: '/opt/x.mjs' }).success).toBe(false)
+  })
+
+  it('takes the bridge on this node\'s machine telling core about an inbound request (design-T9b §3.3)', () => {
+    // Local-only: the bridge reaches peers.answer over loopback, never added to PEER_METHODS.
+    const params = rpcSchemas['peers.answer'].params
+    expect(params.parse({ requestId: 'req-1', name: 'Studio', target: 'dev@my-box', autoAccept: false })).toEqual({ requestId: 'req-1', name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    // autoAccept carries the other node's identity, the pair stands at once.
+    expect(params.parse({ requestId: 'req-1', name: 'Studio', target: 'dev@my-box', autoAccept: true, identity: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a' } }).identity).toEqual({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' })
+    expect(params.safeParse({ requestId: 'req-1' }).success).toBe(false)
+    expect(Object.keys(PEER_METHODS)).not.toContain('peers.answer')
+  })
+
+  it('tells the bridge on this node\'s machine the owner\'s decision on an open request (design-T9b §3.3)', () => {
+    // Core pushes this to the bridge that dialed in, over the loopback link, once the owner has
+    // confirmed or refused: the bridge holds the request open until then.
+    expect(rpcNotificationSchemas['peers.pairDecided'].parse({ requestId: 'req-1', kind: 'confirm' })).toEqual({ requestId: 'req-1', kind: 'confirm' })
+    expect(rpcNotificationSchemas['peers.pairDecided'].parse({ requestId: 'req-1', kind: 'refuse' })).toEqual({ requestId: 'req-1', kind: 'refuse' })
+    expect(rpcNotificationSchemas['peers.pairDecided'].safeParse({ requestId: 'req-1' }).success).toBe(false)
+    // A phone never sees this: it is the bridge's signal, not a client's.
+    expect(MOBILE_NOTIFICATIONS.has('peers.pairDecided')).toBe(false)
+  })
+})
+
+// The bridge claims this node's connection as a peer's with a system.hello that names the pairing
+// record and the node behind it (design-T9b §6.1). Core then holds the connection to PEER_METHODS.
+describe('the peer client of system.hello (FR-01/FR-07)', () => {
+  const params = rpcSchemas['system.hello'].params
+
+  it('parses a peer client naming the record, the node and its side', () => {
+    const parsed = params.safeParse({ protocolVersion: 1, client: { kind: 'peer', peerId: '11111111-1111-4111-8111-111111111111', nodeId: 'node-b', direction: 'initiator' } })
+    expect(parsed.success).toBe(true)
+    expect(parsed.data?.client).toMatchObject({ kind: 'peer', peerId: '11111111-1111-4111-8111-111111111111', nodeId: 'node-b', direction: 'initiator' })
+  })
+
+  it('parses the executor side too', () => {
+    const parsed = params.safeParse({ protocolVersion: 1, client: { kind: 'peer', peerId: '22222222-2222-4222-8222-222222222222', nodeId: 'node-b', direction: 'executor' } })
+    expect(parsed.success).toBe(true)
+    expect(parsed.data?.client).toMatchObject({ kind: 'peer', direction: 'executor' })
+  })
+
+  it('refuses a peer client without a record id, node id, or a known direction', () => {
+    const base = { protocolVersion: 1 }
+    expect(params.safeParse({ ...base, client: { kind: 'peer', nodeId: 'node-b', direction: 'initiator' } }).success).toBe(false)
+    expect(params.safeParse({ ...base, client: { kind: 'peer', peerId: 'p1', direction: 'initiator' } }).success).toBe(false)
+    expect(params.safeParse({ ...base, client: { kind: 'peer', peerId: 'p1', nodeId: 'node-b', direction: 'observer' } }).success).toBe(false)
+  })
+
+  it('keeps the other clients it already carries', () => {
+    expect(params.safeParse({ protocolVersion: 1, client: { kind: 'mobile', deviceId: 'd1' } }).success).toBe(true)
+    expect(params.safeParse({ protocolVersion: 1 }).success).toBe(true)
+  })
+})

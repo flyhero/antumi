@@ -580,6 +580,13 @@ export interface MessageValues {
   "Squads.preFilledWithLeaderDeveloperAndReviewerChange": NoValues
   "Squads.aReadOnlyLeaderCoordinatesMembersBreaksDown": NoValues
   "Squads.newSquad_1931": { value1: unknown }
+  "Squads.runNode": { value1: unknown }
+  "Squads.runNodeLabel": NoValues
+  "Squads.runNodeLocal": NoValues
+  "Squads.runNodeHint": NoValues
+  "Squads.remoteMemberTag": NoValues
+  "Squads.crossHostTag": { value1: unknown }
+  "Squads.leaderRemoteInvalid": NoValues
   "TaskExecutorPicker.unavailable": NoValues
   "TaskExecutorPicker.chooseLater": NoValues
   "TaskExecutorPicker.recommendedSingleAgent": NoValues
@@ -2722,6 +2729,38 @@ export interface MessageValues {
   "MobileSettings.harmony": NoValues
   "MobileSettings.harmonyDescription": NoValues
   "MobileSettings.openReleases": NoValues
+  "PeerSettings.title": NoValues
+  "PeerSettings.description": NoValues
+  "PeerSettings.add": NoValues
+  "PeerSettings.addDescription": NoValues
+  "PeerSettings.addForm": NoValues
+  "PeerSettings.addFormDescription": NoValues
+  "PeerSettings.name": NoValues
+  "PeerSettings.namePlaceholder": NoValues
+  "PeerSettings.target": NoValues
+  "PeerSettings.targetPlaceholder": NoValues
+  "PeerSettings.cancel": NoValues
+  "PeerSettings.autoAccept": NoValues
+  "PeerSettings.targetInvalid": NoValues
+  "PeerSettings.inbound": NoValues
+  "PeerSettings.outbound": NoValues
+  "PeerSettings.paired": NoValues
+  "PeerSettings.empty": NoValues
+  "PeerSettings.confirm": NoValues
+  "PeerSettings.refuse": NoValues
+  "PeerSettings.revoke": NoValues
+  "PeerSettings.refuseConfirm": { name: unknown }
+  "PeerSettings.revokeConfirm": { name: unknown }
+  "PeerSettings.statusPaired": NoValues
+  "PeerSettings.statusInbound": NoValues
+  "PeerSettings.statusOutbound": NoValues
+  "PeerSettings.statusRevoked": NoValues
+  "PeerSettings.lastContact": { ago: unknown }
+  "PeerSettings.neverContacted": NoValues
+  "PeerSettings.bridgePath": NoValues
+  "PeerSettings.bridgePathPlaceholder": NoValues
+  "PeerSettings.bridgePathHint": NoValues
+  "PeerSettings.bridgePathSave": NoValues
   "StorageSettings.title": NoValues
   "StorageSettings.description": NoValues
   "StorageSettings.attachments": NoValues
@@ -5229,6 +5268,24 @@ export interface MessageValues {
   "SquadWorkPanel.earlierEntries": { value1: unknown }
   "SquadWorkPanel.deliverySummary": NoValues
   "SquadWorkPanel.noSquadRunHistoryYet": NoValues
+  "SquadWorkPanel.remoteWork": NoValues
+  "SquadWorkPanel.stateQueued": NoValues
+  "SquadWorkPanel.stateRunning": NoValues
+  "SquadWorkPanel.stateAwaiting": NoValues
+  "SquadWorkPanel.stateCompleted": NoValues
+  "SquadWorkPanel.stateFailed": NoValues
+  "SquadWorkPanel.stateCancelled": NoValues
+  "SquadWorkPanel.stateDelivered": NoValues
+  "SquadWorkPanel.stateUnreachable": NoValues
+  "SquadWorkPanel.stateAutoConfirmed": NoValues
+  "SquadWorkPanel.retry": NoValues
+  "SquadWorkPanel.cancelWork": NoValues
+  "SquadWorkPanel.sendBack": NoValues
+  "SquadWorkPanel.sendBackPlaceholder": NoValues
+  "SquadWorkPanel.attempts": { value1: unknown; value2: unknown }
+  "SquadWorkPanel.retryExhausted": NoValues
+  "SquadWorkPanel.gitSummary": { commits: unknown; changes: unknown; branch: unknown }
+  "SquadWorkPanel.gitError": { error: unknown }
   "StatusBar.connectingToAntumiCoreReconnectsAutomaticallyAfterDisconnection": NoValues
   "StatusBar.lastConnectionFailure": { value1: unknown }
   "StatusBar.noRunningAntumiCoreFoundStartPnpmDev": NoValues

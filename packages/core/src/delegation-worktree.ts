@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { realpath } from 'node:fs/promises'
-import { shortTaskId, type AgentCallWorktreeOutcome } from '@antumi/protocol'
+import { shortTaskId, type AgentCallWorktreeOutcome, type GitFacts } from '@antumi/protocol'
 import { execFileAsync } from './hidden-exec'
 import { Rejection } from './rejection'
 import { gitTopLevel, prepareConversationWorktrees } from './workspace'
@@ -88,6 +88,18 @@ export async function readWorktreeOutcome(dir: string, base: string): Promise<Ag
   await attempt(async () => { outcome.commits = Number(await git(dir, ['rev-list', '--count', `${base}..HEAD`])) })
   await attempt(async () => { outcome.changes = await uncommitted(dir) })
   return outcome
+}
+
+// The git facts a remote work settles with (docs/PRD 跨主机智能体团队, FR-05): the branch it
+// committed to, its head, the commits since the start and the files left uncommitted, read with the
+// same 15-second bound and the same "a field git could not give is recorded" rule as a worktree
+// outcome. The protocol's GitFacts requires branch and head, so a worktree git cannot name at all
+// reads as null — the caller records the reason on the work instead — while a worktree whose branch
+// and head are readable settles with what git gave and the count it could not read at zero.
+export async function readRemoteWorkGitFacts(dir: string, base: string): Promise<GitFacts | null> {
+  const outcome = await readWorktreeOutcome(dir, base)
+  if (!outcome.branch || !outcome.head) return null
+  return { branch: outcome.branch, head: outcome.head, commits: outcome.commits ?? 0, changes: outcome.changes ?? 0, error: outcome.error }
 }
 
 // The newest commits a leader may merge, pinned to the tip the outcome described.

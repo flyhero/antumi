@@ -25,7 +25,10 @@ export const SquadMember = z.object({
   // What a develop member works in, of the modes its agent offers before a start (feature
   // squad-member-modes); none lets core pick (squadMemberMode). The leader and read-only members
   // go by their instructions and the team's mode.
-  permissionMode: ChatPermissionMode.nullable().catch(null).optional()
+  permissionMode: ChatPermissionMode.nullable().catch(null).optional(),
+  // Where the member runs (feature federated-squads): null or absent on the node that holds the
+  // team, a peer's id on another node. An older core leaves it out and reads every member local.
+  nodeId: z.string().uuid().nullable().catch(null).optional()
 })
 export type SquadMember = z.infer<typeof SquadMember>
 
@@ -44,6 +47,10 @@ export const SquadFields = z.object({
   // through the team's and members' instructions.
   if (!squad.members.some((member) => member.id === squad.leaderId)) ctx.addIssue({ code: 'custom', message: '队长必须是团队成员', params: { reason: 'squad-leader-missing' }, path: ['leaderId'] })
   if (new Set(squad.members.map((member) => member.id)).size !== squad.members.length || new Set(squad.members.map((member) => member.name.toLowerCase())).size !== squad.members.length) ctx.addIssue({ code: 'custom', message: '成员标识和名称不能重复', params: { reason: 'squad-member-duplicate' }, path: ['members'] })
+  // The leader runs on the initiator's node (FR-02, D8④): while any member is bound to another
+  // node, the lead stays here. Same reason the channel guard uses (peer.ts checkRemoteLeader).
+  const leader = squad.members.find((member) => member.id === squad.leaderId)
+  if (leader?.nodeId && squad.members.some((member) => member.nodeId)) ctx.addIssue({ code: 'custom', message: '队长不能是远程成员', params: { reason: 'squad-leader-remote' }, path: ['leaderId'] })
 })
 export type SquadFields = z.input<typeof SquadFields>
 

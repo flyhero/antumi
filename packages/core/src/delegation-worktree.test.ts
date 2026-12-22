@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { committedHead, countStatusEntries, describeWorktreeOutcome, inWorktreesRoot, layOutDelegationWorktree, readWorktreeOutcome } from './delegation-worktree'
+import { committedHead, countStatusEntries, describeWorktreeOutcome, inWorktreesRoot, layOutDelegationWorktree, readRemoteWorkGitFacts, readWorktreeOutcome } from './delegation-worktree'
 
 describe('a delegated member\'s worktree', () => {
   const dirs: string[] = []
@@ -74,5 +74,36 @@ describe('a delegated member\'s worktree', () => {
     expect(inWorktreesRoot(root, root)).toBe(false)
     expect(inWorktreesRoot(base, root)).toBe(false)
     expect(inWorktreesRoot(path.join(base, 'worktrees-other'), root)).toBe(false)
+  })
+
+  // The git facts a remote work settles with (docs/PRD 跨主机智能体团队, FR-05): branch, head,
+  // commits since the start and uncommitted files, read with the same 15-second bound and the same
+  // "a field git could not give is recorded, the work still settles" rule as a worktree outcome.
+  it('reads the git facts a remote work settles with (FR-05)', async () => {
+    const { source, root } = repo()
+    const laid = await layOutDelegationWorktree('0000000c-0000-4000-8000-000000000000', source, root)
+    writeFileSync(path.join(laid.dir, 'c.txt'), 'c'); git(laid.dir, 'add', 'c.txt'); git(laid.dir, 'commit', '-q', '-m', 'c')
+    writeFileSync(path.join(laid.dir, 'd.txt'), 'd')
+    expect(await readRemoteWorkGitFacts(laid.dir, laid.base)).toEqual({ branch: laid.branch, head: git(laid.dir, 'rev-parse', 'HEAD'), commits: 1, changes: 1, error: null })
+  })
+
+  it('settles a remote work whose git facts could not be read, with the reason (FR-05)', async () => {
+    const { source, root } = repo()
+    const laid = await layOutDelegationWorktree('0000000d-0000-4000-8000-000000000000', source, root)
+    // The worktree is gone: git cannot say anything, and the read comes back empty rather than throwing.
+    const facts = await readRemoteWorkGitFacts(path.join(root, 'missing'), laid.base)
+    expect(facts).toBeNull()
+  })
+
+  it('keeps the facts git could read and records the field it could not (FR-05)', async () => {
+    const { source, root } = repo()
+    const laid = await layOutDelegationWorktree('0000000e-0000-4000-8000-000000000000', source, root)
+    writeFileSync(path.join(laid.dir, 'c.txt'), 'c'); git(laid.dir, 'add', 'c.txt'); git(laid.dir, 'commit', '-q', '-m', 'c')
+    // A base the branch does not carry makes the commit count unreadable; the branch and head still are.
+    const facts = await readRemoteWorkGitFacts(laid.dir, '0000000000000000000000000000000000000000')
+    expect(facts).not.toBeNull()
+    expect(facts?.branch).toBe(laid.branch)
+    expect(facts?.head).toBe(git(laid.dir, 'rev-parse', 'HEAD'))
+    expect(facts?.error).toBeTruthy()
   })
 })

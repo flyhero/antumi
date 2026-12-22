@@ -1,4 +1,5 @@
 import type { WebhookNotices } from './webhook-notices'
+import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import type { AgentProxyService } from './agent-proxy'
@@ -13,10 +14,13 @@ import { AgentMemoryReviews } from './agent-memory-review'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { describeProjects } from './project-choices'
+import { isGitCheckout } from './delegation-worktree'
+import { checkRemoteDispatch } from './remote-work-executor'
+import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -40,6 +44,7 @@ import { condensedReport, condensePrompt } from './source-report-prompt'
 import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
+import type { RpcMethod } from '@antumi/protocol'
 import { holdToChannelTools, ownsChannelTools, readsAgent, readsTask } from './rpc-server'
 import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
@@ -58,6 +63,10 @@ import type { ChannelService } from './channel-service'
 import type { ChatCommandStore } from './chat-commands'
 import type { CodingRuleService } from './coding-rule-service'
 import type { ConfigTransferService } from './config-transfer'
+import type { PeerService } from './peer-service'
+import type { PeerConnectionGuard } from './peer-connection-guard'
+import type { RemoteWorkService } from './remote-work-service'
+import type { TeamSyncService } from './team-sync-service'
 import type { TerminalService } from './terminal-service'
 import type { ProjectConfigStore } from './project-config'
 import type { WorktreeService } from './worktree-service'
@@ -120,6 +129,26 @@ import { EXECUTOR_UNFIT } from './source-hub'
 
 const OK = { ok: true } as const
 
+// Hands a cross-host member's work to the node it runs on (feature federated-squads, PRD §7). The
+// caller (main.ts) dials the peer channel, sends remoteWorks.dispatch and records the RemoteWork;
+// a refusal (channel down, peer unpaired) rejects so the leader sees it instead of a local queue.
+export type RemoteWorkForwarder = (peerId: string, fields: RemoteWorkDispatch) => Promise<RemoteWork>
+
+// Maps the cross-host record the forwarder produced onto the SquadWork shape squads.dispatch answers
+// with, so the RPC contract (and the leader's agent tool) stays unchanged: the durable record lives in
+// RemoteWorkStore, the leader only needs the acknowledgement. RemoteWorkState is a superset of the
+// SquadWork state enum: unreachable maps to queued (the executor has not taken it yet) and
+// delivered/autoConfirmed — both cross-host-only endings — map to completed, whose delivered flag
+// (false or true) carries the real outcome, so no invented value rides along.
+function remoteWorkAsSquadWork(work: RemoteWork): SquadWork {
+  const state = work.state === 'unreachable' ? 'queued' : (work.state === 'delivered' || work.state === 'autoConfirmed') ? 'completed' : work.state
+  return {
+    id: work.id, memberId: work.memberId, conversationId: null, instruction: work.instruction,
+    capability: work.capability, state, result: work.result, error: work.error ? work.error.reason : null,
+    delivered: work.delivered, retryOf: work.retryOf ?? undefined, createdAt: work.createdAt, updatedAt: work.updatedAt
+  }
+}
+
 export function createRpcHandlers(
   service: TaskService,
   conversations: ConversationService,
@@ -179,9 +208,37 @@ export function createRpcHandlers(
   taskCalls?: TaskCallService,
   codingRules?: CodingRuleService,
   configTransfer?: ConfigTransferService,
+  // Cross-host teams (feature federated-squads): the pairing records, the cross-host works and the
+  // synced team copies, each with its audit trail. Absent, the feature is not announced and its
+  // methods refuse.
+  peers?: PeerService,
+  remoteWorks?: RemoteWorkService,
+  teamSync?: TeamSyncService,
   // The running plugin system's origins, badges, page events and prompt context.
   pluginParts?: PluginRpcParts,
-  webhooks?: WebhookNotices
+  webhooks?: WebhookNotices,
+  // Cross-host dispatch (feature federated-squads, PRD §7): hands a member bound to another node's
+  // work to that node and records it as a RemoteWork. Absent, a remote member's dispatch falls back
+  // to the local queue (a node without a channel hub must not lose the work).
+  forward?: RemoteWorkForwarder,
+  // The gate every cross-host call passes before its handler runs (feature federated-squads,
+  // FR-07/FR-10): the per-minute ceiling, the replay check and the node-id check bite on the wire,
+  // and every refusal rides into the audit trail. Absent, cross-host calls behave as before.
+  peerGuard?: PeerConnectionGuard,
+  // The executor this node runs cross-host works with (feature federated-squads, FR-03): after a
+  // dispatch passes its checks, the handler builds the work's session of its own here. Absent, the
+  // dispatch is recorded and left to the node's own executor, as before this mount existed.
+  remoteExecutor?: RemoteWorkExecutorService,
+  // The leader's word back into a settled work's session, by the peer channel (feature
+  // federated-squads, FR-05): the initiator side dials the channel to the work's node and sends
+  // remoteWorks.sendBack; the executor side resumes the session the work rides on. Absent, a
+  // settled work's word rides on the local state alone and the session does not go on.
+  sendBackPusher?: (peerId: string, workId: string, text: string) => Promise<void>,
+  // The owner's decision on an open pairing request (design-T9b §3.3): core pushes this to the
+  // bridge on this node's machine over the loopback link, once the owner has confirmed or refused.
+  // The bridge holds the request open until then. Absent, the decision rides on the local record
+  // alone and the bridge never hears of it (the other side times out, as before the mount).
+  pairPusher?: (requestId: string, kind: 'confirm' | 'refuse') => void
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -249,7 +306,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'webhook-notices' || Boolean(webhooks)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'webhook-notices' || Boolean(webhooks)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (feature !== 'federated-squads' || Boolean(peers && remoteWorks && teamSync)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const presetService = (): DiscussionPresetService => {
     if (!discussionPresets) throw new Rejection('discussion-presets-unavailable')
     return discussionPresets
@@ -261,6 +318,29 @@ export function createRpcHandlers(
   const transferService = (): ConfigTransferService => {
     if (!configTransfer) throw new Rejection('config-transfer-unavailable')
     return configTransfer
+  }
+  const peerService = (): PeerService => {
+    if (!peers) throw new Rejection('peers-unavailable')
+    return peers
+  }
+  const remoteWorkService = (): RemoteWorkService => {
+    if (!remoteWorks) throw new Rejection('remote-works-unavailable')
+    return remoteWorks
+  }
+  // The gate every cross-host call passes before its handler runs (feature federated-squads,
+  // FR-07/FR-10): the per-minute ceiling, the replay check and the node-id check bite on the wire,
+  // and every refusal rides into the audit trail. A call from a connection that is not a claimed
+  // peer (local client, phone) never reaches the guard; without a guard wired the call passes.
+  const guardPeerCall = (connection: Connection, method: RpcMethod, fields: { ref?: string; squadRunId?: string } = {}): void => {
+    if (!peerGuard || !connection.peer) return
+    peerGuard.check({
+      peerId: connection.peer.peerId, method, direction: connection.peer.direction,
+      ref: fields.ref, squadRunId: fields.squadRunId
+    })
+  }
+  const teamSyncService = (): TeamSyncService => {
+    if (!teamSync) throw new Rejection('team-sync-unavailable')
+    return teamSync
   }
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
@@ -799,7 +879,27 @@ export function createRpcHandlers(
     'squads.setMemberModel': ({ id, memberId, model, effort }) => squadService().setMemberModel(id, memberId, { model, effort }),
     'squads.retry': ({ id, workId }) => squadService().retry(id, workId),
     'squads.roster': ({ id }) => squadService().roster(id),
-    'squads.dispatch': ({ id, memberId, instruction, capability, retryOf, scope, workspace }) => squadService().dispatch(id, memberId, instruction, capability, retryOf, scope, workspace),
+    'squads.dispatch': async ({ id, memberId, instruction, capability, retryOf, scope, workspace }) => {
+      // Cross-host reroute (feature federated-squads, PRD §7): a member bound to another node never
+      // enters this node's local queue. Its work leaves through the forwarder, which records the
+      // RemoteWork and dials the peer; a refusal rejects back to the leader. Without a forwarder (no
+      // channel hub) the work falls back to the local queue, as before the reroute existed.
+      const run = squadService().roster(id)
+      const member = run?.squad.members.find((each) => each.id === memberId)
+      if (run && member?.nodeId && forward) {
+        // The executor takes the work under its ref and builds a session of its own (FR-03): it
+        // needs to know which agent to run and which repository the work is about.
+        const work = await forward(member.nodeId, {
+          squadRunId: run.id, memberId, peerId: member.nodeId,
+          ref: `squad:${run.id}:${memberId}:1`, instruction, capability,
+          agent: member.agent, repoPath: squadService().primaryRepoPath(run.id) ?? undefined
+        })
+        // The leader's agent tool sees a SquadWork-shaped acknowledgement; the durable record stays
+        // in RemoteWorkStore, and the leader's UI follows squads.runs (FR-03/FR-05).
+        return remoteWorkAsSquadWork(work)
+      }
+      return squadService().dispatch(id, memberId, instruction, capability, retryOf, scope, workspace)
+    },
     'squads.steer': async ({ id, workId, text }) => { await squadService().steer(id, workId, text); return OK },
     'squads.finish': async ({ id, summary }) => { await squadService().finish(id, summary); return OK },
     'git.openProject': async ({ path }) => {
@@ -856,6 +956,9 @@ export function createRpcHandlers(
         if (!conversations.get(client.conversationId).channel) throw new Rejection('channel-not-found', 'this conversation answers no channel')
         holdToChannelTools(connection, client.conversationId)
       }
+      // The bridge on the other node's machine claims this loopback connection as its pairing
+      // record's (design-T9b §6.2): from here on core holds it to PEER_METHODS for that side.
+      if (client?.kind === 'peer') peerService().claim(connection, client)
       return hello()
     },
     'channels.list': ({ profileId }) => channelService().list(profileId),
@@ -897,6 +1000,106 @@ export function createRpcHandlers(
     'wechatRemote.setNotification': ({ kind, enabled }) => wechatService().setNotification(kind, enabled),
     'wechatRemote.setEnabled': ({ enabled }) => wechatService().setEnabled(enabled),
     'wechatRemote.remove': () => wechatService().remove(),
+    // Nodes this computer trusts (feature federated-squads, FR-01). The pairing flow adds one over
+    // the SSH channel; a paired node calls peers.confirm / peers.refuse back over its own channel.
+    'peers.list': () => peerService().list(),
+    'peers.add': ({ name, target, autoAccept }) => peerService().add({ name, target, autoAccept }),
+    'peers.remove': ({ id }) => { peerService().remove(id); return OK },
+    'peers.confirm': ({ requestId, nodeId, publicKeyFingerprint }) => { peerService().confirm({ requestId, nodeId, publicKeyFingerprint }); pairPusher?.(requestId, 'confirm'); return OK },
+    'peers.refuse': ({ requestId }) => { peerService().refuse({ requestId }); pairPusher?.(requestId, 'refuse'); return OK },
+    // The bridge on this node's machine tells core about an inbound pairing request the other node
+    // dialed in with (design-T9b §3.3): core holds the record for this node's owner to confirm or
+    // refuse. Local-only — the bridge reaches it over loopback, never over a peer channel.
+    'peers.answer': (request) => peerService().answerRequest(request),
+    'peers.setBridgePath': ({ id, path }) => peerService().setBridgePath(id, path),
+    // Cross-host work (feature federated-squads, FR-03/FR-05/FR-06). The leader dispatches a
+    // member's work to the node it is on; the executor takes it under its ref, once. Every call
+    // passes the guard first (FR-07/FR-10): the per-minute ceiling, the replay check and the
+    // node-id check bite on the wire, and every refusal rides into the audit trail. The executor
+    // then holds the work to its own node before it takes it (FR-03): the peer is paired, the agent
+    // and the repository exist here, and the ref has not been taken already.
+    'remoteWorks.dispatch': async (fields, connection) => {
+      guardPeerCall(connection, 'remoteWorks.dispatch', fields)
+      // The executor's own checks before it takes the work (FR-03). A refusal settles the work with
+      // the protocol's reason; the initiator marks it failed and the leader may reassign.
+      checkRemoteDispatch(fields, {
+        peerPaired: peerService().list().some((peer) => peer.id === fields.peerId && peer.status !== 'revoked'),
+        // The agent's existence is the executor's own check (FR-03): it knows what runs on this node.
+        // The handler passes true here so the executor's check — not this one — refuses a missing agent.
+        agentExists: true,
+        repoExists: fields.repoPath === undefined || existsSync(fields.repoPath),
+        repoIsGit: fields.repoPath === undefined || await isGitCheckout(fields.repoPath)
+      })
+      // The work is recorded first, so the executor's session has a work to ride back to (FR-03).
+      // A dispatch the work service holds (a ref already taken) returns that work, never a second.
+      const work = remoteWorkService().dispatch(fields)
+      if (!remoteExecutor) return work
+      // Then the executor takes it under its ref and builds the session that runs it here (FR-03).
+      // A refusal from the executor — no agent named, the agent not runnable here, no capacity —
+      // settles the work failed with the protocol's reason, so the initiator marks it failed and
+      // the leader may reassign (FR-03/FR-07).
+      try {
+        await remoteExecutor.take(fields)
+        remoteExecutor.tie(fields.squadRunId, fields.ref, work.id)
+      } catch (error) {
+        // A refusal from the executor settles the work failed with a reason the protocol says (FR-07):
+        // the executor's own reasons (agent-capacity) ride as `refused`, its protocol reasons ride as
+        // they are. The initiator marks the work failed and the leader may reassign (FR-03).
+        if (error instanceof Rejection) {
+          const reason: RemoteWorkError['reason'] = error.reason === 'agent-capacity' ? 'refused' : error.reason as RemoteWorkError['reason']
+          remoteWorkService().fail(work.id, { reason, detail: error.message })
+          throw error
+        }
+        throw error
+      }
+      return work
+    },
+    'remoteWorks.list': ({ squadRunId }, connection) => { guardPeerCall(connection, 'remoteWorks.list'); return remoteWorkService().list(squadRunId) },
+    'remoteWorks.query': ({ ref }, connection) => {
+      guardPeerCall(connection, 'remoteWorks.query', { ref })
+      const held = remoteWorkService().list().find((work) => work.ref === ref)
+      if (!held) throw new Rejection('work-not-found', '这项工作不存在')
+      return held
+    },
+    'remoteWorks.retry': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.retry'); return remoteWorkService().retry(id) },
+    'remoteWorks.cancel': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.cancel'); return remoteWorkService().cancel(id) },
+    // The leader's word back into a settled work's session (FR-05). The work must be settled: the
+    // word rides on a settled work's state, and a settled work goes back to running to carry it.
+    // A peer connection (this node is the executor, or a word arrives over a peer channel) resumes
+    // the session the work rides on; a leader's local connection dials the channel to the work's
+    // node and pushes the word there. A refusal on either side records the work as unable to
+    // continue — with the executor's reason when the session is gone, the channel's reason when
+    // the word could not ride — so the leader is told rather than losing the word silently.
+    'remoteWorks.sendBack': async ({ id, text }, connection) => {
+      guardPeerCall(connection, 'remoteWorks.sendBack')
+      const work = remoteWorkService().sendBack(id, text)
+      if (connection.peer) {
+        try {
+          if (remoteExecutor) await remoteExecutor.resumeByWork(id, text)
+        } catch (error) {
+          if (error instanceof Rejection && error.reason === 'session-gone') {
+            remoteWorkService().fail(id, { reason: 'refused', detail: error.message })
+          }
+          throw error
+        }
+      } else if (sendBackPusher) {
+        try {
+          await sendBackPusher(work.peerId, id, text)
+        } catch (error) {
+          // The channel could not carry the word: the work is recorded as unable to continue,
+          // with the channel's reason (FR-06), and the refusal rides to the leader.
+          remoteWorkService().fail(id, { reason: 'offline', detail: error instanceof Error ? error.message : '节点通道不可用，无法传达领导指令' })
+          throw error
+        }
+      }
+      return work
+    },
+    'remoteWorks.deliverResult': (result, connection) => { guardPeerCall(connection, 'remoteWorks.deliverResult'); return remoteWorkService().deliverResult(result) },
+    // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
+    // nodes that hold its members; each keeps a read-only copy at the latest version. The push is
+    // a cross-host call, so it passes the guard first (FR-07/FR-10).
+    'teamSync.push': (team, connection) => { guardPeerCall(connection, 'teamSync.push'); return teamSyncService().push(team) },
+    'teamSync.list': () => teamSyncService().list(),
     'webhooks.list': () => webhookService().list(),
     'webhooks.save': async (input) => { await webhookService().save(input); return OK },
     'webhooks.delete': async ({ id }) => { await webhookService().delete(id); return OK },
@@ -1513,6 +1716,7 @@ export function createRpcHandlers(
       return OK
     },
     'projects.recent': () => projects.recent(),
+    'projects.list': () => projects.recent(),
     'projects.suggestions': () => projects.suggestions(),
     'projects.describe': ({ paths }) => describeProjects(paths, (choice) => projects.rememberChoices([choice]), projects.suggestions().choices),
     'worktrees.list': ({ conversationIds }) => worktrees.list(conversationIds),

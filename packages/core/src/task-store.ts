@@ -691,7 +691,34 @@ export const MIGRATIONS = [
   // A routine run's handoff state: 0 not registered, 1 registered when it settled well and awaiting
   // its task, 2 handed on. Registered at settle time so turning a handoff on later misses old runs;
   // the mark to 2 shares the task's transaction so one is never made twice or lost mid-create.
-  `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`,
+  // Cross-host teams (feature federated-squads, docs/PRD 跨主机智能体团队). The pairing record: one
+  // row per peer node, its status as its own column so a query never parses the whole record.
+  `CREATE TABLE peers (id TEXT PRIMARY KEY, peer_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'paired',
+     created_at INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL);`,
+  // The work a team's leader handed to a member on another node, by the leader's ref: one work per
+  // ref per run while it is open, so a replayed dispatch never takes a work twice (防重放, FR-10).
+  // A retry (FR-06) settles the old row and adds one more under the same ref; the settled rows are
+  // the work's history, so the uniqueness holds over the open works alone.
+  `CREATE TABLE remote_works (id TEXT PRIMARY KEY, squad_run_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+     ref TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
+   CREATE UNIQUE INDEX remote_works_open_ref ON remote_works(squad_run_id, ref)
+     WHERE state NOT IN ('completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed');`,
+  // The session an executor built for a dispatched work (FR-03): one per ref, so a ref already
+  // taken returns the session it made and the result can be read back from it when the work settles.
+  `CREATE TABLE remote_sessions (squad_run_id TEXT NOT NULL, ref TEXT NOT NULL, conversation_id TEXT NOT NULL,
+     work_id TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (squad_run_id, ref));`,
+  // A read-only copy of a team definition a node holds (FR-09): one per team, at its latest version.
+  `CREATE TABLE synced_teams (squad_id TEXT PRIMARY KEY, source_peer_id TEXT NOT NULL, version INTEGER NOT NULL,
+     data TEXT NOT NULL);`,
+  // Whether the initiator may edit one member's agent config on its node (FR-09, D7): one per
+  // member, defaulting to allowed.
+  `CREATE TABLE remote_config_permissions (member_id TEXT PRIMARY KEY, peer_id TEXT NOT NULL,
+     agent_id TEXT, allow_remote_edit INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL);`,
+  // The audit trail of cross-host operations (FR-10): kept at least 180 days, queryable and
+  // exportable, on this node only.
+  `CREATE TABLE peer_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
+     peer_id TEXT, data TEXT NOT NULL);`
 ]
 
 

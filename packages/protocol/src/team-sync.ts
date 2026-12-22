@@ -1,0 +1,90 @@
+import { z } from 'zod'
+import { AgentKind } from './agent'
+import { ChatPermissionMode } from './chat'
+import { ModelProviderId } from './model-provider-id'
+
+// A team's definition as it reaches the nodes that hold its members (docs/PRD 跨主机智能体团队,
+// FR-09): every participating node keeps a read-only copy, the initiator owns the editing. The
+// version is a monotonic integer; an older one is dropped, never merged.
+export const SYNC_VERSION_MAX = 1_000_000
+
+// The fields a team definition may carry across the wire (FR-09): the agent a member runs, its
+// model and provider, its reasoning level, its role (职责说明), its capability and its permission
+// mode. Credentials, tokens, session history and any local path outside the project never ride
+// along; a sync carrying one is refused by the receiving core.
+export const SYNC_FIELDS = ['agent', 'model', 'modelProvider', 'effort', 'role', 'capability', 'permissionMode'] as const
+export type SyncField = (typeof SYNC_FIELDS)[number]
+export const SYNC_FIELD_SET: ReadonlySet<string> = new Set<string>(SYNC_FIELDS)
+
+// The fields the agent's own owner may edit on their node regardless of the allow-remote-edit
+// switch (D7): its role description and SOP. A change here syncs back to the initiator whether the
+// switch allows it or not.
+export const OWNER_FIELDS = ['role'] as SyncField[]
+
+export const SyncedMember = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).max(60),
+  agent: AgentKind,
+  modelProvider: ModelProviderId.nullable().optional(),
+  model: z.string().trim().min(1).max(200).nullable().default(null),
+  effort: z.string().trim().min(1).max(200).nullable().default(null),
+  role: z.string().trim().max(2000).default(''),
+  capability: z.enum(['readOnly', 'develop']).default('readOnly'),
+  permissionMode: ChatPermissionMode.nullable().catch(null).optional(),
+  // Where the member runs: null on the initiator's node, a peer's id elsewhere.
+  nodeId: z.string().uuid().nullable().optional(),
+  // Whether the initiator may edit this member's agent config on its node (FR-09, D7); true by
+  // default. The owner's own fields (OWNER_FIELDS) ignore it.
+  allowRemoteEdit: z.boolean().default(true)
+})
+export type SyncedMember = z.infer<typeof SyncedMember>
+
+// The team definition as synced: the initiator's copy, plus what each node holds of it. Its leader
+// must be one of its members, as in the team's own definition (squad.ts).
+export const SyncedTeam = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).default(''),
+  instructions: z.string().trim().max(10000).default(''),
+  members: z.array(SyncedMember).min(2),
+  leaderId: z.string().uuid(),
+  // The node that created it and edits it.
+  originPeerId: z.string().uuid(),
+  // Monotonic; a lower version is dropped.
+  version: z.number().int().positive().max(SYNC_VERSION_MAX),
+  syncedAt: z.number()
+}).superRefine((team, ctx) => {
+  if (!team.members.some((member) => member.id === team.leaderId)) ctx.addIssue({ code: 'custom', message: '队长必须是团队成员', params: { reason: 'squad-leader-missing' }, path: ['leaderId'] })
+})
+export type SyncedTeam = z.infer<typeof SyncedTeam>
+
+// A copy a node holds of a team it does not edit.
+export const SyncedTeamCopy = z.object({
+  team: SyncedTeam,
+  // The version this node last accepted; lower pushes are dropped.
+  acceptedVersion: z.number().int().nonnegative(),
+  receivedAt: z.number()
+})
+export type SyncedTeamCopy = z.infer<typeof SyncedTeamCopy>
+
+// Whether a member is remote: it runs on another node's agent.
+export function isRemoteMember(member: Pick<SyncedMember, 'nodeId'>): boolean {
+  return member.nodeId !== null && member.nodeId !== undefined
+}
+
+// The fields one member's config may change to (FR-09): the sync whitelist, minus the owner's own
+// fields the initiator never pushes (they travel the other way).
+export function syncableFields(): SyncField[] {
+  return SYNC_FIELDS.filter((field) => !OWNER_FIELDS.includes(field))
+}
+
+// Whether a push carries a field outside the whitelist (FR-09/十一): credentials, tokens, session
+// history or any other field a member's config may not take across the wire.
+export function syncFieldAllowed(field: string): boolean {
+  return SYNC_FIELD_SET.has(field)
+}
+
+// The version a push may keep: the greater of the two, an older one dropped (FR-09, RK-08).
+export function nextSyncVersion(current: number, incoming: number): number {
+  return Math.max(current, incoming)
+}

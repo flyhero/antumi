@@ -19,11 +19,14 @@ import { SquadCallStore } from './squad-call-store'
 import { TaskCallService } from './task-call-service'
 import { TaskCallStore } from './task-call-store'
 import { WorkNotes } from './work-notes'
-import { DelegationDeliveryService } from './delegation-delivery-service'
+import { DelegationDeliveryService, type DelegationResultSource } from './delegation-delivery-service'
 import { investigationRef, SourceInvestigationService } from './source-investigation-service'
 import { hubAgent, proposalExecutor, sourceExecutorStart, sourceHubLaunch } from './source-hub'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { Rejection } from './rejection'
+import type { RemoteWork, RemoteWorkDispatch, RemoteWorkError } from '@antumi/protocol'
+import type { Squad } from '@antumi/protocol'
+import type { RemoteWorkForwarder } from './rpc-handlers'
 import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
 import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { SourceWritebackStore } from './source-writeback-store'
@@ -38,13 +41,13 @@ import { AgentMemoryStore } from './agent-memory-store'
 import { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryNotes } from './agent-memory-note'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
-import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
+import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
 import { EnvironmentService } from './environment-check'
 import { AgentRunStore } from './agent-run-store'
@@ -72,6 +75,7 @@ import { ConfigImportStore, ConfigTransferService } from './config-transfer'
 import { SessionImports } from './session-imports'
 import { SquadService } from './squad-service'
 import { SquadStore } from './squad-store'
+import { checkRemoteMembers } from './squad-remote-validation'
 import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
 import { DiscussionPresetService } from './discussion-preset-service'
@@ -143,6 +147,20 @@ import { ChannelService } from './channel-service'
 import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
 import { claimCoreHome } from './core-home-lock'
+import { PeerStore } from './peer-store'
+import { PeerService } from './peer-service'
+import { PeerAuditStore } from './peer-audit-store'
+import { PeerConnectionGuard } from './peer-connection-guard'
+import { RemoteWorkStore } from './remote-work-store'
+import { RemoteWorkService } from './remote-work-service'
+import { RemoteWorkWaitService } from './remote-work-wait-service'
+import { RemoteSessionStore } from './remote-session-store'
+import { RemoteWorkExecutorService } from './remote-work-executor-service'
+import { RemoteConfigPermissionStore } from './remote-config-permission-store'
+import { SyncedTeamStore } from './synced-team-store'
+import { TeamSyncService } from './team-sync-service'
+import { createSyncedTeam, remoteTargets, type TeamSyncPusher } from './team-sync-push'
+import { PeerChannelHub } from './peer-channel-hub'
 
 timestampConsole()
 // Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
@@ -198,6 +216,10 @@ let squadCalls: SquadCallService | undefined
 let taskCalls: TaskCallService | undefined
 let workNotes: WorkNotes | undefined
 let delegationDelivery: DelegationDeliveryService | undefined
+// The cross-host team push (FR-09): made once the channel hub and team sync exist, read by the
+// squads event below from then on. A squad changed before it is built has no remote member to
+// push to; the next change carries the team.
+let pushSquadSync: ((squad: Squad) => void) | undefined
 let sourceFixes: SourceFixService | undefined
 let sourceInvestigations: SourceInvestigationService | undefined
 // A source run core stopped for its issue's change, in either stage: nothing core does on its own
@@ -339,6 +361,11 @@ const conversations = new ConversationService(
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
       smallModels.observe(event.items)
+      // A cross-host work's session ending (FR-05): each turn item that ends a turn is read by the
+      // executor, which settles the work with its result and git facts. A non-turn item is ignored.
+      for (const item of event.items) {
+        if (item.kind === 'turn') void remoteExecutor.observe(event.conversationId, item).catch((error: unknown) => console.error('[antumi-core] observing a remote work session failed', error))
+      }
       for (const id of new Set(event.items.map((item) => item.stageId))) {
         const stage = conversationsStore.stage(id)
         if (stage) analytics.observe(stage, event.items.filter((item) => item.stageId === id))
@@ -840,8 +867,16 @@ function notifyWorkFailure(notice: WorkFailureNotice): void {
   webhooks.workFailed(notice)
 }
 
-const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
-  squad: (squad) => server?.broadcast('squads.changed', { squad }),
+// The team store, shared: the squads service runs on it, and the cross-host delivery source reads a
+// run's leader conversation from it (feature federated-squads, FR-05). One database, one store.
+const squadStore = new SquadStore(paths.database)
+const squads = new SquadService(squadStore, service, conversations, {
+  squad: (squad) => {
+    server?.broadcast('squads.changed', { squad })
+    // A team that changed rides to the node holding its remote member (FR-09). The pusher is made
+    // once the channel hub and team sync exist; the callback reads it when it fires.
+    pushSquadSync?.(squad)
+  },
   run: (run) => {
     server?.broadcast('squads.runChanged', { run })
     squadCalls?.tick()
@@ -1123,6 +1158,10 @@ delivery.register(profiles.questionSource())
 delivery.register(teamCalls.deliverySource())
 delivery.register(handedOutTasks.deliverySource())
 delivery.register(handedOutTasks.questionSource())
+// The cross-host works ride here too (feature federated-squads, FR-05): a settled remote work's
+// result goes to the leader conversation its run holds. Registered after the service is built
+// below; the source reads the store live, so the order only matters for the tick.
+let remoteWorkDelivery: DelegationResultSource | undefined
 conversations.setDelegationDelivery(delivery)
 delegationDelivery = delivery
 
@@ -1617,6 +1656,209 @@ wechat = new WechatRemoteService(wechatStore, {
   })
 })
 
+// Cross-host teams (feature federated-squads): pairing records, cross-host works and synced team
+// copies, each on this node's own database, with one audit trail shared by all three (FR-10).
+// This node's own identity, generated once and kept in its home folder (FR-01): what a pairing
+// record holds for the other node, and what this node sends in every hello.
+const nodeIdentity = writeNodeIdentity(paths.home, readNodeIdentity(paths.home) ?? generateNodeIdentity())
+const peerStore = new PeerStore(paths.database)
+// The remote member check at save time (FR-02): a remote member's node must be paired and not
+// revoked, or the save is refused with the reason. The check reads the peer store live, so a node
+// revoked after a team was saved is caught at the next save of that team.
+squads.setRemoteMemberCheck((squad) => checkRemoteMembers(squad, {
+  peerByNodeId: (nodeId) => {
+    const peer = peerStore.findByNodeId(nodeId)
+    return peer && peer.status !== 'revoked' ? { id: peer.id, nodeId: peer.nodeId ?? nodeId } : null
+  }
+}))
+const remoteWorkStore = new RemoteWorkStore(paths.database)
+const syncedTeamStore = new SyncedTeamStore(paths.database)
+const remotePermissionStore = new RemoteConfigPermissionStore(paths.database)
+const peerAudit = new PeerAuditStore(paths.database)
+const peers = new PeerService(
+  peerStore, peerAudit, Date.now, randomUUID,
+  () => server?.broadcast('peers.changed', { peers: peers.list() }),
+  // design-T9b §5.2: when the operator sets or clears a manual bridge path, drop the cached
+  // command for that target and close the channel so the next connect resolves the path fresh.
+  (target) => void peerChannels.invalidate(target)
+)
+const remoteWorks = new RemoteWorkService(remoteWorkStore, peerStore, peerAudit, {
+  onChanged: (work) => { server?.broadcast('remoteWorks.changed', { work }); delegationDelivery?.tick() },
+  // Where a settled result rides: the leader conversation its run holds (FR-05). The squads store
+  // is the one this file built (line 856), shared so the run reads stay on one database.
+  leaderOf: (squadRunId) => { try { return squadStore.run(squadRunId).leaderConversationId } catch { return null } }
+})
+// The executor this node runs cross-host works with (feature federated-squads, FR-03): after a
+// dispatch passes its checks, the handler builds the work's session of its own here — the agent the
+// work names, the repository it is about, a first message that names the repo, the branch and the
+// no-push rule. The session store keeps the ref→session mapping so a ref already taken returns the
+// session it made, never a second one (FR-03 idempotence).
+const remoteSessions = new RemoteSessionStore(paths.database)
+const remoteExecutor = new RemoteWorkExecutorService(
+  {
+    // Builds the work's session here, deferred-free, read-only when the work only reads.
+    create: async (agent, projects, allowBypass, start) => {
+      const conversation = await conversations.create(agent, projects, allowBypass, start)
+      return { id: conversation.id }
+    },
+    // Puts the work's first message into the session it built.
+    send: async (conversationId, text, ref) => { await conversations.send(conversationId, text, [], false, false, ref) },
+    // Whether this node can take one more session of the agent's kind.
+    capacityAvailable: (agent) => conversations.capacityAvailable(agent),
+    // The session as it stands when the work's turn ends (FR-05): its chat state and its items, so
+    // the result and the turn's failure can be read back from what the member actually said.
+    get: async (conversationId) => {
+      const conversation = conversations.get(conversationId)
+      return { chat: conversation.chat ?? null, items: conversations.chatPage(conversationId).items }
+    }
+  },
+  {
+    // The ref→session mapping the executor keeps on this node only.
+    forRef: (squadRunId, ref) => remoteSessions.forRef(squadRunId, ref),
+    save: (squadRunId, ref, conversationId) => remoteSessions.save(squadRunId, ref, conversationId)
+  },
+  {
+    now: Date.now,
+    // A settled work (FR-05): the executor's settle rides the work service's own deliverResult, so
+    // the settled state, result and git facts land on the work record here and the leader is told
+    // through the delivery source. The channel back to the initiator is the peer's own concern (its
+    // inbound connection settles its side); until the channel's outbound push lands, the settle is
+    // recorded and audited here rather than lost.
+    settles: (workId, result) => {
+      try {
+        remoteWorks.deliverResult({
+          workId,
+          state: result.state,
+          result: result.result,
+          error: result.error ? { reason: result.error.reason as RemoteWorkError['reason'], detail: result.error.detail } : null,
+          git: result.git
+        })
+        peerAudit.record({ kind: 'remote_work_accepted', peerId: remoteWorks.get(workId).peerId, data: { workId, state: result.state, git: result.git !== null } })
+      } catch (error) {
+        console.error('[antumi-core] settling a remote work failed', error)
+      }
+    }
+  }
+)
+// The cross-host source rides the delivery service to the leader conversation (FR-05). Registered
+// here, after both the delivery service and the work service exist.
+remoteWorkDelivery = remoteWorks.deliverySource()
+delivery.register(remoteWorkDelivery)
+const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, peerAudit, { onChanged: (copy) => server?.broadcast('teamSync.changed', { copy }) })
+// The gate every cross-host call passes before its handler runs (feature federated-squads,
+// FR-07/FR-10): the per-minute ceiling, the replay check and the node-id check bite on the wire,
+// and every refusal rides into the audit trail. Built here so the running app enforces it; the
+// handler layer reads it from the parameter createRpcHandlers takes.
+const peerGuard = new PeerConnectionGuard(peerStore, peerAudit)
+// The wait a remote work holds while its member sits on an approval or a question the remote human
+// must answer (feature federated-squads, FR-04, D8②). The waiting mode expires the work when the
+// remote human never does; the auto-confirm mode settles it by a preset once the extreme timeout
+// passes. The sweep below runs it on the same minute-scale schedule as the work sweep.
+const remoteWaits = new RemoteWorkWaitService(remoteWorkStore, peerAudit, {
+  onNotify: (notice) => {
+    // The timeout goes where the node's settings name; nothing when it names none (FR-04, D8②).
+    // Until the settings surface lands, the notice rides the audit trail and the work's own state.
+    console.log(`[antumi-core] remote wait ${notice.outcome} for work ${notice.workId} (${notice.kind}, waited ${Math.round(notice.waitedMs / 1000)}s)`)
+  }
+})
+// The outbound channel hub (design-T9b §5/§7): one transport per paired peer, its bridge path
+// resolved per target. The manual bridge path (design-T9b §5.2 fallback) reads the operator's
+// override from the peer record; when it is set, it wins over the probe.
+const peerChannels = new PeerChannelHub({
+  peers,
+  identity: () => nodeIdentity,
+  home: paths.home,
+  manualBridgePath: (target) => peers.list().find((p) => p.target === target)?.bridgePath ?? null
+})
+
+// The cross-host forwarder (feature federated-squads, PRD §7): hands a remote member's work to the
+// node it runs on. Dials the peer's channel (pairing handshake on first use), asks the peer for the
+// work under its ref — one the peer already took is never taken twice (FR-06/FR-10) — then dispatches
+// and records it locally. A channel failure leaves the work queued here (the peer holds the ref and
+// can take it when it comes back); a refusal from the peer (unpaired, invalid) rejects so the leader
+// sees it instead of a local queue.
+const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWorkDispatch): Promise<RemoteWork> => {
+  const transport = await peerChannels.channel(peerId)
+  try {
+    await transport.connect(peerId)
+    let held: RemoteWork | null = null
+    try {
+      held = await transport.call('remoteWorks.query', { ref: fields.ref }) as RemoteWork
+    } catch (error) {
+      // Not found is the normal first-dispatch answer; anything else (channel-lost, peer-error)
+      // means the peer cannot answer right now, so the work queues here.
+      if (error instanceof Rejection && error.reason !== 'work-not-found') throw error
+    }
+    if (held) return held
+    return await transport.call('remoteWorks.dispatch', fields) as RemoteWork
+  } catch (error) {
+    if (error instanceof Rejection) throw error
+    throw new Rejection('offline', '节点通道不可用，工作已排队', undefined, error instanceof Error ? error.message : String(error))
+  }
+}
+
+// The initiator-side team sync (feature federated-squads, FR-09): when a team holding a remote
+// member changes, it is built into a SyncedTeam and pushed to the node that holds the member, at a
+// monotonic version. Version per team, kept here; a team that left no trace (archived before the
+// first push) stays unpushed, nothing to sync. A push that fails leaves the node without the
+// latest copy — the version keeps climbing, so the next change carries it, and a node that comes
+// back takes the newest push it sees (RK-08). The local copy is what a member's node reads; the
+// initiator's snapshot never decides what its agent runs there.
+const syncedVersions = new Map<string, number>()
+const pushTeamSync: TeamSyncPusher = async (peerId, team) => {
+  const transport = await peerChannels.channel(peerId)
+  try {
+    await transport.connect(peerId)
+    return await transport.call('teamSync.push', team)
+  } catch (error) {
+    // A channel or peer failure is the node's state, not the team's: the version climbs regardless
+    // and the next change carries it. Reported, never rethrown as a squad-edit failure — the caller
+    // absorbs it and the version keeps climbing for the next push.
+    console.error(`[antumi-core] team ${team.id} v${team.version} could not reach peer ${peerId}:`, error)
+    throw error
+  }
+}
+pushSquadSync = (squad: Squad): void => {
+  const targets = remoteTargets(squad)
+  if (targets.length === 0) return
+  const version = (syncedVersions.get(squad.id) ?? 0) + 1
+  const team = createSyncedTeam(squad, {
+    originPeerId: nodeIdentity.nodeId,
+    version,
+    now: Date.now,
+    allowRemoteEdit: (memberId) => teamSync.canEditRemote(memberId)
+  })
+  syncedVersions.set(squad.id, version)
+  // A member's nodeId is the peer record it runs on (as squads.dispatch reads it), so the targets
+  // are the peer ids the channel hub dials.
+  for (const peerId of targets) {
+    void pushTeamSync(peerId, team).catch(() => { /* logged in pushTeamSync; the version keeps climbing */ })
+  }
+}
+
+// The leader's word back into a settled work's session, by the peer channel (feature
+// federated-squads, FR-05): the initiator side dials the channel to the work's node and sends
+// remoteWorks.sendBack; the peer's executor resumes the session the work rides on and the session
+// goes on from there. A channel failure is the leader's to see: it rejects with `offline` and the
+// handler records the work as unable to continue.
+const sendBackWork: (peerId: string, workId: string, text: string) => Promise<void> = async (peerId, workId, text) => {
+  const transport = await peerChannels.channel(peerId)
+  try {
+    await transport.connect(peerId)
+    await transport.call('remoteWorks.sendBack', { id: workId, text })
+  } catch (error) {
+    if (error instanceof Rejection) throw error
+    throw new Rejection('offline', '节点通道不可用，无法传达领导指令', undefined, error instanceof Error ? error.message : String(error))
+  }
+}
+
+// The owner's decision on an open pairing request (design-T9b §3.3): core pushes this to the
+// bridge on this node's machine over the loopback link, once the owner has confirmed or refused.
+// The bridge holds the request open until then; without the push the other side times out.
+const pairDecisionPusher: (requestId: string, kind: 'confirm' | 'refuse') => void = (requestId, kind) => {
+  server?.connections.forEach((connection) => connection.notify('peers.pairDecided', { requestId, kind }))
+}
+
 // The host methods that call services made since the plugins loaded, and prompt context.
 const pluginRpc = pluginSystem.attachHost({
   tasks: service, automatic: () => sources.automatic, squads, profiles, projects, chatSettings, conversations, sources,
@@ -1637,7 +1879,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc, webhooks)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, pluginRpc, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1691,6 +1933,29 @@ sourceUpdates.start()
 void writeback.drain()
 // Idle chat agents are checked for once a minute, so one goes within a minute of its limit.
 setInterval(() => void conversations.releaseIdle(), 60_000).unref()
+// Cross-host works settle on their own schedule (docs/PRD 跨主机智能体团队, FR-06): a queued work
+// whose peer stayed offline past the queue timeout fails for the leader to retry; a work left
+// unreachable past the tolerance fails for the human to stop or wait on. Once a minute is frequent
+// enough for a minute-scale queue timeout, and the sweep is cheap (it reads the open works only).
+setInterval(() => {
+  try {
+    const failed = remoteWorks.sweep()
+    if (failed.length > 0) console.log(`[antumi-core] remote work sweep settled ${failed.length} work(s)`)
+  } catch (error: unknown) {
+    console.error('[antumi-core] remote work sweep failed', error)
+  }
+}, 60_000).unref()
+// Waits settle on the same schedule (feature federated-squads, FR-04, D8②): a wait past its mode's
+// timeout expires (waiting mode) or settles by its preset (auto-confirm mode), and the configured
+// channels are told. Once a minute is frequent enough for a minute-scale wait limit.
+setInterval(() => {
+  try {
+    const settled = remoteWaits.sweep()
+    if (settled.length > 0) console.log(`[antumi-core] remote wait sweep settled ${settled.length} wait(s)`)
+  } catch (error: unknown) {
+    console.error('[antumi-core] remote wait sweep failed', error)
+  }
+}, 60_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
 setInterval(() => wire.prune(), 6 * 60 * 60_000).unref()
@@ -1767,6 +2032,13 @@ async function shutdown(): Promise<void> {
   wechatStore.close()
   discussionPresetStore.close()
   codingRuleStore.close()
+  await peerChannels.close()
+  peerStore.close()
+  remoteWorkStore.close()
+  remoteSessions.close()
+  syncedTeamStore.close()
+  remotePermissionStore.close()
+  peerAudit.close()
   homeLock?.close()
   process.exit(0)
 }

@@ -79,6 +79,7 @@ import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { WebhookSettings } from './WebhookSettings'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
+import { PeerSettings, useFederatedSquadsSupported } from './PeerSettings'
 import { StorageSettings, useAttachmentSweepSupported } from './StorageSettings'
 import { BackendLocationSettings } from './BackendLocationSettings'
 import { useBackendLocationShown } from '../backend-location-state'
@@ -1228,6 +1229,17 @@ const MOBILE_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
+const PEER_SECTION: Section = localized(() => ({
+  id: 'peers',
+  group: t('SettingsPage.integrations'),
+  title: t('PeerSettings.title'),
+  description: t('PeerSettings.description'),
+  keywords: ['跨主机', '跨机', '节点', 'node', 'peer', 'federated', 'ssh', '服务器', '远程', '配对', '团队', t('PeerSettings.add'), t('PeerSettings.paired')],
+  Icon: LaptopIcon,
+  Body: PeerSettings,
+  grouped: true
+}))
+
 const PLUGINS_SECTION: Section = localized(() => ({
   id: 'plugins',
   group: t('SettingsPage.integrations'),
@@ -1270,6 +1282,7 @@ export function SettingsPage() {
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const browser = useBrowserSupported()
   const phones = useMobileSupported()
+  const peers = useFederatedSquadsSupported()
   const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
   const storage = useAttachmentSweepSupported()
   const knowledge = useKnowledgeBaseSupported()
@@ -1347,8 +1360,8 @@ export function SettingsPage() {
         }
         return [section]
       })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(peers ? [PEER_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
+  }, [sources, browser, phones, peers, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'

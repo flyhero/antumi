@@ -1,8 +1,8 @@
 import { localized, t, tr } from '../i18n'
 import { holdsSquadResult } from '../attention'
 import { askConfirm } from '../confirm-dialog'
-import { useState } from 'react'
-import { ChatPermissionMode, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { useEffect, useState } from 'react'
+import { ChatPermissionMode, MAX_REMOTE_WORK_RETRIES, remoteWorkOpen, restorePermissionMode, squadModes, squadReaderMode, type Peer, type RemoteWork, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, useProviderCatalogState, type ModelChoice } from '../agent-models'
 import { rememberSquadMode, squadModeLabel } from '../squads'
@@ -22,6 +22,11 @@ const RECENT_ENDED = 3
 
 const RUN_STATE: Record<SquadRun['state'], string> = localized(() => ({ running: t('SquadWorkPanel.developing'), review: t('SquadWorkPanel.awaitingReview'), paused: t('SquadWorkPanel.paused'), cancelled: t('SquadWorkPanel.ended') }))
 const MEMBER_STATE: Record<MemberState, string> = localized(() => ({ awaiting: t('ChatWorking.waitingForYourAnswer'), running: t('SquadWorkPanel.working'), starting: t('SquadWorkPanel.preparing'), queued: t('SquadWorkPanel.queued'), idle: t('SquadWorkPanel.idle') }))
+const REMOTE_STATE: Record<RemoteWork['state'], string> = localized(() => ({
+  queued: t('SquadWorkPanel.stateQueued'), running: t('SquadWorkPanel.stateRunning'), awaiting: t('SquadWorkPanel.stateAwaiting'),
+  completed: t('SquadWorkPanel.stateCompleted'), failed: t('SquadWorkPanel.stateFailed'), cancelled: t('SquadWorkPanel.stateCancelled'),
+  delivered: t('SquadWorkPanel.stateDelivered'), unreachable: t('SquadWorkPanel.stateUnreachable'), autoConfirmed: t('SquadWorkPanel.stateAutoConfirmed')
+}))
 
 // A state as the panel says it, one way everywhere: only what runs moves.
 function StateMark({ state, since, now }: { state: MemberState | SquadWork['state'] | 'retried'; since?: number | null; now: number }) {
@@ -165,6 +170,80 @@ export async function grantBypass(run: SquadRun) {
   await perform((rpc) => rpc.call('squads.grantBypass', { id: run.id }))
 }
 
+// A piece of work a member on another computer runs (feature federated-squads): its state, the
+// attempts it has made, what git says of where it ended, and the leader's hand on it — stop it while
+// it runs, retry it once it failed, send it back with what to change.
+function RemoteWorkRow({ run, work, peers }: { run: SquadRun; work: RemoteWork; peers: readonly Peer[] }) {
+  const [text, setText] = useState('')
+  const member = run.squad.members.find((each) => each.id === work.memberId)
+  const peer = peers.find((each) => each.id === work.peerId)
+  const open = remoteWorkOpen(work)
+  const settled = !open
+  const exhausted = work.attempts >= MAX_REMOTE_WORK_RETRIES + 1
+  const actions = (
+    <>
+      {open && <button type="button" className="button ghost" onClick={() => void perform((rpc) => rpc.call('remoteWorks.cancel', { id: work.id }))}>{t('SquadWorkPanel.cancelWork')}</button>}
+      {settled && !exhausted && <button type="button" className="button ghost" onClick={() => void perform((rpc) => rpc.call('remoteWorks.retry', { id: work.id }))}>{t('SquadWorkPanel.retry')}</button>}
+    </>
+  )
+  return (
+    <li className="squad-remote-work" data-state={work.state}>
+      <div className="squad-work-row">
+        <span className="squad-work-text">
+          <span className="muted">{[member?.name, peer?.name].filter(Boolean).join(' · ')}</span>
+          {workHeadline(work.instruction)}
+        </span>
+        <span className="squad-work-status">
+          <span className="squad-state" data-state={open ? 'running' : 'done'}>{REMOTE_STATE[work.state]}</span>
+          <span className="squad-clock">{t('SquadWorkPanel.attempts', { value1: work.attempts, value2: MAX_REMOTE_WORK_RETRIES + 1 })}</span>
+          {exhausted && <span className="muted">{t('SquadWorkPanel.retryExhausted')}</span>}
+        </span>
+        {(open || (settled && !exhausted)) && <span className="squad-work-actions">{actions}</span>}
+      </div>
+      {work.error && <p className="modal-error">{work.error.detail}</p>}
+      {work.git && (work.git.error
+        ? <p className="modal-error">{t('SquadWorkPanel.gitError', { error: work.git.error })}</p>
+        : <p className="muted squad-remote-git">{t('SquadWorkPanel.gitSummary', { branch: work.git.branch, commits: work.git.commits, changes: work.git.changes })}</p>)}
+      {settled && (
+        <div className="squad-work-detail">
+          {work.result && <div className="squad-work-result"><ChatMarkdown text={work.result} /></div>}
+          <div className="squad-work-detail-actions">
+            <input className="input" value={text} maxLength={4000} placeholder={t('SquadWorkPanel.sendBackPlaceholder')} onChange={(event) => setText(event.target.value)} />
+            <button type="button" className="button ghost" disabled={!text.trim()} onClick={() => { const sent = text.trim(); setText(''); void perform((rpc) => rpc.call('remoteWorks.sendBack', { id: work.id, text: sent })) }}>{t('SquadWorkPanel.sendBack')}</button>
+          </div>
+        </div>
+      )}
+    </li>
+  )
+}
+
+// The works a run dispatched to other computers, read once while the panel is open and kept live by
+// core's own changes. Nothing shows on a core without the feature or for a run with none.
+function RemoteWorkSection({ run }: { run: SquadRun }) {
+  const rpc = useCore((state) => state.rpc)
+  const federated = rpc?.features.includes('federated-squads') ?? false
+  const [works, setWorks] = useState<RemoteWork[]>([])
+  const [peers, setPeers] = useState<Peer[]>([])
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads')) return
+    let live = true
+    const off = rpc.on('remoteWorks.changed', ({ work }) => { if (live) setWorks((each) => each.some((found) => found.id === work.id) ? each.map((found) => found.id === work.id ? work : found) : [...each, work]) })
+    const offPeers = rpc.on('peers.changed', ({ peers: next }) => { if (live) setPeers(next) })
+    void perform<RemoteWork[]>((rpc) => rpc.call('remoteWorks.list', { squadRunId: run.id })).then((next) => { if (live && next) setWorks(next) })
+    void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next) })
+    return () => { live = false; off(); offPeers() }
+  }, [rpc, run.id])
+  if (!federated || !works.length) return null
+  return (
+    <div className="squad-works squad-remote-works">
+      <h3 className="squad-works-heading"><span>{t('SquadWorkPanel.remoteWork')}</span></h3>
+      <ul>
+        {works.map((work) => <RemoteWorkRow key={work.id} run={run} work={work} peers={peers} />)}
+      </ul>
+    </div>
+  )
+}
+
 function RunSection({ run, current, now, onConversation }: { run: SquadRun; current: boolean; now: number; onConversation(id: string): void }) {
   const conversations = useCore((state) => state.conversations)
   const memberModels = useCore((state) => state.rpc?.features.includes('squad-member-model-switch'))
@@ -219,6 +298,7 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
           {ended.length > RECENT_ENDED && <button type="button" className="squad-works-more" onClick={() => setShowAll(!showAll)}>{showAll ? t('ChatPlan.collapse') : t('SquadWorkPanel.earlierEntries', { value1: ended.length - RECENT_ENDED })}</button>}
         </div>
       )}
+      <RemoteWorkSection run={run} />
       {run.summary && <details open={current}><summary>{t('SquadWorkPanel.deliverySummary')}</summary><ChatMarkdown text={run.summary} /></details>}
     </section>
   )

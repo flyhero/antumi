@@ -1,0 +1,149 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { StateCreator } from 'zustand'
+import { createRpcClient, type Peer, type RpcConnection } from '@antumi/protocol'
+import { useCore } from '../core-store'
+import { setLocale } from '../i18n'
+import { PeerSettings, useFederatedSquadsSupported } from './PeerSettings'
+
+// The component reads its nodes through an effect and re-renders on state changes, neither of which
+// happens in a static render. This mirrors ChatProjects.test.ts: a hand-rolled hook store whose
+// effects run after each render, so a render shows what the core answered and a state change shows
+// on the next render.
+const hooks = vi.hoisted(() => {
+  const effects = new Map<number, { deps?: readonly unknown[]; cleanup?: () => void }>()
+  const pending: (() => void)[] = []
+  const values = new Map<number, unknown>()
+  return { effects, pending, values, cursor: 0 }
+})
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
+  vi.stubGlobal('navigator', { userAgent: 'Mac', platform: 'MacIntel' })
+})
+vi.mock('react', async (load) => {
+  const react = await load<typeof import('react')>()
+  return { ...react,
+    useState: (initial: unknown) => {
+      const index = hooks.cursor++
+      if (!hooks.values.has(index)) hooks.values.set(index, typeof initial === 'function' ? initial() : initial)
+      return [hooks.values.get(index), (next: unknown) => hooks.values.set(index, typeof next === 'function' ? next(hooks.values.get(index)) : next)]
+    },
+    useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
+      const index = hooks.cursor++
+      const previous = hooks.effects.get(index)
+      if (previous && deps && previous.deps?.length === deps.length && deps.every((value, at) => Object.is(value, previous.deps?.[at]))) return
+      hooks.pending.push(() => {
+        previous?.cleanup?.()
+        const cleanup = effect()
+        hooks.effects.set(index, { deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined })
+      })
+    }
+  }
+})
+vi.mock('zustand', async (load) => {
+  const zustand = await load<typeof import('zustand')>()
+  return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
+    const store = zustand.create(initializer)
+    return Object.assign((selector: (state: T) => unknown) => selector(store.getState()), store)
+  } }
+})
+
+// A fake core: peers.list answers with what the test set, peers.* calls are recorded, and a test can
+// push a peers.changed notification in.
+const fake = vi.hoisted(() => ({ peers: [] as Peer[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((peers: Peer[]) => void) | null }))
+
+function connection(): RpcConnection {
+  const client = createRpcClient((frame) => {
+    const request = JSON.parse(frame) as { id: number; method: string; params: Record<string, unknown> }
+    fake.calls.push({ method: request.method, params: request.params })
+    if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.peers }))
+    else if (request.method.startsWith('peers.')) client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { ok: true } }))
+    else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
+  })
+  fake.notify = (peers) => { fake.peers = peers; client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'peers.changed', params: { peers } })) }
+  return { ...client, features: ['federated-squads'], close() {}, closed: new Promise(() => {}) }
+}
+
+const peer = (overrides: Partial<Peer> = {}): Peer => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  name: '开发机',
+  target: 'dev@10.0.0.2',
+  autoAccept: false,
+  nodeId: null,
+  publicKeyFingerprint: null,
+  direction: 'outbound',
+  status: 'disconnected',
+  createdAt: 0,
+  revokedAt: null,
+  lastContactAt: null,
+  bridgePath: null,
+  ...overrides
+})
+
+// Render, run the effects the render scheduled, let the load's promise settle, then render again so
+// the state the effect set shows.
+async function renderSettled(): Promise<string> {
+  hooks.cursor = 0
+  renderToStaticMarkup(createElement(PeerSettings))
+  for (const effect of hooks.pending.splice(0)) effect()
+  await new Promise((resolve) => setImmediate(resolve))
+  hooks.cursor = 0
+  return renderToStaticMarkup(createElement(PeerSettings))
+}
+
+beforeEach(() => {
+  for (const effect of hooks.effects.values()) effect.cleanup?.()
+  hooks.effects.clear()
+  hooks.values.clear()
+  hooks.pending.length = 0
+  hooks.cursor = 0
+  fake.peers = []
+  fake.calls = []
+  fake.notify = null
+  useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: connection() }, true)
+  setLocale('zh-CN')
+})
+
+describe('the nodes settings page', () => {
+  it('shows the section only to a core that announces federated-squads', () => {
+    expect(useFederatedSquadsSupported()).toBe(true)
+    useCore.setState({ rpc: { ...connection(), features: [] } })
+    expect(useFederatedSquadsSupported()).toBe(false)
+  })
+
+  it('says there are no nodes yet and offers to add one', async () => {
+    const html = await renderSettled()
+    expect(html).toContain('还没有配对的节点')
+    expect(html).toContain('添加节点')
+  })
+
+  it('groups paired, inbound and outbound nodes with their own actions', async () => {
+    fake.peers = [
+      peer({ id: '22222222-2222-4222-8222-222222222222', name: '已配对节点', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() }),
+      peer({ id: '33333333-3333-4333-8333-333333333333', name: '待确认节点', direction: 'inbound' }),
+      peer({ id: '44444444-4444-4333-8333-333333333333', name: '等对方', direction: 'outbound' })
+    ]
+    const html = await renderSettled()
+    expect(html).toContain('等你确认')
+    expect(html).toContain('等对方确认')
+    expect(html).toContain('已配对节点')
+    // The inbound row offers accept and refuse; the outbound row offers nothing; the paired row revokes.
+    expect(html).toContain('接受')
+    expect(html).toContain('拒绝')
+    expect(html).toContain('撤销')
+    expect(html).toContain('dev@10.0.0.2')
+    // The paired row reads its last contact, the inbound one that it has never been contacted.
+    expect(html).toContain('最近联系')
+    expect(html).toContain('从未联系')
+  })
+
+  it('follows a peers.changed notification', async () => {
+    await renderSettled()
+    expect(await renderSettled()).not.toContain('已配对节点')
+    fake.notify?.([peer({ name: '已配对节点', status: 'paired' })])
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(await renderSettled()).toContain('已配对节点')
+  })
+})

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad } from '@antumi/protocol'
+import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Peer, type Squad, type SyncedTeamCopy } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -37,6 +37,7 @@ function saveIssueText(message: string, reason?: string): string {
 function problemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
   if (problem?.code === 'too_small' && problem.path[0] === 'members') return t('Squads.needTwoMembers')
   const reason: unknown = problem?.code === 'custom' ? problem.params?.reason : undefined
+  if (reason === 'squad-leader-remote') return t('Squads.leaderRemoteInvalid')
   return saveIssueText(problem?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined)
 }
 
@@ -84,6 +85,40 @@ export function SquadsEntry() {
 }
 
 const leaderOf = (squad: Pick<Squad, 'members' | 'leaderId'>) => squad.members.find((member) => member.id === squad.leaderId) ?? null
+
+// The paired nodes a member may be bound to (feature federated-squads): read once while the page
+// is open, re-read on every peers.changed, so the picker and the seat tags name them live.
+function usePairedPeers(): Peer[] {
+  const rpc = useCore((state) => state.rpc)
+  const [peers, setPeers] = useState<Peer[]>([])
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads')) return
+    let live = true
+    const off = rpc.on('peers.changed', ({ peers: next }) => { if (live) setPeers(next.filter((each) => each.status === 'paired')) })
+    void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next.filter((each) => each.status === 'paired')) })
+    return () => { live = false; off() }
+  }, [rpc])
+  return peers
+}
+
+// The read-only copies of teams synced to this node (feature federated-squads, FR-09): read once
+// while a card is on screen, kept live by teamSync.changed, so the card's cross-host mark follows
+// the latest version without a reload.
+function useTeamSyncCopies(): SyncedTeamCopy[] {
+  const rpc = useCore((state) => state.rpc)
+  const [copies, setCopies] = useState<SyncedTeamCopy[]>([])
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads')) return
+    let live = true
+    const off = rpc.on('teamSync.changed', ({ copy: next }) => {
+      if (!live) return
+      setCopies((each) => each.some((found) => found.team.id === next.team.id) ? each.map((found) => found.team.id === next.team.id ? next : found) : [...each, next])
+    })
+    void perform<SyncedTeamCopy[]>((rpc) => rpc.call('teamSync.list', {})).then((next) => { if (live && next) setCopies(next) })
+    return () => { live = false; off() }
+  }, [rpc])
+  return copies
+}
 
 function capabilityText(member: SquadMember, leader: boolean): string {
   if (leader) return t('SquadWorkPanel.leader')
@@ -145,25 +180,33 @@ function OrgSeat({ member, lead }: { member: SquadMember; lead?: boolean }) {
     <span className="squad-org-seat" data-lead={lead || undefined} title={`${member.name} · ${engineText(member)}`}>
       <span className="squad-org-face">{member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}</span>
       <span className="squad-org-name">{member.name}</span>
+      {isRemoteMember(member) && <span className="squad-tag" data-kind="remote">{t('Squads.remoteMemberTag')}</span>}
     </span>
   )
 }
 
 // A squad at a glance: its name, what it is for, and who is in it as a small chart: the leader on
 // top, the members under it.
-function SquadCard({ squad }: { squad: Squad }) {
+export function SquadCard({ squad }: { squad: Squad }) {
   const profiles = useCore((state) => state.agentProfiles)
+  const federated = useCore((state) => state.rpc?.features.includes('federated-squads') ?? false)
+  const copies = useTeamSyncCopies()
   const resolved = { ...squad, members: resolveSquadRoster(squad, profiles) }
   const leader = leaderOf(resolved)
   const others = resolved.members.filter((member) => member !== leader)
   const shownOthers = others.length > ORG_SEATS ? others.slice(0, ORG_SEATS - 1) : others
   const unsupported = squadSeatIssues(resolved, useReadsByInstruction()).length > 0
+  // A cross-host team (feature federated-squads, FR-09): this node holds a synced copy of it, or
+  // keeps one of its members on another computer — either way the card names it at a glance.
+  const crossHost = federated && (resolved.members.some((member) => isRemoteMember(member)) || copies.some((copy) => copy.team.id === squad.id))
+  const syncedVersion = copies.find((copy) => copy.team.id === squad.id)?.acceptedVersion
   return (
     <li>
       <button type="button" className="squad-card" data-archived={squad.archivedAt !== null || undefined} onClick={() => selectSquad(squad.id)}>
         <span className="squad-card-top">
           <span className="squad-card-name">{squad.name}</span>
           {squad.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}
+          {crossHost && <span className="squad-tag" data-kind="cross-host">{tr('Squads.crossHostTag', { value1: syncedVersion ?? 0 })}</span>}
           {unsupported && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
         </span>
         <span className="squad-card-description" data-empty={!squad.description || undefined}>{squad.description || t('Squads.noDescription')}</span>
@@ -231,9 +274,9 @@ function SquadOverview({ squad }: { squad: Squad }) {
 }
 
 // The settings of the member picked in the chart.
-function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRemove }: {
+function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRemove, peers = [] }: {
   member: SquadMember; leader: boolean; agents: readonly AgentKind[]; disabled: boolean
-  onChange(member: SquadMember): void; onLead(): void; onRemove(): void
+  onChange(member: SquadMember): void; onLead(): void; onRemove(): void; peers?: readonly Peer[]
 }) {
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
@@ -248,8 +291,13 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
   const provider = useCore((state) => providerFor(state.modelProviders, modelProvider, effectiveAgent))
   const modesSupported = useSquadMemberModesSupported()
   const byInstruction = useReadsByInstruction()
+  const federated = useCore((state) => state.rpc?.features.includes('federated-squads') ?? false)
   const supportsReadOnly = readOnlySeat(effectiveAgent, byInstruction)
   const readOnlyUnsupported = !leader && member.capability === 'readOnly' && !supportsReadOnly
+  // Where the member runs (feature federated-squads): this computer, or a paired node. The lead
+  // stays here, so the picker is offered to the others alone.
+  const nodePeer = member.nodeId ? peers.find((peer) => peer.id === member.nodeId) ?? null : null
+  const remoteInvalid = Boolean(member.nodeId) && !nodePeer
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
     : !takesWork(profile) ? 'Squads.coordinatorMemberProfile'
@@ -265,6 +313,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
           <span className="squad-member-title">
             <strong>{member.name || t('Squads.untitled')}</strong>
             <span className="squad-tag" data-kind={leader ? 'leader' : member.capability}>{capabilityText(member, leader)}</span>
+            {isRemoteMember(member) && <span className="squad-tag" data-kind="remote" title={nodePeer?.name}>{t('Squads.remoteMemberTag')}</span>}
             {readOnlyUnsupported && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
             <span className="muted squad-member-engine">{engineText({ ...member, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort })}</span>
           </span>
@@ -313,7 +362,14 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
                 settle={(offered) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, offered)}
                 held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadModeLabel(mode) }) : null}
                 onChange={(permissionMode) => onChange({ ...member, permissionMode })} /> })}</div>}
+            {/* Where the member runs (feature federated-squads): this computer or a paired node. */}
+            {federated && !leader && <div className="squad-field">{tr('Squads.runNode', { value1: <ChatPicker label={t('Squads.runNodeLabel')} value={member.nodeId ?? ''} placeholder={t('Squads.runNodeLocal')} size="field" placement="below"
+                options={[{ value: '', label: t('Squads.runNodeLocal') },
+                  ...peers.map((peer) => ({ value: peer.id, label: peer.name, description: peer.target }))]}
+                onChange={(value) => onChange({ ...member, nodeId: value || null })} /> })}</div>}
+            {federated && !leader && <p className="muted squad-block-hint">{t('Squads.runNodeHint')}</p>}
           </div>
+          {remoteInvalid && <p className="modal-error" role="alert">{t('Squads.leaderRemoteInvalid')}</p>}
           {readOnlyUnsupported && <p className="modal-error" role="alert">{t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
           <label className="squad-field">{tr('Squads.roleDescription', { value1: <textarea className="input" value={member.role} maxLength={2000} rows={2} placeholder={t('Squads.responsibilitiesExpertiseAndDeliveryRequirements')} onChange={(event) => onChange({ ...member, role: event.target.value })} /> })}</label>
         </fieldset>
@@ -329,6 +385,7 @@ function ChartSeat({ member, lead, selected, flagged, onSelect }: { member: Squa
       <span className="squad-org-face">{member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}</span>
       <span className="squad-org-name">{member.name || t('Squads.untitled')}</span>
       <span className="squad-tag" data-kind={lead ? 'leader' : member.capability}>{capabilityText(member, !!lead)}</span>
+      {isRemoteMember(member) && <span className="squad-tag" data-kind="remote">{t('Squads.remoteMemberTag')}</span>}
       {flagged && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
     </>
   )
@@ -345,6 +402,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const installed = useInstalledAgents()
   const defaultProvider = (agent: AgentKind) => usePreferences.getState().defaultProviders[agent] ?? null
   const profiles = useCore((state) => state.agentProfiles)
+  const peers = usePairedPeers()
   const baseline = squad ?? seed
   const [name, setName] = useState(baseline?.name ?? '')
   const [description, setDescription] = useState(baseline?.description ?? '')
@@ -367,7 +425,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const readOnlyIssue = seatIssues[0] ?? null
   const change = (next: SquadMember) => setMembers(members.map((each) => each.id === next.id ? next : each))
   const editor = (member: SquadMember) => (
-    <MemberEditor key={member.id} member={member} leader={member.id === leaderId} agents={installed} disabled={busy} onChange={change}
+    <MemberEditor key={member.id} member={member} leader={member.id === leaderId} agents={installed} disabled={busy} onChange={change} peers={peers}
       onLead={() => setLeaderId(member.id)}
       onRemove={() => { setMembers(members.filter((each) => each.id !== member.id)); setOpened(null) }} />
   )
@@ -426,7 +484,10 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     }
     const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
     if (!parsed.success) {
-      showSaveError(problemText(parsed.error.issues[0]))
+      const issue = parsed.error.issues[0]
+      // A remote leader (FR-02, D8④): open the lead's seat so the pick is visible where it went wrong.
+      if (issue && 'params' in issue && issue.params && typeof issue.params === 'object' && 'reason' in issue.params && issue.params.reason === 'squad-leader-remote') setOpened(leaderId)
+      showSaveError(problemText(issue))
       return
     }
     saving.current = true

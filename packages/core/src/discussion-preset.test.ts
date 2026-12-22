@@ -347,7 +347,11 @@ describe('DiscussionPresetStore & DiscussionPresetService', () => {
       undefined,
       undefined,
       undefined,
-      service
+      service,
+      undefined,
+      undefined,
+      undefined,
+      undefined
     )
 
     // Without service: feature flag absent & calls rejected.

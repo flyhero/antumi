@@ -12358,6 +12358,7 @@ button.squad-member-main { cursor: pointer; }
 .squad-tag[data-kind='leader'] { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--text); }
 .squad-tag[data-kind='develop'] { background: var(--accent-bg); color: var(--accent); }
 .squad-tag[data-kind='error'] { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.squad-tag[data-kind='cross-host'] { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); }
 .squad-member-actions { display: flex; gap: 12px; flex-shrink: 0; font-size: 12px; }
 .squad-member-options { display: flex; flex-wrap: wrap; gap: 10px; }
 .squad-member-options .squad-field { flex: 1 1 140px; }

@@ -1,0 +1,221 @@
+import type { Readable, Writable } from 'node:stream'
+import {
+  PeerPairConfirm, PeerPairRefuse, decodeFrames, encodeFrame,
+  PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, type NodeIdentity
+} from '@antumi/protocol/node'
+import { PeerService } from './peer-service'
+import { Rejection } from './rejection'
+
+// The cross-host channel (docs/PRD 跨主机智能体团队, FR-01): this node reaches a paired target over
+// SSH, exchanges identities in a handshake, and pairs when the other side confirms. The channel is
+// a pair of byte streams — the stdio of the ssh process this node starts on the target — carrying
+// peer-wire frames. The real spawn lives beside the ssh wrapper (desktop); tests stand theirs in.
+//
+// This file covers the pairing handshake, the channel's life, and the rpc frames that ride it once
+// the pair is written: `call` puts a json-rpc frame on the wire and resolves with the peer's answer
+// (design-T9b §4). The channel dropping fails every pending call rather than leaving them hanging.
+export type PeerTransportOptions = {
+  // This node's own identity, sent in every hello.
+  identity: () => NodeIdentity
+  // Starts the peer bridge on the target; the streams are its stdio.
+  spawn: (target: string) => { stdin: Writable; stdout: Readable; stderr: Readable | null }
+  now?: () => number
+  // How long the handshake waits for the other side's answer before the channel is dropped.
+  handshakeTimeoutMs?: number
+}
+
+// A call the transport made and is waiting on: the peer's answer settles it, a dropped channel fails
+// it. `method` rides along only for the failure's message, never the payload.
+type PendingCall = { resolve: (value: unknown) => void; reject: (error: Error) => void; method: string }
+
+export class PeerTransport {
+  private peerId: string | null = null
+  private stdin: Writable | null = null
+  private stdout: Readable | null = null
+  private buffer: Buffer = Buffer.alloc(0)
+  // Set the moment the channel drops, before `closed` settles, so a drop is noticed at once.
+  private down = false
+  private closedSettled = false
+  private closedNow: () => void = () => {}
+  // Settles when the channel drops, so the caller can tell a live channel from a dead one.
+  closed = new Promise<void>((resolve) => { this.closedNow = resolve })
+  // Calls made over the channel and waiting on the peer's answer.
+  private pending = new Map<number, PendingCall>()
+  private nextId = 1
+  // The route that reads rpc frames off the channel once the handshake is done.
+  private routing: ((chunk: Buffer) => void) | null = null
+
+  constructor(private readonly service: PeerService, private readonly options: PeerTransportOptions) {}
+
+  // Dials the peer's target, sends the hello with its pairing request, and resolves once the other
+  // side confirms (the pair is written) or refuses (the request is dropped). The channel stays up
+  // after this resolves, until it drops.
+  async connect(peerId: string): Promise<void> {
+    const peer = this.service.get(peerId)
+    if (peer.status === 'revoked') throw new Rejection('peer-revoked', '该节点已撤销互信，不能建立通道')
+    this.drop()
+    const streams = this.options.spawn(peer.target)
+    this.peerId = peerId
+    this.stdin = streams.stdin
+    this.stdout = streams.stdout
+    this.buffer = Buffer.alloc(0)
+    this.down = false
+    this.closedSettled = false
+    this.closed = new Promise<void>((resolve) => { this.closedNow = resolve })
+    streams.stderr?.on('data', () => {})
+    streams.stdin.on('error', () => {})
+    streams.stdout.on('error', () => this.onClosed())
+    streams.stdout.on('end', () => this.onClosed())
+    streams.stdout.on('close', () => this.onClosed())
+    this.stdin.write(encodeFrame({ type: PEER_WIRE_HELLO, payload: { hello: { ...this.options.identity(), pairing: { requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept } } } }))
+    return this.handshake()
+  }
+
+  // The handshake: the first frames back decide. Confirm writes the pair; refuse drops the request.
+  private handshake(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let done = false
+      const finish = (error?: Error) => {
+        if (done) return
+        done = true
+        this.stdout?.off('data', onData)
+        clearTimeout(timer)
+        if (error) reject(error)
+        else {
+          // The pair is written: from here on the channel carries rpc frames, not pairing control.
+          this.startRouting()
+          resolve()
+        }
+      }
+      const onData = (chunk: Buffer) => {
+        let decoded: ReturnType<typeof decodeFrames>
+        try {
+          decoded = decodeFrames(this.buffer = Buffer.concat([this.buffer, chunk]))
+          this.buffer = decoded.rest
+        } catch (error) {
+          finish(error instanceof Error ? error : new Error(String(error)))
+          return
+        }
+        for (const frame of decoded.frames) {
+          if (frame.type === PEER_WIRE_PAIR_CONFIRM) {
+            const answer = PeerPairConfirm.safeParse(frame.payload)
+            if (!answer.success) { finish(new Rejection('invalid-identity', '对端节点身份不完整')); return }
+            try {
+              // An open request is opened; a channel that is already paired is refreshed (FR-01).
+              const held = this.service.get(answer.data.requestId)
+              if (held.status === 'paired') this.service.confirmPaired(answer.data)
+              else this.service.confirm(answer.data)
+              finish()
+            } catch (error) { finish(error instanceof Error ? error : new Error(String(error))) }
+            return
+          }
+          if (frame.type === PEER_WIRE_PAIR_REFUSE) {
+            const refusal = PeerPairRefuse.safeParse(frame.payload)
+            if (!refusal.success) { finish(new Rejection('invalid-refusal', '对端拒绝信息不完整')); return }
+            try {
+              this.service.refuse({ requestId: refusal.data.requestId })
+              finish()
+            } catch (error) { finish(error instanceof Error ? error : new Error(String(error))) }
+            return
+          }
+        }
+      }
+      const timer = setTimeout(() => {
+        this.drop()
+        finish(new Rejection('channel-timeout', '节点通道握手超时'))
+      }, this.options.handshakeTimeoutMs ?? 15_000)
+      timer.unref()
+      this.stdout?.on('data', onData)
+      // A channel that drops mid-handshake fails it rather than waiting for an answer that cannot come.
+      void this.closed.then(() => finish(new Rejection('channel-lost', '节点通道已断开')))
+    })
+  }
+
+  // Once the pair is written, the channel's frames are rpc answers: route them to the pending call
+  // each one carries. A stray pairing frame after this point is ignored — the exchange is over.
+  private startRouting(): void {
+    if (!this.stdout || this.routing) return
+    const route = (chunk: Buffer) => {
+      let decoded: ReturnType<typeof decodeFrames>
+      try {
+        decoded = decodeFrames(this.buffer = Buffer.concat([this.buffer, chunk]))
+        this.buffer = decoded.rest
+      } catch (error) {
+        this.onClosed()
+        return
+      }
+      for (const frame of decoded.frames) {
+        if (frame.type !== PEER_WIRE_RPC) continue
+        const answer = (frame.payload as { rpc?: { id?: number; result?: unknown; error?: unknown } }).rpc
+        if (!answer || typeof answer.id !== 'number') continue
+        const held = this.pending.get(answer.id)
+        if (!held) continue
+        this.pending.delete(answer.id)
+        if (answer.error !== undefined) held.reject(new Rejection('peer-error', `对端调用 ${held.method} 失败`, undefined, answer.error))
+        else held.resolve(answer.result)
+      }
+    }
+    this.routing = route
+    this.stdout.on('data', route)
+  }
+
+  // A call over the established channel: the peer's answer resolves it, a dropped channel fails it
+  // with `channel-lost` (design-T9b §4). Refused once the channel is down or never opened.
+  call(method: string, params: unknown): Promise<unknown> {
+    if (!this.stdin || this.down) return Promise.reject(new Rejection('channel-lost', '节点通道已断开'))
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, method })
+      this.stdin?.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id, method, params } } }))
+    })
+  }
+
+  // The channel dropped: a paired peer of it goes disconnected (FR-01/FR-06), every pending call
+  // fails, and `closed` settles.
+  private onClosed(): void {
+    if (this.closedSettled) return
+    this.closedSettled = true
+    this.down = true
+    const peerId = this.peerId
+    if (peerId) {
+      try {
+        if (this.service.get(peerId).status === 'paired') this.service.markDisconnected(peerId)
+      } catch {
+        // The record may be gone with the pairing; nothing to mark.
+      }
+    }
+    this.failAll(new Rejection('channel-lost', '节点通道已断开'))
+    this.closedNow()
+  }
+
+  private failAll(error: Error): void {
+    for (const held of this.pending.values()) held.reject(error)
+    this.pending.clear()
+  }
+
+  private drop(): void {
+    this.stdin?.end()
+    this.stdin = null
+    if (this.stdout) {
+      this.stdout.removeAllListeners('data')
+      this.stdout.removeAllListeners('end')
+      this.stdout.removeAllListeners('close')
+      this.stdout.removeAllListeners('error')
+    }
+    this.stdout = null
+    this.buffer = Buffer.alloc(0)
+    this.peerId = null
+    this.routing = null
+    this.failAll(new Rejection('channel-lost', '节点通道已断开'))
+  }
+
+  // Tears the channel down for good.
+  async close(): Promise<void> {
+    this.drop()
+    if (!this.closedSettled) {
+      this.closedSettled = true
+      this.closedNow()
+    }
+    await this.closed
+  }
+}

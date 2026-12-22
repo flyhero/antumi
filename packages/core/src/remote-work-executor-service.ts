@@ -1,0 +1,237 @@
+import type { AgentKind, ChatItem, GitFacts, RemoteWorkDispatch } from '@antumi/protocol'
+import { isAgentKind } from '@antumi/protocol'
+import { readRemoteWorkGitFacts } from './delegation-worktree'
+import { Rejection } from './rejection'
+
+// The executor side of a cross-host work (docs/PRD 跨主机智能体团队, FR-03/FR-05): when the leader
+// dispatches a member's work to this node, the executor takes it under its ref and builds a session
+// of its own here. The session runs the work's agent on the repository the work is about, with a
+// first message that names the repository, the branch it must commit to and the no-push rule. The
+// work is idempotent under its ref: a ref already taken returns the session it made, never a second
+// one. A dispatch that names no agent cannot be taken — the executor cannot know the member's agent
+// on this node, so it refuses with the protocol's reason (FR-07).
+//
+// When the session's turn ends, the executor settles the work (FR-05): it reads what the session
+// said and what git says of the repository, records the settled work locally, and hands the settled
+// result to the caller so the channel can carry it to the initiator. A leader's word sent back goes
+// into the session the work rides on, and the session goes on from there.
+export type RemoteSessionDeps = {
+  // Builds a session of its own on this node, deferred or not, read-only or not.
+  create: (agent: AgentKind, projects: readonly string[], allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; title?: string }) => Promise<{ id: string }>
+  // Puts the work's first message into the session it built.
+  send: (conversationId: string, text: string, ref: string) => Promise<void>
+  // Whether this node can take one more session of the agent's kind.
+  capacityAvailable: (agent: AgentKind) => boolean
+  // The session as it stands when the work's turn ends: its chat state and its chat items, so the
+  // result can be read back from what the member actually said. Absent, a settled work carries no
+  // result text and no turn failure, only its git facts.
+  get?: (conversationId: string) => Promise<{ chat: { turn: string; request?: { async?: boolean } | null } | null; items: ChatItem[] }>
+}
+
+export type RemoteWorkSessionDeps = {
+  // The session a ref already took under the run, null when the ref has not been taken.
+  forRef: (squadRunId: string, ref: string) => { ref: string; conversationId: string } | null
+  // Records the session a ref took, so the next dispatch under the same ref finds it.
+  save: (squadRunId: string, ref: string, conversationId: string) => { ref: string; conversationId: string }
+}
+
+export type RemoteWorkExecutorOptions = {
+  now?: () => number
+  // Whether this node can run the agent the work names (FR-03). Absent, the executor trusts the
+  // dispatch's agent kind as one Antumi knows; a node that knows better passes its own check.
+  agentExists?: (agent: AgentKind) => boolean
+  // Records a settled work (FR-05): the result the session said, its failure when the turn failed,
+  // and the git facts the executor read. The caller (main.ts) carries the settle back to the
+  // initiator over the peer channel.
+  settles?: (workId: string, result: { state: 'completed' | 'failed'; result: string | null; error: { reason: string; detail: string } | null; git: GitFacts | null }) => void
+}
+
+// The first message a remote work's session opens with (FR-03): the work's instruction, the
+// repository it runs on, the branch it must commit to and the no-push rule. The executor reads the
+// branch from the repository when it can; when it cannot, the message says so rather than guess.
+function remoteWorkPrompt(dispatch: RemoteWorkDispatch, branch: string | null): string {
+  const lines = [
+    `你是跨机团队成员，承接发起方队长分配的一项工作。`,
+    `这次工作能力：${dispatch.capability === 'develop' ? '开发，可以按用户设定的权限修改代码和运行验证' : '只读，只分析和审查，不能修改文件或运行会写入文件的命令'}。`,
+    '只完成队长分配的工作，不自行启动其他开发 Agent，不做超出工作指令的改动。'
+  ]
+  if (dispatch.repoPath) {
+    lines.push(`仓库路径：\`${dispatch.repoPath}\`。${branch ? `当前分支：\`${branch}\`。` : '当前分支读不到，先确认你在哪个分支上。'}结束前把所有改动提交到你自己的分支（git add -A && git commit），不要合并、rebase、push 或切换分支；结果里写明提交列表和还没提交的文件，发起方会合并你的分支并重新验证。`)
+  } else {
+    lines.push('这项工作需要在你自己的项目里完成；仓库路径没有随工作带来，先向发起方确认仓库位置。')
+  }
+  lines.push('先阅读项目的 AGENTS.md、CLAUDE.md 等指令，在对应目录执行 Git、构建和测试。')
+  lines.push('先拿到验证结果再结束回合。完成后在最终回复中说明改动、验证结果和阻碍，系统会交给发起方队长。需要权限或信息时使用正常的审批与提问机制。')
+  lines.push(`工作指令：\n${dispatch.instruction}`)
+  return lines.join('\n\n')
+}
+
+// The commit a work's repository starts from, the base its git facts count commits against (FR-05).
+// Read when the session is taken; null when git cannot say, and the work then settles with whatever
+// git could read and the reason it could not.
+async function readHead(dir: string): Promise<string | null> {
+  try {
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const execFileAsync = promisify(execFile)
+    const { stdout } = await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'rev-parse', 'HEAD'], { timeout: 15_000 })
+    return stdout.trim() || null
+  } catch { return null }
+}
+
+// What the member's last turn said: its assistant answers, newest last, as the result text. A turn
+// that left no answer at all reads as no result, never as the work's own instruction.
+function resultText(items: ChatItem[]): string | null {
+  const answers = items.filter((item): item is Extract<ChatItem, { kind: 'assistant' }> => item.kind === 'assistant')
+  const text = answers.map((item) => item.text.trim()).filter(Boolean).join('\n\n')
+  return text || null
+}
+
+export class RemoteWorkExecutorService {
+  // The work each taken ref's session belongs to, so a dispatch can tie the session back to it.
+  private readonly works = new Map<string, { squadRunId: string; ref: string; workId: string }>()
+  // Where each taken session's repository and base head stand, so its git facts count commits
+  // against the commit the work started from (FR-05).
+  private readonly sessions = new Map<string, { repoPath: string | null; base: string | null }>()
+  // The works already settled, so a session that ends twice (or a replayed frame) settles once.
+  private readonly settled = new Set<string>()
+
+  constructor(
+    private readonly chats: RemoteSessionDeps,
+    private readonly sessionsStore: RemoteWorkSessionDeps,
+    private readonly options: RemoteWorkExecutorOptions = {}
+  ) {}
+
+  // Ties a taken session to the work it was dispatched for, so a later dispatch under the same ref
+  // can tie the session to the work that ref made.
+  tie(squadRunId: string, ref: string, workId: string): void {
+    this.works.set(`${squadRunId}:${ref}`, { squadRunId, ref, workId })
+  }
+
+  // The work a taken ref's session belongs to, null when none was tied to it.
+  workFor(squadRunId: string, ref: string): { squadRunId: string; ref: string; workId: string } | null {
+    return this.works.get(`${squadRunId}:${ref}`) ?? null
+  }
+
+  // Takes a dispatched work under its ref and builds the session that runs it (FR-03). A ref
+  // already taken returns the session it made; a dispatch that names no agent, or one whose agent
+  // this node cannot run, is refused with the protocol's reason (FR-07). The session is built
+  // deferred-free and started with the work's first message.
+  async take(dispatch: RemoteWorkDispatch): Promise<{ conversationId: string }> {
+    const taken = this.sessionsStore.forRef(dispatch.squadRunId, dispatch.ref)
+    if (taken) return { conversationId: taken.conversationId }
+    if (dispatch.agent === undefined) throw new Rejection('agent-missing', '这项工作没有指明智能体，无法在本节点受理')
+    // The node's own check is what decides whether the agent runs here (FR-03); without one, the
+    // executor falls back to the protocol's enum. A node that says no is never overruled.
+    if (this.options.agentExists) {
+      if (!this.options.agentExists(dispatch.agent)) throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
+    } else if (!isAgentKind(dispatch.agent)) {
+      throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
+    }
+    if (!this.chats.capacityAvailable(dispatch.agent)) throw new Rejection('agent-capacity', '本节点智能体并发已满，工作排队')
+    const projects = dispatch.repoPath ? [dispatch.repoPath] : []
+    const conversation = await this.chats.create(dispatch.agent, projects, undefined, { readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}` })
+    // The branch the work must commit to is read from the repository when the executor can; the
+    // first message says so rather than guess when it cannot (FR-03).
+    const branch = dispatch.repoPath ? await readBranch(dispatch.repoPath) : null
+    await this.chats.send(conversation.id, remoteWorkPrompt(dispatch, branch), `remote-work:${dispatch.ref}`)
+    this.sessionsStore.save(dispatch.squadRunId, dispatch.ref, conversation.id)
+    // The commit the work starts from, so its git facts count what the member added since (FR-05).
+    this.sessions.set(conversation.id, { repoPath: dispatch.repoPath ?? null, base: dispatch.repoPath ? await readHead(dispatch.repoPath) : null })
+    return { conversationId: conversation.id }
+  }
+
+  // The session's turn ended (FR-05): the executor reads what the session said and what git says
+  // of the repository, settles the work locally and hands the settled result to the caller so the
+  // channel can carry it to the initiator. The item is the turn item the session's chat events
+  // carry when the turn ends; items that carry no turn are ignored. A turn still waiting on a
+  // request the remote human must answer is not the end (FR-04); a session already settled settles
+  // once; a session that is gone records the work as unable to continue (FR-05).
+  async observe(conversationId: string, item: ChatItem): Promise<void> {
+    if (item.kind !== 'turn') return
+    const work = this.workForConversation(conversationId)
+    if (!work || this.settled.has(work.workId)) return
+    const session = this.sessions.get(conversationId)
+    let chat: { turn: string; request?: { async?: boolean } | null } | null = null
+    let items: ChatItem[] = [item]
+    try {
+      const page = await this.chats.get?.(conversationId)
+      chat = page?.chat ?? null
+      items = page?.items ?? [item]
+    } catch {
+      // The session is gone: the work cannot go on, and the leader is told as much (FR-05).
+      this.settled.add(work.workId)
+      this.options.settles?.(work.workId, { state: 'failed', result: null, error: { reason: 'refused', detail: '远端会话已结束，无法继续' }, git: null })
+      return
+    }
+    // A turn waiting on a request the remote human must answer is not the end of the work.
+    if (chat && chat.turn === 'awaiting' && chat.request && !chat.request.async) return
+    this.settled.add(work.workId)
+    let result: string | null = null
+    let error: { reason: string; detail: string } | null = null
+    if (item.state === 'failed') {
+      error = { reason: 'refused', detail: item.error ?? '远端会话的回合失败' }
+    } else {
+      result = resultText(items)
+    }
+    const git = await this.gitFacts(session)
+    this.options.settles?.(work.workId, { state: error ? 'failed' : 'completed', result, error, git })
+  }
+
+  // The git facts a settled work carries (FR-05): what the repository says when the work ended,
+  // with the commits counted against the commit the work started from. A repository the member
+  // committed nothing in still settles with what git gave and the count it could not read at zero;
+  // a repository git cannot name at all settles with no facts and the reason on the work.
+  private async gitFacts(session: { repoPath: string | null; base: string | null } | undefined): Promise<GitFacts | null> {
+    if (!session?.repoPath) return null
+    const base = session.base ?? (await readHead(session.repoPath)) ?? ''
+    return readRemoteWorkGitFacts(session.repoPath, base)
+  }
+
+  // A leader's word sent back into a settled work's session (FR-05): the session goes on with it.
+  // A session that is gone refuses with `session-gone`, so the caller records the work as unable to
+  // continue rather than losing the word.
+  async resume(conversationId: string, text: string): Promise<void> {
+    if (!this.chats.get) throw new Rejection('session-gone', '远端会话已结束，无法继续')
+    try {
+      await this.chats.get(conversationId)
+    } catch {
+      throw new Rejection('session-gone', '远端会话已结束，无法继续')
+    }
+    await this.chats.send(conversationId, text, `remote-work:sendBack`)
+  }
+
+  // The same as resume, but by work id: the leader's word comes back by the work it was for, and
+  // the executor finds the session that work rides on and sends the word into it. A work id that
+  // names nothing this node holds refuses with `session-gone`.
+  async resumeByWork(workId: string, text: string): Promise<void> {
+    for (const work of this.works.values()) {
+      if (work.workId !== workId) continue
+      const session = this.sessionsStore.forRef(work.squadRunId, work.ref)
+      if (!session) throw new Rejection('session-gone', '远端会话已结束，无法继续')
+      await this.resume(session.conversationId, text)
+      return
+    }
+    throw new Rejection('session-gone', '远端会话已结束，无法继续')
+  }
+
+  private workForConversation(conversationId: string): { squadRunId: string; ref: string; workId: string } | null {
+    for (const work of this.works.values()) {
+      const session = this.sessionsStore.forRef(work.squadRunId, work.ref)
+      if (session?.conversationId === conversationId) return work
+    }
+    return null
+  }
+}
+
+// The branch a repository is on, null when git could not say. The first message names it so the
+// member commits to the right branch (FR-03).
+async function readBranch(dir: string): Promise<string | null> {
+  try {
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const execFileAsync = promisify(execFile)
+    const { stdout } = await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { timeout: 15_000 })
+    return stdout.trim() || null
+  } catch { return null }
+}

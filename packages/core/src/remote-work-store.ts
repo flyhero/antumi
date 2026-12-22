@@ -1,0 +1,47 @@
+import { DatabaseSync } from 'node:sqlite'
+import { RemoteWork } from '@antumi/protocol'
+import { Rejection } from './rejection'
+
+// The work a team's leader handed to a member on another node (FR-03/FR-06). One row per work; its
+// ref is unique within its run, so a replayed dispatch never takes a work twice (防重放, FR-10).
+export class RemoteWorkStore {
+  private readonly db: DatabaseSync
+  constructor(file: string, private readonly now: () => number = Date.now) {
+    this.db = new DatabaseSync(file)
+    this.db.exec('PRAGMA journal_mode = WAL')
+  }
+  close(): void { this.db.close() }
+  list(squadRunId?: string): RemoteWork[] {
+    const rows = squadRunId
+      ? this.db.prepare('SELECT data FROM remote_works WHERE squad_run_id = ? ORDER BY rowid DESC').all(squadRunId)
+      : this.db.prepare('SELECT data FROM remote_works ORDER BY rowid DESC').all()
+    return rows.map((row) => RemoteWork.parse(JSON.parse(String(row.data))))
+  }
+  get(id: string): RemoteWork {
+    const row = this.db.prepare('SELECT data FROM remote_works WHERE id = ?').get(id)
+    if (!row) throw new Rejection('remote-work-not-found', '远端工作不存在')
+    return RemoteWork.parse(JSON.parse(String(row.data)))
+  }
+  // The work a run holds under one ref while it is open, for the idempotent dispatch and the
+  // retry's state query. Settled rows are the work's history and never come back.
+  forRef(squadRunId: string, ref: string): RemoteWork | null {
+    const row = this.db.prepare(`SELECT data FROM remote_works WHERE squad_run_id = ? AND ref = ?
+      AND state NOT IN ('completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed')`).get(squadRunId, ref)
+    return row ? RemoteWork.parse(JSON.parse(String(row.data))) : null
+  }
+  save(work: RemoteWork): RemoteWork {
+    const parsed = RemoteWork.parse({ ...work, updatedAt: this.now() })
+    this.db.prepare('INSERT INTO remote_works (id, squad_run_id, peer_id, ref, state, data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET squad_run_id = excluded.squad_run_id, peer_id = excluded.peer_id, ref = excluded.ref, state = excluded.state, data = excluded.data')
+      .run(parsed.id, parsed.squadRunId, parsed.peerId, parsed.ref, parsed.state, JSON.stringify(parsed))
+    return parsed
+  }
+  patch(id: string, fields: Partial<RemoteWork>): RemoteWork {
+    const work = RemoteWork.parse({ ...this.get(id), ...fields, updatedAt: this.now() })
+    this.db.prepare('UPDATE remote_works SET state = ?, data = ? WHERE id = ?').run(work.state, JSON.stringify(work), id)
+    return work
+  }
+  // The works still open, for the scheduler that retries and marks the lost (FR-06).
+  open(): RemoteWork[] {
+    return this.list().filter((work) => !['completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed'].includes(work.state))
+  }
+}

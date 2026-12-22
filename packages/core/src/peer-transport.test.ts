@@ -1,0 +1,279 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { PassThrough, type Readable, type Writable } from 'node:stream'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC } from '@antumi/protocol/node'
+import { PeerAuditStore } from './peer-audit-store'
+import { PeerService } from './peer-service'
+import { PeerStore } from './peer-store'
+import { PeerTransport } from './peer-transport'
+import { TaskStore } from './task-store'
+
+// The cross-host channel (docs/PRD 跨主机智能体团队, FR-01): this node reaches a paired target over
+// SSH, exchanges identities in a handshake, and pairs when the other side confirms. The tests stand
+// in the ssh process with two byte streams and play the other node's half of the handshake.
+//
+// The wire: frames of `type(u8) | len(u32 BE) | payload(JSON)` over one pair of byte streams, as
+// stdio-tunnel does for TCP but for RPC frames and pairing control. This test covers the pairing
+// handshake only; forwarding rpc frames is T9b.
+//
+// The API: connect(peerId) dials the target, sends its hello with the pairing request, and resolves
+// once the other side confirms (the pair is written) or refuses (the request is dropped). The
+// channel stays up after that; when it drops, a paired peer goes disconnected, and a later connect
+// brings it back.
+describe('PeerTransport', () => {
+  let dir: string
+  let file: string
+  let now: number
+  let store: PeerStore
+  let audit: PeerAuditStore
+  let service: PeerService
+
+  // The two ends of one channel: what the transport writes and what the fake node reads, and back.
+  // Both are PassThrough: the transport reads `fromNode` and writes `toNode`; the fake node does the
+  // reverse, so each end must be both readable and writable.
+  let toNode: PassThrough
+  let fromNode: PassThrough
+  let spawnCalls: { target: string }[]
+
+  // The fake node's half: reads frames off `toNode`, answers the handshake as told, and keeps the
+  // frames it saw. `endAfter` closes the channel once the answer has gone out, to test a drop.
+  const node = (answer: { type: number; payload: unknown } | null, endAfter = false) => {
+    const seen: unknown[] = []
+    let buffer: Buffer = Buffer.alloc(0)
+    let answered = false
+    toNode.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk])
+      const { frames, rest } = decodeFrames(buffer)
+      buffer = rest
+      seen.push(...frames)
+      if (answer && !answered) {
+        answered = true
+        fromNode.write(encodeFrame(answer))
+        if (endAfter) setTimeout(() => { toNode.end(); fromNode.end() }, 5)
+      }
+    })
+    return seen
+  }
+
+  const transport = (options: Partial<ConstructorParameters<typeof PeerTransport>[1]> = {}) => new PeerTransport(
+    service,
+    {
+      identity: () => ({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }),
+      spawn: (target) => {
+        spawnCalls.push({ target })
+        return { stdin: toNode, stdout: fromNode, stderr: new PassThrough() }
+      },
+      now: () => now,
+      ...options
+    }
+  )
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-peerx-'))
+    file = path.join(dir, 'antumi.db')
+    new TaskStore(file).close()
+    now = 1_000
+    store = new PeerStore(file, () => now)
+    audit = new PeerAuditStore(file, undefined, () => now)
+    service = new PeerService(store, audit, () => now, () => 'node-a')
+    spawnCalls = []
+    toNode = new PassThrough()
+    fromNode = new PassThrough()
+  })
+
+  afterEach(() => {
+    store.close()
+    audit.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  it('pairs an outbound peer when the other node confirms (FR-01)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    const seen = node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } })
+    await t.connect(peer.id)
+    expect(spawnCalls.map((call) => call.target)).toEqual(['dev@my-box'])
+    // The handshake opens with this node's identity and the pairing request.
+    const hello = seen.find((frame) => (frame as { type?: number })?.type === PEER_WIRE_HELLO)
+    expect(hello).toMatchObject({ payload: { hello: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a', pairing: { requestId: peer.id, name: 'Studio', target: 'dev@my-box' } } } })
+    // The pair is written on confirmation.
+    expect(store.get(peer.id).status).toBe('paired')
+    expect(store.get(peer.id).nodeId).toBe('node-b')
+    expect(audit.list({ kind: 'peer_pair_created', peerId: peer.id })).toHaveLength(1)
+    await t.close()
+  })
+
+  it('drops the request when the other node refuses', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    node({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: peer.id } })
+    await t.connect(peer.id)
+    expect(store.find(peer.id)).toBeNull()
+    expect(audit.list({ kind: 'peer_pair_refused', peerId: peer.id })).toHaveLength(1)
+    await t.close()
+  })
+
+  it('marks a paired peer disconnected when the channel drops, and paired again when it comes back', async () => {
+    // Paired without a channel yet: autoAccept writes the pair at once, as a confirmed pairing would.
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    expect(store.get(peer.id).status).toBe('paired')
+    const t = transport()
+    // First connect: the fake node confirms, then the channel drops.
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } }, true)
+    await t.connect(peer.id)
+    expect(store.get(peer.id).status).toBe('paired')
+    await t.closed
+    expect(store.get(peer.id).status).toBe('disconnected')
+    // A second connect comes back up and marks it paired again.
+    toNode = new PassThrough()
+    fromNode = new PassThrough()
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } })
+    await t.connect(peer.id)
+    expect(store.get(peer.id).status).toBe('paired')
+    await t.close()
+  })
+
+  it('refuses to pair a node whose id another pairing already holds', async () => {
+    const first = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: first.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    const second = service.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    const t = transport()
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: second.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-c' } })
+    await expect(t.connect(second.id)).rejects.toThrow(/peer-node-taken|节点身份/)
+    expect(store.get(second.id).status).toBe('disconnected')
+    await t.close()
+  })
+
+  it('does not dial a peer that is revoked', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    service.remove(peer.id)
+    const t = transport()
+    await expect(t.connect(peer.id)).rejects.toThrow(/撤销|revoked/)
+    expect(spawnCalls).toHaveLength(0)
+    await t.close()
+  })
+})
+
+// Forwarding rpc frames over an established channel (design-T9b §4): once the handshake is done,
+// `call(method, params)` writes a PEER_WIRE_RPC frame and resolves with the peer's answer; the
+// channel dropping fails every pending call rather than leaving them hanging.
+describe('PeerTransport rpc forwarding (T9b-4)', () => {
+  let dir: string
+  let file: string
+  let now: number
+  let store: PeerStore
+  let audit: PeerAuditStore
+  let service: PeerService
+  let toNode: PassThrough
+  let fromNode: PassThrough
+  let spawnCalls: { target: string }[]
+
+  const transport = (options: Partial<ConstructorParameters<typeof PeerTransport>[1]> = {}) => new PeerTransport(
+    service,
+    {
+      identity: () => ({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }),
+      spawn: (target) => {
+        spawnCalls.push({ target })
+        return { stdin: toNode, stdout: fromNode, stderr: new PassThrough() }
+      },
+      now: () => now,
+      ...options
+    }
+  )
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-peerx-rpc-'))
+    file = path.join(dir, 'antumi.db')
+    new TaskStore(file).close()
+    now = 1_000
+    store = new PeerStore(file, () => now)
+    audit = new PeerAuditStore(file, undefined, () => now)
+    service = new PeerService(store, audit, () => now, () => 'node-a')
+    spawnCalls = []
+    toNode = new PassThrough()
+    fromNode = new PassThrough()
+  })
+
+  afterEach(() => {
+    store.close()
+    audit.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  // Confirms the handshake, then answers every rpc frame the transport sends with the given result.
+  // With `endAfter`, the channel drops instead of answering: pending calls must fail, not resolve.
+  // Returns the frames the fake node saw, so a test can assert what went over the wire.
+  const answeringNode = (result: unknown, options: { endAfter?: boolean } = {}) => {
+    const seen: unknown[] = []
+    let buffer: Buffer = Buffer.alloc(0)
+    toNode.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk])
+      const { frames, rest } = decodeFrames(buffer)
+      buffer = rest
+      seen.push(...frames)
+      for (const frame of frames) {
+        if (frame.type === PEER_WIRE_HELLO) {
+          fromNode.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: service.list()[0]?.id ?? 'r', nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } }))
+          if (options.endAfter) setTimeout(() => { toNode.end(); fromNode.end() }, 5)
+          continue
+        }
+        if (frame.type === PEER_WIRE_RPC && !options.endAfter) {
+          const rpc = (frame.payload as { rpc?: { id?: number } }).rpc
+          fromNode.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id: rpc?.id ?? 0, result } } }))
+        }
+      }
+    })
+    return seen
+  }
+
+  it('forwards a call over the channel and resolves with the peer\'s result', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    const seen = answeringNode({ id: 'work-1', state: 'running' })
+    await t.connect(peer.id)
+    const call = t.call('remoteWorks.dispatch', { squadRunId: 'run-1', ref: 'x-1' })
+    await expect(call).resolves.toEqual({ id: 'work-1', state: 'running' })
+    // The dispatch rode over the wire as an rpc frame.
+    const rpc = seen.find((frame) => (frame as { type?: number })?.type === PEER_WIRE_RPC)
+    expect(rpc).toMatchObject({ payload: { rpc: { jsonrpc: '2.0', method: 'remoteWorks.dispatch', params: { squadRunId: 'run-1', ref: 'x-1' } } } })
+    await t.close()
+  })
+
+  it('fails every pending call when the channel drops', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    // Confirm the handshake, then drop the channel before any answer comes.
+    answeringNode(null, { endAfter: true })
+    await t.connect(peer.id)
+    const first = t.call('remoteWorks.dispatch', { squadRunId: 'run-1', ref: 'x-1' })
+    const second = t.call('remoteWorks.query', { workId: 'work-1' })
+    await t.closed
+    await expect(first).rejects.toMatchObject({ message: /断开|dropped|closed|lost/i })
+    await expect(second).rejects.toMatchObject({ message: /断开|dropped|closed|lost/i })
+    await t.close()
+  })
+
+  it('ignores a pair-refuse that arrives after the handshake is done', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    // Confirm first, then a stray refuse (a late answer from a previous exchange).
+    let buffer: Buffer = Buffer.alloc(0)
+    toNode.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk])
+      const { frames, rest } = decodeFrames(buffer)
+      buffer = rest
+      for (const frame of frames) {
+        if (frame.type === PEER_WIRE_HELLO) {
+          fromNode.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } }))
+          setTimeout(() => fromNode.write(encodeFrame({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: peer.id } })), 5)
+        }
+      }
+    })
+    await t.connect(peer.id)
+    // The pair stands: the stray refuse changed nothing.
+    expect(store.get(peer.id).status).toBe('paired')
+    await t.close()
+  })
+})

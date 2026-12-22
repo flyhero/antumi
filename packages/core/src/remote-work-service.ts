@@ -1,0 +1,227 @@
+import { randomUUID } from 'node:crypto'
+import {
+  MAX_REMOTE_WORK_RETRIES, remoteWorkActive, remoteWorkOpen, remoteWorkRetryOf, remoteWorkStateAllows,
+  type GitFacts, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult
+} from '@antumi/protocol'
+import type { DelegationEntry, DelegationResultSource } from './delegation-delivery-service'
+import { PeerAuditStore } from './peer-audit-store'
+import { PeerStore } from './peer-store'
+import { RemoteWorkStore } from './remote-work-store'
+import { Rejection } from './rejection'
+
+// The defaults the PRD fixes (FR-06): a dispatch queues for five minutes before it fails, and a work
+// left unreachable for a day is marked lost for the human to stop or wait on.
+const DEFAULT_QUEUE_TIMEOUT_MS = 5 * 60_000
+const DEFAULT_UNREACHABLE_TOLERANCE_MS = 24 * 60 * 60 * 1000
+
+export type RemoteWorkServiceOptions = {
+  now?: () => number
+  queueTimeoutMs?: number
+  unreachableToleranceMs?: number
+  // Told after every work change, so the node's clients re-read the list (FR-03/FR-05/FR-06).
+  onChanged?: (work: RemoteWork) => void
+  // Where a work's team run keeps its leader's conversation, so a settled result can ride the
+  // delivery service to the leader (FR-05). Null when the run has no leader conversation yet.
+  leaderOf?: (squadRunId: string) => string | null
+}
+
+// Cross-host work (docs/PRD 跨主机智能体团队, FR-03/FR-05/FR-06): the leader dispatches a member's
+// work to the node it runs on; the executor takes it under its ref, once; the result comes back with
+// its git facts; the leader accepts, sends it back, or retries it — at most three times.
+export class RemoteWorkService {
+  private readonly now: () => number
+  private readonly queueTimeoutMs: number
+  private readonly unreachableToleranceMs: number
+  private readonly onChanged: (work: RemoteWork) => void
+  private readonly leaderOf: (squadRunId: string) => string | null
+
+  constructor(
+    private readonly works: RemoteWorkStore,
+    private readonly peers: PeerStore,
+    private readonly audit: PeerAuditStore,
+    options: RemoteWorkServiceOptions = {}
+  ) {
+    this.now = options.now ?? Date.now
+    this.queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS
+    this.unreachableToleranceMs = options.unreachableToleranceMs ?? DEFAULT_UNREACHABLE_TOLERANCE_MS
+    this.onChanged = options.onChanged ?? (() => {})
+    this.leaderOf = options.leaderOf ?? (() => null)
+  }
+
+  // The leader hands a work to the node its member runs on. The dispatch is idempotent under the
+  // run's ref: the same ref again returns the work it made, never a second one (防重放, FR-10).
+  // A peer that never paired is refused; a paired one whose connection is down holds the work in
+  // the queue instead (FR-06). A request that never paired holds no identity and no contact time.
+  dispatch(fields: RemoteWorkDispatch): RemoteWork {
+    const peer = this.peers.get(fields.peerId)
+    if (peer.status === 'revoked') throw new Rejection('not-paired', '该节点已撤销互信，不能派发工作')
+    if (peer.nodeId === null && peer.lastContactAt === null) throw new Rejection('not-paired', '该节点未配对，不能派发工作')
+    const held = this.works.forRef(fields.squadRunId, fields.ref)
+    if (held) return held
+    const at = this.now()
+    const work: RemoteWork = {
+      id: randomUUID(), squadRunId: fields.squadRunId, memberId: fields.memberId, peerId: fields.peerId,
+      ref: fields.ref, state: peer.status === 'paired' ? 'running' : 'queued',
+      instruction: fields.instruction, capability: fields.capability, retryOf: null, attempts: 1,
+      result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
+    }
+    this.works.save(work)
+    this.trail('remote_work_dispatched', fields.peerId, { squadRunId: fields.squadRunId, ref: fields.ref, capability: fields.capability })
+    this.onChanged(work)
+    return work
+  }
+
+  list(squadRunId?: string): RemoteWork[] { return this.works.list(squadRunId) }
+  get(id: string): RemoteWork { return this.works.get(id) }
+  forRef(squadRunId: string, ref: string): RemoteWork | null { return this.works.forRef(squadRunId, ref) }
+
+  // A retry replaces a settled work under the same ref, pointing at the one it replaces (FR-06). At
+  // most three retries: the first attempt and three more, never a fourth retry.
+  retry(id: string): RemoteWork {
+    const previous = this.works.get(id)
+    if (remoteWorkOpen(previous)) throw new Rejection('not-settled', '这项工作尚未结束，不能重试')
+    const exhausted = remoteWorkRetryOf(previous)
+    if (exhausted) throw new Rejection(exhausted, '重试次数已用尽，请改派其他成员或终止')
+    const peer = this.peers.get(previous.peerId)
+    const at = this.now()
+    // The attempts count up the chain: the first work and its three retries are four attempts of
+    // one work (FR-06), so the retry carries the count the one before it reached.
+    const retry: RemoteWork = {
+      ...previous, id: randomUUID(), state: peer.status === 'paired' ? 'running' : 'queued',
+      retryOf: previous.id, attempts: previous.attempts + 1, result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
+    }
+    this.works.save(retry)
+    this.trail('remote_work_dispatched', previous.peerId, { squadRunId: previous.squadRunId, ref: previous.ref, capability: previous.capability, retryOf: previous.id })
+    this.onChanged(retry)
+    return retry
+  }
+
+  // The leader stops an open work (FR-06): it goes to cancelled, never to a settled state by itself.
+  cancel(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (!remoteWorkOpen(work)) throw new Rejection('not-open', '这项工作已结束')
+    const cancelled = this.works.patch(id, { state: 'cancelled' })
+    this.onChanged(cancelled)
+    return cancelled
+  }
+
+  // The executor settles a work and delivers its result with the git facts (FR-05). A work already
+  // settled is refused — the states move forward only.
+  deliverResult(result: RemoteWorkResult): RemoteWork {
+    const work = this.works.get(result.workId)
+    if (!remoteWorkOpen(work) || work.state === 'queued' || work.state === 'unreachable') {
+      throw new Rejection('not-running', '这项工作不在运行，不能回传结果')
+    }
+    if (!remoteWorkStateAllows(work.state, result.state)) {
+      throw new Rejection('invalid-transition', '工作状态不允许回传该结果')
+    }
+    const settled = this.works.patch(work.id, { state: result.state, result: result.result, error: result.error, git: result.git })
+    this.onChanged(settled)
+    return settled
+  }
+
+  // The leader accepts a completed work: it is delivered, not merely completed (FR-05).
+  deliver(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state !== 'completed') throw new Rejection('not-completed', '这项工作尚未完成，不能验收')
+    const delivered = this.works.patch(id, { state: 'delivered', delivered: true })
+    this.onChanged(delivered)
+    return delivered
+  }
+
+  // A leader's word back into a settled work's conversation (FR-05): the session goes on, or the
+  // work is recorded as unable to continue when the session is gone.
+  sendBack(id: string, text: string, options: { sessionGone?: boolean } = {}): RemoteWork {
+    const work = this.works.get(id)
+    if (remoteWorkOpen(work)) throw new Rejection('not-settled', '这项工作尚未结束')
+    if (options.sessionGone) {
+      const gone = this.works.patch(id, { state: 'failed', error: { reason: 'refused', detail: '远端会话已结束，无法继续' } })
+      this.onChanged(gone)
+      return gone
+    }
+    const resumed = this.works.patch(id, { state: 'running', result: null, error: null, git: null, delivered: false })
+    this.onChanged(resumed)
+    return resumed
+  }
+
+  // The channel to a peer dropped (FR-06): its running work goes unreachable; the peer's own work
+  // keeps running there, untouched.
+  markUnreachable(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state !== 'running' && work.state !== 'awaiting') throw new Rejection('not-running', '这项工作不在运行')
+    const lost = this.works.patch(id, { state: 'unreachable' })
+    this.onChanged(lost)
+    return lost
+  }
+
+  // The channel came back: the work resumes where it left off (FR-06), never to a settled state.
+  reconnect(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state !== 'unreachable') throw new Rejection('not-unreachable', '这项工作未失联')
+    const resumed = this.works.patch(id, { state: 'running' })
+    this.onChanged(resumed)
+    return resumed
+  }
+
+  // Marks a peer's connection down or up, so its dispatches queue or start (FR-06).
+  setReachable(peerId: string, reachable: boolean): void {
+    this.peers.setStatus(peerId, reachable ? 'paired' : 'disconnected')
+  }
+
+  // The scheduler pass (FR-06): a queued work whose peer stayed offline past the queue timeout fails
+  // for the leader to retry; a work left unreachable past the tolerance fails for the human to stop
+  // or wait on. Everything else is left to the leader and the executor.
+  sweep(): RemoteWork[] {
+    const failed: RemoteWork[] = []
+    for (const work of this.works.open()) {
+      if (work.state === 'queued' && this.peers.get(work.peerId).status !== 'paired' && this.now() - work.createdAt >= this.queueTimeoutMs) {
+        const timedOut = this.works.patch(work.id, { state: 'failed', error: { reason: 'timeout', detail: '远端离线，排队超时' } })
+        failed.push(timedOut)
+        this.onChanged(timedOut)
+        continue
+      }
+      if (work.state === 'unreachable' && this.now() - work.updatedAt >= this.unreachableToleranceMs) {
+        const lost = this.works.patch(work.id, { state: 'failed', error: { reason: 'offline', detail: '失联超过容忍期' } })
+        failed.push(lost)
+        this.onChanged(lost)
+      }
+    }
+    return failed
+  }
+
+  // What came back, failed or was cancelled, after the caller's turn, as any result is (FR-05):
+  // the work rides the delivery service to the leader conversation its run holds. A settled work
+  // that has not been delivered yet is the entry; the leader conversation is the parent. A run with
+  // no leader conversation holds its works back — there is nowhere to ride to.
+  deliverySource(): DelegationResultSource {
+    const parentOf = (work: RemoteWork): string | null => this.leaderOf(work.squadRunId)
+    return {
+      name: 'remote-work',
+      parents: () => [...new Set(this.works.list().filter((work) => remoteWorkActive(work) || (!remoteWorkOpen(work) && !work.delivered)).map(parentOf).filter((parent): parent is string => parent !== null))],
+      pending: (id) => this.works.list()
+        .filter((work) => !remoteWorkOpen(work) && !work.delivered && parentOf(work) === id)
+        .map((work) => ({
+          source: 'remote-work', key: work.id, version: 1,
+          body: { kind: 'remote-work', workId: work.id, squadRunId: work.squadRunId, memberId: work.memberId, peerId: work.peerId, ref: work.ref, state: work.state, result: work.result, error: work.error, git: work.git }
+        })),
+      acknowledge: (entries) => { for (const entry of entries) { const work = this.works.get(entry.key); if (!work.delivered) this.onChanged(this.works.patch(work.id, { delivered: true })) } },
+      active: (id) => this.works.list().some((work) => parentOf(work) === id && remoteWorkActive(work)),
+      writing: () => false
+    }
+  }
+
+  // Settles a work as failed from the executor's side (a validation refusal, a run that died): the
+  // reason rides as the protocol's own enum, never the executor's path or detail (FR-07).
+  fail(id: string, error: RemoteWorkError): RemoteWork {
+    const work = this.works.get(id)
+    if (!remoteWorkOpen(work)) throw new Rejection('not-open', '这项工作已结束')
+    const settled = this.works.patch(id, { state: 'failed', error })
+    this.trail('remote_work_failed', work.peerId, { squadRunId: work.squadRunId, ref: work.ref, reason: error.reason })
+    this.onChanged(settled)
+    return settled
+  }
+
+  private trail(kind: Parameters<PeerAuditStore['record']>[0]['kind'], peerId: string, data: Record<string, unknown>): void {
+    this.audit.record({ kind, peerId, data })
+  }
+}

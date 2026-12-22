@@ -105,6 +105,19 @@ describe('PeerTransport', () => {
     await t.close()
   })
 
+  it('waits the configured handshake timeout for the owner, not the old 15 seconds (FR-01/MC-03)', async () => {
+    // The owner may take a while to confirm (PRD FR-01/MC-03): the handshake waits the configured
+    // timeout before dropping the channel, and a short override is honoured.
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport({ handshakeTimeoutMs: 30 })
+    node(null)
+    await expect(t.connect(peer.id)).rejects.toMatchObject({ reason: 'channel-timeout' })
+    // The request stays held open for the owner (autoAccept=false answers nothing on the channel);
+    // the timeout drops the channel, the record itself is left to the owner's decision.
+    expect(store.get(peer.id).status).toBe('disconnected')
+    await t.close()
+  })
+
   it('drops the request when the other node refuses', async () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
     const t = transport()

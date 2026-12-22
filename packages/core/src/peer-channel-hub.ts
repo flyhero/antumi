@@ -17,6 +17,9 @@ export type PeerChannelHubOptions = {
   home: string
   // The operator's manual bridge path for a target, when the probe found none (design-T9b §5.2).
   manualBridgePath?: (target: string) => string | null
+  // The handshake wait for the owner's pairing decision (PRD FR-01/MC-03); undefined falls back to
+  // the transport's configured default (60 seconds).
+  handshakeTimeoutMs?: number
   host?: PeerSshHost
 }
 
@@ -45,6 +48,9 @@ export class PeerChannelHub {
     })
     const transport = new PeerTransport(this.options.peers, {
       identity: this.options.identity,
+      // The owner's pairing decision can take a while (PRD FR-01/MC-03): the handshake waits the
+      // configured 60 seconds by default, not the 15 the channel originally used.
+      handshakeTimeoutMs: this.options.handshakeTimeoutMs,
       spawn: (target) => {
         const child = spawnPeerBridge(this.host, target, command, config)
         return { stdin: child.stdin as Writable, stdout: child.stdout as Readable, stderr: child.stderr as Readable | null }

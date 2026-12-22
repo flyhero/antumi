@@ -109,7 +109,10 @@ export type PeerBridgeOptions = {
   // record the decision is about. `home` is this node's home folder, where core.json lives — the
   // program's decide callback reads the endpoint from it (peer-bridge-main.ts).
   decide?: (request: { requestId: string; home: string }) => PeerBridgeDecision
-  // How long the handshake waits for the owner's answer before giving up.
+  // How long the handshake waits for the owner's answer before giving up. The bridge itself holds
+  // the request open until the owner decides; the wait is enforced by the initiator's transport
+  // (peer-transport.ts, 60 seconds by default per PRD FR-01/MC-03), which drops the channel when
+  // it expires — this option is kept for a bridge-side override if one is ever needed.
   handshakeTimeoutMs?: number
 }
 

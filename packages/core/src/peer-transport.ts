@@ -21,7 +21,18 @@ export type PeerTransportOptions = {
   spawn: (target: string) => { stdin: Writable; stdout: Readable; stderr: Readable | null }
   now?: () => number
   // How long the handshake waits for the other side's answer before the channel is dropped.
+  // Configurable per PRD FR-01 (MC-03): the owner may take a while to confirm, so the default is
+  // 60 seconds, not the 15 seconds the channel originally used.
   handshakeTimeoutMs?: number
+}
+
+// The handshake wait for the owner's pairing decision (PRD FR-01): 60 seconds by default,
+// overridable through ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS for a site that wants a different wait.
+export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000
+
+export function handshakeTimeoutFromEnv(): number {
+  const raw = Number(process.env.ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS)
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HANDSHAKE_TIMEOUT_MS
 }
 
 // A call the transport made and is waiting on: the peer's answer settles it, a dropped channel fails
@@ -123,7 +134,7 @@ export class PeerTransport {
       const timer = setTimeout(() => {
         this.drop()
         finish(new Rejection('channel-timeout', '节点通道握手超时'))
-      }, this.options.handshakeTimeoutMs ?? 15_000)
+      }, this.options.handshakeTimeoutMs ?? handshakeTimeoutFromEnv())
       timer.unref()
       this.stdout?.on('data', onData)
       // A channel that drops mid-handshake fails it rather than waiting for an answer that cannot come.

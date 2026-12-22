@@ -291,8 +291,10 @@ describe('Antigravity captured activity frames', () => {
     } } } })
     const question = items(driver, 'question')[0]!
     expect(question.questions).toHaveLength(multiple ? 2 : 1)
-    expect(question.questions[0]).toMatchObject({ id: 'q1', header: '', question: 'Pick a color', multiSelect: false })
-    if (multiple) expect(question.questions[1]).toMatchObject({ id: 'q2', header: '', question: 'Pick tools', multiSelect: true })
+    expect(question.questions[0]).toMatchObject({ id: 'q1', header: '', question: 'Pick a color', multiSelect: false, freeTextField: 'q1_other' })
+    if (multiple) expect(question.questions[1]).toMatchObject({ id: 'q2', header: '', question: 'Pick tools', multiSelect: true, freeTextField: 'q2_other' })
+    const customAnswer = driver.respond(question.requestId, { decision: 'allow', answers: { q1_other: ['Green'], ...(multiple ? { q2: ['1'], q2_other: ['Build'] } : {}) } })
+    expect(customAnswer).toEqual([{ jsonrpc: '2.0', id: 87, result: { action: 'accept', content: { q1_other: 'Green', ...(multiple ? { q2: ['1'], q2_other: 'Build' } : {}) } } }])
     const answer = driver.respond(question.requestId, { decision: 'allow', answers: { q1: ['2'], ...(multiple ? { q2: ['1', '2'] } : {}) } })
     expect(answer).toEqual([{ jsonrpc: '2.0', id: 87, result: { action: 'accept', content: { q1: '2', ...(multiple ? { q2: ['1', '2'] } : {}) } } }])
     for (const frame of answer) apply({ dir: 'out', at: records.length, frame })

@@ -62,7 +62,7 @@ function formFields(properties: z.infer<typeof FormQuestion>['requestedSchema'][
       const other = prefix ? entries.find(([key, candidate]) => {
         if (!key.startsWith(prefix) || !/^_*$/.test(key.slice(prefix.length))) return false
         if (candidate.type !== 'string' || candidate.enum || candidate.oneOf || candidate.items) return false
-        if (key === prefix && candidate.title === 'Other (type your own)') return true
+        if (key === prefix && (candidate.title === 'Other' || candidate.title === 'Other (type your own)')) return true
         return Boolean(schema.title && candidate.title?.startsWith(schema.title + ' — ')
           && (candidate.description === 'Your own answer instead' || candidate.description === 'Another answer, added to those checked'))
       }) : undefined

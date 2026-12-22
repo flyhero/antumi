@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AGENT_KINDS, ChatItem as ProtocolChatItem, Conversation as ProtocolConversation, agentDescriptor, waitingCount as protocolWaitingCount, appendChatText as protocolAppend, mergeChatItems as protocolMerge, prependChatItems as protocolPrepend, replaceChatStage as protocolReplace } from '@antumi/protocol'
-import { appendChatText, chatItemKey, latestState, mergeChatItems, openRequest, parseCachedChatItem, parseChatItems, prependChatItems, replaceChatStage, shownOptions } from '../entry/src/main/ets/model/chat'
+import { appendChatText, chatItemKey, collectQuestionAnswers, latestState, mergeChatItems, openRequest, parseCachedChatItem, parseChatItems, prependChatItems, replaceChatStage, shownOptions } from '../entry/src/main/ets/model/chat'
 import { chatRows } from '../entry/src/main/ets/model/chat-rows'
 import { diffCounts, modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
 import { backgroundCount, backgroundLabel, backgroundWork, bareCommand, canStop, limitText } from '../entry/src/main/ets/model/background'
@@ -55,12 +55,28 @@ describe('the HarmonyOS chat model', () => {
     expect(items.map((item) => [item.id, item.kind, item.text])).toEqual([['x', 'notice', '这条内容请在电脑上查看。'], ['p', 'notice', '这条内容请在电脑上查看。']])
   })
 
-  it('keeps the native answer field for an OMP question with no fixed options', () => {
+  it('keeps free-text permissions and answer fields for omitted, named and disabled questions', () => {
     const [item] = parseChatItems([{ ...at, id: 'q', kind: 'question', requestId: 'request', questions: [
       { id: 'q0__other', question: 'What else?', freeTextField: 'q0__other', options: [] },
-      { id: 'q1', question: 'Which?', freeTextField: false, options: [{ label: 'A' }] }
+      { id: 'q1', question: 'Which?', freeTextField: false, options: [{ label: 'A' }] },
+      { id: 'q2', question: 'Pick or write', options: [{ label: 'A' }] }
     ] }])
-    expect(item?.question?.questions.map(({ freeTextField }) => freeTextField)).toEqual(['q0__other', null])
+    expect(item?.question?.questions.map(({ freeTextAllowed, freeTextField }) => ({ freeTextAllowed, freeTextField }))).toEqual([
+      { freeTextAllowed: true, freeTextField: 'q0__other' },
+      { freeTextAllowed: false, freeTextField: null },
+      { freeTextAllowed: true, freeTextField: null }
+    ])
+    expect(parseCachedChatItem(JSON.parse(JSON.stringify(item)))).toEqual(item)
+    const answers = collectQuestionAnswers(
+      item!.question!.questions,
+      new Map<string, string[]>([['q1', ['A']], ['q2', ['A']]]),
+      new Map<string, string>([['q0__other', 'Extra'], ['q1', 'Ignored'], ['q2', 'Custom']])
+    )
+    expect(Object.fromEntries(answers)).toEqual({
+      q0__other: ['Extra'],
+      q1: ['A'],
+      q2: ['A', 'Custom']
+    })
   })
 
   it('draws runs of calls as one row, a call with changes alone, and docks the open question', () => {

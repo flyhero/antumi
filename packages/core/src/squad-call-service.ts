@@ -5,6 +5,7 @@ import { requirePickedMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { committedHead, describeWorktreeOutcome, readWorktreeOutcome } from './delegation-worktree'
+import { findProject, sameProject, unknownProject } from './project-choice'
 import { Rejection } from './rejection'
 import type { SquadCallStore } from './squad-call-store'
 import type { SquadService } from './squad-service'
@@ -123,12 +124,18 @@ export class SquadCallService {
     return { open: calls.length, awaiting: calls.filter((call) => call.state === 'awaiting' || call.state === 'paused').length }
   }
   // picked: the mode the caller names for the team, never wider than its own (handedOutMode).
-  async dispatch(id: string, squadId: string, instruction: string, ref: string, images: string[] = [], picked?: DelegationMode): Promise<SquadCall> {
+  // projects: optional subset of the caller's writable projects; omitted uses all writable projects.
+  async dispatch(id: string, squadId: string, instruction: string, ref: string, images: string[] = [], picked?: DelegationMode, projects?: readonly string[]): Promise<SquadCall> {
     return this.serially(async () => {
       if (this.closed) throw new Rejection('core-stopping')
       const existing = this.store.list(id).find((call) => call.ref === ref)
       if (existing) {
-        if (existing.squad.id !== squadId || existing.instruction !== instruction.trim() || JSON.stringify(existing.images) !== JSON.stringify(images)) throw new Rejection('invalid-params', '调用引用已经用于其他团队工作')
+        const current = existing.sources.filter((source) => !source.reference).map((source) => source.path)
+        const wanted = projects && [...new Set(await Promise.all(projects.map((project) => findProject(current, project))))]
+        const sameProjects = !wanted || JSON.stringify(wanted) === JSON.stringify(current)
+        if (existing.squad.id !== squadId || existing.instruction !== instruction.trim() || JSON.stringify(existing.images) !== JSON.stringify(images) || !sameProjects) {
+          throw new Rejection('invalid-params', '调用引用已经用于其他团队工作')
+        }
         return existing
       }
       const parent = this.chats.get(id)
@@ -139,8 +146,8 @@ export class SquadCallService {
       const permissionMode = picked ? ChatPermissionMode.parse(handedOutMode({ picked, caller: parent.chatOptions?.permissionMode, allowsBypass: parentAllowsBypass, offered: squadTeamModes(parentAllowsBypass) })) : target.permissionMode
       if (this.store.list(id).filter(squadCallOpen).length + this.profiles.calls(id).filter((call) => ['queued', 'starting', 'running', 'awaiting'].includes(call.state)).length + (this.options.openElsewhere?.(id) ?? 0) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
       const reference = parent.referencePaths ?? []
-      const writable = parent.projectPaths.filter((source) => !reference.includes(source))
-      if (!writable.length) throw new Rejection('missing-repo', '请先为会话选择可写的 Git 项目')
+      const allWritable = parent.projectPaths.filter((source) => !reference.some((refPath) => sameProject(refPath, source)))
+      const writable = await this.writableOf(allWritable, reference, projects)
       const roots = new Set<string>()
       const sources: SquadCall['sources'] = []
       for (const source of writable) {
@@ -298,6 +305,20 @@ export class SquadCallService {
     this.patch(call.id, { permissionMode: mode, allowBypass })
     // Not awaited: the run's chain may be busy starting a member, and calls must not wait on it.
     void this.squads.setPermissionMode(run.id, mode, allowBypass).catch((error: unknown) => console.error('[antumi-core] following the calling conversation\'s mode failed', error))
+  }
+  private async writableOf(writable: readonly string[], reference: readonly string[], wanted: readonly string[] | undefined): Promise<string[]> {
+    if (!writable.length) throw new Rejection('missing-repo', '请先为会话选择可写的 Git 项目')
+    if (!wanted) return [...writable]
+    const chosen = new Set<string>()
+    for (const each of wanted) {
+      const project = await findProject(writable, each)
+      if (!project) {
+        throw unknownProject('squad-call-project', await findProject(reference, each)
+          ? `${each} 是当前会话的只读参考项目，不能作为团队可写项目` : `${each} 不是当前会话的项目`, writable)
+      }
+      chosen.add(project)
+    }
+    return [...chosen]
   }
   private patch(id: string, fields: Partial<SquadCall>): SquadCall {
     // Only a hand-back can be accepted: any other state drops the mark.

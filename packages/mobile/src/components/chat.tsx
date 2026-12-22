@@ -28,6 +28,15 @@ import { useNow } from './quota'
 import { StatusGlyph } from './status-glyph'
 import { fileSizeLabel, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from '../uploaded-files'
 import { messageBlocks } from '../message-quotes'
+import {
+  EMPTY_QUESTION_DRAFT,
+  allowsFreeText,
+  collectQuestionAnswers,
+  isQuestionAnswered,
+  toggleQuestionOption,
+  typedAnswer,
+  writeQuestionAnswer
+} from '../question-answers'
 
 // The conversation's project folders, so paths in the chat read from there.
 export const ProjectRoots = createContext<readonly string[]>([])
@@ -507,70 +516,44 @@ export function ApprovalDock({ item, tool, conversation }: { item: Approval; too
 
 export function QuestionDock({ item, conversation }: { item: Question; conversation: Conversation }) {
   const theme = useTheme()
-  const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const [draft, setDraft] = useState(EMPTY_QUESTION_DRAFT)
   const [busy, setBusy] = useState(false)
   const [typing, setTyping] = useState(false)
   const { folded, measure } = useDockFolded(typing)
   const body = useRef<DockScroll>(null)
   const tops = useRef<Record<string, number>>({})
-  const typed = (question: ChatQuestion) => question.freeTextField ? picked[question.freeTextField]?.[0] ?? '' : ''
-  const answered = (question: ChatQuestion) => typed(question).trim() !== ''
-    || (question.freeTextField !== question.id && (picked[question.id]?.length ?? 0) > 0)
+  const answered = (question: ChatQuestion) => isQuestionAnswered(draft, question)
   // A single answer picked moves on to the next question not yet answered, which may be off view.
   const pick = (question: ChatQuestion, value: string) => {
-    setPicked((current) => {
-      const now = current[question.id] ?? []
-      const selected = question.multiSelect ? (now.includes(value) ? now.filter((each) => each !== value) : [...now, value]) : [value]
-      const next = { ...current, [question.id]: selected }
-      if (!question.multiSelect && question.freeTextField) delete next[question.freeTextField]
-      return next
-    })
+    setDraft((current) => toggleQuestionOption(current, question, value))
     if (question.multiSelect) return
     const next = item.questions.find((each) => each.id !== question.id && !answered(each))
     const top = next ? tops.current[next.id] : undefined
     if (top !== undefined) body.current?.scrollTo({ y: top, animated: true })
   }
   const writeAnswer = (question: ChatQuestion, text: string) => {
-    const field = question.freeTextField
-    if (!field) return
-    setPicked((current) => {
-      const next = { ...current }
-      if (text) next[field] = [text]
-      else delete next[field]
-      if (text.trim() && !question.multiSelect && field !== question.id) delete next[question.id]
-      return next
-    })
+    setDraft((current) => writeQuestionAnswer(current, question, text))
   }
   const complete = item.questions.every(answered)
   const submit = () => {
-    const answers = { ...picked }
-    for (const question of item.questions) {
-      const field = question.freeTextField
-      if (!field) continue
-      const text = typed(question).trim()
-      if (text) answers[field] = [text]
-      else delete answers[field]
-    }
+    const answers = collectQuestionAnswers(item.questions, draft)
     confirmTap()
     setBusy(true)
     void respond(conversation.id, item.requestId, 'allow', { answers }).finally(() => setBusy(false))
   }
-  // Asked in passing, a question with nothing to pick is answered by a message from the composer,
-  // so the dock only shows it in full.
-  const unpickable = item.questions.some((question) => question.options.length === 0 && !question.freeTextField)
   const open = conversation.chat?.request?.requestId === item.requestId ? conversation.chat.request.open : undefined
   if (folded) return <FoldedDock icon={<StatusGlyph status="waiting" />} label={t('asksYou')} summary={item.questions[0]?.question ?? ''} />
   return (
     <DockCard>
       <DockKicker icon={<StatusGlyph status="waiting" />} label={t('asksYou')} open={open} />
-      {item.async ? <Text style={[type.caption, { color: theme.textMuted }]}>{t(unpickable ? 'asyncQuestionReplyBelow' : 'asyncQuestion')}</Text> : null}
+      {item.async ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('asyncQuestion')}</Text> : null}
       <DockBody ref={body} measure={measure}>
       {item.questions.map((question) => (
         <View key={question.id} style={styles.question} onLayout={(event) => { tops.current[question.id] = event.nativeEvent.layout.y }}>
           <Text style={[type.rowTitle, { color: theme.text }]}>{question.question}</Text>
           {question.options.map((option) => {
             const value = option.id ?? option.label
-            const chosen = picked[question.id]?.includes(value) ?? false
+            const chosen = draft.picked[question.id]?.includes(value) ?? false
             return (
               <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: chosen }} disabled={!canOperate()} onPress={() => pick(question, value)}
                 style={[styles.option, { backgroundColor: theme.raised, borderColor: chosen ? theme.selected : 'transparent' }]}>
@@ -582,9 +565,9 @@ export function QuestionDock({ item, conversation }: { item: Question; conversat
               </Pressable>
             )
           })}
-          {question.freeTextField && (
+          {allowsFreeText(question) && (
             <TextInput
-              value={typed(question)}
+              value={typedAnswer(draft, question)}
               onChangeText={(text) => writeAnswer(question, text)}
               onFocus={() => setTyping(true)}
               onBlur={() => setTyping(false)}
@@ -599,7 +582,7 @@ export function QuestionDock({ item, conversation }: { item: Question; conversat
         </View>
       ))}
       </DockBody>
-      {canOperate() && !(item.async && unpickable) ? (
+      {canOperate() ? (
         <Button label={t('submitAnswer')} kind="primary" busy={busy} disabled={!complete} wide onPress={submit} />
       ) : viewsOnly() ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('viewOnly')}</Text> : null}
     </DockCard>

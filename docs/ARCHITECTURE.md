@@ -253,7 +253,7 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 
 #### 聊天中调用团队
 
-普通会话和单智能体任务可在输入框的「团队」分类中 @团队。引用保留准确 id，发送为 `antumi://squad/<id>` 链接；主智能体先用 `antumi_team_list` 查找，再用 `antumi_team_dispatch` 发起，不能以单智能体替代团队。工具通过 `squadCalls.targets/dispatch/list/cancel` RPC 接到 core，feature 为 `squad-calls`；不向手机或渠道工具连接开放。
+普通会话和单智能体任务可在输入框的「团队」分类中 @团队。引用保留准确 id，发送为 `antumi://squad/<id>` 链接；主智能体先用 `antumi_team_list` 查找，再用 `antumi_team_dispatch` 发起，不能以单智能体替代团队。工具通过 `squadCalls.targets/dispatch/list/cancel` RPC 接到 core，feature 为 `squad-calls`；不向手机或渠道工具连接开放。`dispatch` 可传 `projects`（feature 为 `squad-call-projects`）只选会话的部分可写 Git 项目，第一项是任务的主项目；不传则用全部可写项目，只读参考项目始终保留。
 
 `SquadCallService` 只连接来源聊天与普通团队任务：接受时冻结完整团队快照并记录来源授权，幂等 `ref` 与任务在同一 SQLite 事务中写入。`TaskStore` 接受来源提供的事务内关联写入接口，不依赖团队调用的结构；`SquadService.registerRunPolicy` 接收快照、启动校验、运行补充指令和交付校验，不另建团队调度器。无角色的会话可发现可用团队，角色会话只发现 `callableSquads` 允许的团队；仅渠道角色不能作为本地团队成员。资格判断复用 protocol 的 `canDelegate/callerReadOnly`，团队内部、委派、渠道、群聊、例程和小助手不能嵌套调用。
 

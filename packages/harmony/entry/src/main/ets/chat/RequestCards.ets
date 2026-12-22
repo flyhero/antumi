@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { ChatItem, QuestionEntry, QuestionOption } from '../model/chat';
+import { ChatItem, QuestionEntry, QuestionOption, collectQuestionAnswers } from '../model/chat';
 import { decisionText, isPlanApproval, modeName } from '../model/chat-text';
 import { isCommandRequest, relativePath } from '../model/conversation';
 import { dockFolded } from '../model/dock-fold';
@@ -309,6 +309,7 @@ export struct QuestionCard {
   conversationId: string = '';
   onUnfold: () => void = () => {};
   @State picked: Map<string, string[]> = new Map<string, string[]>();
+  @State typedText: Map<string, string> = new Map<string, string>();
   @State busy: boolean = false;
   @State folded: boolean = false;
   private typing: boolean = false;
@@ -328,9 +329,8 @@ export struct QuestionCard {
   }
 
   private typed(entry: QuestionEntry): string {
-    if (entry.freeTextField === null) return '';
-    const values = this.picked.get(entry.freeTextField) ?? [];
-    return values.length > 0 ? values[0] : '';
+    if (!entry.freeTextAllowed) return '';
+    return this.typedText.get(entry.id) ?? '';
   }
 
   private chosen(entry: QuestionEntry, option: QuestionOption): boolean {
@@ -338,7 +338,7 @@ export struct QuestionCard {
   }
 
   private answered(entry: QuestionEntry): boolean {
-    return this.typed(entry).trim().length > 0 || (entry.freeTextField !== entry.id && (this.picked.get(entry.id) ?? []).length > 0);
+    return this.typed(entry).trim().length > 0 || (this.picked.get(entry.id) ?? []).length > 0;
   }
 
   private complete(): boolean {
@@ -352,32 +352,32 @@ export struct QuestionCard {
     if (entry.multiSelect) next.set(entry.id, now.indexOf(value) >= 0 ? now.filter((each: string) => each !== value) : now.concat([value]));
     else {
       next.set(entry.id, [value]);
-      if (entry.freeTextField !== null) next.delete(entry.freeTextField);
+      if (this.typedText.has(entry.id)) {
+        const nextTyped = new Map<string, string>(this.typedText);
+        nextTyped.delete(entry.id);
+        this.typedText = nextTyped;
+      }
     }
     this.picked = next;
   }
 
   private write(entry: QuestionEntry, text: string): void {
-    const field = entry.freeTextField;
-    if (field === null) return;
-    const next = new Map<string, string[]>(this.picked);
-    if (text.length > 0) next.set(field, [text]);
-    else next.delete(field);
-    if (text.trim().length > 0 && !entry.multiSelect && field !== entry.id) next.delete(entry.id);
-    this.picked = next;
+    if (!entry.freeTextAllowed) return;
+    const nextTyped = new Map<string, string>(this.typedText);
+    if (text.length > 0) nextTyped.set(entry.id, text);
+    else nextTyped.delete(entry.id);
+    this.typedText = nextTyped;
+    if (text.trim().length > 0 && !entry.multiSelect && this.picked.has(entry.id)) {
+      const nextPicked = new Map<string, string[]>(this.picked);
+      nextPicked.delete(entry.id);
+      this.picked = nextPicked;
+    }
   }
 
   private async submit(): Promise<void> {
     const question = this.item.question;
     if (question === null || this.busy) return;
-    const answers = new Map<string, string[]>(this.picked);
-    for (const entry of question.questions) {
-      const field = entry.freeTextField;
-      if (field === null) continue;
-      const text = this.typed(entry).trim();
-      if (text.length > 0) answers.set(field, [text]);
-      else answers.delete(field);
-    }
+    const answers = collectQuestionAnswers(question.questions, this.picked, this.typedText);
     confirmTap();
     this.busy = true;
     await session(this.getUIContext()).respond(this.conversationId, question.requestId, 'allow', null, null, answers);
@@ -444,7 +444,7 @@ export struct QuestionCard {
                     this.toggle(entry, option);
                   })
                 }, (option: QuestionOption) => `${entry.id}:${option.id ?? option.label}:${this.chosen(entry, option)}`)
-                if (entry.freeTextField !== null) {
+                if (entry.freeTextAllowed) {
                   TextInput({ text: this.typed(entry), placeholder: $r('app.string.write_own_answer') })
                     .width('100%')
                     .fontSize(Type.rowSub.size + 1)

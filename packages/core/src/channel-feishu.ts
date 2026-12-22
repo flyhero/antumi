@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { WebSocket } from 'ws'
 import { z } from 'zod'
 import { ATTACHMENT_CHUNK_BYTES, MAX_ATTACHMENT_BYTES } from '@antumi/protocol'
@@ -10,6 +11,10 @@ import type { ChannelAction, ChannelDelivery, ChannelEventImage, GatewayChannel,
 // tenant token, an endpoint to ask for the socket's address, protobuf frames on it, each event
 // acknowledged by sending its frame back.
 
+export type CustomCardActionHandler = (
+  payload: Record<string, unknown>
+) => Promise<Record<string, unknown> | null | void> | Record<string, unknown> | null | void
+
 export type FeishuOptions = {
   // The open platform's base: the token goes to no other.
   api?: string
@@ -17,6 +22,9 @@ export type FeishuOptions = {
   mcp?: string
   retryMs?: readonly number[]
   clickAnswerMs?: number
+  // Optional handler for card.action.trigger callbacks that are not Antumi's own card clicks.
+  // When omitted, ANTUMI_FEISHU_CARD_ACTION_HOOK (an executable path) is used if set.
+  onCustomCardAction?: CustomCardActionHandler
 }
 
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
@@ -310,6 +318,11 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
         clicks.set(click.eventKey, { answer: [answer], timer })
         return emit({ type: 'action', ...click })
       }
+      const customCard = toCustomCardAction(payload)
+      if (customCard) {
+        const answer = (body: Record<string, unknown>) => send(ws, { ...frame, headers: [...frame.headers, { key: 'biz_rt', value: '0' }], payload: Buffer.from(JSON.stringify({ code: 200, data: Buffer.from(JSON.stringify(body)).toString('base64') })) })
+        return void handleCustomCardAction(customCard, answer, acknowledge)
+      }
       const event = toEvent(payload)
       // Nothing for core in it (another event, a message not for the bot): taken here.
       if (!event) return acknowledge()
@@ -386,6 +399,57 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
     clearTimeout(waiting.timer)
     clicks.delete(eventKey)
     for (const answer of waiting.answer) answer(body)
+  }
+
+  function toCustomCardAction(payload: unknown): Record<string, unknown> | null {
+    const parsed = CardClick.safeParse(payload)
+    if (!parsed.success) return null
+    return payload as Record<string, unknown>
+  }
+
+  async function handleCustomCardAction(
+    payload: Record<string, unknown>,
+    answer: (body: Record<string, unknown>) => void,
+    acknowledge: () => void
+  ): Promise<void> {
+    const handler = options.onCustomCardAction ?? envCardActionHook()
+    if (!handler) return acknowledge()
+    let settled = false
+    const done = (body?: Record<string, unknown> | null) => {
+      if (settled) return
+      settled = true
+      if (body && typeof body === 'object') answer(body)
+      else acknowledge()
+    }
+    const timer = setTimeout(() => done({ toast: { type: 'info', content: '已收到，正在处理。' } }), clickAnswerMs)
+    try {
+      const result = await handler(payload)
+      clearTimeout(timer)
+      done(result ?? null)
+    } catch {
+      clearTimeout(timer)
+      done(null)
+    }
+  }
+
+  function envCardActionHook(): CustomCardActionHandler | null {
+    const hookPath = process.env.ANTUMI_FEISHU_CARD_ACTION_HOOK?.trim()
+    if (!hookPath) return null
+    return (payload) => new Promise((resolve) => {
+      try {
+        const child = spawn(hookPath, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+        let stdout = ''
+        child.stdout.on('data', (chunk: Buffer | string) => { stdout += chunk.toString() })
+        child.on('error', () => resolve(null))
+        child.on('close', () => {
+          const parsed = parse(stdout.trim())
+          resolve(parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null)
+        })
+        child.stdin.end(JSON.stringify(payload))
+      } catch {
+        resolve(null)
+      }
+    })
   }
 
   function toClick(payload: unknown): ChannelAction | null {

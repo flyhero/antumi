@@ -356,6 +356,41 @@ describe('the Feishu connector', () => {
     expect(events()[0]).toMatchObject({ tenant: 'tk-other' })
   })
 
+  it('forwards non-Antumi card.action.trigger callbacks to onCustomCardAction and returns inline card/toast response', async () => {
+    connector.stop()
+    emitted = []
+    const receivedPayloads: Record<string, unknown>[] = []
+    connector = feishuConnector(
+      { id: CHANNEL, platform: 'feishu', credentials: { appId: 'cli_1', appSecret: 'good' } },
+      (message) => emitted.push(message),
+      {
+        api: feishu.url,
+        retryMs: [20, 40],
+        clickAnswerMs: 500,
+        onCustomCardAction: (payload) => {
+          receivedPayloads.push(payload)
+          return {
+            toast: { type: 'info', content: '已取消本次构建' },
+            card: { type: 'raw', data: { header: { template: 'grey' } } }
+          }
+        }
+      }
+    )
+    await when(() => feishu.connected() === 2 && states().at(-1)?.state === 'connected')
+    feishu.send(click({
+      action: { tag: 'button', value: { action: 'uat_cancel', batch_id: 'batch-1' } }
+    }))
+    await when(() => feishu.acks().length === 1)
+    expect(receivedPayloads).toHaveLength(1)
+    expect(answerBody()).toEqual({
+      code: 200,
+      data: {
+        toast: { type: 'info', content: '已取消本次构建' },
+        card: { type: 'raw', data: { header: { template: 'grey' } } }
+      }
+    })
+  })
+
   it('says wrong credentials are wrong and does not keep trying them', async () => {
     connector.stop()
     emitted = []

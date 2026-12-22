@@ -435,23 +435,24 @@ export function ArchiveMenu({ at, trigger, onClose, sortBy }: ViewMenuProps & { 
   )
 }
 
-function ArchiveGroup({ items, defaultSort, query, row, monthly = false }: {
+function ArchiveGroup({ items, defaultSort, query, row, current, monthly = false }: {
   items: ListItem[]
   defaultSort: ConversationSort
   query: string
   row: (item: ListItem) => ReactNode
+  current: string | null
   monthly?: boolean
 }) {
   const sortBy = usePreferences((p) => p.archivedConversationSort) ?? defaultSort
   const savedOpen = usePreferences((p) => p.archivedConversationsOpen)
   const folded = usePreferences((p) => p.foldedConversationGroups)
-  const groups = monthly ? arrangeItems(items, 'month', sortBy, { separatePinned: false }) : []
   const [limits, setLimits] = useState<Record<string, number>>({})
   // Reset only the temporary fold so matching rows survive a change of query.
   const [searchOpen, setSearchOpen] = useState(true)
   useLayoutEffect(() => setSearchOpen(true), [query])
   const expanded = query ? searchOpen : savedOpen
   const toggle = () => query ? setSearchOpen(!expanded) : setPreference('archivedConversationsOpen', !expanded)
+  const groups = monthly && expanded ? arrangeItems(items, 'month', sortBy, { separatePinned: false }) : []
   const groupKey = (key: string) => `month:archived:${key}`
   const limitOf = (key: string) => query ? Infinity : limits[key] ?? GROUP_LIMIT
   return (
@@ -468,7 +469,7 @@ function ArchiveGroup({ items, defaultSort, query, row, monthly = false }: {
         const key = groupKey(group.key)
         const isFolded = !query && folded.includes(key)
         const limit = limitOf(key)
-        const visible = shownRows(group.items, null, limit)
+        const visible = shownRows(group.items, current, limit)
         const hidden = group.items.length - visible.length
         return <section key={group.key} className="conversation-group conversation-archive-month" aria-label={group.label ?? undefined}>
           <h4 className="conversation-group-title">
@@ -1017,7 +1018,7 @@ export function ConversationList() {
           </section>
         })}
       {archived.length > 0 && (
-        <ArchiveGroup items={archived} defaultSort={sortBy} query={needle} row={flatRow} monthly={groupBy === 'month'} />
+        <ArchiveGroup items={archived} defaultSort={sortBy} query={needle} row={flatRow} current={current} monthly={groupBy === 'month'} />
       )}
       </div>
       {peekable && peeked && <ConversationPeek conversation={peeked} row={peekable.row} />}

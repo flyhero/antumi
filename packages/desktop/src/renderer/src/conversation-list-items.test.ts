@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Conversation, Discussion, Task } from '@antumi/protocol'
-import { setLocale } from './i18n'
+import { setLanguage, setLocale } from './i18n'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, groupActivity, groupOf, itemArchived, itemConversation, itemMatches, itemOrigin, itemRunning, itemShown, shownFamilies, shownRows, taskItem, type ListItem } from './conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, relationLabel, visibleItems } from './conversation-list-lineage'
 import type { LineageNode } from '@antumi/protocol'
@@ -117,6 +117,12 @@ describe('conversation list items', () => {
     setLocale('en')
     expect(arrangeItems([chat(5, { updatedAt: localDate(2026, 2) })], 'month', 'recent')[0]?.label).toBe('February 2026')
     setLocale('zh-CN')
+  })
+
+  it('names months in the interface language, capitalised as a heading', async () => {
+    await setLanguage('pt-BR')
+    expect(arrangeItems([chat(1, { updatedAt: new Date(2026, 1, 1).getTime() })], 'month', 'recent')[0]?.label).toBe('Fevereiro de 2026')
+    await setLanguage('zh-CN')
   })
 
   it('keeps the selected item sort within each month and groups archived pins by month', () => {

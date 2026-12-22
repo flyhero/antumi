@@ -1032,6 +1032,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .chat-archived { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px dashed var(--border-2); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-muted); font-size: 13px; }
 /* The archive closes the list, set apart from the groups above it. */
 .conversation-archive { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 4px; }
+.conversation-archive-month > .conversation-group-title { padding-left: 20px; }
 
 /* Icon buttons beside a sidebar section's ＋: search, the task filter, the conversations' view menu. */
 .sidebar-tool {

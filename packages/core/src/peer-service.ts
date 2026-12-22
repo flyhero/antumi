@@ -48,8 +48,9 @@ export class PeerService {
   }
 
   // An inbound request the other node sent. `identity` is its answer, carried in the same exchange:
-  // paired at once when autoAccept is on — then the identity is required — otherwise held for this
-  // node's owner to confirm or refuse, with no identity needed yet.
+  // it is saved on the record whether or not autoAccept pairs at once, since the owner's later
+  // confirm reads the node id and fingerprint back from that record. Paired at once when autoAccept
+  // is on — then the identity is required — otherwise held for the owner to confirm or refuse.
   //
   // The bridge on this node's machine dials in for one request, and may dial twice for it (a
   // reconnect, a retry): the second answer finds the record already held and returns it, rather than
@@ -58,7 +59,7 @@ export class PeerService {
     const held = this.peers.find(request.requestId)
     if (held) return held
     const auto = request.autoAccept
-    const identity = auto ? peerPairAccepted(request.identity ?? { nodeId: '', publicKeyFingerprint: '' }) : null
+    const identity = peerPairAccepted(request.identity ?? { nodeId: '', publicKeyFingerprint: '' })
     if (auto && !identity) throw new Rejection('invalid-identity', '对端节点身份不完整')
     const peer = this.peers.save({
       id: request.requestId, name: PeerAddFields.shape.name.parse(request.name), target: PeerAddFields.shape.target.parse(request.target),

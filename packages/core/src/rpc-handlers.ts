@@ -340,9 +340,18 @@ export function createRpcHandlers(
   // peer (local client, phone) never reaches the guard; without a guard wired the call passes.
   const guardPeerCall = (connection: Connection, method: RpcMethod, fields: { ref?: string; squadRunId?: string } = {}): void => {
     if (!peerGuard || !connection.peer) return
+    // The guard's identity and replay checks read these from the call, so fill them from the real
+    // pairing record and work store here — otherwise both checks and their audit are dead code.
+    const peer = peers?.list().find((item) => item.id === connection.peer?.peerId)
+    const taken = fields.ref !== undefined && fields.squadRunId !== undefined
+      ? new Set((remoteWorks?.list() ?? []).map((work) => `${work.squadRunId}:${work.ref}`))
+      : undefined
     peerGuard.check({
       peerId: connection.peer.peerId, method, direction: connection.peer.direction,
-      ref: fields.ref, squadRunId: fields.squadRunId
+      identity: peer?.nodeId && peer.publicKeyFingerprint
+        ? { nodeId: peer.nodeId, publicKeyFingerprint: peer.publicKeyFingerprint }
+        : undefined,
+      ref: fields.ref, squadRunId: fields.squadRunId, taken
     })
   }
   const teamSyncService = (): TeamSyncService => {
@@ -896,14 +905,22 @@ export function createRpcHandlers(
       const member = run?.squad.members.find((each) => each.id === memberId)
       if (run && member?.nodeId && forward) {
         // The executor takes the work under its ref and builds a session of its own (FR-03): it
-        // needs to know which agent to run and which repository the work is about.
-        const work = await forward(member.nodeId, {
-          squadRunId: run.id, memberId, peerId: member.nodeId,
+        // needs to know which agent to run and which repository the work is about. Name the work id
+        // here so the executor records it under the same id: its result rides back by that id and
+        // must find this node's record (FR-05). The initiator holds the durable record and the UI
+        // reads it from here, so it is stored locally too — the forwarder only carries the request.
+        const workId = randomUUID()
+        const fields: RemoteWorkDispatch = {
+          squadRunId: run.id, memberId, peerId: member.nodeId, workId,
           ref: `squad:${run.id}:${memberId}:1`, instruction, capability,
           agent: member.agent, repoPath: squadService().primaryRepoPath(run.id) ?? undefined
-        })
-        // The leader's agent tool sees a SquadWork-shaped acknowledgement; the durable record stays
-        // in RemoteWorkStore, and the leader's UI follows squads.runs (FR-03/FR-05).
+        }
+        // Forward first: a refusal (channel down, peer unpaired) rejects to the leader and leaves no
+        // record behind, as before. Only a dispatched work is recorded locally, under the shared id.
+        await forward(member.nodeId, fields)
+        const work = remoteWorkService().dispatch(fields)
+        // The leader's agent tool sees this node's record; both nodes hold the same id, so the
+        // executor's eventual result finds the record above (FR-03/FR-05).
         return remoteWorkAsSquadWork(work)
       }
       return squadService().dispatch(id, memberId, instruction, capability, retryOf, scope, workspace)
@@ -1082,7 +1099,21 @@ export function createRpcHandlers(
       if (!held) throw new Rejection('work-not-found', '这项工作不存在')
       return held
     },
-    'remoteWorks.retry': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.retry'); return remoteWorkService().retry(id) },
+    'remoteWorks.retry': async ({ id }, connection) => {
+      guardPeerCall(connection, 'remoteWorks.retry')
+      const retry = remoteWorkService().retry(id)
+      // A new ref alone is not enough: the executor has to hear about it. Reuse the cross-host
+      // forwarder, whose query misses the new ref and whose dispatch takes a fresh session (FR-06).
+      // Without a forwarder the local record still moves, as before channel hubs existed.
+      if (forward && retry.state === 'running') {
+        await forward(retry.peerId, {
+          squadRunId: retry.squadRunId, memberId: retry.memberId, peerId: retry.peerId,
+          workId: retry.id, ref: retry.ref, instruction: retry.instruction, capability: retry.capability,
+          agent: retry.agent, repoPath: retry.repoPath ?? undefined
+        })
+      }
+      return retry
+    },
     'remoteWorks.cancel': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.cancel'); return remoteWorkService().cancel(id) },
     // The executor's human refusing a dispatch or stopping this node's session (FR-06/HC-04).
     // Local only — a paired node never gets this method on the wire. The settled result rides back

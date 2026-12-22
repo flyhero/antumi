@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { resolveBridgeCommand } from './peer-bridge-path'
+import { compareBridgeFolders, newestBridgeFolder, resolveBridgeCommand } from './peer-bridge-path'
+
+// The newest folder is picked locally, not with the target's `sort -V`: a macOS peer has BSD sort,
+// which has no `-V` (M-3). These two pure functions carry that logic so it can be tested on any host.
+describe('newestBridgeFolder', () => {
+  it('orders version folders by number, not lexically (0.10 after 0.9)', () => {
+    expect(compareBridgeFolders('0.10.0-abc', '0.9.0-def')).toBeGreaterThan(0)
+    expect(newestBridgeFolder(['0.9.0-def', '0.10.0-abc', '0.8.0-xyz'].join('\n'))).toBe('0.10.0-abc')
+  })
+
+  it('returns null for an empty listing', () => {
+    expect(newestBridgeFolder('')).toBeNull()
+    expect(newestBridgeFolder('\n  \n')).toBeNull()
+  })
+
+  it('ignores blank lines and surrounding whitespace', () => {
+    expect(newestBridgeFolder('  1.0.0-a  \n\n  1.2.0-b\n')).toBe('1.2.0-b')
+  })
+})
 
 // The bridge path resolution (design-T9b §5.2): the newest archive folder under ~/.antumi/backend,
 // or the operator's manual path when the probe found none. The probe itself runs over ssh and is

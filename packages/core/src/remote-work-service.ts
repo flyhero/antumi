@@ -60,10 +60,13 @@ export class RemoteWorkService {
     if (held) return held
     const at = this.now()
     const work: RemoteWork = {
-      id: randomUUID(), squadRunId: fields.squadRunId, memberId: fields.memberId, peerId: fields.peerId,
+      // When the initiator named the id, keep it: both sides then record the work under one id and
+      // its settled result — which rides back by id — finds the initiator's record (FR-05).
+      id: fields.workId ?? randomUUID(), squadRunId: fields.squadRunId, memberId: fields.memberId, peerId: fields.peerId,
       ref: fields.ref, state: peer.status === 'paired' ? 'running' : 'queued',
       repoPath: fields.repoPath,
-      instruction: fields.instruction, capability: fields.capability, retryOf: null, attempts: 1,
+      instruction: fields.instruction, capability: fields.capability, agent: fields.agent,
+      retryOf: null, attempts: 1,
       result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
     }
     this.works.save(work)
@@ -85,13 +88,18 @@ export class RemoteWorkService {
     if (exhausted) throw new Rejection(exhausted, '重试次数已用尽，请改派其他成员或终止')
     const peer = this.peers.get(previous.peerId)
     const at = this.now()
+    // The executor takes a work once per ref. A retry runs in a fresh session, so it must carry a
+    // new ref: forwarding the old one would hit the executor's settled record and take nothing.
+    // Truncate the base so the suffix cannot push the ref past the protocol's 200-char limit.
+    const suffix = `#r${previous.attempts}`
+    const ref = `${previous.ref.slice(0, 200 - suffix.length)}${suffix}`
     // A cancelled work does not consume the three explicit retries (PRD 九, HC-03): retrying it
     // starts a fresh chain at its first attempt, while a failed or timed-out work keeps its count.
     const fresh = previous.state === 'cancelled'
     // The attempts count up the chain: the first work and its three retries are four attempts of
     // one work (FR-06), so the retry carries the count the one before it reached.
     const retry: RemoteWork = {
-      ...previous, id: randomUUID(), state: peer.status === 'paired' ? 'running' : 'queued',
+      ...previous, id: randomUUID(), ref, state: peer.status === 'paired' ? 'running' : 'queued',
       retryOf: fresh ? null : previous.id, attempts: fresh ? 1 : previous.attempts + 1,
       result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
     }

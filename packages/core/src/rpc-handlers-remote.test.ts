@@ -3,12 +3,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SquadRun, SquadWork } from '@antumi/protocol'
+import type { RemoteWork, SquadRun, SquadWork } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon, forgetTestChats } from './fake-chat-agent'
 import { PeerAuditStore } from './peer-audit-store'
+import { PeerConnectionGuard } from './peer-connection-guard'
 import { PeerService } from './peer-service'
 import { PeerStore } from './peer-store'
 import { ProjectRegistry } from './project-registry'
@@ -41,6 +42,8 @@ describe('squads.dispatch cross-host reroute', () => {
   let chats: ConversationService
   let worktrees: WorktreeService
   let peerStore: PeerStore
+  let peerService: PeerService
+  let peerGuard: PeerConnectionGuard
   let worksStore: RemoteWorkStore
   let auditStore: PeerAuditStore
   let remoteWorks: RemoteWorkService
@@ -65,7 +68,8 @@ describe('squads.dispatch cross-host reroute', () => {
     peerStore = new PeerStore(db, () => now)
     worksStore = new RemoteWorkStore(db, () => now)
     auditStore = new PeerAuditStore(db, undefined, () => now)
-    const peers = new PeerService(peerStore, auditStore, () => now)
+    peerService = new PeerService(peerStore, auditStore, () => now)
+    peerGuard = new PeerConnectionGuard(peerStore, auditStore, { now: () => now })
     remoteWorks = new RemoteWorkService(worksStore, peerStore, auditStore, { now: () => now })
     daemon.reply = () => {}
     daemon.deliver = (event) => {
@@ -86,11 +90,22 @@ describe('squads.dispatch cross-host reroute', () => {
     forwarded = []
     forward = vi.fn(async (peerId: string, fields: Record<string, unknown>) => {
       forwarded.push({ peerId, fields })
-      const record = remoteWorks.dispatch({ ...fields, peerId } as Parameters<RemoteWorkService['dispatch']>[0])
-      return record
+      // A real forwarder dials the peer and lets the executor record the work on ITS node. It must
+      // not record here: the initiator records its own copy after the forward resolves. Returning
+      // a RemoteWork shaped with the carried id mimics the executor echoing the shared work id.
+      const at = now
+      const echoed: RemoteWork = {
+        id: fields.workId as string, squadRunId: fields.squadRunId as string,
+        memberId: fields.memberId as string, peerId, ref: fields.ref as string,
+        state: 'running', instruction: fields.instruction as string,
+        capability: fields.capability as RemoteWork['capability'], agent: fields.agent as RemoteWork['agent'],
+        retryOf: null, attempts: 1, result: null, error: null, git: null,
+        delivered: false, createdAt: at, updatedAt: at
+      }
+      return echoed
     })
     // One paired peer to send to, one local member id.
-    const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
     const squad = await squads.create({
       name: 'Delivery',
       leaderId: id(1),
@@ -126,7 +141,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -134,9 +149,10 @@ describe('squads.dispatch cross-host reroute', () => {
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined,
-    undefined, undefined, undefined, undefined,
-    withForwarder ? forward : undefined
+    undefined, undefined, undefined, peerService,
+    remoteWorks, undefined, undefined, undefined,
+    withForwarder ? forward : undefined,
+    withGuard ? peerGuard : undefined
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -160,9 +176,67 @@ describe('squads.dispatch cross-host reroute', () => {
     // The local queue stays untouched: no member conversation, no local work record.
     expect(localDispatch).not.toHaveBeenCalled()
     expect(squads.runs(taskId)[0]!.works).toHaveLength(before)
-    // What the leader sees is the cross-host work: its id, its member, its node.
-    expect(work).toMatchObject({ id: forwarded.length ? worksStore.list(run.id)[0]!.id : '', memberId: id(2), delivered: false })
-    expect(worksStore.list(run.id)).toHaveLength(1)
+    // The initiator records its own copy under the SAME id it handed the executor (FR-05), so the
+    // executor's result — which names the work by id — finds this record on the way back.
+    const recorded = worksStore.list(run.id)
+    expect(recorded).toHaveLength(1)
+    const workId = fields.workId as string
+    expect(workId).toBeTruthy()
+    expect(recorded[0]!.id).toBe(workId)
+    expect(work).toMatchObject({ id: workId, memberId: id(2), delivered: false })
+    // The executor settles under that id; deliverResult on the initiator must find and update it.
+    const settled = remoteWorks.deliverResult({
+      workId, state: 'completed', result: 'done', error: null, git: null
+    })
+    expect(settled.id).toBe(workId)
+    expect(settled.state).toBe('completed')
+    expect(settled.result).toBe('done')
+  })
+
+  it('forwards a retry under a fresh ref so the executor rebuilds its session (FR-06)', async () => {
+    const dispatched = await dispatch(id(2))
+    const work = worksStore.get(dispatched.id)
+    remoteWorks.fail(work.id, { reason: 'refused', detail: '拒绝' })
+    forward.mockClear()
+    const retry = await handlers(true)['remoteWorks.retry'](
+      { id: work.id },
+      { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} }
+    )
+    expect(forward).toHaveBeenCalledTimes(1)
+    const [peerId, fields] = forward.mock.calls[0]!
+    expect(peerId).toBe(work.peerId)
+    expect(fields.ref).toBe(retry.ref)
+    expect(fields.ref).not.toBe(work.ref)
+    expect(fields.agent).toBe(work.agent)
+    // A retry runs in a fresh session but keeps the work id, so its result also finds this record.
+    expect(fields.workId).toBe(retry.id)
+    expect(() => remoteWorks.deliverResult({
+      workId: retry.id, state: 'completed', result: 'retried', error: null, git: null
+    })).not.toThrow()
+  })
+
+  it('blocks a replayed ref on the wire and records it in the audit (M-2/FR-10)', async () => {
+    const peer = peerStore.list().find((item) => item.status === 'paired')!
+    const connection = {
+      peer: { peerId: peer.id, direction: 'initiator' as const, nodeId: peer.nodeId ?? 'node-b' },
+      attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(),
+      usageKinds: new Set(), notify() {}, onClose: () => () => {}
+    }
+    const guarded = handlers(true, true)
+    const fields = {
+      squadRunId: id(9), memberId: id(2), peerId: peer.id,
+      ref: 'guard-r-1', instruction: 'do it', capability: 'develop' as const
+    }
+    // No declared repo here: the dispatch's repo checks are not what this test is about.
+    const recent = vi.spyOn(projects, 'recent').mockReturnValue([])
+    try {
+      await expect(guarded['remoteWorks.dispatch'](fields, connection as never)).resolves.toMatchObject({ ref: 'guard-r-1' })
+      // The same ref again is refused by the guard reading the real work store — not dead code.
+      await expect(guarded['remoteWorks.dispatch'](fields, connection as never)).rejects.toMatchObject({ reason: 'replay-refused' })
+      expect(auditStore.list({ kind: 'replay_refused', peerId: peer.id })).toHaveLength(1)
+    } finally {
+      recent.mockRestore()
+    }
   })
 
   it('keeps a local member on the local path, forwarder never called', async () => {

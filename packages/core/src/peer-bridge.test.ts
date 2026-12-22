@@ -168,9 +168,13 @@ describe('PeerBridge handshake', () => {
     const seen = collect(stdout)
     let decide: (answer: { kind: 'confirm' } | { kind: 'refuse' }) => void = () => {}
     const decision = new Promise<{ kind: 'confirm' | 'refuse' }>((resolve) => { decide = resolve })
-    const { link } = answeringLink()
+    const { link, sent } = answeringLink()
     const bridge = new PeerBridge({ stdin, stdout, connect: async () => link, decide: () => decision })
     writeConfig(stdin, configText(), { type: PEER_WIRE_HELLO, payload: { hello: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a', pairing } } })
+    // The hello's identity is saved on the record even though autoAccept is off, so the owner's
+    // later confirm has a real node id to send instead of an empty string.
+    await vi.waitFor(() => expect(sent.some((frame) => frame.includes('peers.answer'))).toBe(true))
+    expect(sent.find((frame) => frame.includes('peers.answer'))).toContain('"nodeId":"node-a"')
     // Nothing goes out until the owner answers.
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(seen).toHaveLength(0)

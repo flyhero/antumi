@@ -49,6 +49,9 @@ export const RemoteWork = z.object({
   repoPath: z.string().trim().min(1).max(2000).optional(),
   instruction: z.string().trim().min(1).max(20000),
   capability: z.enum(['readOnly', 'develop']),
+  // The agent this work runs with on the executor, kept so a retry can hand the work back under a
+  // new ref without asking the leader to name it again (FR-06). Optional for older records.
+  agent: AgentKind.optional(),
   // The work a retry replaces, for a leader that retried by hand.
   retryOf: z.string().uuid().nullable(),
   // Attempts so far, the first one included.
@@ -70,6 +73,10 @@ export const RemoteWorkDispatch = z.object({
   squadRunId: z.string().uuid(),
   memberId: z.string().uuid(),
   peerId: z.string().uuid(),
+  // The initiator's id for this work. The executor records the work under the same id, so its
+  // settled result — which names the work by id — finds the initiator's record (FR-05). Optional
+  // so an older initiator's dispatch still works; then the executor keeps its own generated id.
+  workId: z.string().uuid().optional(),
   ref: z.string().trim().min(1).max(200),
   instruction: z.string().trim().min(1).max(20000),
   capability: z.enum(['readOnly', 'develop']),

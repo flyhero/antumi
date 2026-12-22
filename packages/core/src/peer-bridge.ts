@@ -233,12 +233,13 @@ export class PeerBridge {
     const confirm = { requestId: config.pairing.requestId, nodeId: own.nodeId, publicKeyFingerprint: own.publicKeyFingerprint } satisfies PeerPairConfirm
     // The core holds the record for this node's owner, whether autoAccept answers at once or the
     // request is held open: the pair stands in this node's list too, and the owner sees it. The
-    // bridge tells the core first (design-T9b §3.3), then answers on the channel.
+    // bridge tells the core first (design-T9b §3.3), then answers on the channel. The hello's
+    // identity goes along even when the owner decides manually — confirm reads it from the record.
     const answer = config.pairing
     try {
       await this.call('peers.answer', {
         requestId: answer.requestId, name: answer.name, target: answer.target, autoAccept: answer.autoAccept,
-        identity: config.peer.autoAccept ? { nodeId: said.nodeId, publicKeyFingerprint: said.publicKeyFingerprint } : undefined
+        identity: { nodeId: said.nodeId, publicKeyFingerprint: said.publicKeyFingerprint }
       })
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))

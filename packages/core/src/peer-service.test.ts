@@ -75,14 +75,31 @@ describe('PeerService', () => {
     expect(peer.nodeId).toBe('node-b')
   })
 
-  it('leaves an inbound request open when autoAccept is off', () => {
+  it('holds an inbound request open but keeps the identity the owner will confirm', () => {
     const peer = service.answerRequest({
       requestId: '22222222-2222-4222-8222-222222222222', name: 'Studio', target: 'dev@my-box', autoAccept: false,
       identity: { nodeId: 'node-b', publicKeyFingerprint: 'fp-b' }
     })
     expect(peer.direction).toBe('inbound')
     expect(peer.status).toBe('disconnected')
-    expect(peer.nodeId).toBeNull()
+    expect(peer.nodeId).toBe('node-b')
+    expect(peer.publicKeyFingerprint).toBe('fp-b')
+    expect(peer.lastContactAt).toBeNull()
+  })
+
+  it('pairs a manual inbound request using the identity saved at answer time', () => {
+    // The owner's confirm button reads nodeId/fingerprint off the record (PeerSettings.tsx); had
+    // the answer dropped them, confirm would parse an empty id and the pairing would time out.
+    const peer = service.answerRequest({
+      requestId: '66666666-6666-4666-8666-666666666667', name: 'Studio', target: 'dev@my-box', autoAccept: false,
+      identity: { nodeId: 'node-b', publicKeyFingerprint: 'fp-b' }
+    })
+    const paired = service.confirm({
+      requestId: peer.id, nodeId: peer.nodeId ?? '', publicKeyFingerprint: peer.publicKeyFingerprint ?? ''
+    })
+    expect(paired.status).toBe('paired')
+    expect(paired.nodeId).toBe('node-b')
+    expect(audit.list({ kind: 'peer_pair_created', peerId: peer.id })).toHaveLength(1)
   })
 
   it('refuses to confirm a request that is not open', () => {

@@ -74,6 +74,16 @@ describe('RemoteWorkService', () => {
     expect(audit.list({ kind: 'remote_work_dispatched', peerId })).toHaveLength(1)
   })
 
+  it('records a work under the id the initiator named, so its result finds it (FR-05)', () => {
+    const named = id(42)
+    const work = dispatch({ workId: named })
+    expect(work.id).toBe(named)
+    expect(works.get(named).id).toBe(named)
+    // A result carrying that id settles the record; an unknown id finds nothing.
+    expect(service.deliverResult({ workId: named, state: 'completed', result: 'done', error: null, git: null }).state).toBe('completed')
+    expect(() => works.get(id(43))).toThrow(/远端工作不存在/)
+  })
+
   it('takes one work per ref per run, and never the same peer twice (防重放)', () => {
     const first = dispatch()
     // A replayed dispatch with the same ref returns the work it made, not a second one.
@@ -254,12 +264,16 @@ describe('RemoteWorkService', () => {
     expect(() => service.deliverResult({ workId: work.id, state: 'completed', result: 'x', error: null, git: null })).toThrow(/不在运行/)
   })
 
-  it('keeps the retry chain under one ref per run', () => {
+  it('gives a retry a fresh ref so the executor takes a new session (FR-06)', () => {
     const first = dispatch()
     service.fail(first.id, { reason: 'refused', detail: '拒绝' })
     const second = service.retry(first.id)
-    expect(second.ref).toBe(first.ref)
-    expect(works.forRef(first.squadRunId, first.ref)?.id).toBe(second.id)
+    expect(second.ref).not.toBe(first.ref)
+    expect(second.ref).toMatch(/#r1$/)
+    expect(second.retryOf).toBe(first.id)
+    expect(works.forRef(first.squadRunId, second.ref)?.id).toBe(second.id)
+    // The settled ref no longer resolves to an open work, so a replay cannot take it again.
+    expect(works.forRef(first.squadRunId, first.ref)).toBeNull()
   })
 
   it('exposes the retry ceiling it holds (FR-06)', () => {

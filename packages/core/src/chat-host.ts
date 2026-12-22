@@ -202,7 +202,9 @@ export class ChatHost {
     private readonly attachments: Pick<AttachmentStore, 'fileOf'>,
     private readonly sink: ChatSink,
     private readonly now: () => number = Date.now,
-    private readonly wire: WireTap | null = null
+    private readonly wire: WireTap | null = null,
+    // The user's startup timeout for an agent in milliseconds; unset keeps its adapter's default.
+    private readonly startTimeoutOverride: (agent: AgentKind) => number | undefined = () => undefined
   ) {}
 
   owns(sessionId: string): boolean {
@@ -286,7 +288,7 @@ export class ChatHost {
     // The chat appeared: a client that listed the conversation before now holds it without one,
     // and flush() tells only of a change from what the log replayed.
     this.sink.activity(stage.conversationId)
-    if (started) await this.withinStartTimeout(live, started, adapterOf(stage.agent).startTimeoutMs ?? START_TIMEOUT_MS)
+    if (started) await this.withinStartTimeout(live, started, this.startTimeoutOverride(stage.agent) ?? adapterOf(stage.agent).startTimeoutMs ?? START_TIMEOUT_MS)
   }
 
   // Drops a stage that never got going without logging its end.

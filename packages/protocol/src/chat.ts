@@ -61,6 +61,16 @@ export const AgentConcurrency = z.record(z.string(), z.unknown())
   .transform((limits) => Object.fromEntries(Object.entries(limits).filter(([kind]) => isAgentKind(kind))))
   .pipe(z.partialRecord(AgentKind, z.number().int().min(1).max(50)))
 
+// Per-agent startup timeout in seconds, only those the user set: a kind left out keeps its adapter's
+// default. Null clears a setting through a partial update. Any key is taken and kinds this build
+// does not know are dropped, so a core with agents added later never makes settings unreadable.
+export const AGENT_START_TIMEOUT_MIN = 10
+export const AGENT_START_TIMEOUT_MAX = 3600
+export const AgentStartTimeoutSeconds = z.number().int().min(AGENT_START_TIMEOUT_MIN).max(AGENT_START_TIMEOUT_MAX)
+export const AgentStartTimeouts = z.record(z.string(), z.unknown())
+  .transform((timeouts) => Object.fromEntries(Object.entries(timeouts).filter(([kind]) => isAgentKind(kind))))
+  .pipe(z.partialRecord(AgentKind, AgentStartTimeoutSeconds.nullable()))
+
 // ChatSettings.disabledAgents as a phone is told it: kinds its build does not know are dropped, so a
 // computer with agents added later never makes its chat defaults unreadable.
 export const DisabledAgents = z.array(z.string()).transform((agents) => agents.filter(isAgentKind))
@@ -100,6 +110,9 @@ export const ChatSettings = z.object({
   // omit both limits, and send every agent's limit; this one only those the user changed.
   maxConcurrentAgents: z.number().int().min(1).max(50).optional(),
   agentConcurrency: AgentConcurrency.optional(),
+  // How long an agent's start may take, by agent, in seconds; unset keeps its adapter's default.
+  // Null clears a setting through a partial update. Older cores omit it.
+  agentStartTimeoutSeconds: AgentStartTimeouts.optional(),
   // Whether core records the raw traffic with chat agents (see WireEntry); older cores omit it.
   wireLog: z.boolean().optional(),
   // For conversations using Claude Code's local configuration. Null leaves the CLI in charge.

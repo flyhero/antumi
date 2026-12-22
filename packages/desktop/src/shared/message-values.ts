@@ -705,6 +705,8 @@ export interface MessageValues {
   "AgentChannels.stepTasksHint": NoValues
   "AgentChannels.taskCreationChip": NoValues
   "AgentChannels.ownersHint": NoValues
+  "AgentChannels.showExecutionStats": NoValues
+  "AgentChannels.showExecutionStatsHint": NoValues
   "AgentChannels.cardStartHint": NoValues
   "AgentChannels.cardReviewOwnerOrAskerHint": NoValues
   "AgentChannels.cardReviewOwnerHint": NoValues
@@ -2942,6 +2944,10 @@ export interface MessageValues {
   "InstalledAgentsSettings.foundOnThisComputerButCannotRunIn": NoValues
   "InstalledAgentsSettings.antumiSearchesTheseDirectoriesForCommands": { value1: unknown }
   "InstalledAgentsSettings.pathUsedByCoreAndAgentsPlusCommon": NoValues
+  "InstalledAgentsSettings.startupTimeout": NoValues
+  "InstalledAgentsSettings.startupTimeoutHint": NoValues
+  "InstalledAgentsSettings.startupTimeoutDefault": NoValues
+  "InstalledAgentsSettings.startupTimeoutSeconds": NoValues
   "ModelsUnavailable.text": { reason: unknown }
   "ModelsUnavailable.openSettings": NoValues
   "ProblemDetail.view": NoValues
@@ -4121,6 +4127,31 @@ export interface MessageValues {
   "ProductHelp.placeholder": NoValues
   "ProductHelp.instruction": { skill: unknown }
   "ProductHelp.introduction": NoValues
+  "FeatureTour.title": NoValues
+  "FeatureTour.stepOf": { current: unknown; total: unknown }
+  "FeatureTour.back": NoValues
+  "FeatureTour.next": NoValues
+  "FeatureTour.finish": NoValues
+  "FeatureTour.skip": NoValues
+  "FeatureTour.escapeHint": NoValues
+  "FeatureTour.overviewTitle": NoValues
+  "FeatureTour.overviewBody": NoValues
+  "FeatureTour.conversationsTitle": NoValues
+  "FeatureTour.conversationsBody": NoValues
+  "FeatureTour.composerTitle": NoValues
+  "FeatureTour.composerBody": NoValues
+  "FeatureTour.groupChatTitle": NoValues
+  "FeatureTour.groupChatBody": NoValues
+  "FeatureTour.tasksTitle": NoValues
+  "FeatureTour.tasksBody": NoValues
+  "FeatureTour.routinesTitle": NoValues
+  "FeatureTour.routinesBody": NoValues
+  "FeatureTour.agentsTitle": NoValues
+  "FeatureTour.agentsBody": NoValues
+  "FeatureTour.panelsTitle": NoValues
+  "FeatureTour.panelsBody": NoValues
+  "FeatureTour.helpTitle": NoValues
+  "FeatureTour.helpBody": NoValues
   "GuideView.guide": NoValues
   "GuideView.backToOverview": NoValues
   "ConversationSplit.rightPane": NoValues
@@ -4421,6 +4452,7 @@ export interface MessageValues {
   "DiscussionView.startAnotherGroupChatWithTheseMembersProjects": NoValues
   "DiscussionView.waitUntilThisRoundEndsToChangeProjects": NoValues
   "DiscussionView.theFirstProjectIsFixedOtherProjectsCan": NoValues
+  "DiscussionView.bindProjectsForAllMembers": NoValues
   "DiscussionView.loadingPosts": { value1: unknown }
   "DiscussionView.groupChat_910": NoValues
   "DiscussionView.posts": NoValues

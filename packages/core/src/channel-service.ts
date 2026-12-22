@@ -17,6 +17,7 @@ import {
   checkChannelProfile,
   checkTaskProfile,
   isLocked,
+  meteringTokens,
   routineProfileRun,
   type AgentKind,
   type AgentProfile,
@@ -32,13 +33,14 @@ import {
   type ChannelTaskReport,
   type ChannelToolCall,
   type ChannelToolSpec,
+  type ChatContextUse,
   type ChatItem,
   type RoutineProfileRun,
   type Task
 } from '@antumi/protocol'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { channelMessages, channelNotice, redact, withoutMachinePaths } from './channel-output'
+import { FEISHU_CARD_MAX_BYTES, buildFeishuReplyCard, channelMessages, channelNotice, formatChannelAnswer, inPieces, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
@@ -294,6 +296,7 @@ export class ChannelService {
     // does stays named, and its tasks then go to no saved agent (TaskService.createChannelTask).
     const taskProfileId = fields.taskProfileId !== undefined ? fields.taskProfileId : existing?.taskProfileId
     const openTurnTimeoutSec = fields.openTurnTimeoutSec !== undefined ? fields.openTurnTimeoutSec : existing?.openTurnTimeoutSec
+    const showExecutionStats = fields.showExecutionStats !== undefined ? fields.showExecutionStats : existing?.showExecutionStats
     if (taskProfileId && taskProfileId !== existing?.taskProfileId) {
       const unfit = checkTaskProfile(this.options.profile(taskProfileId))
       if (unfit) throw new Rejection(unfit, 'the agent its tasks are given to cannot take a task')
@@ -320,7 +323,8 @@ export class ChannelService {
         throw new Rejection('channel-credential-invalid', 'Bot ID / Secret')
       }
       if (fields.allowTaskCreation || fields.reportTasks || fields.taskCards || fields.ownerUsers?.length ||
-        fields.platformTools?.length || fields.docLocation || fields.docAccess || fields.followUps) {
+        fields.platformTools?.length || fields.docLocation || fields.docAccess || fields.followUps ||
+        fields.showExecutionStats) {
         throw new Rejection('invalid-params', 'WeCom supports project questions only')
       }
       if (this.savingBots.has(botId) || this.store.channels().some((other) => other.platform === 'wecom' && other.id !== id &&
@@ -348,6 +352,7 @@ export class ChannelService {
       open,
       // Left out keeps it, as a client from before leaves it; null clears it.
       ...(openTurnTimeoutSec != null ? { openTurnTimeoutSec } : {}),
+      ...(showExecutionStats ? { showExecutionStats: true } : {}),
       tenant: botId ? `wecom:${botId}` : reconnects ? null : existing.tenant, tenantName: reconnects ? null : existing.tenantName, botUserId: reconnects ? null : existing.botUserId,
       id: existing?.id ?? randomUUID(), profileId: fields.profileId, platform: fields.platform, createdAt: existing?.createdAt ?? now, updatedAt: now
     }
@@ -1152,15 +1157,64 @@ export class ChannelService {
     let items: readonly ChatItem[]
     try { items = this.options.conversations.chatPage(request.conversationId).items } catch { return this.fail(request, 'failed', SAY.failed) }
     const asked = items.findIndex((item) => item.id === `u:${request.id}`)
-    const turn = asked < 0 ? undefined : items.slice(asked + 1).find((item) => item.kind === 'turn')
+    const afterAsked = asked < 0 ? [] : items.slice(asked + 1)
+    const turnIndex = afterAsked.findIndex((item) => item.kind === 'turn')
+    const turn = turnIndex < 0 ? undefined : afterAsked[turnIndex]
     if (turn?.kind !== 'turn') return
-    const usage = turn.usage && 'input' in turn.usage ? turn.usage.input + turn.usage.output : null
+    const usage = turn.usage && 'input' in turn.usage ? turn.usage.input + turn.usage.output
+      : turn.usage && 'total' in turn.usage ? turn.usage.total
+        : turn.metering?.models.length ? meteringTokens(turn.metering) : null
     const answer = turn.state === 'completed' ? this.options.conversations.replyOf(request.conversationId, request.id) : ''
     if (turn.state !== 'completed') return this.fail(request, 'failed', SAY.failed, usage, turn.error)
-    void this.answer(request, answer || SAY.noAnswer, usage)
+    const stageToolItems = afterAsked.slice(0, turnIndex).filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
+    const stageToolSteps: FeishuReplyToolStep[] = stageToolItems.map((item) => ({
+      name: item.display?.name || item.name,
+      title: item.title,
+      status: item.status === 'failed' || item.status === 'interrupted' || item.status === 'running' ? item.status : 'done'
+    }))
+    const latestState = [...items].reverse().find((item): item is Extract<ChatItem, { kind: 'state' }> => item.kind === 'state' && item.context !== null)
+    let cumulativeInput = 0
+    let cumulativeOutput = 0
+    let hasCumulative = false
+    for (const item of items) {
+      if (item.kind !== 'turn') continue
+      if (item.usage && 'input' in item.usage) {
+        cumulativeInput += item.usage.input
+        cumulativeOutput += item.usage.output
+        hasCumulative = true
+      } else if (item.metering?.models.length) {
+        for (const model of item.metering.models) {
+          cumulativeInput += model.input
+          cumulativeOutput += model.output
+        }
+        hasCumulative = true
+      }
+    }
+    void this.answer(request, answer || SAY.noAnswer, usage, {
+      turnUsage: turn.usage,
+      turnMetering: turn.metering,
+      turnDurationMs: turn.durationMs,
+      stageToolCalls: stageToolItems.length,
+      stageToolSteps,
+      context: latestState?.context ?? null,
+      cumulativeUsage: hasCumulative ? { input: cumulativeInput, output: cumulativeOutput } : null
+    })
   }
 
-  private async answer(request: StoredRequest, text: string, totalTokens: number | null): Promise<void> {
+  private async answer(
+    request: StoredRequest,
+    text: string,
+    totalTokens: number | null,
+    stats?: {
+      turnUsage: Extract<ChatItem, { kind: 'turn' }>['usage']
+      turnMetering: Extract<ChatItem, { kind: 'turn' }>['metering']
+      turnDurationMs: number | null
+      stageToolCalls: number
+      stageToolSteps: FeishuReplyToolStep[]
+      context: ChatContextUse | null
+      cumulativeUsage: { input: number; output: number } | null
+    }
+  ): Promise<void> {
     const channel = this.store.channel(request.channelId)
     const thread = this.store.threadById(request.threadId)
     this.clearTimeout(request.id)
@@ -1175,20 +1229,66 @@ export class ChannelService {
         return
       }
     }
+    const endedAt = this.now()
+    const storedToolCalls = this.store.toolCalls(request.id)
+    const toolCalls = Math.max(stats?.stageToolCalls ?? 0, storedToolCalls.length)
+    const durationMs = current.startedAt !== null ? Math.max(0, endedAt - current.startedAt) : (stats?.turnDurationMs ?? null)
     const roots = projectsOf({ roots: channel.projectPaths }).map(({ name, root }) => ({ name, root }))
     const secret = current.wecom ? this.options.credentials.get(credentialProvider(channel), channel.id)?.payload.secret : null
     const hide = [email, secret].filter((value): value is string => !!value)
-    const { messages, redacted } = channelMessages(channel.platform, [text, ...current.notes].join('\n\n'), { home: this.home, roots, hide })
+    const body = [text, ...current.notes].join('\n\n')
+    const formatted = formatChannelAnswer(channel.platform, body, { home: this.home, roots, hide })
+    const messages = inPieces(formatted.text, channelPlatform(channel.platform).textLimit, channelPlatform(channel.platform).textBytes)
+    const redacted = formatted.redacted
     const pieces = redacted ? [...messages, SAY.redactedNote] : messages.length ? messages : [SAY.noAnswer]
     const addressed = this.replyTo(request, thread)
+    const isFeishu = channel.platform === 'feishu' || channel.platform === 'lark'
+    const rawSteps: FeishuReplyToolStep[] = stats?.stageToolSteps.length
+      ? stats.stageToolSteps
+      : storedToolCalls.map((call) => ({
+        name: call.tool,
+        title: call.target.replace(/\s*✗$/, ''),
+        status: call.target.endsWith('✗') ? 'failed' : 'done'
+      }))
+    const sanitizedSteps = rawSteps.map((step) => ({
+      ...step,
+      title: redact(withoutMachinePaths(step.title, this.home, roots), hide).text
+    }))
+    const cardBody = formatted.text.trim()
+      ? (redacted ? `${formatted.text}\n\n${SAY.redactedNote}` : formatted.text)
+      : (redacted ? SAY.redactedNote : SAY.noAnswer)
+    const candidateCard = isFeishu
+      ? buildFeishuReplyCard({
+        body: cardBody,
+        durationMs,
+        usage: stats?.turnUsage ?? null,
+        metering: stats?.turnMetering ?? null,
+        totalTokens,
+        toolCalls,
+        toolSteps: sanitizedSteps,
+        context: stats?.context ?? null,
+        cumulativeUsage: stats?.cumulativeUsage ?? null,
+        showExecutionStats: channel.showExecutionStats === true
+      })
+      : null
+    // Keep the whole reply in one card when it fits; otherwise fall back wholly to plain-text pieces.
+    const replyCard = candidateCard && Buffer.byteLength(JSON.stringify(candidateCard), 'utf8') <= FEISHU_CARD_MAX_BYTES
+      ? candidateCard
+      : null
+    const postPieces = replyCard ? [] : pieces
     this.store.transaction(() => {
-      this.store.updateRequest(request.id, { state: 'answered', endedAt: this.now(), totalTokens, redacted })
-      for (const [index, message] of pieces.entries()) {
+      this.store.updateRequest(request.id, { state: 'answered', endedAt, totalTokens, redacted })
+      if (replyCard) {
+        this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'card', payload: {
+          place: addressed.place, thread: addressed.thread, target: null, text: null, emoji: null, card: replyCard, cardId: null
+        } }, endedAt)
+      }
+      for (const [index, message] of postPieces.entries()) {
         const wecom = addressed.wecom
         this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'post', payload: {
           ...addressed, target: null, text: message, emoji: null,
           wecom: wecom ? { ...wecom, phase: index === 0 ? 'final' : 'extra' } : undefined
-        } }, this.now())
+        } }, endedAt)
       }
     })
     this.pump()

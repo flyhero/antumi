@@ -724,6 +724,8 @@
     "stepTasksHint": "Estas são tarefas em Antumi, executadas por seus agentes neste computador, e não as tarefas Feishu, Slack ou DingTalk que possuem seus próprios.",
     "taskCreationChip": "Antumi tarefas",
     "ownersHint": "Mencione o bot uma vez e encontre seu ID na coluna do solicitante do histórico de solicitações. Você pode adicionar vários, como quem quer que esteja no seu lugar; somente eles podem iniciar ou retomar o trabalho a partir de um cartão.",
+    "showExecutionStats": "Mostrar duração, etapas da ferramenta e uso nos cartões de resposta",
+    "showExecutionStatsHint": "Desligado por padrão. O cartão de resposta mostra então apenas a resposta.",
     "cardStartHint": "Com isso ativado, o cartão de tarefas possui um botão Iniciar. O clique do proprietário inicia a tarefa neste computador conforme ela está configurada para ser executada em Antumi (agente, modelo, raciocínio, provedor); uma nova tarefa usa o agente que você usou por último, que você pode alterar primeiro na tarefa. Ele é executado em sua configuração autônoma e espera por você se precisar de aprovação.",
     "cardReviewOwnerOrAskerHint": "Ambos podem aceitar ou devolvê-lo com um motivo; o trabalho é retomado depois que o solicitante o envia de volta somente quando o proprietário concorda.",
     "cardReviewOwnerHint": "O solicitante vê o resumo; somente o proprietário aceita ou devolve.",
@@ -3096,7 +3098,11 @@
     "availableToInstall": "Disponível para instalar",
     "foundOnThisComputerButCannotRunIn": "Encontrado neste computador, mas ainda não pode ser executado em Antumi. Uma resposta de versão não confirma o login ou o suporte por chat.",
     "antumiSearchesTheseDirectoriesForCommands": "Antumi procura comandos nesses diretórios ({value1})",
-    "pathUsedByCoreAndAgentsPlusCommon": "PATH usado por agentes principais e externos, além de diretórios de aplicativos comuns. Se o seu CLI estiver em outro lugar, adicione seu diretório ao PATH e reinicie Antumi."
+    "pathUsedByCoreAndAgentsPlusCommon": "PATH usado por agentes principais e externos, além de diretórios de aplicativos comuns. Se o seu CLI estiver em outro lugar, adicione seu diretório ao PATH e reinicie Antumi.",
+    "startupTimeout": "Tempo limite de inicialização",
+    "startupTimeoutHint": "Deixe em branco para usar o limite integrado deste Agent. Aumente se ele demorar para iniciar nesta máquina; vale para as conversas iniciadas depois.",
+    "startupTimeoutDefault": "Padrão",
+    "startupTimeoutSeconds": "segundos"
   },
   "ModelsUnavailable": {
     "text": "Nenhum modelo para escolher: {reason}",
@@ -4435,6 +4441,33 @@
     "instruction": "Use a habilidade integrada {skill} para responder a esta pergunta sobre o Antumi. Trabalhe somente em modo de leitura. Se a habilidade estiver indisponível, informe isso e indique Ajuda → Guia do usuário.",
     "introduction": "Diga brevemente que tipos de perguntas posso fazer sobre o Antumi."
   },
+  "FeatureTour": {
+    "title": "Tour pelos recursos",
+    "stepOf": "{current} de {total}",
+    "back": "Voltar",
+    "next": "Avançar",
+    "finish": "Concluir",
+    "skip": "Pular o tour",
+    "escapeHint": "Pressione Esc a qualquer momento para sair do tour.",
+    "overviewTitle": "Comece pela visão geral",
+    "overviewBody": "Tudo que espera por você chega aqui: trabalho para aceitar, perguntas para responder, aprovações para dar. Olhe aqui primeiro todos os dias.",
+    "conversationsTitle": "As conversas começam aqui",
+    "conversationsBody": "Clique em + para iniciar uma conversa. Escolha um agente e um projeto e escreva: uma pergunta, um arquivo para ler, uma pequena alteração.",
+    "composerTitle": "Uma nova conversa",
+    "composerBody": "Escolha o agente abaixo e escreva a primeira mensagem. O modo de permissão decide se ele pergunta antes de alterar arquivos ou executar comandos.",
+    "groupChatTitle": "Deixe vários agentes conversarem",
+    "groupChatBody": "Quando a abordagem ainda não está decidida, mude para Bate-papo em grupo: de 2 a 5 agentes discutem um tema, não alteram código, e o moderador resume no final.",
+    "tasksTitle": "Entregue o trabalho como uma tarefa",
+    "tasksBody": "Para alterar o código, crie uma tarefa. Ela ganha um worktree próprio; o agente planeja primeiro e não muda nada até você aprovar o plano, e depois espera você aceitar o resultado.",
+    "routinesTitle": "Rotinas",
+    "routinesBody": "Rondas e lembretes que rodam em horários fixos, sem ninguém acompanhando. Os resultados voltam como conversas e pendências.",
+    "agentsTitle": "Um agente com nome",
+    "agentsBody": "Salve uma configuração de que você gosta como um agente próprio, com instruções, memória e permissões. Ele pode assumir tarefas, rodar em horários fixos e responder colegas no Slack, no Lark ou no DingTalk.",
+    "panelsTitle": "Veja ele trabalhar",
+    "panelsBody": "Enquanto uma tarefa roda, abra aqui arquivos, o terminal e o navegador para ver o que mudou, o que foi executado e qual página foi aberta. Cada painel pode ser arrastado para uma janela própria.",
+    "helpTitle": "O caminho de volta",
+    "helpBody": "Este menu tem o guia do usuário, permite perguntar à IA como usar o Antumi e mostra este tour de novo."
+  },
   "GuideView": {
     "guide": "Guia do usuário",
     "backToOverview": "Voltar à visão geral"
@@ -4762,6 +4795,7 @@
     "startAnotherGroupChatWithTheseMembersProjects": "Inicie outro bate-papo em grupo com esses membros, projetos e configurações, sem discussão prévia",
     "waitUntilThisRoundEndsToChangeProjects": "Espere até que esta rodada termine para mudar de projeto",
     "theFirstProjectIsFixedOtherProjectsCan": "O primeiro projeto está consertado; outros projetos podem ser adicionados ou removidos",
+    "bindProjectsForAllMembers": "Adicione um projeto para que todos os membros possam ler seus arquivos; o primeiro projeto se torna o principal",
     "loadingPosts": "{value1} Carregando postagens…",
     "groupChat_910": "Bate-papo em grupo",
     "posts": "Postagens",

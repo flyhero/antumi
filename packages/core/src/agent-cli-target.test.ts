@@ -342,5 +342,7 @@ describe('CLI install identity and release versions', () => {
     expect(await latestCliVersion(feed, async () => new Response(JSON.stringify({ tag_name: 'rust-v1.2.3' })))).toBe('1.2.3')
     await expect(latestCliVersion(feed, async () => new Response('', { status: 503 }))).rejects.toThrow('agent-cli-network')
     expect(await latestCliVersion(feed, async () => new Response('{}'))).toBeNull()
+    expect(await latestCliVersion(feed, async () => new Response('2.1.352\n', { headers: { 'Content-Type': 'text/plain' } }))).toBe('2.1.352')
+    await expect(latestCliVersion(feed, async () => new Response('<html>busy</html>'))).rejects.toThrow()
   })
 })

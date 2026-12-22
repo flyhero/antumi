@@ -1284,6 +1284,11 @@ export function useDiscussionProjectsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-projects') ?? false)
 }
 
+// A core that lets a group chat begun without projects bind its first ones.
+export function useDiscussionProjectBindSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('discussion-project-bind') ?? false)
+}
+
 export function useDiscussionRequirementsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-requirements') ?? false)
 }

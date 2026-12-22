@@ -9335,15 +9335,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-plan-aside { margin-left: 8px; color: var(--text-3); font-weight: 400; font-size: var(--chat-font-small); }
 
 /* Inside the plan's approval card the comments sit between the plan and the answers, scrolling
-   on their own past a few; the card's submit row stays in view at its foot however tall it grows. */
+   on their own past a few. */
 .chat-plan .chat-quotes { flex-shrink: 0; max-height: 168px; padding: 0; overflow-y: auto; }
-.chat-plan .chat-approve-footer {
-  position: sticky;
-  bottom: -12px;
-  margin: 4px -12px -12px;
-  padding: 8px 12px 12px;
-  background: var(--surface);
-}
 
 
 /* In a sent message, the passages it quotes sit over what it says, each opening its reply. */
@@ -10369,13 +10362,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 .chat-approve-document-body[data-diff] { padding: 0; }
 .chat-approve-document-body[data-diff] .diff-view { width: max-content; min-width: 100%; overflow-x: visible; border: 0; border-radius: 0; }
-.chat-view .chat-request[data-document] .chat-approve-footer {
-  position: sticky;
-  bottom: -12px;
-  margin: 4px -12px -12px;
-  padding: 8px 12px 12px;
-  background: var(--surface);
-}
 
 /* A file the agent asked to show, framed where it asked: a head naming it, then the page itself,
    tall enough to read and draggable taller. */
@@ -10478,7 +10464,21 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font: inherit;
 }
 .chat-approve-reason::placeholder { color: var(--text-muted); }
-.chat-approve-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* The answers stay at the card's foot while what it asks about scrolls under them, so a long
+   command or document never pushes the submit button out of the card or the window. */
+.chat-approve-footer {
+  position: sticky;
+  bottom: -12px;
+  z-index: 1;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px -12px -12px;
+  padding: 8px 12px 12px;
+  background: var(--surface);
+}
 .chat-approve-hint { margin-right: auto; color: var(--text-3); font-size: 11px; }
 
 /* Where a task's branch starts, one line per git project on the detail page. */
@@ -11863,14 +11863,24 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 
 /* The card of waiting requests, alone in its own window at the top of the screen (main's
    request-popup.ts). The window is clear: the card draws its edge and shadow inside a margin, and
-   the window is as tall as the frame, so a taller card scrolls the page rather than squeezing. */
-:root[data-window='request-popup'] body { background: transparent; overflow-y: auto; }
+   is as tall as the frame up to the height main says it may take (--popup-max-height); past that
+   the card scrolls inside, so its answers stay in view at its foot. */
+:root[data-window='request-popup'] body { background: transparent; overflow: hidden; }
 :root[data-window='desktop-pet'],
 :root[data-window='desktop-pet'] body,
 :root[data-window='desktop-pet'] #root { background: transparent; overflow: hidden; }
-.request-popup-frame { padding: 8px 24px 32px; }
+.request-popup-frame {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--popup-max-height, none);
+  padding: 8px 24px 32px;
+}
+.request-popup-frame > .island { display: flex; flex-direction: column; min-height: 0; }
 .request-popup.chat-view {
-  flex: none;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
   border: 1px solid var(--border-2);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
@@ -11888,7 +11898,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
    anything drawn beside it over the menu bar shows as a spur. */
 :root[data-island] .request-popup-frame[data-expanded='true'] { --island-radius: 20px; }
 :root[data-island] { color-scheme: dark; }
-:root[data-island] .request-popup-frame { position: relative; display: flex; justify-content: center; padding: 0 0 24px; }
+:root[data-island] .request-popup-frame { position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 0 24px; }
 :root[data-island] .island { position: relative; border-radius: var(--island-radius); background: var(--notch); }
 :root[data-island] .request-popup-frame[data-expanded='true'] .island { width: 100%; }
 :root[data-island] .request-popup.chat-view { border: 0; border-radius: inherit; background: transparent; box-shadow: none; }
@@ -11968,6 +11978,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .island-row-state { flex-shrink: 0; font-size: 12px; color: var(--text-3); }
 .request-popup-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   min-height: 40px;
@@ -12003,8 +12014,8 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .request-popup-open:hover,
 .request-popup-close:hover { background: var(--fill); color: var(--text); }
 .request-popup-step[data-direction='previous'] svg { transform: scaleX(-1); }
-.request-popup .chat-intervention { max-height: none; border: 0; border-radius: 0; }
-.request-popup-error { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--danger); font-size: var(--chat-font-small); }
+.request-popup .chat-intervention { flex: 1 1 auto; min-height: 0; max-height: none; border: 0; border-radius: 0; }
+.request-popup-error { flex-shrink: 0; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--danger); font-size: var(--chat-font-small); }
 .request-popup-loading { margin: 0; padding: 12px; color: var(--text-3); }
 
 /* Group chats share the conversation list: a group mark before their members' marks tells them apart. */
@@ -13361,7 +13372,7 @@ button.squad-member-main { cursor: pointer; }
 
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.chat-input-card, .chat-intervention, .button:not(.primary, .ghost), .stepper, .chat-picker:is([data-size='large'], [data-size='field']), .settings .settings-card, .settings .settings-search .input, .task-card, .overview-panel, .dashboard-panel, .dashboard-kpi, .squad-card, .todo-group, .task-row[aria-current='true']) { background: var(--surface-elevated); }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .settings .settings-card .settings-card { background: transparent; }
-:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.conversation-header, .file-diff-header, .session-import-list-actions, .session-import-actions, .git-history-columns, .source-updates-footer, .chat-plan .chat-approve-footer, .chat-view .chat-request[data-document] .chat-approve-footer, .chat-command-keys, .task-board-column-title) {
+:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.conversation-header, .file-diff-header, .session-import-list-actions, .session-import-actions, .git-history-columns, .source-updates-footer, .chat-approve-footer, .chat-command-keys, .task-board-column-title) {
   background: var(--surface-sticky);
   backdrop-filter: blur(max(var(--backdrop-glass-blur, 12px), 12px));
 }

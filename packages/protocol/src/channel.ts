@@ -81,7 +81,9 @@ export const ChannelFields = z.object({
   open: z.boolean().optional(),
   // How long a question in a conversation opened there may run: working takes longer
   // than answering. Absent or null: turnTimeoutSec; 0: no limit. Never read for a locked one.
-  openTurnTimeoutSec: z.union([z.literal(0), z.number().int().min(30).max(MAX_OPEN_TURN_TIMEOUT_SEC)]).nullable().optional()
+  openTurnTimeoutSec: z.union([z.literal(0), z.number().int().min(30).max(MAX_OPEN_TURN_TIMEOUT_SEC)]).nullable().optional(),
+  // Feishu/Lark reply cards show duration, tool steps and usage only when this is on. Absent: off.
+  showExecutionStats: z.boolean().optional()
 })
 export type ChannelFields = z.infer<typeof ChannelFields>
 

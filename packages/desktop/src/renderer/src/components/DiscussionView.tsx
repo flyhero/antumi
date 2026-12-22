@@ -2,7 +2,7 @@ import { localized, t, tr, useLocale } from '../i18n'
 import { useChatTypeface } from '../chat-typeface'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { agentDescriptor, checkDiscussionAction, checkEditDiscussionProjects, checkRemoveDiscussionMember, currentTopic, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ChatImage, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost, type DiscussionTextFile, type ReviewStep } from '@antumi/protocol'
-import { openDiscussionDraft, openDiscussionDraftWith, openOverview, openSaveDiscussionPreset, setNewTaskOpen, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionPresetsSupported, useDiscussionProjectsSupported } from '../core-store'
+import { openDiscussionDraft, openDiscussionDraftWith, openOverview, openSaveDiscussionPreset, setNewTaskOpen, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionPresetsSupported, useDiscussionProjectBindSupported, useDiscussionProjectsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, renameDiscussion, useDiscussionPosts } from '../discussions'
 import { useDiscussionComposer } from '../discussion-composer-drafts'
 import { replyTaskDraft, summaryTaskDraft } from '../discussion-task'
@@ -534,8 +534,9 @@ function DiscussionViewBody({ id }: { id: string }) {
   const archived = (discussion?.archivedAt ?? null) !== null
   // Archived before it loaded is not archived just now.
   const membersEditable = useDiscussionMembersSupported() && !archived && !stepwise(discussion?.format)
-  // A group begun without projects has none to change.
-  const projectsEditable = useDiscussionProjectsSupported() && (discussion?.projectPaths.length ?? 0) > 0 && !archived
+  // A group begun without projects has none to change on a core that cannot bind its first ones.
+  const projectsBindable = useDiscussionProjectBindSupported()
+  const projectsEditable = useDiscussionProjectsSupported() && discussion !== undefined && (discussion.projectPaths.length > 0 || projectsBindable) && !archived
   const projectsBlocked = discussion ? checkEditDiscussionProjects(discussion) !== null : true
   const presetsSupported = useDiscussionPresetsSupported()
   const composer = useRef<DiscussionComposerHandle>(null)
@@ -618,10 +619,10 @@ function DiscussionViewBody({ id }: { id: string }) {
             })}
             {membersEditable && <AddMemberButton discussion={discussion} />}
             {projectsEditable && (
-              <li className="discussion-projects" data-tooltip={projectsBlocked ? t('DiscussionView.waitUntilThisRoundEndsToChangeProjects') : t('DiscussionView.theFirstProjectIsFixedOtherProjectsCan')} data-tooltip-align="start">
+              <li className="discussion-projects" data-tooltip={projectsBlocked ? t('DiscussionView.waitUntilThisRoundEndsToChangeProjects') : discussion.projectPaths.length > 0 ? t('DiscussionView.theFirstProjectIsFixedOtherProjectsCan') : t('DiscussionView.bindProjectsForAllMembers')} data-tooltip-align="start">
                 <ProjectPicker
                   projects={discussion.projectPaths.map((path) => ({ path, worktreePath: null }))}
-                  primaryLocked
+                  primaryLocked={discussion.projectPaths.length > 0}
                   locked={projectsBlocked}
                   onChange={(paths) => void setDiscussionProjects(id, paths)}
                 />

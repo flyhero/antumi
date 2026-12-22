@@ -1500,7 +1500,7 @@ describe('ChannelService', () => {
 
     const tokenMatch = /perm:allow:([a-zA-Z0-9]+)/.exec(JSON.stringify(cards[0]?.card))
     expect(tokenMatch).not.toBeNull()
-    fromGateway({ type: 'action', channelId: lark.id, eventKey: 'ActAllow1', tenant: 'T_lark3', user: 'ou_owner_1', messageId: 'p-1', token: `perm:allow:${tokenMatch![1]}`, values: {} })
+    fromGateway({ type: 'action', channelId: lark.id, eventKey: 'ActAllow1', tenant: 'T_lark3', user: 'ou_owner_1', place: 'user:ou_owner_1', messageId: 'p-1', token: `perm:allow:${tokenMatch![1]}`, form: {} })
     await settle()
     await deliverAll()
 

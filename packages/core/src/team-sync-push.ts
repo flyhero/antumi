@@ -7,7 +7,11 @@ import { SyncedTeam, type Squad, type SyncedMember } from '@antumi/protocol'
 // Builds one member's synced shape from its squad shape, keeping only what the whitelist allows.
 // The allowRemoteEdit switch rides per member (FR-09, D7): default true when the caller has no
 // record for it.
-function syncedMember(member: Squad['members'][number], allowRemoteEdit: (memberId: string) => boolean): SyncedMember {
+function syncedMember(
+  member: Squad['members'][number],
+  allowRemoteEdit: (memberId: string) => boolean,
+  baseVersion: (memberId: string) => number | undefined
+): SyncedMember {
   return {
     id: member.id,
     name: member.name,
@@ -19,12 +23,14 @@ function syncedMember(member: Squad['members'][number], allowRemoteEdit: (member
     capability: member.capability,
     permissionMode: member.permissionMode ?? null,
     nodeId: member.nodeId ?? null,
-    allowRemoteEdit: allowRemoteEdit(member.id)
+    allowRemoteEdit: allowRemoteEdit(member.id),
+    baseVersion: baseVersion(member.id)
   }
 }
 
 // Builds the team definition as it crosses the wire (FR-09). The caller owns the version number and
-// the origin peer id; this only shapes the payload.
+// the origin peer id; this only shapes the payload. `baseVersion` carries the remote agent config
+// version this edit was based on (HC-05).
 export function createSyncedTeam(
   squad: Squad,
   options: {
@@ -32,14 +38,16 @@ export function createSyncedTeam(
     version: number
     now: () => number
     allowRemoteEdit: (memberId: string) => boolean
+    baseVersion?: (memberId: string) => number | undefined
   }
 ): SyncedTeam {
+  const baseVersion = options.baseVersion ?? (() => undefined)
   return SyncedTeam.parse({
     id: squad.id,
     name: squad.name,
     description: squad.description,
     instructions: squad.instructions,
-    members: squad.members.map((member) => syncedMember(member, options.allowRemoteEdit)),
+    members: squad.members.map((member) => syncedMember(member, options.allowRemoteEdit, baseVersion)),
     leaderId: squad.leaderId,
     originPeerId: options.originPeerId,
     version: options.version,

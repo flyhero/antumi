@@ -165,4 +165,29 @@ describe('RemoteWorkWaitService', () => {
     now = 1_000 + DEFAULT_APPROVAL_WAIT_MS
     expect(() => service.sweep()).not.toThrow()
   })
+
+  it('records requestedAt and seenAt so push latency and human handling time stay separate (HC-06)', () => {
+    const notices: WaitNotice[] = []
+    const timed = new RemoteWorkWaitService(works, audit, { now: () => now, onNotify: (event) => notices.push(event) })
+    const entered = timed.enter(work.id, 'approval')
+    expect(entered.requestedAt).toBe(1_000)
+    expect(entered.seenAt).toBeNull()
+    now = 1_000 + 2_000
+    const seen = timed.seen(work.id)
+    expect(seen.seenAt).toBe(3_000)
+    expect(timed.seen(work.id).seenAt).toBe(3_000)
+    now = 3_000 + 5_000
+    timed.handle(work.id)
+    expect(audit.list({ kind: 'approval_handled' })[0]?.data).toMatchObject({ requestedAt: 1_000, seenAt: 3_000, waitedMs: 7_000 })
+  })
+
+  it('delivers the preset result when auto-confirmed so the work is not an empty hang (HC-03)', () => {
+    service.enter(work.id, 'approval', 'autoConfirm')
+    now = 1_000 + DEFAULT_APPROVAL_WAIT_MS * 2
+    service.autoConfirm(work.id)
+    expect(works.get(work.id).result).toBe('审批按拒绝自动确认')
+    expect(works.get(work.id).error?.reason).toBe('timeout')
+    // A terminal autoConfirmed work is never reopened by send-back; the leader retries or reassigns.
+    expect(() => remoteWorks.sendBack(work.id, '继续')).toThrow(/待验收/)
+  })
 })

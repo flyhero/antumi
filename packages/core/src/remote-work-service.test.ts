@@ -214,20 +214,30 @@ describe('RemoteWorkService', () => {
     expect(quick.sweep().map((each) => each.id)).toEqual([work.id])
   })
 
-  it('sends a leader\'s word back into a settled work (FR-05)', () => {
+  it('sends a leader\'s word back into a delivered work (FR-05/HC-03)', () => {
     const work = dispatch()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
+    service.deliver(work.id)
     const sent = service.sendBack(work.id, '再改一下')
     expect(sent.state).toBe('running')
     expect(sent.result).toBeNull()
   })
 
-  it('records a send-back that cannot continue as failed (FR-05)', () => {
+  it('keeps a delivered work delivered when the session is gone, never rewrites a terminal state (HC-03)', () => {
     const work = dispatch()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
-    const sent = service.sendBack(work.id, '再改一下', { sessionGone: true })
-    expect(sent.state).toBe('failed')
-    expect(sent.error?.reason).toBe('refused')
+    service.deliver(work.id)
+    expect(() => service.sendBack(work.id, '再改一下', { sessionGone: true })).toThrow(/session-gone|无法继续/)
+    expect(works.get(work.id).state).toBe('delivered')
+    expect(audit.list({ kind: 'remote_work_refused' })).toHaveLength(1)
+  })
+
+  it('allows only delivered → running on send-back, and never reopens other terminal states (HC-03)', () => {
+    const work = dispatch()
+    expect(() => service.sendBack(work.id, '再改一下')).toThrow(/待验收/)
+    service.cancel(work.id)
+    expect(() => service.sendBack(work.id, '再改一下')).toThrow(/待验收/)
+    expect(works.get(work.id).state).toBe('cancelled')
   })
 
   it('lists works by run and reads one by id', () => {
@@ -317,5 +327,34 @@ describe('RemoteWorkService', () => {
     // The run of this work was never saved, so there is no leader conversation to ride to.
     expect(source.parents()).not.toContain(id(3))
     expect(source.pending(id(3))).toHaveLength(0)
+  })
+
+  it('refuses a dispatch on the executor side and records the audit reason (HC-04)', () => {
+    const work = dispatch()
+    const refused = service.refuse(work.id, 'refused')
+    expect(refused.state).toBe('failed')
+    expect(refused.error?.reason).toBe('refused')
+    expect(audit.list({ kind: 'remote_work_refused', peerId })).toHaveLength(1)
+    expect(() => service.refuse(work.id, 'cancelled')).toThrow(/已结束/)
+  })
+
+  it('cancels a work as a terminal state without consuming the explicit retry chain (HC-03)', () => {
+    const work = dispatch()
+    service.refuse(work.id, 'cancelled')
+    expect(works.get(work.id).state).toBe('cancelled')
+    // A cancelled work is retried as a fresh chain, not as attempt 2 of the old one.
+    const fresh = service.retry(work.id)
+    expect(fresh.retryOf).toBeNull()
+    expect(fresh.attempts).toBe(1)
+  })
+
+  it('reopens the executor\'s local completed record on a send-back (HC-03)', () => {
+    const work = dispatch()
+    service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
+    const resumed = service.reopen(work.id)
+    expect(resumed.state).toBe('running')
+    expect(resumed.result).toBeNull()
+    service.deliverResult({ workId: work.id, state: 'completed', result: 'again', error: null, git: null })
+    expect(works.get(work.id).result).toBe('again')
   })
 })

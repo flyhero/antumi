@@ -47,19 +47,20 @@ export function remoteCommand(argv: readonly string[]): string {
 // config sets up for an interactive login (a remote command, forwarded ports, a local command),
 // and a dead link noticed within a minute. No shared connections: the peer channel is one long-lived
 // process per peer, not many short asks.
+export const PEER_SSH_OPTIONS = [
+  'BatchMode=yes',
+  'ConnectTimeout=15',
+  'ServerAliveInterval=15',
+  'ServerAliveCountMax=3',
+  'RequestTTY=no',
+  'RemoteCommand=none',
+  'ClearAllForwardings=yes',
+  'PermitLocalCommand=no'
+] as const
+
 export function sshArgs(destination: string, command: string): string[] {
   if (!validSshDestination(destination)) throw new Error('ssh-bad-destination')
-  const options = [
-    'BatchMode=yes',
-    'ConnectTimeout=15',
-    'ServerAliveInterval=15',
-    'ServerAliveCountMax=3',
-    'RequestTTY=no',
-    'RemoteCommand=none',
-    'ClearAllForwardings=yes',
-    'PermitLocalCommand=no'
-  ]
-  return ['-T', ...options.flatMap((option) => ['-o', option]), '--', destination, command]
+  return ['-T', ...PEER_SSH_OPTIONS.flatMap((option) => ['-o', option]), '--', destination, command]
 }
 
 // Starts the peer bridge on the host with piped, binary-clean stdio. Throws `ssh-not-found`.

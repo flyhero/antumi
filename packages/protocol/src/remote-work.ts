@@ -12,7 +12,8 @@ export type RemoteWorkState = z.infer<typeof RemoteWorkState>
 // The failure reasons a work may end with, as the protocol says them (FR-07): a node's path, token
 // or internal detail never rides along.
 export const RemoteWorkFailure = z.enum([
-  'agent-missing', 'project-missing', 'project-not-git', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'
+  'agent-missing', 'project-missing', 'project-not-git', 'project-ambiguous', 'project-dirty',
+  'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'
 ])
 export type RemoteWorkFailure = z.infer<typeof RemoteWorkFailure>
 export const RemoteWorkError = z.object({ reason: RemoteWorkFailure, detail: z.string().max(500) })
@@ -43,6 +44,9 @@ export const RemoteWork = z.object({
   // The leader's idempotency key: the executor never takes one work twice under the same ref.
   ref: z.string().trim().min(1).max(200),
   state: RemoteWorkState,
+  // The executor's declared project path this work runs in, kept so the initiator can fetch its
+  // branch back after the result (FR-03/FR-05/HC-01, HC-02).
+  repoPath: z.string().trim().min(1).max(2000).optional(),
   instruction: z.string().trim().min(1).max(20000),
   capability: z.enum(['readOnly', 'develop']),
   // The work a retry replaces, for a leader that retried by hand.
@@ -94,15 +98,18 @@ export function remoteWorkActive(work: Pick<RemoteWork, 'state'>): boolean {
   return work.state === 'running' || work.state === 'awaiting'
 }
 
-// The states a work may move to from here (PRD 九): forward only, no back jumps, so a replayed or
-// reordered frame never reopens a settled work.
+// The states a work may move to from here (PRD 九, HC-03): never back into a terminal state
+// (`failed`, `cancelled`, `delivered`, `autoConfirmed`), so a replayed or reordered frame never
+// reopens a settled work. `awaiting→running`, `unreachable→running` and the explicit `sentBack`
+// recovery `delivered→running` are the controlled forward moves the PRD names; `completed→running`
+// is the executor's local record resuming on a send-back.
 const MOVES: Record<RemoteWorkState, readonly RemoteWorkState[]> = {
   queued: ['running', 'failed', 'cancelled'],
   running: ['awaiting', 'completed', 'failed', 'cancelled', 'unreachable'],
   awaiting: ['running', 'failed', 'cancelled', 'autoConfirmed'],
   unreachable: ['running', 'failed'],
-  completed: ['delivered'],
-  delivered: [],
+  completed: ['delivered', 'running'],
+  delivered: ['running'],
   failed: [],
   cancelled: [],
   autoConfirmed: []

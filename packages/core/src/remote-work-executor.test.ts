@@ -69,3 +69,45 @@ describe('remote work executor acceptance (FR-03)', () => {
     expect(() => checkRemoteDispatch(bare, deps({ agentExists: false, repoExists: false }))).not.toThrow()
   })
 })
+
+// FR-03/HC-02: the executor declares its project paths via projects.list; paths are the only
+// identity, so a missing repoPath is ambiguous when more than one project exists and a path outside
+// the list is refused without echoing its detail.
+describe('remote work project mapping (HC-02)', () => {
+  const dispatch = (fields: Partial<RemoteWorkDispatch> = {}): RemoteWorkDispatch => RemoteWorkDispatch.parse({
+    squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'r-1', instruction: 'do it', capability: 'develop',
+    agent: 'codex', repoPath: '/repo/one', ...fields
+  })
+  const deps = (opts: { declaredProjects?: readonly string[]; repoClean?: boolean; repoExists?: boolean; repoIsGit?: boolean } = {}) => ({
+    peerPaired: true, agentExists: true,
+    repoExists: opts.repoExists ?? true,
+    repoIsGit: opts.repoIsGit ?? true,
+    declaredProjects: opts.declaredProjects ?? ['/repo/one', '/repo/two'],
+    repoClean: opts.repoClean ?? true
+  })
+  const reason = (fn: () => unknown): string => {
+    try { fn() } catch (error) { return (error as Rejection).reason }
+    return 'no-error'
+  }
+
+  it('infers the single declared project when repoPath is omitted', () => {
+    expect(checkRemoteDispatch(dispatch({ repoPath: undefined }), deps({ declaredProjects: ['/repo/one'] }))).toBe('/repo/one')
+  })
+
+  it('refuses an omitted repoPath when more than one project is declared', () => {
+    expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps()))).toBe('project-ambiguous')
+  })
+
+  it('refuses a path outside the declared list without revealing path details', () => {
+    expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: '/repo/other' }), deps()))).toBe('project-missing')
+  })
+
+  it('refuses a declared checkout that has uncommitted files', () => {
+    expect(reason(() => checkRemoteDispatch(dispatch(), deps({ repoClean: false })))).toBe('project-dirty')
+  })
+
+  it('checks existence and git status for the inferred path', () => {
+    expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps({ declaredProjects: ['/repo/one'], repoExists: false })))).toBe('project-missing')
+    expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps({ declaredProjects: ['/repo/one'], repoIsGit: false })))).toBe('project-not-git')
+  })
+})

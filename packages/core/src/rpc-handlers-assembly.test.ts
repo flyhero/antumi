@@ -251,7 +251,8 @@ describe('cross-host assembly in createRpcHandlers', () => {
   it('pushes the leader word over the channel from the initiator side, and records the work running again (FR-05)', async () => {
     const pushed = vi.fn(async (_peerId: string, _workId: string, _text: string) => {})
     const h = handlers(false, pushed)
-    worksStore.patch(work.id, { state: 'completed', result: '做完了' })
+    // HC-03: only a delivered work may be sent back; the channel pushes first, then the state moves.
+    worksStore.patch(work.id, { state: 'delivered', delivered: true, result: '做完了' })
     const returned = await h['remoteWorks.sendBack']({ id: work.id, text: '再改一下' }, localConnection())
     // The word rides: the work goes back to running, the channel gets the peer, the work and the word.
     expect(returned.state).toBe('running')
@@ -311,19 +312,20 @@ describe('cross-host assembly in createRpcHandlers', () => {
     )
     worksStore.patch(dispatched.id, { state: 'completed', result: '做完了' })
     await expect(h['remoteWorks.sendBack']({ id: dispatched.id, text: '再改一下' }, claimedConnection())).rejects.toMatchObject({ reason: 'session-gone' })
-    expect(worksStore.get(dispatched.id).state).toBe('failed')
-    expect(worksStore.get(dispatched.id).error).toMatchObject({ reason: 'refused', detail: '远端会话已结束，无法继续' })
+    // HC-03: a terminal state is never rewritten; the leader is told the word could not be carried.
+    expect(worksStore.get(dispatched.id).state).toBe('completed')
+    expect(worksStore.get(dispatched.id).result).toBe('做完了')
   })
 
   it('carries a channel refusal as the work being unable to continue (FR-06)', async () => {
     const pushed = vi.fn(async (_peerId: string, _workId: string, _text: string) => { throw new Rejection('channel-lost', '节点通道不可用') })
     const h = handlers(false, pushed)
-    worksStore.patch(work.id, { state: 'completed', result: '做完了' })
-    // The channel is down: the leader is told the work cannot carry the word, and the work is
-    // recorded as unable to continue rather than left running with the word lost.
+    worksStore.patch(work.id, { state: 'delivered', delivered: true, result: '做完了' })
+    // The channel is down: the leader is told the word could not ride, and the delivered work stays
+    // delivered (HC-03) rather than being rewritten to failed.
     await expect(h['remoteWorks.sendBack']({ id: work.id, text: '再改一下' }, localConnection())).rejects.toMatchObject({ reason: 'channel-lost' })
-    expect(worksStore.get(work.id).state).toBe('failed')
-    expect(worksStore.get(work.id).error).toMatchObject({ reason: 'offline' })
+    expect(worksStore.get(work.id).state).toBe('delivered')
+    expect(worksStore.get(work.id).error).toBeNull()
   })
 
   // The owner's decision on an open pairing request (design-T9b §3.3): the bridge on this node's

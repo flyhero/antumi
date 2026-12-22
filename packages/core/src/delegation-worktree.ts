@@ -28,7 +28,7 @@ export function countStatusEntries(out: string): number {
   }
   return count
 }
-async function uncommitted(dir: string): Promise<number> {
+export async function uncommitted(dir: string): Promise<number> {
   const out = (await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '-z', '--untracked-files=all'], { timeout: GIT_TIMEOUT_MS })).stdout
   return countStatusEntries(out)
 }

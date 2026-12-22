@@ -1,5 +1,5 @@
 import {
-  SYNC_FIELDS, SyncedTeam, type SyncedTeamCopy
+  SYNC_FIELDS, SyncedTeam, narrowPermissionMode, type ChatPermissionMode, type SyncedMember, type SyncedTeamCopy
 } from '@antumi/protocol'
 import { PeerAuditStore } from './peer-audit-store'
 import { RemoteConfigPermissionStore, type RemoteConfigPermission } from './remote-config-permission-store'
@@ -9,14 +9,28 @@ import { Rejection } from './rejection'
 // The fields a synced member's config may carry (FR-09): the sync whitelist, minus the owner's own
 // fields the initiator never pushes (they travel the other way, D7). Anything else on the wire — a
 // token, a session history, a local path — is refused before the copy is written.
-const MEMBER_KEYS = new Set<string>([...SYNC_FIELDS, 'id', 'name', 'nodeId', 'allowRemoteEdit'])
+const MEMBER_KEYS = new Set<string>([...SYNC_FIELDS, 'id', 'name', 'nodeId', 'allowRemoteEdit', 'baseVersion', 'configVersion'])
 const TEAM_KEYS = new Set<string>(['id', 'name', 'description', 'instructions', 'members', 'leaderId', 'originPeerId', 'version', 'syncedAt'])
+
+// What this node knows of a remote member's agent config before a push lands (FR-09/HC-05).
+export type AgentConfigPolicy = {
+  // A stamp of the owner's local agent config (updatedAt); when it changes, the config version
+  // advances so a stale baseVersion from an initiator is refused as config-conflict.
+  externalVersion?: number
+  // The modes this agent actually supports here.
+  offered: readonly ChatPermissionMode[]
+  // The widest mode the owner allowed for this agent; null when no explicit ceiling is set.
+  ceiling: ChatPermissionMode | null
+}
 
 export type TeamSyncServiceOptions = {
   now?: () => number
   // Told after a copy arrives, so the node's clients re-read the list (FR-09). A drop leaves the
   // list shorter; the handler reads it anew, so nothing rides with that notice.
   onChanged?: (copy: SyncedTeamCopy) => void
+  // Local agent policy used to narrow permissions and reject stale or widened pushes (HC-05).
+  // Absent, the service keeps the pre-HC-05 behavior for older callers and tests.
+  agentConfig?: (member: SyncedMember) => AgentConfigPolicy | null
 }
 
 // Team visibility and config authorization across nodes (docs/PRD 跨主机智能体团队, FR-09, D6/D7):
@@ -24,6 +38,11 @@ export type TeamSyncServiceOptions = {
 // the initiator may edit a remote member's agent config only when that member's own switch allows
 // it, and the owner's fields (role description, SOP) travel back regardless.
 export class TeamSyncService {
+  // Local config version per member, advanced on each accepted push and on owner edits. Kept in
+  // memory for the running process; the node's own agent profile timestamp seeds it (HC-05).
+  private readonly versions = new Map<string, number>()
+  private readonly externalSeen = new Map<string, number>()
+
   constructor(
     private readonly teams: SyncedTeamStore,
     private readonly permissions: RemoteConfigPermissionStore,
@@ -31,14 +50,61 @@ export class TeamSyncService {
     private readonly options: TeamSyncServiceOptions = {}
   ) {}
 
-  // A push from the initiator: the fields are checked against the whitelist first, then the copy is
-  // kept at the newer version (RK-08). A refused field never reaches the store.
+  // A push from the initiator: the fields are checked against the whitelist first, then each
+  // member's baseVersion and permission mode are checked against this node's own agent config
+  // (HC-05), and finally the copy is kept at the newer version (RK-08). A refused field, a stale
+  // version or a widened mode never reaches the store.
   push(team: SyncedTeam): SyncedTeamCopy {
     this.checkFields(team)
-    const copy = this.teams.save({ team, acceptedVersion: team.version, receivedAt: this.options.now?.() ?? Date.now() })
-    this.audit.record({ kind: 'remote_config_synced', peerId: null, data: { squadId: team.id, version: team.version, members: team.members.length } })
+    let checked = team
+    const nextVersions = new Map<string, number>()
+    if (this.options.agentConfig) {
+      const members = team.members.map((member) => {
+        // Only a member that actually runs on this node has a local agent config to check against;
+        // local members and legacy callers pass through unchanged.
+        const policy = member.nodeId ? this.options.agentConfig!(member) : null
+        if (!policy) return member
+        let version = this.versions.get(member.id) ?? 0
+        if (policy.externalVersion !== undefined && this.externalSeen.get(member.id) !== policy.externalVersion) {
+          // The first sight of an agent's config sets the baseline; a later change by the owner
+          // outside a push advances the version once, so a stale baseVersion is refused.
+          if (this.externalSeen.has(member.id)) version += 1
+          this.externalSeen.set(member.id, policy.externalVersion)
+        }
+        if (member.baseVersion !== undefined && member.baseVersion !== version) {
+          // Publish the latest version so a refresh followed by a push on that version succeeds;
+          // the refusal carries it in the payload for the initiator to reload (HC-05).
+          this.versions.set(member.id, version)
+          this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, baseVersion: member.baseVersion, currentVersion: version } })
+          throw new Rejection('config-conflict', '远端配置已更新，请刷新后重新编辑', undefined, { memberId: member.id, currentVersion: version })
+        }
+        let permissionMode = member.permissionMode
+        if (permissionMode) {
+          const narrowed = narrowPermissionMode(permissionMode, policy.offered, policy.ceiling)
+          if (narrowed.widened) {
+            this.audit.record({ kind: 'permission_widened', peerId: null, data: { squadId: team.id, memberId: member.id, wanted: permissionMode, ceiling: policy.ceiling } })
+            throw new Rejection('permission-widened', '远程配置不能扩大远端智能体权限')
+          }
+          permissionMode = narrowed.mode
+        }
+        nextVersions.set(member.id, version + 1)
+        return { ...member, permissionMode, configVersion: version + 1 }
+      })
+      checked = { ...team, members }
+    }
+    const copy = this.teams.save({ team: checked, acceptedVersion: checked.version, receivedAt: this.options.now?.() ?? Date.now() })
+    for (const [memberId, version] of nextVersions) this.versions.set(memberId, version)
+    this.audit.record({ kind: 'remote_config_synced', peerId: null, data: { squadId: checked.id, version: checked.version, members: checked.members.length } })
     this.options.onChanged?.(copy)
     return copy
+  }
+
+  // The owner edited this node's agent config (role/SOP) outside a push: advance the version so a
+  // previously read baseVersion is refused as config-conflict rather than silently overwritten.
+  bumpConfigVersion(memberId: string): number {
+    const version = (this.versions.get(memberId) ?? 0) + 1
+    this.versions.set(memberId, version)
+    return version
   }
 
   list(): SyncedTeamCopy[] { return this.teams.list() }

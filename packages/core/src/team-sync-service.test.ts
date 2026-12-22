@@ -8,6 +8,7 @@ import { SyncedTeamStore } from './synced-team-store'
 import { RemoteConfigPermissionStore } from './remote-config-permission-store'
 import { PeerAuditStore } from './peer-audit-store'
 import { TeamSyncService } from './team-sync-service'
+import { Rejection } from './rejection'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
 
@@ -100,5 +101,82 @@ describe('TeamSyncService', () => {
     service.setRemoteEditPermission(id(3), id(4), id(5), false)
     service.setRemoteEditPermission(id(3), id(4), id(5), true)
     expect(service.canEditRemote(id(3))).toBe(true)
+  })
+})
+
+// FR-09/HC-05: the node holding the agent is the authority. Remote edits may not widen its mode,
+// and a stale baseVersion is refused as config-conflict rather than field-merged.
+describe('TeamSyncService config authority (HC-05)', () => {
+  let dir: string
+  let file: string
+  let teams: SyncedTeamStore
+  let permissions: RemoteConfigPermissionStore
+  let audit: PeerAuditStore
+  let service: TeamSyncService
+  let externalVersion: number
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-sync-hc05-'))
+    file = path.join(dir, 'antumi.db')
+    new TaskStore(file).close()
+    teams = new SyncedTeamStore(file)
+    permissions = new RemoteConfigPermissionStore(file)
+    audit = new PeerAuditStore(file)
+    externalVersion = 100
+    service = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ externalVersion, offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' })
+    })
+  })
+  afterEach(() => {
+    teams.close()
+    permissions.close()
+    audit.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  const team = (fields: Partial<SyncedTeam> = {}, memberFields: Record<string, unknown> = {}): SyncedTeam => SyncedTeam.parse({
+    id: id(1), name: 'Delivery', description: '', instructions: '',
+    members: [
+      { id: id(2), name: 'Lead', agent: 'claude', model: null, effort: null, capability: 'readOnly', nodeId: null, allowRemoteEdit: true },
+      { id: id(3), name: 'Build', agent: 'codex', model: null, effort: null, capability: 'develop', nodeId: id(9), allowRemoteEdit: true, ...memberFields }
+    ],
+    leaderId: id(2), originPeerId: id(4), version: 1, syncedAt: 0, ...fields
+  })
+
+  it('narrows a permission mode to what the agent offers and its owner allows', () => {
+    const copy = service.push(team({}, { permissionMode: 'bypass', baseVersion: 0 }))
+    expect(copy.team.members[1]?.permissionMode).toBe('acceptEdits')
+    expect(copy.team.members[1]?.configVersion).toBe(1)
+  })
+
+  it('refuses a push that would widen past the owner ceiling (permission-widened)', () => {
+    const serviceWithHighCeiling = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ offered: ['ask', 'bypass'], ceiling: 'ask' })
+    })
+    expect(() => serviceWithHighCeiling.push(team({}, { permissionMode: 'bypass', baseVersion: 0 }))).toThrow(/permission-widened|权限/)
+    expect(audit.list({ kind: 'permission_widened' })).toHaveLength(1)
+    expect(service.get(id(1))).toBeNull()
+  })
+
+  it('refuses a stale baseVersion and carries the new configVersion back (config-conflict)', () => {
+    const first = service.push(team({}, { baseVersion: 0 }))
+    expect(first.team.members[1]?.configVersion).toBe(1)
+    // A second initiator read version 1, but the owner edited the local agent in the meantime.
+    externalVersion = 101
+    expect(() => service.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/config-conflict|刷新/)
+    expect(audit.list({ kind: 'config_conflict' })).toHaveLength(1)
+    expect(service.get(id(1))?.team.version).toBe(1)
+    // A fresh baseVersion builds on the latest version; no field-level merge happens.
+    const second = service.push(team({ version: 2 }, { baseVersion: 2 }))
+    expect(second.team.members[1]?.configVersion).toBe(3)
+  })
+
+  it('advance the version when the owner edits role/SOP locally', () => {
+    service.push(team({}, { baseVersion: 0 }))
+    service.bumpConfigVersion(id(3))
+    expect(() => service.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/刷新/)
+    try { service.push(team({ version: 2 }, { baseVersion: 1 })) } catch (error) {
+      expect((error as Rejection).payload).toMatchObject({ currentVersion: 2 })
+    }
   })
 })

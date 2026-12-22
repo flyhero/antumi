@@ -50,11 +50,14 @@ describe('the remote work state machine (FR-03/FR-06, PRD 九)', () => {
     expect(remoteWorkStateAllows('unreachable', 'running')).toBe(true)
     expect(remoteWorkStateAllows('unreachable', 'failed')).toBe(true)
     expect(remoteWorkStateAllows('completed', 'delivered')).toBe(true)
-    // Backwards and sideways jumps are refused.
+    // PRD 九/HC-03: the controlled recoveries are allowed, but no terminal state is reopened by a
+    // replay or an out-of-order frame.
+    expect(remoteWorkStateAllows('completed', 'running')).toBe(true)
+    expect(remoteWorkStateAllows('delivered', 'running')).toBe(true)
     expect(remoteWorkStateAllows('running', 'queued')).toBe(false)
-    expect(remoteWorkStateAllows('completed', 'running')).toBe(false)
     expect(remoteWorkStateAllows('failed', 'queued')).toBe(false)
-    expect(remoteWorkStateAllows('delivered', 'running')).toBe(false)
+    expect(remoteWorkStateAllows('delivered', 'failed')).toBe(false)
+    expect(remoteWorkStateAllows('autoConfirmed', 'running')).toBe(false)
     expect(remoteWorkStateAllows('cancelled', 'running')).toBe(false)
   })
 
@@ -112,7 +115,7 @@ describe('the remote work state machine (FR-03/FR-06, PRD 九)', () => {
   })
 
   it('keeps the failure reason to the protocol enum (FR-07)', () => {
-    expect(RemoteWorkFailure.options).toEqual(['agent-missing', 'project-missing', 'project-not-git', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'])
+    expect(RemoteWorkFailure.options).toEqual(['agent-missing', 'project-missing', 'project-not-git', 'project-ambiguous', 'project-dirty', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'])
     expect(RemoteWork.safeParse({ ...work(), state: 'failed', error: { reason: 'secret-path-leak', detail: '/home/x' } }).success).toBe(false)
   })
 })

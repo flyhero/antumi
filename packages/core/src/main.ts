@@ -24,9 +24,11 @@ import { investigationRef, SourceInvestigationService } from './source-investiga
 import { hubAgent, proposalExecutor, sourceExecutorStart, sourceHubLaunch } from './source-hub'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { Rejection } from './rejection'
-import type { RemoteWork, RemoteWorkDispatch, RemoteWorkError } from '@antumi/protocol'
+import type { RemoteWork, RemoteWorkDispatch, RemoteWorkError, RemoteWorkResult, SyncedMember } from '@antumi/protocol'
 import type { Squad } from '@antumi/protocol'
 import type { RemoteWorkForwarder } from './rpc-handlers'
+import { fetchRemoteWorkBranch, resolveLocalRepo } from './remote-work-branch-fetch'
+import { isRemoteWorkBranch } from './remote-work-branch'
 import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
 import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { SourceWritebackStore } from './source-writeback-store'
@@ -45,7 +47,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -163,6 +165,7 @@ import { SyncedTeamStore } from './synced-team-store'
 import { TeamSyncService } from './team-sync-service'
 import { createSyncedTeam, remoteTargets, type TeamSyncPusher } from './team-sync-push'
 import { PeerChannelHub } from './peer-channel-hub'
+import { handshakeTimeoutFromEnv } from './peer-transport'
 
 timestampConsole()
 // Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
@@ -1723,7 +1726,8 @@ const remoteExecutor = new RemoteWorkExecutorService(
     get: async (conversationId) => {
       const conversation = conversations.get(conversationId)
       return { chat: conversation.chat ?? null, items: conversations.chatPage(conversationId).items }
-    }
+    },
+    stop: async (conversationId) => { await conversations.stop(conversationId) }
   },
   {
     // The ref→session mapping the executor keeps on this node only.
@@ -1733,20 +1737,22 @@ const remoteExecutor = new RemoteWorkExecutorService(
   {
     now: Date.now,
     // A settled work (FR-05): the executor's settle rides the work service's own deliverResult, so
-    // the settled state, result and git facts land on the work record here and the leader is told
-    // through the delivery source. The channel back to the initiator is the peer's own concern (its
-    // inbound connection settles its side); until the channel's outbound push lands, the settle is
-    // recorded and audited here rather than lost.
+    // the settled state, result and git facts land on the work record here, and the result is pushed
+    // back to the initiator over the paired channel (FR-05/FR-06/HC-04).
     settles: (workId, result) => {
       try {
-        remoteWorks.deliverResult({
+        const settled: RemoteWorkResult = {
           workId,
           state: result.state,
           result: result.result,
           error: result.error ? { reason: result.error.reason as RemoteWorkError['reason'], detail: result.error.detail } : null,
           git: result.git
+        }
+        const work = remoteWorks.deliverResult(settled)
+        peerAudit.record({ kind: 'remote_work_accepted', peerId: work.peerId, data: { workId, state: result.state, git: result.git !== null } })
+        void pushRemoteWorkResult(work, settled).catch((error) => {
+          peerAudit.record({ kind: 'remote_work_failed', peerId: work.peerId, data: { workId, reason: 'offline', detail: error instanceof Error ? error.message : String(error) } })
         })
-        peerAudit.record({ kind: 'remote_work_accepted', peerId: remoteWorks.get(workId).peerId, data: { workId, state: result.state, git: result.git !== null } })
       } catch (error) {
         console.error('[antumi-core] settling a remote work failed', error)
       }
@@ -1757,7 +1763,21 @@ const remoteExecutor = new RemoteWorkExecutorService(
 // here, after both the delivery service and the work service exist.
 remoteWorkDelivery = remoteWorks.deliverySource()
 delivery.register(remoteWorkDelivery)
-const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, peerAudit, { onChanged: (copy) => server?.broadcast('teamSync.changed', { copy }) })
+const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, peerAudit, {
+  onChanged: (copy) => server?.broadcast('teamSync.changed', { copy }),
+  // HC-05: this node is the authority for its own agents. A remote push is narrowed to what the
+  // agent actually offers and never widens past the owner's configured mode; a stale baseVersion
+  // is refused as config-conflict rather than field-merged.
+  agentConfig: (member: SyncedMember) => {
+    const profile = profiles.list().find((item) => item.agent === member.agent && item.name === member.name)
+    const parsed = ChatPermissionMode.safeParse(profile ? agentMode(profile) : null)
+    return {
+      externalVersion: profile?.updatedAt,
+      offered: startModes(member.agent, undefined),
+      ceiling: parsed.success ? parsed.data : null
+    }
+  }
+})
 // The gate every cross-host call passes before its handler runs (feature federated-squads,
 // FR-07/FR-10): the per-minute ceiling, the replay check and the node-id check bite on the wire,
 // and every refusal rides into the audit trail. Built here so the running app enforces it; the
@@ -1781,8 +1801,58 @@ const peerChannels = new PeerChannelHub({
   peers,
   identity: () => nodeIdentity,
   home: paths.home,
-  manualBridgePath: (target) => peers.list().find((p) => p.target === target)?.bridgePath ?? null
+  manualBridgePath: (target) => peers.list().find((p) => p.target === target)?.bridgePath ?? null,
+  // The owner's pairing decision wait (PRD FR-01/MC-03): 60 seconds by default, overridable.
+  handshakeTimeoutMs: handshakeTimeoutFromEnv()
 })
+
+// Sends a settled work back to the node that dispatched it (FR-05/FR-06/HC-04). The pair is
+// symmetric (D4), so the executor dials the initiator's own target through the same channel hub.
+async function pushRemoteWorkResult(work: RemoteWork, result: RemoteWorkResult): Promise<void> {
+  const transport = await peerChannels.channel(work.peerId)
+  await transport.connect(work.peerId)
+  await transport.call('remoteWorks.deliverResult', result)
+}
+
+// The initiator's one-shot read-only branch fetch after a result arrives (FR-05/HC-01): never
+// blocks the result or acceptance, never retries automatically, and never writes the executor's
+// path into an error or audit record.
+const fetchedBranches = new Set<string>()
+const onRemoteResult = (work: RemoteWork, result: RemoteWorkResult): void => {
+  const branch = result.git?.branch
+  if (!work.repoPath || !isRemoteWorkBranch(branch) || fetchedBranches.has(work.id)) return
+  fetchedBranches.add(work.id)
+  const peer = peers.get(work.peerId)
+  const localRepoPath = resolveLocalRepo(work.repoPath, projects.recent())
+  if (!localRepoPath) {
+    peerAudit.record({ kind: 'branch_fetch_failed', peerId: work.peerId, data: { workId: work.id, reason: 'local-repo-ambiguous' } })
+    return
+  }
+  void fetchRemoteWorkBranch({
+    peerTarget: peer.target,
+    remoteRepoPath: work.repoPath,
+    branch,
+    peerId: work.peerId,
+    workId: work.id,
+    localRepoPath
+  }).catch((error) => {
+    peerAudit.record({ kind: 'branch_fetch_failed', peerId: work.peerId, data: { workId: work.id, reason: error instanceof Rejection ? error.reason : 'branch-fetch-failed' } })
+  })
+}
+
+// The executor's human refused this dispatch or stopped this node's session (FR-06/HC-04): stop
+// the local session, then carry the settled outcome and any committed git facts back to the leader.
+const refuseRemoteWork = async (work: RemoteWork, reason: 'refused' | 'cancelled'): Promise<void> => {
+  const git = await remoteExecutor?.stopByWork(work.id) ?? null
+  const result: RemoteWorkResult = {
+    workId: work.id,
+    state: reason === 'refused' ? 'failed' : 'cancelled',
+    result: null,
+    error: reason === 'refused' ? { reason: 'refused', detail: '远端主人类拒绝本次派活' } : null,
+    git
+  }
+  await pushRemoteWorkResult(work, result)
+}
 
 // The cross-host forwarder (feature federated-squads, PRD §7): hands a remote member's work to the
 // node it runs on. Dials the peer's channel (pairing handshake on first use), asks the peer for the
@@ -1818,11 +1888,18 @@ const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWork
 // back takes the newest push it sees (RK-08). The local copy is what a member's node reads; the
 // initiator's snapshot never decides what its agent runs there.
 const syncedVersions = new Map<string, number>()
+// The remote agent config version each member's last accepted push carried back (HC-05). Used as
+// baseVersion on the next edit so a concurrent owner edit is refused as config-conflict.
+const remoteConfigVersions = new Map<string, number>()
 const pushTeamSync: TeamSyncPusher = async (peerId, team) => {
   const transport = await peerChannels.channel(peerId)
   try {
     await transport.connect(peerId)
-    return await transport.call('teamSync.push', team)
+    const copy = await transport.call('teamSync.push', team) as { team?: { members?: SyncedMember[] } }
+    for (const member of copy?.team?.members ?? []) {
+      if (member.configVersion !== undefined) remoteConfigVersions.set(member.id, member.configVersion)
+    }
+    return copy
   } catch (error) {
     // A channel or peer failure is the node's state, not the team's: the version climbs regardless
     // and the next change carries it. Reported, never rethrown as a squad-edit failure — the caller
@@ -1839,7 +1916,8 @@ pushSquadSync = (squad: Squad): void => {
     originPeerId: nodeIdentity.nodeId,
     version,
     now: Date.now,
-    allowRemoteEdit: (memberId) => teamSync.canEditRemote(memberId)
+    allowRemoteEdit: (memberId) => teamSync.canEditRemote(memberId),
+    baseVersion: (memberId) => remoteConfigVersions.get(memberId)
   })
   syncedVersions.set(squad.id, version)
   // A member's nodeId is the peer record it runs on (as squads.dispatch reads it), so the targets
@@ -1892,7 +1970,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

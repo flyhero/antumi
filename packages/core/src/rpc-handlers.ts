@@ -14,13 +14,13 @@ import { AgentMemoryReviews } from './agent-memory-review'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { describeProjects } from './project-choices'
-import { isGitCheckout } from './delegation-worktree'
+import { isGitCheckout, uncommitted } from './delegation-worktree'
 import { checkRemoteDispatch } from './remote-work-executor'
 import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
+import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -239,7 +239,13 @@ export function createRpcHandlers(
   // bridge on this node's machine over the loopback link, once the owner has confirmed or refused.
   // The bridge holds the request open until then. Absent, the decision rides on the local record
   // alone and the bridge never hears of it (the other side times out, as before the mount).
-  pairPusher?: (requestId: string, kind: 'confirm' | 'refuse') => void
+  pairPusher?: (requestId: string, kind: 'confirm' | 'refuse') => void,
+  // The executor's human refusing this dispatch or stopping this node's session (FR-06/HC-04):
+  // stops the local session and carries the settled result back to the initiator.
+  refuseRemoteWork?: (work: RemoteWork, reason: 'refused' | 'cancelled') => Promise<void>,
+  // Called on the initiator when a paired executor pushes a settled result back (FR-05/HC-01):
+  // triggers the one-shot, read-only git fetch of the work's branch without blocking the result.
+  onRemoteResult?: (work: RemoteWork, result: RemoteWorkResult) => void
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -1022,26 +1028,35 @@ export function createRpcHandlers(
     // and the repository exist here, and the ref has not been taken already.
     'remoteWorks.dispatch': async (fields, connection) => {
       guardPeerCall(connection, 'remoteWorks.dispatch', fields)
-      // The executor's own checks before it takes the work (FR-03). A refusal settles the work with
-      // the protocol's reason; the initiator marks it failed and the leader may reassign.
-      checkRemoteDispatch(fields, {
+      // The executor's own checks before it takes the work (FR-03/HC-02). A refusal settles the work
+      // with the protocol's reason; the initiator marks it failed and the leader may reassign. The
+      // projects this node declares via projects.list are the only paths it accepts (HC-02).
+      const declaredProjects = projects.recent()
+      const selected = fields.repoPath ?? (declaredProjects.length === 1 ? declaredProjects[0] : undefined)
+      const repoPath = checkRemoteDispatch(fields, {
         peerPaired: peerService().list().some((peer) => peer.id === fields.peerId && peer.status !== 'revoked'),
         // The agent's existence is the executor's own check (FR-03): it knows what runs on this node.
         // The handler passes true here so the executor's check — not this one — refuses a missing agent.
         agentExists: true,
-        repoExists: fields.repoPath === undefined || existsSync(fields.repoPath),
-        repoIsGit: fields.repoPath === undefined || await isGitCheckout(fields.repoPath)
+        repoExists: selected === undefined || existsSync(selected),
+        repoIsGit: selected === undefined || await isGitCheckout(selected),
+        declaredProjects,
+        repoClean: selected === undefined || !existsSync(selected) || !await isGitCheckout(selected) ? undefined : (await uncommitted(selected)) === 0
       })
+      // A dispatch that omitted repoPath and met one declared project uses the inferred path from
+      // here on, so the session, branch and git facts all agree (HC-02).
+      const resolved = repoPath && repoPath !== fields.repoPath ? { ...fields, repoPath } : fields
       // The work is recorded first, so the executor's session has a work to ride back to (FR-03).
       // A dispatch the work service holds (a ref already taken) returns that work, never a second.
-      const work = remoteWorkService().dispatch(fields)
+      const work = remoteWorkService().dispatch(resolved)
       if (!remoteExecutor) return work
-      // Then the executor takes it under its ref and builds the session that runs it here (FR-03).
+      // Then the executor takes it under its ref and builds the session that runs it here (FR-03),
+      // creating its own branch from the current HEAD (FR-05/HC-01).
       // A refusal from the executor — no agent named, the agent not runnable here, no capacity —
       // settles the work failed with the protocol's reason, so the initiator marks it failed and
       // the leader may reassign (FR-03/FR-07).
       try {
-        await remoteExecutor.take(fields)
+        await remoteExecutor.take(resolved, work.id)
         remoteExecutor.tie(fields.squadRunId, fields.ref, work.id)
       } catch (error) {
         // A refusal from the executor settles the work failed with a reason the protocol says (FR-07):
@@ -1065,38 +1080,33 @@ export function createRpcHandlers(
     },
     'remoteWorks.retry': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.retry'); return remoteWorkService().retry(id) },
     'remoteWorks.cancel': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.cancel'); return remoteWorkService().cancel(id) },
-    // The leader's word back into a settled work's session (FR-05). The work must be settled: the
-    // word rides on a settled work's state, and a settled work goes back to running to carry it.
-    // A peer connection (this node is the executor, or a word arrives over a peer channel) resumes
-    // the session the work rides on; a leader's local connection dials the channel to the work's
-    // node and pushes the word there. A refusal on either side records the work as unable to
-    // continue — with the executor's reason when the session is gone, the channel's reason when
-    // the word could not ride — so the leader is told rather than losing the word silently.
+    // The executor's human refusing a dispatch or stopping this node's session (FR-06/HC-04).
+    // Local only — a paired node never gets this method on the wire. The settled result rides back
+    // to the initiator through refuseRemoteWork, using the same callback channel as a normal result.
+    'remoteWorks.refuse': async ({ id, reason }, connection) => {
+      if (connection.peer) throw new Rejection('not-allowed', '该方法不在跨机白名单内')
+      const settled = remoteWorkService().refuse(id, reason)
+      await refuseRemoteWork?.(settled, reason)
+      return settled
+    },
+    // The leader's word back into a delivered work's session (FR-05/HC-03). On the initiator, the
+    // channel pushes the word first so a failed push leaves the delivered work untouched; on the
+    // executor, the session resumes and its local record reopens with a controlled forward move.
     'remoteWorks.sendBack': async ({ id, text }, connection) => {
       guardPeerCall(connection, 'remoteWorks.sendBack')
-      const work = remoteWorkService().sendBack(id, text)
       if (connection.peer) {
-        try {
-          if (remoteExecutor) await remoteExecutor.resumeByWork(id, text)
-        } catch (error) {
-          if (error instanceof Rejection && error.reason === 'session-gone') {
-            remoteWorkService().fail(id, { reason: 'refused', detail: error.message })
-          }
-          throw error
-        }
-      } else if (sendBackPusher) {
-        try {
-          await sendBackPusher(work.peerId, id, text)
-        } catch (error) {
-          // The channel could not carry the word: the work is recorded as unable to continue,
-          // with the channel's reason (FR-06), and the refusal rides to the leader.
-          remoteWorkService().fail(id, { reason: 'offline', detail: error instanceof Error ? error.message : '节点通道不可用，无法传达领导指令' })
-          throw error
-        }
+        if (remoteExecutor) await remoteExecutor.resumeByWork(id, text)
+        return remoteWorkService().reopen(id)
       }
+      if (sendBackPusher) await sendBackPusher(remoteWorkService().get(id).peerId, id, text)
+      return remoteWorkService().sendBack(id, text)
+    },
+    'remoteWorks.deliverResult': (result, connection) => {
+      guardPeerCall(connection, 'remoteWorks.deliverResult')
+      const work = remoteWorkService().deliverResult(result)
+      if (connection.peer) onRemoteResult?.(work, result)
       return work
     },
-    'remoteWorks.deliverResult': (result, connection) => { guardPeerCall(connection, 'remoteWorks.deliverResult'); return remoteWorkService().deliverResult(result) },
     // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
     // nodes that hold its members; each keeps a read-only copy at the latest version. The push is
     // a cross-host call, so it passes the guard first (FR-07/FR-10).

@@ -30,6 +30,10 @@ export const RemoteWaitEvent = z.object({
   workId: z.string().min(1).max(200),
   kind: RemoteWaitKind,
   mode: RemoteWaitMode,
+  // The push round-trip (审批往返时延 = seenAt - requestedAt) and the human's own handling time
+  // (waitedMs) are separate measures (PRD 二节/HC-06).
+  requestedAt: z.number().optional(),
+  seenAt: z.number().nullable().optional(),
   waitedMs: z.number().int().nonnegative(),
   outcome: z.enum(['handled', 'expired', 'autoConfirmed'])
 })
@@ -47,6 +51,9 @@ export const RemoteWorkWait = z.object({
   mode: RemoteWaitMode,
   state: RemoteWaitState,
   startedAt: z.number(),
+  // When the remote human's card became visible; null until then (HC-06).
+  requestedAt: z.number().optional(),
+  seenAt: z.number().nullable().optional(),
   endedAt: z.number().nullable(),
   autoConfirmedAt: z.number().nullable()
 })

@@ -9,7 +9,15 @@ import { Rejection } from './rejection'
 
 // What the wait's timeout says about the work it caught (FR-04, D8②): the channels the node's
 // settings name are told, with the work, the kind, the mode and how long it waited.
-export type WaitNotice = { workId: string; kind: RemoteWaitKind; mode: RemoteWaitMode; waitedMs: number; outcome: 'expired' | 'autoConfirmed' }
+export type WaitNotice = {
+  workId: string
+  kind: RemoteWaitKind
+  mode: RemoteWaitMode
+  waitedMs: number
+  requestedAt?: number
+  seenAt?: number | null
+  outcome: 'expired' | 'autoConfirmed'
+}
 
 export type RemoteWorkWaitServiceOptions = {
   now?: () => number
@@ -44,10 +52,21 @@ export class RemoteWorkWaitService {
     const work = this.works.get(workId)
     if (work.state !== 'running' && work.state !== 'awaiting') throw new Rejection('not-running', '这项工作不在运行，不能进入等待')
     if (this.waiting(workId)) throw new Rejection('already-waiting', '这项工作已在等待')
-    const wait: RemoteWorkWait = { id: randomUUID(), workId, kind, mode, state: 'waiting', startedAt: this.now(), endedAt: null, autoConfirmedAt: null }
+    const at = this.now()
+    const wait: RemoteWorkWait = { id: randomUUID(), workId, kind, mode, state: 'waiting', startedAt: at, requestedAt: at, seenAt: null, endedAt: null, autoConfirmedAt: null }
     this.waits.set(workId, wait)
     this.works.patch(workId, { state: 'awaiting' })
     return wait
+  }
+
+  // The remote human's approval or question card became visible: the push round-trip ends here
+  // (`seenAt - requestedAt`), separate from how long the human then took (PRD 二节/HC-06).
+  seen(workId: string): RemoteWorkWait {
+    const wait = this.open(workId)
+    if (wait.seenAt !== null && wait.seenAt !== undefined) return wait
+    const seen: RemoteWorkWait = { ...wait, seenAt: this.now() }
+    this.waits.set(workId, seen)
+    return seen
   }
 
   // The remote human answered: the wait closes and the work goes on.
@@ -88,7 +107,13 @@ export class RemoteWorkWaitService {
     const wait = this.open(workId)
     if (wait.mode !== 'autoConfirm') throw new Rejection('not-auto-confirm', '该等待不是自动确认模式')
     const settled = this.settle(wait, 'autoConfirmed', this.now())
-    this.works.patch(workId, { state: 'autoConfirmed', error: { reason: 'timeout', detail: autoConfirmReason(wait.kind) } })
+    // `autoConfirmed` is terminal: the preset result is delivered to the leader through the work's
+    // result source, so the leader sees why the work ended instead of an empty hang (PRD 九/HC-03).
+    this.works.patch(workId, {
+      state: 'autoConfirmed',
+      result: autoConfirmReason(wait.kind),
+      error: { reason: 'timeout', detail: autoConfirmReason(wait.kind) }
+    })
     this.trail(wait, 'auto_confirmed')
     this.notify(wait, 'autoConfirmed')
     return settled
@@ -129,10 +154,22 @@ export class RemoteWorkWaitService {
 
   private trail(wait: RemoteWorkWait, kind: Parameters<PeerAuditStore['record']>[0]['kind']): void {
     const work = this.works.get(wait.workId)
-    this.audit.record({ kind, peerId: work.peerId, data: { workId: wait.workId, kind: wait.kind, mode: wait.mode, waitedMs: this.now() - wait.startedAt } })
+    this.audit.record({
+      kind, peerId: work.peerId,
+      data: {
+        workId: wait.workId, kind: wait.kind, mode: wait.mode,
+        requestedAt: wait.requestedAt, seenAt: wait.seenAt ?? null,
+        waitedMs: this.now() - wait.startedAt
+      }
+    })
   }
 
   private notify(wait: RemoteWorkWait, outcome: WaitNotice['outcome']): void {
-    this.onNotify?.({ workId: wait.workId, kind: wait.kind, mode: wait.mode, waitedMs: this.now() - wait.startedAt, outcome })
+    this.onNotify?.({
+      workId: wait.workId, kind: wait.kind, mode: wait.mode,
+      waitedMs: this.now() - wait.startedAt,
+      requestedAt: wait.requestedAt, seenAt: wait.seenAt ?? null,
+      outcome
+    })
   }
 }

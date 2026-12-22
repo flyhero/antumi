@@ -591,6 +591,9 @@ export const rpcMethods = {
   'remoteWorks.query': { params: z.object({ ref: z.string().min(1).max(200) }), result: RemoteWork },
   'remoteWorks.retry': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
   'remoteWorks.cancel': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
+  // The executor's human refusing this dispatch or stopping this node's session (FR-06/HC-04):
+  // local to the executor; the settled result rides back to the initiator over remoteWorks.deliverResult.
+  'remoteWorks.refuse': { params: z.object({ id: z.string().uuid(), reason: z.enum(['refused', 'cancelled']) }), result: RemoteWork },
   // A leader's word sent back into a settled work's conversation (FR-05): the executor's session
   // goes on with it, or the work is recorded as unable to continue.
   'remoteWorks.sendBack': { params: z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(4000) }), result: RemoteWork },

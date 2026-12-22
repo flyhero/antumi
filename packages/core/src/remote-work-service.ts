@@ -62,6 +62,7 @@ export class RemoteWorkService {
     const work: RemoteWork = {
       id: randomUUID(), squadRunId: fields.squadRunId, memberId: fields.memberId, peerId: fields.peerId,
       ref: fields.ref, state: peer.status === 'paired' ? 'running' : 'queued',
+      repoPath: fields.repoPath,
       instruction: fields.instruction, capability: fields.capability, retryOf: null, attempts: 1,
       result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
     }
@@ -84,11 +85,15 @@ export class RemoteWorkService {
     if (exhausted) throw new Rejection(exhausted, '重试次数已用尽，请改派其他成员或终止')
     const peer = this.peers.get(previous.peerId)
     const at = this.now()
+    // A cancelled work does not consume the three explicit retries (PRD 九, HC-03): retrying it
+    // starts a fresh chain at its first attempt, while a failed or timed-out work keeps its count.
+    const fresh = previous.state === 'cancelled'
     // The attempts count up the chain: the first work and its three retries are four attempts of
     // one work (FR-06), so the retry carries the count the one before it reached.
     const retry: RemoteWork = {
       ...previous, id: randomUUID(), state: peer.status === 'paired' ? 'running' : 'queued',
-      retryOf: previous.id, attempts: previous.attempts + 1, result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
+      retryOf: fresh ? null : previous.id, attempts: fresh ? 1 : previous.attempts + 1,
+      result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
     }
     this.works.save(retry)
     this.trail('remote_work_dispatched', previous.peerId, { squadRunId: previous.squadRunId, ref: previous.ref, capability: previous.capability, retryOf: previous.id })
@@ -129,19 +134,50 @@ export class RemoteWorkService {
     return delivered
   }
 
-  // A leader's word back into a settled work's conversation (FR-05): the session goes on, or the
-  // work is recorded as unable to continue when the session is gone.
+  // A leader's word back into a delivered work's conversation (FR-05/HC-03): the explicit
+  // `delivered→running` recovery is the only way out of delivered. When the executor's session is
+  // gone, delivered stays delivered — a terminal state is never rewritten to failed — and the
+  // caller tells the leader the word could not be carried.
   sendBack(id: string, text: string, options: { sessionGone?: boolean } = {}): RemoteWork {
     const work = this.works.get(id)
-    if (remoteWorkOpen(work)) throw new Rejection('not-settled', '这项工作尚未结束')
+    if (work.state !== 'delivered') throw new Rejection('not-delivered', '只有待验收的远端工作可以打回')
     if (options.sessionGone) {
-      const gone = this.works.patch(id, { state: 'failed', error: { reason: 'refused', detail: '远端会话已结束，无法继续' } })
-      this.onChanged(gone)
-      return gone
+      this.trail('remote_work_refused', work.peerId, { workId: id, reason: 'session-gone' })
+      throw new Rejection('session-gone', '远端会话已结束，无法继续')
     }
+    if (!remoteWorkStateAllows(work.state, 'running')) throw new Rejection('invalid-transition', '工作状态不允许打回')
     const resumed = this.works.patch(id, { state: 'running', result: null, error: null, git: null, delivered: false })
     this.onChanged(resumed)
     return resumed
+  }
+
+  // The executor's own record resuming when the initiator sends a word back (FR-05/HC-03): the
+  // executor's work settled at `completed` locally, while the initiator holds the authoritative
+  // `delivered` state. A controlled `completed→running` lets the next turn settle again.
+  reopen(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state !== 'completed' && work.state !== 'delivered') throw new Rejection('not-settled', '这项工作尚未结束，不能恢复')
+    if (!remoteWorkStateAllows(work.state, 'running')) throw new Rejection('invalid-transition', '工作状态不允许恢复')
+    const resumed = this.works.patch(id, { state: 'running', result: null, error: null, git: null, delivered: false })
+    this.onChanged(resumed)
+    return resumed
+  }
+
+  // The executor's human refuses this dispatch or stops this node's session (FR-06/HC-04):
+  // `refused` settles the work failed for the leader to reassign; `cancelled` is a terminal state
+  // that does not consume the three explicit retries. A terminal work is never rewritten.
+  refuse(id: string, reason: 'refused' | 'cancelled'): RemoteWork {
+    const work = this.works.get(id)
+    if (!remoteWorkOpen(work)) throw new Rejection('not-open', '这项工作已结束')
+    if (!remoteWorkStateAllows(work.state, reason === 'refused' ? 'failed' : 'cancelled')) {
+      throw new Rejection('invalid-transition', '工作状态不允许该操作')
+    }
+    const settled = reason === 'refused'
+      ? this.works.patch(id, { state: 'failed', error: { reason: 'refused', detail: '远端主人类拒绝本次派活' } })
+      : this.works.patch(id, { state: 'cancelled' })
+    this.trail('remote_work_refused', work.peerId, { workId: id, reason, squadRunId: work.squadRunId, ref: work.ref })
+    this.onChanged(settled)
+    return settled
   }
 
   // The channel to a peer dropped (FR-06): its running work goes unreachable; the peer's own work

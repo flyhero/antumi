@@ -35,7 +35,13 @@ export const SyncedMember = z.object({
   nodeId: z.string().uuid().nullable().optional(),
   // Whether the initiator may edit this member's agent config on its node (FR-09, D7); true by
   // default. The owner's own fields (OWNER_FIELDS) ignore it.
-  allowRemoteEdit: z.boolean().default(true)
+  allowRemoteEdit: z.boolean().default(true),
+  // The remote agent config version this edit was based on (FR-09/HC-05). A push whose baseVersion
+  // is behind the remote's version is refused as config-conflict, never field-merged.
+  baseVersion: z.number().int().nonnegative().optional(),
+  // The remote agent config version after an accepted push, carried back so the initiator's next
+  // edit can set its baseVersion without another round trip (HC-05).
+  configVersion: z.number().int().nonnegative().optional()
 })
 export type SyncedMember = z.infer<typeof SyncedMember>
 
@@ -87,4 +93,30 @@ export function syncFieldAllowed(field: string): boolean {
 // The version a push may keep: the greater of the two, an older one dropped (FR-09, RK-08).
 export function nextSyncVersion(current: number, incoming: number): number {
   return Math.max(current, incoming)
+}
+
+// Narrowest to widest (FR-09/HC-05). A remote push may never widen a mode past what the agent's
+// owner set and what the agent supports; everything is first narrowed to the agent's offer.
+export const PERMISSION_MODE_RANK: Readonly<Record<ChatPermissionMode, number>> = {
+  'read-only': 0, readOnly: 1, plan: 2, ask: 3,
+  acceptEdits: 4, dontAsk: 5, auto: 6, 'workspace-write': 7,
+  fullAccess: 8, bypass: 9, 'danger-full-access': 10
+}
+export function permissionModeWiderThan(wanted: ChatPermissionMode, ceiling: ChatPermissionMode): boolean {
+  return PERMISSION_MODE_RANK[wanted] > PERMISSION_MODE_RANK[ceiling]
+}
+
+// Narrows `wanted` to what the remote agent offers, then checks it against the owner's ceiling.
+// `widened: true` means even the narrowed mode is wider than the ceiling and the push is refused
+// with `permission-widened` (FR-09/HC-05).
+export function narrowPermissionMode(
+  wanted: ChatPermissionMode,
+  offered: readonly ChatPermissionMode[],
+  ceiling: ChatPermissionMode | null
+): { mode: ChatPermissionMode | null; widened: boolean } {
+  const order = (a: ChatPermissionMode, b: ChatPermissionMode) => PERMISSION_MODE_RANK[a] - PERMISSION_MODE_RANK[b]
+  const atMost = offered.filter((mode) => PERMISSION_MODE_RANK[mode] <= PERMISSION_MODE_RANK[wanted]).sort(order)
+  const mode = offered.length ? (atMost.at(-1) ?? [...offered].sort(order)[0]!) : wanted
+  if (ceiling !== null && permissionModeWiderThan(mode, ceiling)) return { mode: null, widened: true }
+  return { mode, widened: false }
 }

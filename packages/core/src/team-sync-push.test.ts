@@ -68,7 +68,7 @@ describe('team sync push (FR-09)', () => {
     // Nothing outside the whitelist rides: no credentials, no local paths.
     for (const member of built.members) {
       for (const key of Object.keys(member)) {
-        if (!['id', 'name', 'nodeId', 'allowRemoteEdit', ...SYNC_FIELDS].includes(key)) throw new Error(`member carries ${key}`)
+        if (!['id', 'name', 'nodeId', 'allowRemoteEdit', 'baseVersion', 'configVersion', ...SYNC_FIELDS].includes(key)) throw new Error(`member carries ${key}`)
       }
     }
     for (const key of Object.keys(built)) {

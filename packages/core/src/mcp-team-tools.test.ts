@@ -19,11 +19,77 @@ describe('team tools', () => {
     const tools = teamToolsOverCore(async (action) => action(rpc), parent)
     const run = (name: string, input: Record<string, unknown>) => tools.find((tool) => tool.spec.name === name)!.run(input)
     expect((await run('antumi_team_list', {})).isError).toBe(false)
-    expect((await run('antumi_team_dispatch', { id: squad, squadId: squad, instruction: 'Do the work', ref: 'once', permissionMode: 'bypass', projectPaths: ['/private'] })).isError).toBe(true)
+    expect((await run('antumi_team_dispatch', { id: squad, squadId: squad, instruction: 'Do the work', ref: 'once', permissionMode: 'bypass', projectPaths: ['/private'], projects: ['/private'] })).isError).toBe(true)
     expect(sent.at(-1)).toEqual({ id: expect.any(Number), method: 'squadCalls.dispatch', params: { id: parent, squadId: squad, instruction: 'Do the work', ref: 'once' } })
     await run('antumi_team_status', {})
     expect(sent.at(-1)).toMatchObject({ method: 'squadCalls.list', params: { id: parent, read: true } })
     await run('antumi_team_cancel', { id: squad, callId: squad })
     expect(sent.at(-1)).toMatchObject({ method: 'squadCalls.cancel', params: { id: parent, callId: squad } })
+  })
+
+  it('exposes and forwards projects only when core advertises squad-call-projects', async () => {
+    const parent = '11111111-1111-4111-8111-111111111111'
+    const squad = '22222222-2222-4222-8222-222222222222'
+    const call = {
+      id: '33333333-3333-4333-8333-333333333333',
+      parentId: parent,
+      taskId: 't1',
+      ref: 'r1',
+      squad: {
+        id: squad,
+        name: 'Delivery',
+        leaderId: '44444444-4444-4444-8444-444444444444',
+        members: [
+          { id: '44444444-4444-4444-8444-444444444444', name: 'Leader', agent: 'claude', capability: 'readOnly' },
+          { id: '55555555-5555-4555-8555-555555555555', name: 'Developer', agent: 'claude', capability: 'develop' }
+        ],
+        archivedAt: null,
+        createdAt: 1,
+        updatedAt: 1
+      },
+      instruction: 'Deploy',
+      images: [],
+      sources: [{ path: '/work/service', base: 'abc', reference: false }],
+      permissionMode: 'acceptEdits',
+      allowBypass: false,
+      runId: null,
+      state: 'queued',
+      result: null,
+      error: null,
+      version: 0,
+      deliveredVersion: 0,
+      outcomes: [],
+      createdAt: 1,
+      updatedAt: 1
+    }
+    const sent: { method: string; params: unknown }[] = []
+    const client = createRpcClient((text) => {
+      const frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() }).parse(JSON.parse(text))
+      sent.push(frame)
+      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: call })))
+    })
+    const rpc: RpcConnection = { ...client, features: ['squad-calls', 'squad-call-projects', 'caller-permission-mode'], close: () => {}, closed: new Promise(() => {}) }
+    const dispatchOf = (features: string[]) => teamToolsOverCore(async (action) => action(rpc), parent, features).find((tool) => tool.spec.name === 'antumi_team_dispatch')!
+
+    const older = dispatchOf(['squad-calls'])
+    expect(JSON.stringify(older.spec.inputSchema)).not.toContain('"projects"')
+    expect(older.spec.description).not.toContain('projects')
+    expect((await older.run({ squadId: squad, instruction: 'Deploy', ref: 'r0', projects: ['/work/service'] })).isError).toBe(false)
+    expect(sent.at(-1)).toEqual({
+      id: expect.any(Number),
+      method: 'squadCalls.dispatch',
+      params: { id: parent, squadId: squad, instruction: 'Deploy', ref: 'r0' }
+    })
+
+    const newer = dispatchOf(['squad-calls', 'squad-call-projects', 'caller-permission-mode'])
+    expect(JSON.stringify(newer.spec.inputSchema)).toContain('"projects"')
+    expect(newer.spec.description).toContain('projects')
+    expect((await newer.run({ squadId: squad, instruction: 'Deploy', ref: 'r1', projects: ['/work/service'], permissionMode: 'acceptEdits' })).isError).toBe(false)
+    expect(sent.at(-1)).toEqual({
+      id: expect.any(Number),
+      method: 'squadCalls.dispatch',
+      params: { id: parent, squadId: squad, instruction: 'Deploy', ref: 'r1', projects: ['/work/service'], permissionMode: 'acceptEdits' }
+    })
+    expect((await newer.run({ squadId: squad, instruction: 'Deploy', ref: 'r2', projects: [] })).isError).toBe(true)
   })
 })

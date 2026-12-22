@@ -7,7 +7,7 @@ export function OverviewEntry() {
   const open = useCore((s) => s.overviewOpen)
   const count = useOverview().counts.mine
   return (
-    <button type="button" className="inbox-entry overview-entry" aria-current={open}
+    <button type="button" className="inbox-entry overview-entry" aria-current={open} data-tour-target="overview"
       title={t('OverviewEntry.overview', { value1: count ? t('OverviewEntry.itemsNeedYourResponse', { count: count }) : '' })}
       aria-label={t('OverviewEntry.overview', { value1: count ? t('OverviewEntry.itemsNeedYourResponse', { count: count }) : '' })} onClick={openOverview}>
       <DashboardIcon />

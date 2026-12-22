@@ -147,6 +147,7 @@ type Draft = {
   reportTasks: boolean | undefined
   taskProfileId: string | null
   cards: boolean; owners: string; cardStart: boolean; cardReview: TaskCardReview | 'none'
+  showExecutionStats: boolean
   tools: string[]; docKind: DocLocation['kind']; docValue: string; docAccess: DocAccess
   followUps: boolean
   dailyPerUser: string; dailyTotal: string; maxConcurrent: string; turnTimeoutSec: string
@@ -201,6 +202,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     cards: !!channel?.taskCards, owners: (channel?.ownerUsers ?? []).join('\n'),
     cardStart: channel?.taskCards?.start ?? true,
     cardReview: channel?.taskCards ? channel.taskCards.review ?? 'none' : 'ownerOrAsker',
+    showExecutionStats: channel?.showExecutionStats === true,
     followUps: channel?.followUps ?? false,
     tools: channel?.platformTools ?? [], docKind: channel?.docLocation?.kind ?? 'wikiNode', docValue: channel?.docLocation?.value ?? '', docAccess: channel?.docAccess ?? 'edit',
     dailyPerUser: String(channel?.dailyPerUser ?? CHANNEL_DEFAULTS.dailyPerUser), dailyTotal: String(channel?.dailyTotal ?? CHANNEL_DEFAULTS.dailyTotal),
@@ -240,7 +242,8 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       } : {}),
       ...(cardsSupported ? {
         ownerUsers: lines(draft.owners),
-        taskCards: draft.cards ? { start: draft.cardStart, review: draft.cardReview === 'none' ? null : draft.cardReview } : null
+        taskCards: draft.cards ? { start: draft.cardStart, review: draft.cardReview === 'none' ? null : draft.cardReview } : null,
+        showExecutionStats: draft.showExecutionStats
       } : {}),
       dailyPerUser: Number(draft.dailyPerUser), dailyTotal: Number(draft.dailyTotal), maxConcurrent: Number(draft.maxConcurrent), turnTimeoutSec: Number(draft.turnTimeoutSec),
       // Left out where it is not offered, which keeps what the channel has.
@@ -332,6 +335,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       <p className="squad-block-hint muted">{t(`AgentChannels.${platform}.ids`)}</p>
       <Option checked={draft.allowDirect} onChange={(allowDirect) => setDraft({ ...draft, allowDirect })} label={t('AgentChannels.allowDirect')} />
       {followUpsSupported && <Option checked={draft.followUps} onChange={(followUps) => setDraft({ ...draft, followUps })} label={t('AgentChannels.followUps')} info={t('AgentChannels.followUpsHint')} />}
+      {cardsSupported && <Option checked={draft.showExecutionStats} onChange={(showExecutionStats) => setDraft({ ...draft, showExecutionStats })} label={t('AgentChannels.showExecutionStats')} info={t('AgentChannels.showExecutionStatsHint')} />}
       {followUpsSupported && draft.followUps && descriptor.followUpScopes && <div className="agent-channel-needs">
         <p className="squad-block-hint muted">{t('AgentChannels.followUpsScope', { scope: descriptor.followUpScopes.join(t('labels.listSeparator')) })}</p>
         <CopyButton text={JSON.stringify({ scopes: { tenant: descriptor.followUpScopes, user: [] } }, null, 2)} label={t('AgentChannels.copyScopes')}>{t('AgentChannels.copyScopes')}</CopyButton>

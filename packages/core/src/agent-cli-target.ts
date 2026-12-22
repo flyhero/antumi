@@ -193,8 +193,11 @@ export async function resolveCliTarget(agent: AgentKind, environment: Environmen
 const Latest = z.object({ version: z.string().optional(), tag_name: z.string().optional(), versions: z.object({ stable: z.string().nullable() }).optional() })
 export async function latestCliVersion(target: CliTarget, fetchImpl?: typeof fetch): Promise<string | null> {
   if (!target.latestUrl) return null
-  const response = await (fetchImpl ?? (target.agent ? fetchWithAgentProxy.bind(null, target.agent) : fetch))(target.latestUrl, { signal: AbortSignal.timeout(5000), headers: { Accept: 'application/json', 'User-Agent': 'Antumi-CLI-Maintenance' } })
+  const response = await (fetchImpl ?? (target.agent ? fetchWithAgentProxy.bind(null, target.agent) : fetch))(target.latestUrl, { signal: AbortSignal.timeout(5000), headers: { Accept: 'application/json, text/plain', 'User-Agent': 'Antumi-CLI-Maintenance' } })
   if (!response.ok) throw new Error('agent-cli-network')
-  const json = Latest.parse(await response.json())
+  const body = await response.text()
+  // Some feeds (Claude's) answer with the bare version as plain text.
+  if (/^\s*v?\d[\w.+-]*\s*$/.test(body)) return cliVersion(body)
+  const json = Latest.parse(JSON.parse(body))
   return cliVersion(json.version ?? json.versions?.stable ?? json.tag_name?.replace(target.tagPrefix ?? /^v/, '') ?? '')
 }

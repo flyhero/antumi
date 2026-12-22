@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type OpenDialogOptions, type WebContents } from 'electron'
 import { z } from 'zod'
-import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, type CoreEndpoint } from '@antumi/protocol'
+import { agentDescriptor, AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, isAgentKind, type CoreEndpoint } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
 import { decodePreviewRequestPath } from '../shared/preview-path'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
@@ -82,7 +82,7 @@ const backend = new AppBackend({
     }
   },
   onCoreReady: broadcastCoreReady,
-  // From source: pack-linux-backend's output, to try a backend in WSL or on a server.
+  // From source: pack-linux-backend's and pack-mac-backend's output, to try a backend in WSL or on a server.
   ...(process.env.ANTUMI_LINUX_BACKEND ? { linuxBackendFolder: process.env.ANTUMI_LINUX_BACKEND } : {}),
   ...(process.env.ANTUMI_SSH_CONFIG ? { sshConfig: process.env.ANTUMI_SSH_CONFIG } : {})
 })
@@ -773,6 +773,18 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
   if (!validVoiceSender(event) || typeof url !== 'string' || !/^https:\/\//i.test(url)) return false
   await shell.openExternal(url)
   return true
+})
+
+// Opens the app the user checks in in, by the link its descriptor names (Windows only): the page never gives a link.
+ipcMain.handle('antumi:open-checkin-app', async (event, agent: unknown) => {
+  const url = typeof agent === 'string' && isAgentKind(agent) ? agentDescriptor(agent).nativeCheckin?.appUrl : undefined
+  if (!validVoiceSender(event) || process.platform !== 'win32' || !url) return false
+  try {
+    await shell.openExternal(url)
+    return true
+  } catch {
+    return false
+  }
 })
 
 ipcMain.handle('antumi:core-endpoint', () => {

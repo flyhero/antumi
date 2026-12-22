@@ -8,6 +8,7 @@ import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import { agentCallOpen, agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
+import { BACKGROUND_WAIT_MS } from './background-work'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentMemoryStore } from './agent-memory-store'
 import { TaskStore } from './task-store'
@@ -1456,9 +1457,63 @@ describe('reusable agent roles and delegated work', () => {
     const child = chats.get(call.conversationId)
     background(child.sessionId!, 'bg-child', 'pnpm preview')
     complete(child.sessionId!, 'The preview is up on port 4173')
+    // Its agent would wake when the command ends: the call waits for that, until the cap runs out.
+    await profiles.reconcile()
+    expect(store.call(call.id).state).toBe('running')
+    expect(chats.get(child.id).sessionId).not.toBeNull()
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + BACKGROUND_WAIT_MS)
+    await profiles.reconcile()
+    vi.restoreAllMocks()
     await waitFor(() => store.call(call.id).delivered)
     expect(store.call(call.id).state).toBe('completed')
-    expect(store.call(call.id).result).toMatch(/^The preview is up on port 4173\n\n.*pnpm preview/)
+    expect(store.call(call.id).result).toMatch(/^The preview is up on port 4173\n\n（等后台工作超过 30 分钟.*pnpm preview/)
+    expect(chats.get(child.id).sessionId).toBeNull()
+  })
+
+  it('reads a member\'s result from the turn its background work wakes', async () => {
+    const call = await profiles.dispatch(parentId, reviewer.id, 'Run the slow tests')
+    await waitFor(() => store.call(call.id).state === 'running')
+    const child = chats.get(call.conversationId)
+    const session = child.sessionId!
+    background(session, 'bg-tests', 'pnpm test:slow')
+    complete(session, 'Tests started in the background')
+    await profiles.reconcile()
+    expect(store.call(call.id).state).toBe('running')
+    daemon.emit(session, { type: 'system', subtype: 'task_notification', task_id: 'task-bg-tests', tool_use_id: 'bg-tests', status: 'completed', summary: 'done' })
+    await profiles.reconcile()
+    expect(store.call(call.id).state).toBe('running')
+    daemon.emit(session, { type: 'system', subtype: 'init', session_id: session })
+    complete(session, 'All 40 slow tests pass')
+    await waitFor(() => store.call(call.id).state === 'completed')
+    expect(store.call(call.id).result).toBe('All 40 slow tests pass')
+    expect(chats.get(child.id).sessionId).toBeNull()
+  })
+
+  it('reads the turn it ended on when the user stopped the background work it waited on', async () => {
+    const call = await profiles.dispatch(parentId, reviewer.id, 'Run the slow tests')
+    await waitFor(() => store.call(call.id).state === 'running')
+    const child = chats.get(call.conversationId)
+    background(child.sessionId!, 'bg-tests', 'pnpm test:slow')
+    complete(child.sessionId!, 'Tests started in the background')
+    await profiles.reconcile()
+    expect(store.call(call.id).state).toBe('running')
+    await chats.stopBackground(child.id, 't:bg-tests')
+    daemon.emit(child.sessionId!, { type: 'system', subtype: 'task_notification', task_id: 'task-bg-tests', tool_use_id: 'bg-tests', status: 'stopped', summary: 'stopped' })
+    await waitFor(() => store.call(call.id).state === 'completed')
+    expect(store.call(call.id).result).toMatch(/^Tests started in the background\n\n（用户停止了成员的后台命令，它不会再跑完：.+）$/)
+  })
+
+  it('cancels a member waiting on its background work at once', async () => {
+    const call = await profiles.dispatch(parentId, reviewer.id, 'Run the slow tests')
+    await waitFor(() => store.call(call.id).state === 'running')
+    const child = chats.get(call.conversationId)
+    background(child.sessionId!, 'bg-tests', 'pnpm test:slow')
+    complete(child.sessionId!, 'Tests started in the background')
+    await profiles.reconcile()
+    expect(store.call(call.id).state).toBe('running')
+    await profiles.cancel(parentId, call.id)
+    expect(store.call(call.id).state).toBe('cancelled')
     expect(chats.get(child.id).sessionId).toBeNull()
   })
 

@@ -34,6 +34,8 @@ function fakeChats(found: Conversation = conversation()) {
     continue: vi.fn(async () => { order.push('continue'); return found }),
     send: vi.fn(async () => { order.push('send') }),
     create: vi.fn(async (..._args: Parameters<PluginConversationDeps['chats']['create']>) => found),
+    rename: vi.fn(() => found),
+    setArchived: vi.fn(async () => found),
     startModesFor: vi.fn(async () => ['ask' as const, 'acceptEdits' as const, 'bypass' as const]),
     runScheduled: vi.fn(),
     markUnattended: vi.fn(),
@@ -48,6 +50,7 @@ function setup(found?: Conversation, settings: ReturnType<PluginConversationDeps
   const host = new PluginHost()
   host.register(pluginConversationMethods({
     chats, origins, settings: () => settings, recentProjects: () => ['/code/app'], limits: new PluginRateLimits(),
+    interrupt: async () => {}, archiveQuestion: async () => null,
     profiles: { saved: (id) => (id === profile.id ? profile : null), heldMode: async () => held }
   }))
   const call = (method: string, params: unknown, scopes = ['conversations:read', 'conversations:content', 'conversations:send']) => host.call({ manifest: manifest(scopes), signal: AbortSignal.timeout(5000) }, method, params)

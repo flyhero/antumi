@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
-import { AgentKind, AutoInvestigationConfig, ChatPermissionMode, DEFAULT_INVESTIGATION_PROMPT, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, agentSupportsReadOnly, checkHubProfile, checkHubSquad, hubLeader, type Squad, type AgentProfile, type AutoInvestigationInfo, type AutoInvestigationRun } from '@antumi/protocol'
+import { AgentKind, AutoInvestigationConfig, ChatPermissionMode, DEFAULT_INVESTIGATION_PROMPT, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, agentSupportsReadOnly, checkHubProfile, checkHubSquad, hubLeader, isFilterSet, type AutoInvestigationFilter, type Squad, type AgentProfile, type AutoInvestigationInfo, type AutoInvestigationRun } from '@antumi/protocol'
 import { getLanguage, getLocale, t } from '../i18n'
 import { perform, selectConversation, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -20,6 +20,14 @@ import { sourceRunStopText } from '../source-run-stop'
 import { AgentIcon, BoltIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
 import { AgentAvatar } from './AgentAvatar'
 import { bareHubRunMode, hubChoices, hubRunMode, withCoordinator, type CoordinatorChoice } from '../source-hub'
+
+const FILTER_FIELDS = [
+  { key: 'types', label: 'SourceAutomation.filterTypes', placeholder: 'SourceAutomation.filterTypesHint' },
+  { key: 'priorities', label: 'SourceAutomation.filterPriorities', placeholder: 'SourceAutomation.filterPrioritiesHint' },
+  { key: 'statuses', label: 'SourceAutomation.filterStatuses', placeholder: 'SourceAutomation.filterStatusesHint' },
+  { key: 'titleIncludes', label: 'SourceAutomation.filterTitleIncludes', placeholder: 'SourceAutomation.filterTitleIncludesHint' },
+  { key: 'titleExcludes', label: 'SourceAutomation.filterTitleExcludes', placeholder: 'SourceAutomation.filterTitleExcludesHint' }
+] as const
 
 const REASONS = {
   'daily-limit': 'AutoInvestigation.dailyLimitReached', 'agent-capacity': 'AutoInvestigation.capacity',
@@ -249,6 +257,62 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   </dialog>
 }
 
+// Words typed with commas between them. The text is kept as typed, so a comma does not vanish before the next word.
+const splitWords = (text: string) => [...new Set(text.split(/[,，、]/).map((word) => word.trim().slice(0, 100)).filter(Boolean))].slice(0, 50)
+
+function FilterWords({ label, placeholder, words, onChange }: { label: string; placeholder: string; words: string[] | undefined; onChange: (words: string[] | undefined) => void }) {
+  const [text, setText] = useState((words ?? []).join(', '))
+  const shown = (words ?? []).join('\n')
+  useEffect(() => {
+    if (splitWords(text).join('\n') !== shown) setText(shown.split('\n').filter(Boolean).join(', '))
+  }, [shown])
+  return <label className="modal-field"><span className="modal-label">{label}</span>
+    <input className="input" type="text" value={text} placeholder={placeholder} onBlur={() => setText(splitWords(text).join(', '))} onChange={(event) => {
+      setText(event.target.value)
+      const next = splitWords(event.target.value)
+      onChange(next.length ? next : undefined)
+    }} /></label>
+}
+
+function filterSummary(filter: AutoInvestigationFilter | undefined): string {
+  const parts = FILTER_FIELDS.flatMap(({ key, label }) => {
+    const words = filter?.[key]
+    return words?.length ? [`${t(label)} ${words.join(', ')}`] : []
+  })
+  return parts.length ? parts.join(' · ') : t('SourceAutomation.filterAny')
+}
+
+function FilterDialog({ filter, onApply, onClose }: { filter: AutoInvestigationFilter | undefined; onApply: (filter: AutoInvestigationFilter) => void; onClose: () => void }) {
+  const titleId = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [draft, setDraft] = useState<AutoInvestigationFilter>(filter ?? {})
+  useOccludesBrowser()
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+  const close = () => { dialog.current?.close(); onClose() }
+  return <dialog ref={dialog} className="modal source-coordinator-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
+    <form className="modal-body" onSubmit={(event) => {
+      event.preventDefault()
+      dialog.current?.close()
+      onApply(draft)
+    }}>
+      <header className="modal-header"><h2 id={titleId}>{t('SourceAutomation.filterConfigure')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button></header>
+      <p className="settings-field-hint">{t('SourceAutomation.filterHint')}</p>
+      <div className="source-filter-fields">
+        {FILTER_FIELDS.map(({ key, label, placeholder }) => <FilterWords key={key} label={t(label)} placeholder={t(placeholder)} words={draft[key]} onChange={(words) => setDraft((known) => ({ ...known, [key]: words }))} />)}
+      </div>
+      <footer className="modal-footer source-filter-footer">
+        <button type="button" className="button ghost" disabled={!isFilterSet(draft)} onClick={() => setDraft({})}>{t('SourceAutomation.filterClear')}</button>
+        <button type="button" className="button ghost" onClick={close}>{t('ChatCommandSettings.cancel')}</button>
+        <button type="submit" className="button primary">{t('SourceAutomation.applyCoordinator')}</button>
+      </footer>
+    </form>
+  </dialog>
+}
+
 export function AutoInvestigationSettings({ provider, instance, info, connected }: { provider: string; instance: string; info: AutoInvestigationInfo | undefined; connected: boolean }) {
   const id = useId()
   const rpc = useCore((s) => s.rpc)
@@ -264,6 +328,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState(false)
   const [editing, setEditing] = useState<CoordinatorConfig | null>(null)
+  const [filtering, setFiltering] = useState(false)
   const selected = editing ?? draft
   const squads = teams && Object.values(teams).filter((each) => each.archivedAt === null || each.id === draft.squadId)
     .map((each) => ({ ...each, members: resolveSquadRoster(each, agents) })).sort((a, b) => a.name.localeCompare(b.name))
@@ -279,6 +344,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   if (!rpc?.features.includes('source-auto-investigation')) return null
   const autoFix = draft.autoFix ?? { enabled: false }
   const tasksSupported = rpc.features.includes('source-hub-tasks')
+  const filterSupported = rpc.features.includes('source-auto-filter')
   const coordinator = draft.agent ? agentDescriptor(draft.agent) : null
   const configuredMode = coordinator ? bareHubRunMode(draft.permissionMode, coordinator.discussionMode, configuredPermissions) : draft.permissionMode
   const mode = restrictPermissions && configuredMode !== coordinator?.discussionMode && configuredMode !== coordinator?.readOnlyMode ? coordinator?.readOnlyMode : configuredMode
@@ -326,6 +392,12 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
         {steps.map((step) => <li key={step}><ChevronRightIcon /><span>{t(step)}</span></li>)}
       </ol>
       <div className="source-automation-controls">
+        {filterSupported && <SettingsRow label={t('SourceAutomation.filter')} description={t('SourceAutomation.filterRowHint')} control={() => (
+          <div className="source-coordinator-summary">
+            <span>{filterSummary(draft.filter)}</span>
+            <button type="button" className="button" aria-haspopup="dialog" aria-label={t('SourceAutomation.filterConfigure')} disabled={busy} onClick={() => setFiltering(true)}>{t('SourceAutomation.configure')}</button>
+          </div>
+        )} />}
         <SettingsRow label={t('SourceFix.coordinator')} description={t(autoFix.enabled && !taskFirst ? 'SourceFix.coordinatorHint' : 'SourceAutomation.agentHint')} control={() => (
           <div className="source-coordinator-summary">
             <span>{coordinatorSummary}</span>
@@ -348,6 +420,11 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
     {info && <AutoInvestigationSummary info={info} />}
     <div className="settings-form-footer source-automation-footer">{dirty && <span className="settings-field-hint" role="status">{t('SourceAutomation.unsaved')}</span>}<button type="button" className="button primary" disabled={busy || !dirty || !Number.isInteger(draft.dailyLimit) || draft.dailyLimit < 1 || draft.dailyLimit > 100 || (draft.enabled && (!draft.agent || (restrictPermissions && !agentSupportsReadOnly(draft.agent)) || (!taskFirst && !autoFix.enabled && !draft.projectPaths.length)))} onClick={() => void save()}>{busy ? t('AutoInvestigation.saving') : t('AutoInvestigation.save')}</button></div>
     {history && <AutoInvestigationHistory provider={provider} instance={instance} onClose={() => setHistory(false)} />}
+    {filtering && <FilterDialog filter={draft.filter} onClose={() => setFiltering(false)} onApply={(filter) => {
+      // Cleared, it goes back to what was saved: no filter, or an empty one that says so.
+      setDraft((known) => ({ ...known, filter: isFilterSet(filter) ? filter : saved.filter ? {} : undefined }))
+      setFiltering(false)
+    }} />}
     {editing && <CoordinatorDialog restrictPermissions={restrictPermissions} configuredPermissions={configuredPermissions} choice={editing} installed={installed} profiles={profiles} squads={squads} catalog={catalog} onChange={setEditing} onClose={() => setEditing(null)} onApply={() => {
       setDraft((known) => withCoordinator(known, editing))
       setEditing(null)

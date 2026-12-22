@@ -4,6 +4,7 @@ import type { Readable, Writable } from 'node:stream'
 import { antumiPaths, planLaunch } from '@antumi/protocol/node'
 import { CredentialStore } from './credential-store'
 import { McpHttpSession } from './mcp-http'
+import { renewSignIn } from './mcp-oauth'
 import { ReadOnlyToolFilter } from './mcp-read-only-filter'
 import { McpServerStore, type ResolvedMcpServer } from './mcp-servers'
 import { GEMINI_RELAY_ENV } from './agents/antigravity/gemini-relay'
@@ -25,7 +26,7 @@ export async function runUserMcp(home: string, name: string, readOnly = false): 
   if (!server) throw new Error(`Antumi 里没有名为 ${name} 的 MCP 服务器`)
   const filter = readOnly ? new ReadOnlyToolFilter() : null
   if (server.transport.type === 'stdio') await runCommand(server.transport, filter)
-  else await bridge(server.transport, filter)
+  else await bridge(server, async () => { const fresh = new CredentialStore(paths.credentials); await fresh.load(); return fresh }, filter)
 }
 
 const writeLine = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -113,9 +114,24 @@ function relay(input: Writable, output: Readable, filter: ReadOnlyToolFilter): v
 }
 
 // The agent's side is newline-delimited JSON-RPC on stdio, as for any command; each message goes
-// out as a request of its own, so a slow tool call holds up nothing else.
-async function bridge(transport: Extract<ResolvedMcpServer['transport'], { type: 'http' }>, filter: ReadOnlyToolFilter | null): Promise<void> {
-  const session = new McpHttpSession(transport.url, transport.headers)
+// out as a request of its own, so a slow tool call holds up nothing else. loadCredentials: the
+// credential file as it is now, to renew the server's sign-in from.
+async function bridge(server: ResolvedMcpServer, loadCredentials: () => Promise<CredentialStore>, filter: ReadOnlyToolFilter | null): Promise<void> {
+  const transport = server.transport
+  if (transport.type !== 'http') return
+  // The sign-in's token goes as the bearer token. Refused, it is renewed from the refresh token where the sign-in is kept; this
+  // process is not the only one to use that file, so it is read again before it is written.
+  let auth = transport.auth
+  // Requests run side by side and meet the refusal together; a refresh token that is used once is gone, so they share one renewal.
+  let renewing: Promise<boolean> | null = null
+  const session = new McpHttpSession(transport.url, () => ({ ...transport.headers, ...(auth ? { Authorization: `Bearer ${auth.access}` } : {}) }), fetch, () => {
+    const refused = auth?.access
+    if (!refused) return Promise.resolve(false)
+    renewing ??= renewSignIn(loadCredentials, server.name, refused)
+      .then((renewed) => { if (renewed) auth = renewed; return renewed !== null })
+      .finally(() => { renewing = null })
+    return renewing
+  })
   const write = (message: Record<string, unknown>) => writeLine(filter ? filter.fromServer(message) : message)
   const inFlight = new Set<Promise<void>>()
   for await (const line of readline.createInterface({ input: process.stdin, crlfDelay: Infinity })) {

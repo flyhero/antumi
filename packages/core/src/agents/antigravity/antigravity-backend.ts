@@ -90,8 +90,11 @@ export async function ensureOAuthSettingsUnlocked(backend: AntigravityBackend, h
 export type AgyCliInfo = { path: string; version: string | null; supportsAcp: boolean; supportsBypass: boolean }
 const probes = new Map<string, AgyCliInfo>()
 const pendingProbes = new Map<string, Promise<AgyCliInfo>>()
+// A probe that found neither a version nor ACP is kept this long, so a cold start is not retried on every check.
+const FAILED_PROBE_MS = 60_000
+const failedProbes = new Map<string, { at: number; result: AgyCliInfo }>()
 const exec = promisify(execFile)
-export function clearAgyCliProbeCache(): void { probes.clear(); pendingProbes.clear() }
+export function clearAgyCliProbeCache(): void { probes.clear(); pendingProbes.clear(); failedProbes.clear() }
 async function findExecutableOnPath(name: string, pathEnv: string, platform: NodeJS.Platform): Promise<string | null> {
   const names = platform === 'win32' ? ['.exe', '.cmd', '.bat'].map(extension => name + extension) : [name]
   for (const dir of pathEnv.split(platform === 'win32' ? ';' : ':').filter(Boolean)) {
@@ -117,6 +120,8 @@ export async function detectAgyCli(pathEnv = process.env.PATH ?? '', platform = 
     const key = canonical + '|' + info.mtimeMs + '|' + info.size
     const cached = probes.get(key)
     if (cached) return cached
+    const failed = failedProbes.get(key)
+    if (failed && Date.now() - failed.at < FAILED_PROBE_MS) return failed.result
     let pending = pendingProbes.get(key)
     if (!pending) {
       pending = (async () => {
@@ -136,7 +141,12 @@ export async function detectAgyCli(pathEnv = process.env.PATH ?? '', platform = 
           supportsAcp: help.includes('--stdio') && help.includes('--gemini-dir'),
           supportsBypass: help.includes('--dangerously-skip-permissions')
         }
-        probes.set(key, result)
+        if (version !== null || result.supportsAcp) {
+          probes.set(key, result)
+          failedProbes.delete(key)
+        } else {
+          failedProbes.set(key, { at: Date.now(), result })
+        }
         return result
       })().finally(() => pendingProbes.delete(key))
       pendingProbes.set(key, pending)

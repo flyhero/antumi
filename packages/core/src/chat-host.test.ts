@@ -614,18 +614,29 @@ describe('ChatHost', () => {
   it('warns about silence without stopping or resending, and clears the warning after output', async () => {
     vi.useFakeTimers()
     try {
-      const { host, sessionId } = await started()
+      const events = recordingSink()
+      const { host, sessionId } = await started(events.sink)
       daemon.reply = () => {}
       await host.send(STAGE.conversationId, 'think', [], false, false, 'silent')
+      const since = Date.now()
+      const before = events.activity()
+      expect(host.silentSince(STAGE.conversationId)).toBeNull()
       await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(host.silentSince(STAGE.conversationId)).toBe(since)
+      expect(events.activity()).toBe(before + 1)
       expect(host.items(STAGE).find((item) => item.id === 'silent:silent')).toMatchObject({ level: 'warning', text: expect.stringContaining('5 分钟') })
       expect(host.activity(STAGE.conversationId)).toBe('running')
       expect(daemon.killed).toHaveLength(0)
       expect(userFrames(sessionId)).toHaveLength(1)
       daemon.emit(sessionId, { type: 'assistant', message: { id: 'response', content: [{ type: 'text', text: 'progress' }] } })
       expect(host.items(STAGE).find((item) => item.id === 'silent:silent')).toMatchObject({ level: 'info', text: 'Agent 已有新的进展。' })
+      expect(host.silentSince(STAGE.conversationId)).toBeNull()
+      expect(events.activity()).toBeGreaterThan(before + 1)
+      const resumed = Date.now()
       await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(host.silentSince(STAGE.conversationId)).toBe(resumed)
       finish(sessionId, 'completed')
+      expect(host.silentSince(STAGE.conversationId)).toBeNull()
       expect(host.items(STAGE).find((item) => item.id === 'silent:silent')).toMatchObject({ level: 'info', text: '这一轮已结束。' })
       host.forget(sessionId, STAGE.stageId)
     } finally { vi.useRealTimers() }
@@ -640,6 +651,7 @@ describe('ChatHost', () => {
       if (kind === 'approval') daemon.emit(sessionId, canUseTool('approval'))
       else daemon.emit(sessionId, { type: 'assistant', message: { id: 'tool', content: [{ type: 'tool_use', id: 'long', name: 'Bash', input: { command: 'sleep 600' } }] } })
       await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(host.silentSince(STAGE.conversationId)).toBeNull()
       expect(host.items(STAGE).some((item) => item.id === 'silent:busy')).toBe(false)
       expect(daemon.killed).toHaveLength(0)
       host.forget(sessionId, STAGE.stageId)
@@ -1162,6 +1174,23 @@ describe('ChatHost', () => {
       const snapshot = host.startSnapshot(error, sessionId)
       expect(snapshot?.stderr).toContain('Access token expired')
       expect(snapshot?.records.map((record) => record.dir)).toContain('out')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a per-agent startup timeout override the adapter default', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const host = new ChatHost(daemon, root, attachments, recordingSink().sink, Date.now, null, (agent) => agent === 'claude' ? 5_000 : undefined)
+      daemon.answerInit = false
+      const { sessionId } = await daemon.request('spawnPipe', { command: 'claude', args: [], cwd: '/work/repo', env: {} })
+      let settled = false
+      const opening = host.open(STAGE, sessionId, 0, true).then(() => { settled = true }, (error: unknown) => { settled = true; return error })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await opening).toMatchObject({ reason: 'chat-start-timeout' })
     } finally {
       vi.useRealTimers()
     }

@@ -35,6 +35,7 @@ import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-v
 import { ConversationPreviews } from './conversation-previews'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import { readNativeCheckinStatus } from './native-checkin'
 import { sendSourceRunMessage } from './source-run-reconcile'
 import { localSkillFolders } from './local-skills'
 import type { PluginService } from './plugin-service'
@@ -878,6 +879,7 @@ export function createRpcHandlers(
     'squads.setPermissionMode': ({ id, permissionMode }) => squadService().setPermissionMode(id, permissionMode),
     'squads.setMemberModel': ({ id, memberId, model, effort }) => squadService().setMemberModel(id, memberId, { model, effort }),
     'squads.retry': ({ id, workId }) => squadService().retry(id, workId),
+    'squads.handoffMember': ({ id, agent, note, model, effort, permissionMode, modelProvider }) => squadService().handoffMember(id, agent, { model, effort, permissionMode, modelProvider }, note),
     'squads.roster': ({ id }) => squadService().roster(id),
     'squads.dispatch': async ({ id, memberId, instruction, capability, retryOf, scope, workspace }) => {
       // Cross-host reroute (feature federated-squads, PRD §7): a member bound to another node never
@@ -1172,7 +1174,10 @@ export function createRpcHandlers(
     'mcpServers.save': (input) => mcpServerStore().save(input),
     'mcpServers.setEnabled': ({ name, enabled }) => mcpServerStore().setEnabled(name, enabled),
     'mcpServers.remove': async ({ name }) => { await mcpServerStore().remove(name); return OK },
-    'mcpServers.probe': ({ name }) => mcpServerStore().probe(name),
+    'mcpServers.probe': ({ name }) => pluginParts?.tools?.probe(name) ?? mcpServerStore().probe(name),
+    'mcpServers.signIn': ({ name }) => mcpServerStore().signIn(name),
+    'mcpServers.signInState': ({ name }) => mcpServerStore().signInState(name),
+    'mcpServers.signOut': async ({ name }) => { await mcpServerStore().signOut(name); return OK },
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
     'sessionImports.list': async () => ({ sessions: await imports().list(), warnings: imports().diagnostics() }),
@@ -1206,6 +1211,7 @@ export function createRpcHandlers(
     'accounts.setCheckin': ({ agent, id, checkin }) => accountStore().setCheckin(agent, id, checkin),
     'accounts.setCheckinEnabled': ({ agent, enabled }) => accountStore().setCheckinEnabled(agent, enabled),
     'accounts.checkinStatus': ({ agent, id }) => accountStore().checkinStatus(agent, id),
+    'accounts.nativeCheckinStatus': ({ agent }) => readNativeCheckinStatus(agent),
     'accounts.claimCheckin': async ({ agent, id }) => {
       const result = await accountStore().claimCheckin(agent, id)
       // Refresh the balance before replying so both readings update together.

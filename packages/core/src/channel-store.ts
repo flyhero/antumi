@@ -280,7 +280,8 @@ export class ChannelStore {
 
   private delivery(id: string): ChannelRequest['delivery'] {
     const rows = this.db.prepare(`SELECT state, delivery_error FROM channel_outbox WHERE request_id = ?
-      AND op = 'post' AND COALESCE(json_extract(payload, '$.wecom.phase'), 'final') IN ('final', 'extra', 'notice') ORDER BY rowid`).all(id)
+      AND (op = 'post' OR (op = 'card' AND json_extract(payload, '$.cardId') IS NULL))
+      AND COALESCE(json_extract(payload, '$.wecom.phase'), 'final') IN ('final', 'extra', 'notice') ORDER BY rowid`).all(id)
     if (!rows.length) return undefined
     const sent = rows.filter((row) => row.state === 'sent').length
     const total = rows.length

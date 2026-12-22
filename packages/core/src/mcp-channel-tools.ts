@@ -22,7 +22,9 @@ const OWN: readonly ChannelToolSpec[] = CHANNEL_TOOLS.map(({ name, description, 
 
 // list: the tools the conversation has now, as core says (the registry's, and the platform's its
 // channel gives); without it, or when core cannot say, the registry's own. gate: as the full server's.
-export function channelMcpHandler(call: (tool: string, args: unknown) => Promise<{ text: string; isError: boolean }>, onList?: () => Promise<void>, list?: () => Promise<readonly ChannelToolSpec[]>, gate?: () => Promise<string | null>) {
+// Also what serves the plugins' tools (mcp-plugin-tools.ts), whose list changes under the agent:
+// anyName hands core a name not listed, for it to say why it cannot be used.
+export function channelMcpHandler(call: (tool: string, args: unknown) => Promise<{ text: string; isError: boolean }>, onList?: () => Promise<void>, list?: () => Promise<readonly ChannelToolSpec[]>, gate?: () => Promise<string | null>, anyName = false) {
   let known: readonly ChannelToolSpec[] | null = null
   const current = async () => {
     known = await list?.().catch(() => null) ?? known ?? OWN
@@ -50,8 +52,7 @@ export function channelMcpHandler(call: (tool: string, args: unknown) => Promise
       }
       case 'tools/call': {
         const asked = CallParams.safeParse(params)
-        const tools = known ?? await current()
-        if (!asked.success || !tools.some((spec) => spec.name === asked.data.name)) return { jsonrpc: '2.0', id, error: { code: -32602, message: 'unknown tool' } }
+        if (!asked.success || !(anyName || (known ?? await current()).some((spec) => spec.name === asked.data.name))) return { jsonrpc: '2.0', id, error: { code: -32602, message: 'unknown tool' } }
         const refused = await gate?.()
         if (refused) return reply({ content: [{ type: 'text', text: refused }], isError: true })
         const result = await call(asked.data.name, asked.data.arguments).catch(() => ({ text: '工具调用失败', isError: true }))

@@ -14,9 +14,11 @@ export type Installed = z.infer<typeof Installed> & { dev?: true }
 // keeps it as it was and never touches the directory it names.
 export const DevStored = z.object({ dev: z.literal(true), manifest: PluginManifest, enabled: z.boolean(), origin: z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }) })
   .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
+// allOff: the switch over every plugin (PluginRegistry.setAllOff), which a core before it drops.
 // language: the interface language a client last used (see PluginRegistry.rememberLocale); locale:
-// its Chinese or English, all a core before language reads.
-export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocale.optional(), language: InterfaceLanguage.optional() })
+// its Chinese or English, all a core before language reads. Either being one this version does not
+// know costs only that, not the whole file.
+export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), allOff: z.boolean().optional(), locale: UiLocale.optional().catch(undefined), language: InterfaceLanguage.optional().catch(undefined) })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 // icon: the logo the manifest's icon file names, read with it.

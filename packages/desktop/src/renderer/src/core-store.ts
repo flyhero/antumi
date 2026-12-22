@@ -69,6 +69,7 @@ import {
   type SquadPlanRef,
   type PullRequestLink,
   type PluginInfo,
+  type PluginsState,
   CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferBundle,
   type ConfigTransferCategory,
@@ -195,6 +196,8 @@ export type CoreState = {
   pluginPage: PluginPageRef | null
   // The plugins core runs, as it last said; null until it does, or on a core without them.
   plugins: PluginInfo[] | null
+  // What core says of them all together; null on a core that does not (feature plugin-state).
+  pluginsState: PluginsState | null
   // The group a new group chat copies, if any: a new object each time, so the page starts over.
   discussionDraftFrom: { discussion: Discussion } | null
   // The saved preset a new group chat starts from, if any: a new object each time, so the page starts over.
@@ -379,6 +382,7 @@ export const useCore = create<CoreState>()(() => ({
   selectedDiscussionId: null,
   pluginPage: null,
   plugins: null,
+  pluginsState: null,
   discussionDraftFrom: null,
   discussionDraftPreset: null,
   saveDiscussionPresetTarget: null,
@@ -1213,6 +1217,12 @@ export function receivePlugins(plugins: PluginInfo[]): void {
   void syncPluginLooks(plugins, useCore.getState().rpc)
 }
 
+// With records core cannot read it lists no plugins at all, and the list of an earlier connection
+// no longer holds: unknown rather than empty, so nothing the user chose of theirs is dropped.
+export function receivePluginsState(pluginsState: PluginsState): void {
+  useCore.setState({ pluginsState, ...(pluginsState.unreadable ? { plugins: null } : {}) })
+}
+
 export function usePluginPagesSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('plugin-pages') ?? false)
 }
@@ -1282,6 +1292,11 @@ export function useDiscussionMembersSupported(): boolean {
 
 export function useDiscussionProjectsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-projects') ?? false)
+}
+
+// A core that lets a group chat begun without projects bind its first ones.
+export function useDiscussionProjectBindSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('discussion-project-bind') ?? false)
 }
 
 export function useDiscussionRequirementsSupported(): boolean {
@@ -1682,6 +1697,26 @@ export async function accountBrowserSignInState(agent: AgentKind, id: string): P
   }
 }
 
+// The page a remote MCP server's sign-in goes on at (the sign-in waits in core for the browser), or null when core could not begin it.
+export async function beginMcpSignIn(name: string): Promise<string | null> {
+  return (await perform((rpc) => rpc.call('mcpServers.signIn', { name })))?.url ?? null
+}
+
+// How a remote MCP server's sign-in stands; asked quietly, the next ask tries again.
+export async function mcpSignInState(name: string): Promise<{ state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null } | null> {
+  const { rpc } = useCore.getState()
+  if (!rpc) return null
+  try {
+    return await rpc.call('mcpServers.signInState', { name })
+  } catch {
+    return null
+  }
+}
+
+export async function signOutMcpServer(name: string): Promise<boolean> {
+  return await perform((rpc) => rpc.call('mcpServers.signOut', { name })) !== null
+}
+
 // WorkBuddy's plugins from its two marketplaces (workbuddy.plugins), downloaded on the first ask; null when core cannot say.
 export async function workbuddyPlugins(): Promise<WorkbuddyPlugin[] | null> {
   return (await perform((rpc) => rpc.call('workbuddy.plugins', {})))?.plugins ?? null
@@ -1728,6 +1763,11 @@ export async function accountCheckinStatus(agent: AgentKind, id: string): Promis
   return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
 }
 
+// Today's check-in of a single-account agent whose status core only reads (Doubao's); null when this core cannot read one.
+export async function nativeAccountCheckinStatus(agent: AgentKind): Promise<AccountCheckin | null> {
+  return await perform((rpc) => rpc.call('accounts.nativeCheckinStatus', { agent }))
+}
+
 // Claims today's, waiting for core to read the balance again when it did.
 export async function claimAccountCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim | null> {
   return await perform((rpc) => rpc.call('accounts.claimCheckin', { agent, id }))
@@ -1740,6 +1780,11 @@ export function useAccountCheckinStatusSupported(): boolean {
 // Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
 export function useAccountOwnCheckinSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
+}
+
+// Whether core reads today's check-in of a single-account agent without claiming it (accounts.nativeCheckinStatus).
+export function useAccountNativeCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-native-checkin-status') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
@@ -2760,7 +2805,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, providers)
         })))
         let pluginsChanged = false
-        if (full) rpc.on('plugins.changed', ({ plugins }) => { pluginsChanged = true; receivePlugins(plugins) })
+        if (full) rpc.on('plugins.changed', ({ plugins, state }) => { pluginsChanged = true; receivePlugins(plugins); if (state) receivePluginsState(state) })
         if (full) rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs })
@@ -2889,6 +2934,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full && rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         // A list that answers after a change was announced would be the older of the two.
         if (full && rpc.features.includes('plugins')) void rpc.call('plugins.list', {}).then((plugins) => { if (!pluginsChanged) receivePlugins(plugins) }).catch(() => {})
+        if (full && rpc.features.includes('plugin-state')) void rpc.call('plugins.state', {}).then((state) => { if (useCore.getState().rpc === rpc) receivePluginsState(state) }).catch(() => {})
         if (full && rpc.features.includes('environment')) void loadEnvironment(rpc).catch(() => {})
         if (full) {
           readingSources = true
@@ -2935,6 +2981,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             sourceUpdates: Object.fromEntries((sourceUpdateChanges ?? sourceUpdates ?? []).map((summary) => [`${summary.target.kind}:${summary.target.id}`, summary])),
             terminalCommands: s.terminalCommands === beforeOptionalReads.terminalCommands ? terminalCommands ?? [] : s.terminalCommands,
             ...(rpc.features.includes('plugins') ? {} : { plugins: null }),
+            ...(rpc.features.includes('plugin-state') ? {} : { pluginsState: null }),
             // A core without pages (an older one, after a restart) has none to show.
             ...(s.section === 'plugin' && !rpc.features.includes('plugin-pages') ? { section: 'conversations' as const, pluginPage: null } : {})
           }

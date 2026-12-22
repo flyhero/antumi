@@ -113,6 +113,8 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'plugins-unreadable': t('PluginRecords.refused'),
+  'plugins-all-off': t('PluginSettings.refusedAllOff'),
   'webhook-limit': t('Webhook.limit'),
   'webhook-storage': t('Webhook.storage'),
   'webhook-url': t('Webhook.invalid'),

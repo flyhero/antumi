@@ -4,6 +4,7 @@ import { TextTranslations, type UiLocale } from './localization'
 import { TaskImage } from './attachments'
 import { AgentKind } from './agent'
 import { ChatPermissionMode } from './chat'
+import { AutoInvestigationFilter } from './source-filter'
 import { SourceWritebackConfig, WritebackLane, WritebackOptions, WritebackRuleHints, WritebackType } from './source-writeback-rules'
 
 // Where tasks can come from besides being written by hand: an issue tracker, reached through a
@@ -207,6 +208,9 @@ export const AutoInvestigationConfig = z.object({
   // What the investigation is told to do; empty, DEFAULT_INVESTIGATION_PROMPT.
   note: z.string().trim().max(100000).default(''),
   dailyLimit: z.number().int().min(1).max(100).default(10),
+  // Only issues that pass this are taken up automatically; left out, all of them are. Older clients
+  // leave it out when they save, and core keeps the one it has.
+  filter: AutoInvestigationFilter.optional(),
   autoFix: SourceFixConfig.optional(),
   // The saved agent the hub runs as (feature source-profiles): its instructions, memory and model,
   // on its agent, which core writes into agent. A client from before leaves it out and keeps it,

@@ -27,6 +27,7 @@
 | 手机、微信、不在同一个 Wi‑Fi | 在手机上使用 |
 | 让同事在 Slack、飞书、钉钉里提问 | 让同事在 Slack、飞书或钉钉上提问 |
 | 预约、定时、分屏、小助手、移交、导出对话 | 常用功能 |
+| 某个设置不知道在哪；不让会话出现在原来的客户端；改语言、关窗口行为、开机启动、代理、自动归档 | 设置速查 |
 | 数据存在哪、会不会上传 | 数据在哪、安全吗 |
 | 快捷键 | 快捷键 |
 | 某个具体问题或报错 | 常见问题、排错清单 |
@@ -49,7 +50,7 @@ Antumi 是一个任务优先的多智能体管理器，有 macOS、Windows、Lin
 
 ### 支持的 Agent
 
-二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，不一定要装 Claude Code；它们都能当智能体的底座，彼此能相互移交，也都能被 @ 委派。各 Agent 的权限模式和功能支持表在项目 README 的「支持的 Agent」里。
+二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，不一定要装 Claude Code；它们都能当智能体的底座，彼此能相互移交，也都能被 @ 委派。各 Agent 的权限模式和功能支持表在下面的[常见权限模式](#常见权限模式)里。
 
 ### 和「直接开一个 Claude Code 会话」有什么不同
 
@@ -86,6 +87,8 @@ Antumi 是一个任务优先的多智能体管理器，有 macOS、Windows、Lin
 
 ## 界面在哪里
 
+第一次打开时它会自己开始，带你看一遍总览、会话（单人和群聊）、任务、定时任务、智能体和底部的工作台面板，每一处圈出来，旁边写它是什么、点下去会怎样；看完或关掉后才开始检查使用环境。以后点左下角「帮助」菜单里的「功能导览」可以再看。
+
 ### 总览：每天打开先看这里
 
 首页。上方一排五格统计：等我、待办、在跑、接下来、未读（关掉待办功能时没有「待办」那一格）。下面的「需要我」列出等你回复的会话、异常退出的会话和任务，每一条带「去处理」按钮，点了直达那个会话或任务。委派出去的成员、团队成员的提问和确认也汇总在这里。
@@ -106,7 +109,7 @@ Antumi 是一个任务优先的多智能体管理器，有 macOS、Windows、Lin
 
 ### 底部状态栏
 
-- 左侧：设置（齿轮）、帮助（问号，菜单里有「使用指南」「检查使用环境」「问 AI 怎么用 Antumi」）、「有 N 项更新」。
+- 左侧：设置（齿轮）、帮助（问号，菜单里有「使用指南」「功能导览」「检查使用环境」「问 AI 怎么用 Antumi」）、「有 N 项更新」。
 - 中间：当前登录账号的额度进度，如「5h 32% · 本周 32%」，一眼看出还能跑多久；这里也能切换账号。
 - 右侧：文件、Git、浏览器、终端、端口等工作台面板，文件、终端、浏览器三个面板都能拖成独立窗口；咖啡杯图标是「保持电脑唤醒」；「N 个预约」可以查看、改时间、取消预约。
 
@@ -188,7 +191,7 @@ Agent 可通过自己的账号或兼容的模型服务商使用；具体需求�
 - 发行版要是 WSL 2、x64，里面装好 Node 24 以上，并且是登录 shell 默认的那个版本。不满足时设置页会说缺什么、怎么补，这次先用本机的后端。
 - 两边的任务、会话和设置各是一份，互不相通；切回本机时，原来的都还在。
 - 后端在 WSL 里时暂时没有：手机在局域网里直连，以及保持电脑唤醒。
-- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
+- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器或 Mac 上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
 
 ## 模型服务商
 
@@ -347,19 +350,36 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ### 常见权限模式
 
-每种 Agent 的模式名字略有不同，在输入框右下角切换：
+每种 Agent 的模式名字略有不同，在输入框右下角切换。下表同时列出各 Agent 是否支持只读成员、定时运行、多账号和自定义服务商：
 
-| Agent | 常用权限模式 |
-| --- | --- |
-| Claude Code | 逐项确认 · 自动接受编辑 · 规划 · 自动判断 |
-| Codex | 逐项确认 · 自动 · 规划 · 只读 |
-| Cursor | Agent · Plan · Ask |
-| OpenCode / CodeArts | Build · 自动 · 规划 · 只读 |
-| Pi / DeepSeek Harness / omp | 默认 · 自动 · 规划 · 只读 |
-| Gemini CLI | Default · Auto Edit · Plan |
-| Kimi Code | Default · Plan · Auto |
+| Agent | 常用启动模式 | 只读成员 | 定时 / 预约 | 多账号 | 自定义服务商 |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Claude Code](https://github.com/anthropics/claude-code) | 逐项确认 · 自动接受编辑 · 规划 · 自动判断 | ✓ | ✓ | ✓ | ✓ |
+| [Codex](https://github.com/openai/codex) | 自动 · 逐项确认 · 规划 · 只读 | ✓ | ✓ | ✓ | ✓ |
+| [Cursor](https://cursor.com/cli) | Agent · Plan · Ask · 自动审核 | ✓ | — | — | — |
+| [OpenCode](https://opencode.ai) | Build · 自动 · Plan · 只读 | ✓ | ✓ | — | ✓ |
+| [Pi](https://pi.dev) | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ | — | ✓ |
+| [DeepSeek Harness](DEEPSEEK.md) | 工作区内修改 · 仅可查看 · 规划 | ✓ | ✓ | — | ✓ |
+| [Antigravity](ANTIGRAVITY.md) | 逐项确认 · 自动接受编辑 | ✓ | ✓ | ✓ | ✓ |
+| [ZCode](ZCODE.md) | 修改前询问 · 自由编辑 · 规划 · 只读 | ✓ | ✓ | — | ✓ |
+| [Kimi Code](KIMI.md) | Default · Plan · Auto | — | ✓ | — | — |
+| [Gemini CLI](GEMINI.md) | Default · Auto Edit · Plan | — | ✓ | — | — |
+| [CodeBuddy](CODEBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 · 不询问 · 完全访问 | — | ✓ | ✓ | — |
+| [CodeArts](CODEARTS.md) | Build · 自动 · 规划 · 只读 | ✓ | ✓ | — | — |
+| [TRAE CLI](TRAE.md) | 工作区编辑 · 规划 · 自动审查 | — | ✓ | ✓ | — |
+| [omp](OMP.md) | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ | — | — |
+| [Hermes Agent](HERMES.md) | 默认 · 自动接受编辑 · 不询问 | — | ✓ | — | ✓ |
+| [WorkBuddy](WORKBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 · 不询问 · 完全访问 | — | ✓ | ✓ | ✓ |
+| [MiniMax Code](MINIMAX-CODE.md) | 询问 · 自动 | — | — | — | — |
+| [Qoder（国际版）](QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | ✓ | ✓ | — |
+| [Qoder CN（国内版）](QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | ✓ | ✓ | — |
+| [Kiro CLI](KIRO.md) | 监督确认 · 自动执行 | ✓ | ✓ | — | — |
+| 豆包 | 始终询问 · 有风险时询问 | — | — | — | — |
+| 小浣熊 | 默认 · 不限文件 | — | — | — | — |
+| [OpenClaw](OPENCLAW.md) | Gateway 默认 | — | — | — | — |
+| [PenguinHarness](PENGUIN.md) | 默认 | — | — | — | — |
 
-其余 Agent（CodeBuddy、Kiro、Qoder、TRAE CLI、ZCode、Hermes 等）的模式和支持的功能见 README 的 Agent 对照表。
+具体模式取决于工具版本、后端和模型。运行前可在「设置 → 外部智能体」查看安装要求，安排无人值守工作前请检查下面的规则。
 
 ### 几条规则
 
@@ -368,7 +388,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 - 要你确认的事只有你能答：委派出去的成员、团队成员、后台子 Agent 的确认请求，最后都汇总到「总览」的「等你处理」，不会有人替你点头。
 - 聊天平台的接入默认锁死只读：只能读你选的项目里没被 `.gitignore` 忽略的文件，不碰这台电脑上别的东西；只有你把某个接入设成「放开」，它才按智能体自己的权限做事。
 - 工作方式「只协调」：智能体只派活不动手，靠工作指令约束。
-- [**设置 → 运行与权限 → 权限**](antumi:settings/permissions) 里可以控制 Agent 能不能读你在 Antumi 里的会话记录，以及预约运行用的权限。
+- [**设置 → 运行与权限 → 权限**](antumi:settings/permissions) 里设新会话默认用哪种权限模式，以及预约运行用的权限；Agent 能不能读你在 Antumi 里的会话记录，在 [**内置工具**](antumi:settings/antumi-tools) 页签的「读取 Antumi 记录」里开关。
 
 ## 任务来源
 
@@ -391,9 +411,11 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ## 在手机上使用
 
-**可选，** 有 Android 版和鸿蒙原生版。离开电脑时，在手机上看会话、回答确认、发消息和文件、新建和开始任务，让 Agent 接着做。Agent 仍在电脑上运行，手机断开不影响它们。目前发布的是 Android 和鸿蒙版，iOS 版尚未发布。
+**可选，** 有 Android 版、iOS 版和鸿蒙原生版。离开电脑时，在手机上看会话、回答确认、发消息和文件、新建和开始任务，让 Agent 接着做。Agent 仍在电脑上运行，手机断开不影响它们。Android 和鸿蒙版在 GitHub Releases 提供安装包，iOS 版通过 TestFlight 公测。
 
 1. 在 [GitHub Releases](https://github.com/flyhero/antumi/releases) 下载 `Antumi-…-android-arm64-v8a.apk` 并安装，绝大多数手机都用这个；很老的 32 位手机装不上时，改下 `Antumi-…-android-armeabi-v7a.apk`。第一次要允许「安装未知来源应用」；手机提示有风险时，确认来源后选继续安装。
+
+   iOS 手机先在 App Store 安装 TestFlight，再打开[公测链接](https://testflight.apple.com/join/dgFaHhws)加入并安装。
 
    鸿蒙（HarmonyOS NEXT）手机下载 `Antumi-…-harmony-unsigned.hap`：它没有签名，要手机开着开发者模式，用自己的华为开发者账号（要实名认证）签名后安装。步骤见下面的「鸿蒙手机：签名安装」。
 2. 在 [**设置 → 手机**](antumi:settings/mobile) 打开 **允许手机连接**，点 **添加手机**，电脑上出现二维码。
@@ -556,7 +578,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 需要参考之前讨论的方案时，在输入框输入 `@`，切到 **会话**，按标题、项目或 Agent 查找并选择，再写下要做的事。当前 Agent 会按需读取被引用的历史记录，继续在当前目录工作；发送后的会话标题可点击打开原对话。
 
-会话分类需要在 [设置 → 运行与权限 → 权限](antumi:settings/permissions) 中开启 **让 Agent 读你在 Antumi 里的记录**；开启后从 Agent 下次启动起提供读取工具，关闭后立即停止读取。移交用于换 Agent 接手当前工作，跨会话引用用于补充参考资料。
+会话分类需要在 [设置 → 运行与权限 → 内置工具](antumi:settings/antumi-tools) 中开启 **读取 Antumi 记录**；开启后从 Agent 下次启动起提供读取工具，关闭后立即停止读取。移交用于换 Agent 接手当前工作，跨会话引用用于补充参考资料。
 
 ### 预约：额度恢复后或到点再发
 
@@ -619,6 +641,80 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 | 导入会话 | [设置 → 会话](antumi:settings/conversation) 页右上的「导入会话」入口：把终端里聊到一半的 CLI 会话导进 Antumi 接着聊 |
 | 用量 | [设置 → 用量额度](antumi:settings/usage)：统计一段时间内的用量，并估计额度什么时候用完 |
 | 技能与 MCP | [设置 → 技能](antumi:settings/skills) 管理技能库，设置 → MCP 接你自己的 MCP 服务器 |
+
+## 设置速查
+
+左下角齿轮或 ⌘, 打开设置。左侧栏分「界面」「智能体」「工作区」「集成」「扩展」「其他」六组，顶部有搜索框：直接搜「隔离」「代理」「开机」「归档」这类词，会跳到对应的页。个别页只在后端支持时才出现，找不到就先看 [设置 → 更新](antumi:settings/about) 里的版本号。
+
+### 不让会话出现在原来的客户端：隔离会话
+
+默认情况下，Antumi 开的会话由 Agent 写进它自己的历史目录，所以 Agent 原来的桌面客户端或命令行的会话列表里也能看到它们。不想让它们混在一起，就开 [**设置 → 会话 → 隔离会话**](antumi:settings/conversation-isolation)：
+
+- 每个 Agent 一个开关，默认关闭。开启后，这个 Agent 的**新会话**只出现在 Antumi，历史存在 `~/.antumi/agent-homes/<Agent>/` 下。
+- 已有的会话不动，继续用它们各自原来的历史目录；关掉开关也不会把会话搬回去。
+- 页面只列出支持的 Agent，如 Codex、Kimi、DeepSeek Harness、OpenCode、Pi、omp、Gemini、Hermes、MiniMax Code、Kiro、CodeBuddy、WorkBuddy、Qoder，以你看到的为准。Claude Code 目前不在其中。
+- Gemini、Hermes 用 OAuth 登录的，以及 OpenCode 数据库里保存的登录，在隔离目录里要单独登录一次；OpenCode 用 Antumi 里配好的服务商不受影响。
+
+### 界面
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 换浅色 / 深色主题，改配色、聊天和终端的字体字号、聊天宽度、Markdown 主题，设自定义背景 | [设置 → 外观](antumi:settings/appearance) |
+| 改界面语言；让后台暂停循环动画省资源 | [设置 → 通用](antumi:settings/general) |
+| 登录系统时自动启动 Antumi；点关闭按钮时是最小化到托盘、直接退出还是每次问 | 设置 → 通用（「启动」「窗口与托盘」，部分系统没有） |
+| 看附件和图片占了多少磁盘，清理没人用的，开关自动清理 | 设置 → 通用 →「存储」 |
+| 系统通知、屏幕顶部的灵动岛（关闭 / 需要我时弹出 / 始终）、弹幕 | [设置 → 通知](antumi:settings/notifications) |
+| 把「等你确认」「本轮结束」「工作失败」发到钉钉、飞书、Lark、企业微信、Slack 群 | 设置 → 通知 → Webhook，最多添加 5 个，每个可选只说有事、带标题或带摘要 |
+| 桌面宠物：换宠物、大小、透明度、勿扰、状态面板、权限气泡；也能导入 Antumi 或 Codex 格式的宠物 | [设置 → 宠物](antumi:settings/pet) |
+| 状态栏里显示不显示额度、显示哪些 Agent 的、百分比按「已用」还是「剩余」算 | [设置 → 用量额度](antumi:settings/usage) |
+| 改快捷键 | [设置 → 快捷键](antumi:settings/keyboard-shortcuts) |
+
+### 智能体
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 看 Agent 装没装、登录没、重新检测；停用不想用的 Agent | [设置 → 外部智能体](antumi:settings/agents) |
+| 让 Agent 走代理（Clash 等）：跟随系统、手动填地址或不用代理，还能按 Agent 单独定，并测试连通 | 设置 → 外部智能体 →「代理」 |
+| Claude Code 的自动压缩窗口、让它用你的 Chrome；Claude Code 的「提示词建议」和 Codex 的「显示预测消息」（回答后用灰字预测你的下一条消息） | 设置 → 外部智能体，点对应 Agent 那一行的齿轮 |
+| 加账号、额度用完自动换号 | [设置 → 账号](antumi:settings/accounts) |
+| 用第三方编程套餐、中转 API，导入 CC Switch | [设置 → 服务商](antumi:settings/model-providers) |
+| 限制同时运行的 Agent 数量；Agent 工作时保持电脑唤醒 | [设置 → 运行与权限 → 运行](antumi:settings/run) |
+| 新建会话默认用哪种权限模式；预约、定时运行用什么权限 | [设置 → 运行与权限 → 权限](antumi:settings/permissions) |
+| 决定 Agent 能用哪些 Antumi 自带的工具：终端、Pull Request、内置浏览器、待办、读取 Antumi 记录，以及管理智能体、团队、预约、技能等 | [设置 → 运行与权限 → 内置工具](antumi:settings/antumi-tools)。关掉的工具不再占 Agent 的上下文，从 Agent 下次启动起生效 |
+
+### 工作区
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 管理最近用过的项目、改项目名和图标样式；设置新建 worktree 时要复制的文件（如 `.env`）、新建后跑的 setup 命令、提交验收前跑的 check 命令 | [设置 → 项目](antumi:settings/projects)，点项目行上的「项目配置」 |
+| 给所有 Agent 写一份共用的编码规则，全局的或只对某个项目生效 | 设置 → 项目 →「编码规则」 |
+| 会话标题由 AI 总结（首轮或每轮更新）；自动归档很久没动的会话；worktree 放在哪个目录；自动清理用不上的 worktree；任务的 PR 合并后自动设为已完成；翻译；轻量任务用哪个模型 | [设置 → 会话 → 常规](antumi:settings/conversation) |
+| 查看已归档的会话，批量永久删除 | 设置 → 会话 →「已归档」 |
+| 把常用的指令存成聊天命令 | 设置 → 会话 →「聊天命令」 |
+| 把终端里聊到一半的会话导进来 | 设置 → 会话页右上「导入会话」 |
+| 在聊天里用麦克风口述：选本地离线模型或 OpenAI 兼容接口、按住说话还是点按切换、麦克风设备 | [设置 → 语音输入](antumi:settings/voice) |
+| Windows 上让后端跑在 WSL 里，或放到一台 Linux 服务器或 Mac 上 | [设置 → 运行位置](antumi:settings/backend-location) |
+
+### 集成与扩展
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 装、更新、卸载插件，包括任务来源插件 | [设置 → 插件](antumi:settings/plugins) |
+| 配 GitHub、Jira、Linear、禅道的站点、筛选条件和登录，同步到收件箱 | 设置 → 任务来源 |
+| 让 Agent 读你的 Markdown 文件夹或 Obsidian 库，并在你要求时记笔记；可以设成只读 | [设置 → 知识库](antumi:settings/knowledge) |
+| Agent 打开网页时是否自动显示浏览器；哪些网站始终允许 Agent 访问 | [设置 → 浏览器](antumi:settings/browser) |
+| 手机配对、在外面连电脑、个人微信、手机推送 | [设置 → 手机](antumi:settings/mobile) |
+| 装、更新、停用技能 | [设置 → 技能](antumi:settings/skills) |
+| 给 Agent 接 MCP 服务器，选哪些 Agent 能用 | 设置 → MCP |
+| 换电脑：把智能体、团队、群聊配置、聊天命令、服务商和 MCP 导出成文件，在另一台电脑上预览后导入 | 设置 → 配置迁移 |
+
+### 其他
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 看版本、检查更新、选自动更新或抢先版；看 Git 和后端连接状态 | [设置 → 更新](antumi:settings/about) |
+| 反馈问题、加交流群、分享或赞助 Antumi | 设置 → 支持与反馈 |
+| 排查 Agent 的怪问题：记录 Antumi 和 Agent 之间的原始数据 | 设置 → 调试（默认关，记录会越积越大，查完关掉） |
 
 ## 数据在哪、安全吗
 
@@ -685,6 +781,10 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 **Linux 上 AppImage 打不开？** Ubuntu 22.04 及以上要先 `sudo apt install libfuse2`；Ubuntu 23.10 及以上若报 sandbox 错误，改用 deb，或加 `--no-sandbox`。
 
+**Agent 连不上网，要走代理怎么办？** [设置 → 外部智能体](antumi:settings/agents) 的「代理」页签：选「跟随系统」或手动填地址，点「测试代理」确认通；也可以给某个 Agent 单独设成使用或不使用代理。新启动的 Agent 进程立即生效，已在运行的会话要重启或新开。
+
+**点关闭按钮想直接退出，或不想开机自动启动？** 在 [设置 → 通用](antumi:settings/general) 里改「点击关闭按钮时」和「登录时启动 Antumi」。界面语言、后台暂停动画也在这一页。
+
 **怎么从源码运行？** 需要 Node ≥ 22.14 和 pnpm 12：`git clone` 后 `pnpm install`，再用 `ANTUMI_HOME=~/.antumi-demo pnpm dev`。把 `ANTUMI_HOME` 指到一个测试目录，避免碰到自己的真实数据。
 
 ### 任务与会话
@@ -698,6 +798,8 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 **worktree 会占很多磁盘吗？会自动删吗？** worktree 里可能是 Agent 工作的唯一副本，所以只在你手动清理、或确认里面没有任何东西时才会删，并且不带 force、保留分支。
 
 **能同时跑多个任务吗？有上限吗？** 可以。实际并发受 Agent 额度和「设置 → 运行与权限 → 运行」里的并发限制约束；一个会话同时在外的委派、团队调用和派出的任务合计最多 10 个。
+
+**怎么不让 Antumi 里的会话出现在 Agent 原来的客户端里？** 到 [设置 → 会话 → 隔离会话](antumi:settings/conversation-isolation) 给这个 Agent 打开开关，之后新开的会话只留在 Antumi；已有的会话不动。Claude Code 暂不支持，详见「设置速查」。
 
 **任务或会话的对话能导出吗？** 任务的对话能：任务详情或聊天页右上角 **更多操作 → 导出对话为 Markdown**。普通会话目前没有导出入口，可以用 `@` 引用把它带进新对话。
 
@@ -729,7 +831,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 **不在同一个 Wi‑Fi 时怎么用？** 四选一：Tailscale、自己服务器上的 Antumi 中转、WireGuard，或加作者微信申请共用中转。内容都是端到端加密，中转只转发它看不懂的数据。见「在外面用」各节。
 
-**有 iOS 版吗？手机 App 能新建任务吗？** 目前发布的是 Android 和鸿蒙版，iOS 版尚未发布，关注 Releases 页。手机端可以看会话、回答确认、发消息和文件、新建和开始任务，Android 还能在「智能体」页处理派出去的活；Agent 始终在电脑上运行。
+**有 iOS 版吗？手机 App 能新建任务吗？** 有，iOS 版目前通过 TestFlight 公测：先在 App Store 安装 TestFlight，再打开[公测链接](https://testflight.apple.com/join/dgFaHhws)加入。手机端可以看会话、回答确认、发消息和文件、新建和开始任务，Android 还能在「智能体」页处理派出去的活；Agent 始终在电脑上运行。
 
 **手机丢了怎么办？** 在电脑的 设置 → 手机 设备列表里点「撤销」即可；手机端设置里还可以打开「打开时验证指纹或面容」。
 
@@ -754,7 +856,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 ## 延伸阅读
 
 - 项目主页与下载：GitHub `flyhero/antumi`（Releases 里有各系统安装包）。
-- 仓库文档：README（功能总览与 Agent 对照表）、`docs/ARCHITECTURE.md`（技术架构）、`docs/CHANNELS.md`（聊天平台接入与信任模型）、`docs/MOBILE.md`（手机端与微信远程）、`docs/PLUGINS.md`（插件开发）、`docs/REMOTE.md`（远程服务器）。
+- 仓库文档：README（功能总览）、`docs/ARCHITECTURE.md`（技术架构）、`docs/CHANNELS.md`（聊天平台接入与信任模型）、`docs/MOBILE.md`（手机端与微信远程）、`docs/PLUGINS.md`（插件开发）、`docs/REMOTE.md`（远程服务器）。
 - 在线教程（飞书，版本可能比应用内的旧）：<https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e>
 - 社区：微信交流群（扫 README 里的二维码）、GitHub issue。
 

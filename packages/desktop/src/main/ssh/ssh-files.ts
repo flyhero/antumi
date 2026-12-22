@@ -17,7 +17,9 @@ import { runOverSsh, runOverSshBytes, type SshHost } from './ssh-command'
 const READ_SCRIPT = [
   'f=$(realpath -- "$1" 2> /dev/null) && [ -e "$f" ] || exit 3',
   '[ -f "$f" ] || exit 4',
-  '[ "$(stat -c %s -- "$f")" -le "$2" ] || exit 5',
+  // GNU stat, else macOS's.
+  'size=$(stat -c %s -- "$f" 2> /dev/null || stat -f %z -- "$f")',
+  '[ "$size" -le "$2" ] || exit 5',
   'printf "%s\\n" "$f"',
   'exec cat -- "$f"'
 ].join('\n')

@@ -4,7 +4,7 @@ import { sshControlDir } from '@antumi/protocol/node'
 import { readBackendLocation, writeBackendLocation } from '../../../desktop/src/main/backend-location'
 import { readSavedServers, SAVED_SERVER_LIMIT, writeSavedServers } from '../../../desktop/src/main/backend-servers'
 import type { BackendFiles } from '../../../desktop/src/main/linux-backend/backend-elsewhere'
-import { bundledLinuxBackend, type LinuxArch } from '../../../desktop/src/main/linux-backend/bundled-archive'
+import { bundledRemoteBackend, REMOTE_PLATFORMS, type RemotePlatform } from '../../../desktop/src/main/linux-backend/bundled-archive'
 import type { LinuxBackendArchive } from '../../../desktop/src/main/linux-backend/linux-backend'
 import { fetchNodeInto } from '../../../desktop/src/main/linux-backend/managed-node'
 import { nodeSshHost, sshExecutable } from '../../../desktop/src/main/ssh/ssh-command'
@@ -81,8 +81,8 @@ export class HostBackend {
   }
 
   // The archive a server of this architecture takes, where the runtime carries it; null without.
-  private async archive(arch: LinuxArch): Promise<LinuxBackendArchive | null> {
-    return bundledLinuxBackend(join(this.options.backendDir, '..'), arch)
+  private async archive(platform: RemotePlatform): Promise<LinuxBackendArchive | null> {
+    return bundledRemoteBackend(join(this.options.backendDir, '..'), platform)
   }
 
   private async begin(): Promise<void> {
@@ -111,7 +111,7 @@ export class HostBackend {
     return new SshSession({
       destination,
       version: this.options.version,
-      archive: (arch) => this.archive(arch),
+      archive: (platform) => this.archive(platform),
       host: nodeSshHost(sshControlDir(this.options.home)),
       fetchNode: fetchNodeInto(join(this.options.home, 'cache', 'node')),
       allowSharedStorage,
@@ -183,7 +183,7 @@ export class HostBackend {
   private async sshSupported(): Promise<boolean> {
     const client = this.options.sshClient !== undefined ? this.options.sshClient() : sshExecutable(nodeSshHost(null))
     if (client === null) return false
-    return (await this.archive('x64')) !== null || (await this.archive('arm64')) !== null
+    return (await Promise.all(REMOTE_PLATFORMS.map((platform) => this.archive(platform)))).some((archive) => archive !== null)
   }
 
   // The version of a backend newer than this app, which a server several apps reach keeps.

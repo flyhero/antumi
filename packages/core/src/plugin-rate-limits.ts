@@ -9,8 +9,16 @@ export const PLUGIN_RATE_LIMITS = {
   message: 30,
   // Context added to messages people send: ordinary use matches many an hour, and it costs no one's quota.
   promptContext: 120,
+  // Asked before agents act: one every two seconds, hour round, holds several agents hard at work.
+  // Past it calls go on unasked, so it only stops a match so broad it would keep the machine busy.
+  beforeTool: 1800,
   conversation: 10,
   task: 60,
+  // An edit of a task (tasks.update), or a conversation renamed or put away.
+  taskEdit: 60,
+  conversationEdit: 60,
+  // A turn stopped, which throws away work under way.
+  interrupt: 30,
   model: 60,
   notification: 10,
   routine: 10,

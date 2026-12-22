@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream'
 import { z } from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginMessage } from '../../protocol/src/plugin'
-import { runPlugin, runSourcePlugin, type PluginPages } from './plugin-runtime'
+import { runPlugin, runSourcePlugin, type PluginBeforeToolHandler, type PluginPages } from './plugin-runtime'
 import { SourceError } from './source-error'
 import { PluginError } from './plugin-error'
 import type { SourcePlugin } from './source-plugin'
@@ -337,8 +337,8 @@ function hostHarness(handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | '
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
   return {
     messages, write,
-    async run(method: string, params: unknown, features = ['host-api']) {
-      write({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features } })
+    async run(method: string, params: unknown, features = ['host-api'], hostMethods?: string[]) {
+      write({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features, hostMethods } })
       await settle()
       write({ type: 'call', id: 'call', method, params })
       await settle()
@@ -351,7 +351,16 @@ describe('plugin SDK host channel', () => {
   it('says in its handshake which new methods it answers', async () => {
     const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
     await h.run('schedule', { id: 'sync', context: callContext })
-    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context'], events: ['plugin.installed'] } })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool'], events: ['plugin.installed'] } })
+  })
+
+  it('answers host.has from what core says, or the methods of a core that does not', async () => {
+    const has = (features: string[], hostMethods?: string[]) => hostHarness({
+      pages: { dashboard: { has: (_params, { host }) => [host.has('tasks.list'), host.has('conversations.archive')] } }, events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} }
+    }).run('page', { page: 'dashboard', method: 'has', params: null, context: callContext }, features, hostMethods)
+    expect(await has(['host-api'], ['conversations.archive', 'later.method'])).toMatchObject({ result: { result: [false, true] } })
+    expect(await has(['host-api'])).toMatchObject({ result: { result: [true, false] } })
+    expect(await has([], ['tasks.list'])).toMatchObject({ result: { result: [false, false] } })
   })
 
   it('answers events one by one, schedules and commands with their context', async () => {
@@ -467,7 +476,7 @@ const pageEventsManifest = PluginManifest.parse({
   ...manifest,
   contributes: { pages: [{ id: 'live', label: 'Live', entry: 'live/index.html' }], events: ['plugin.installed', 'plugin.updated'] }
 })
-function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext'>) {
+function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'beforeTool'>) {
   const input = new PassThrough()
   const output = new PassThrough()
   const messages: (typeof PluginMessage._output)[] = []
@@ -510,6 +519,27 @@ const composerManifest = PluginManifest.parse({
   contributes: { mentions: [{ id: 'issues', label: 'Issues' }], promptContext: { label: 'Issue keys', match: { pattern: '\\b[A-Z]{2,10}-\\d+\\b' } } },
   access: { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
 })
+describe('plugin SDK beforeTool', () => {
+  const guard = PluginManifest.parse({
+    ...manifest, contributes: { beforeTool: { label: 'Pushes', match: { kinds: ['command'] } } },
+    access: { antumi: [{ scope: 'conversations:content' }, { scope: 'tools:refuse' }] }
+  })
+  const call = { conversationId: 'c1', kind: 'command', tool: 'Bash', title: 'git push', command: 'git push' } as const
+
+  it('goes with the declaration, and only with it', () => {
+    expect(() => composerHarness(guard, {})).toThrow('beforeTool handler')
+    expect(() => composerHarness(manifest, { beforeTool: () => null })).toThrow('beforeTool handler')
+  })
+
+  it('hands over the call and answers a refusal, a note or nothing; anything else is an error', async () => {
+    const run = (beforeTool: PluginBeforeToolHandler) => composerHarness(guard, { beforeTool }).run('beforeTool', { ...call, context: callContext })
+    expect(await run((given) => ({ deny: JSON.stringify(given) }))).toEqual({ type: 'result', id: 'call', result: { deny: JSON.stringify(call) } })
+    expect(await run(() => ({ note: 'careful' }))).toMatchObject({ result: { note: 'careful' } })
+    expect(await run(() => {})).toMatchObject({ result: null })
+    expect(await run(() => JSON.parse('{"allow":true}'))).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringContaining('beforeTool 的结果无效') } })
+  })
+})
+
 describe('plugin SDK composer handlers', () => {
   const mentions = {
     issues: {

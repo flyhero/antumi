@@ -9,6 +9,7 @@ import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { useProviderProbes } from '../provider-probes'
 import { openSetup, updateSetup } from '../setup-controller'
+import { useFeatureTour } from '../feature-tour-controller'
 import { SetupProgress } from '../setup-progress'
 import { SetupGuide } from './SetupGuide'
 import { ProviderPicker } from './ProviderPicker'
@@ -206,5 +207,13 @@ describe('SetupGuide', () => {
     useCore.setState({ newTaskOpen: true })
     expect(render()).toContain('Sign in to an account')
     expect(render()).toContain('data-blocked="true"')
+  })
+
+  it('steps aside while the feature tour is showing, and is back once it is over', () => {
+    expect(render()).not.toBe('')
+    useFeatureTour.setState({ step: 0, missing: 0 })
+    expect(render()).toBe('')
+    useFeatureTour.setState({ step: null, missing: 0 })
+    expect(render()).not.toBe('')
   })
 })

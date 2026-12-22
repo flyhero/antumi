@@ -74,6 +74,13 @@ describe('a channel conversation', () => {
     for (const kept of ['user-mcp', '/skills/bundle', '/vault', '--add-dir', '--plugin-dir', '--append-system-prompt', '--full', 'dangerously']) expect(said, kept).not.toContain(kept)
   })
 
+  it('has none of the plugins\' tools, at its start or by asking', async () => {
+    service.setPluginTools({ server: () => ({ name: 'antumiPlugins', type: 'stdio', command: 'plugin-tools', args: [] }), recordNames: () => [] })
+    const conversation = await open()
+    expect(JSON.stringify(daemon.spawns[0])).not.toContain('plugin-tools')
+    expect(service.pluginToolUse(conversation.id)).toBeNull()
+  })
+
   it('makes the rules and the agent\'s own instructions its whole system prompt', async () => {
     await open()
     const { args } = daemon.spawns[0]!

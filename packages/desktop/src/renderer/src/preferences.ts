@@ -18,7 +18,7 @@ export const MAX_PROJECT_NAME = 100
 export const MIN_FILE_TREE_WIDTH = 120
 export const MAX_FILE_TREE_WIDTH = 600
 export const DEFAULT_FILE_TREE_WIDTH = 220
-export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status'] as const
+export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status', 'month'] as const
 export const CONVERSATION_SORTS = ['recent', 'created', 'title', 'manual'] as const
 export const CONVERSATION_DENSITIES = ['comfortable', 'compact'] as const
 // auto: the project's own icon, else its letters; folder: the folder in its colour, as before letters.
@@ -45,6 +45,8 @@ const Preferences = z.object({
   // A palette a plugin ships (plugin:<plugin id>:<palette id>), worn instead of `palette` while its
   // plugin is on. Null, and in storage from before plugins shipped any, the palette above shows.
   pluginPalette: z.string().regex(PLUGIN_PALETTE_SELECTION).nullable().catch(null),
+  // Plugins whose title bar and composer buttons the user put away, by id.
+  hiddenPluginButtons: z.array(z.string()).catch([]),
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
   // The letters each project was given when it first showed up, by projectColorKey.
   projectMarks: z.record(z.string(), ProjectMark).catch({}),
@@ -156,6 +158,8 @@ const Preferences = z.object({
   // unasked again.
   guideSeen: z.boolean().catch(false),
   setup: SetupProgress,
+  // Set once the feature tour has shown a step, so it starts by itself no more.
+  featureTourSeen: z.boolean().catch(false),
   // On, the menu shrinks to icons and the conversation list stands beside it, a column of its own.
   sidebarMenuCollapsed: z.boolean().catch(false),
   // On, that list is put away and only the icons stay. Ignored while the menu is expanded.

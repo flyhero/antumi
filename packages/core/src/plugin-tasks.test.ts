@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginTask, type AgentKind, type Task } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
@@ -29,6 +29,8 @@ describe('plugin tasks', () => {
   let projects: ProjectRegistry
   let conversationsStore: ConversationStore
   let disabled: AgentKind[] = []
+  const started = new Set<string>()
+  const takeover = vi.fn()
   const call = (method: string, params: unknown, scopes = ['tasks:read', 'tasks:write']) => host.call({ manifest: manifest(scopes), signal: AbortSignal.timeout(5000) }, method, params)
 
   beforeEach(() => {
@@ -41,7 +43,7 @@ describe('plugin tasks', () => {
     const conversations = new ConversationService(conversationsStore, fakeChatDaemon(), path.join(dir, 'sessions'), () => {}, projects, attachments)
     service = new TaskService(store, projects, path.join(dir, 'worktrees'), () => {}, attachments, conversations)
     host = new PluginHost()
-    const acts = taskUserActs({ tasks: service, automatic: () => null })
+    const acts = taskUserActs({ tasks: service, automatic: () => ({ takeover }) })
     // As main.ts wires it.
     host.register(pluginTaskMethods({
       list: () => service.list(), find: (id) => service.find(id), profileName: () => null, recentProjects: () => projects.recent(),
@@ -49,6 +51,8 @@ describe('plugin tasks', () => {
       create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
       start: (id) => acts.start(id, false),
       complete: (id) => acts.move(id, 'done'),
+      update: async (id, fields) => acts.takeover(id, () => service.update({ id, ...fields })),
+      started: (task) => started.has(task.id),
       limits: new PluginRateLimits()
     }))
   })
@@ -134,6 +138,36 @@ describe('plugin tasks', () => {
     // With tasks:read, the task comes whole.
     const read = service.create({ title: 'Read', repos: ['/code/app'], agent: 'claude' })
     expect(await call('tasks.complete', { id: read.id })).toMatchObject({ result: { ok: true, id: read.id, status: 'done', task: { title: 'Read', status: 'done' } } })
+  })
+
+  it('edits a task that has not started as the user would, and no other', async () => {
+    const edit = ['tasks:read', 'tasks:edit']
+    const task = service.create({ title: 'Old', details: 'before', agent: 'claude' })
+    expect(await call('tasks.update', { id: task.id, title: '  New  ' }, edit)).toMatchObject({ result: { ok: true, id: task.id, status: 'pending', task: { title: 'New', details: 'before' } } })
+    expect(await call('tasks.update', { id: task.id, details: '' }, edit)).toMatchObject({ result: { ok: true, task: { title: 'New', details: '' } } })
+    // Whoever edits a task by hand takes it over from source automation, and so does a plugin.
+    expect(takeover).toHaveBeenCalledWith(task.id)
+    // Nothing else of a task can be given, and an edit of nothing is none.
+    await call('tasks.update', { id: task.id, title: 'New', agent: 'codex', autoRun: true, launch: { permissionMode: 'bypass' } }, edit)
+    expect(service.get(task.id)).toMatchObject({ agent: 'claude', launch: {} })
+    expect(await call('tasks.update', { id: task.id }, edit)).toMatchObject({ error: { code: 'invalid-params' } })
+    // The scope that creates and starts tasks does not edit them.
+    expect(await call('tasks.update', { id: task.id, title: 'x' })).toMatchObject({ error: { code: 'access-denied' } })
+    // Being set up, though still pending, or done.
+    takeover.mockClear()
+    started.add(task.id)
+    expect(await call('tasks.update', { id: task.id, title: 'x' }, edit)).toMatchObject({ result: { ok: false, reason: 'not-pending' } })
+    started.clear()
+    service.move(task.id, 'done')
+    expect(await call('tasks.update', { id: task.id, title: 'x' }, edit)).toMatchObject({ result: { ok: false, reason: 'not-pending' } })
+    expect(service.get(task.id).title).toBe('New')
+    expect(takeover).not.toHaveBeenCalled()
+    // One it may not read says neither why nor whether it is there.
+    for (const id of [task.id, 'missing']) expect(await call('tasks.update', { id, title: 'x' }, ['tasks:edit'])).toMatchObject({ result: { ok: false, reason: 'task-unavailable' } })
+    for (let index = 0; index < 60; index++) await call('tasks.update', { id: task.id, title: 'x' }, edit)
+    expect(await call('tasks.update', { id: task.id, title: 'x' }, edit)).toMatchObject({ error: { code: 'rate-limited' } })
+    // Counted apart from new tasks.
+    expect(await call('tasks.create', { title: 'More' })).toMatchObject({ result: { ok: true } })
   })
 
   it('gives no task to an agent the user turned off', async () => {

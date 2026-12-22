@@ -9,6 +9,7 @@ import { ConversationService, type ConversationEvent } from './conversation-serv
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
+import { z } from 'zod'
 import { AgentCall, BACKGROUND_ASSISTANT_PREFIX, providerEndpoint } from '@antumi/protocol'
 import { ChatSettingsStore } from './chat-settings'
 import { AgentProfileService } from './agent-profile-service'
@@ -38,6 +39,7 @@ import { SourceService } from './source-service'
 import { WorktreeService } from './worktree-service'
 import { createRpcHandlers } from './rpc-handlers'
 import type { Connection } from './rpc-server'
+import type { ToolVerdict } from './plugin-before-tool'
 import { PluginPromptContext } from './plugin-prompt-context'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginConversationMethods } from './plugin-conversations'
@@ -45,7 +47,7 @@ import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import type { Conversation, ModelProvider, ModelProviderInput } from '@antumi/protocol'
+import type { Conversation, ModelProvider, ModelProviderInput, PluginToolCall } from '@antumi/protocol'
 import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, PLUGIN_CHAT_CARDS_READ, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
@@ -362,6 +364,26 @@ describe('ConversationService', () => {
     expect(probe.mock.calls[0]?.[2]).toBe(realpathSync(root))
     expect(service.list()).toEqual([])
     expect(daemon.spawns).toEqual([])
+  })
+
+  it('gives an agent the plugins\' tools as one server, never allowed ahead of time, and says what it may use of them', async () => {
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Reader', agent: 'claude', capability: 'readOnly', skills: [], mcpServers: ['acme_tracker', 'docs'], archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const server = vi.fn((id: string) => ({ name: 'antumiPlugins', type: 'stdio' as const, command: 'plugin-tools', args: ['--conversation', id] }))
+    service.setUserMcpProvider((agent) => agent === 'claude' ? [{ name: 'docs', type: 'stdio', command: 'docs', args: [] }] : [])
+    service.setPluginTools({ server, recordNames: ({ agent }) => agent === 'claude' ? ['acme_tracker'] : [] })
+    const chat = await service.create('claude', [], undefined)
+    expect(server).toHaveBeenLastCalledWith(chat.id, { agent: 'claude', readOnly: false, selected: null })
+    const { args } = daemon.spawns.at(-1)!
+    expect(args[args.indexOf('--mcp-config') + 1]).toContain('"antumiPlugins"')
+    expect(args[args.indexOf('--allowedTools') + 1]).not.toContain('antumiPlugins')
+    expect(service.pluginToolUse(chat.id)).toEqual({ agent: 'claude', readOnly: false, selected: null })
+    const reader = await service.create('claude', [root], undefined, { profile })
+    expect(server).toHaveBeenLastCalledWith(reader.id, { agent: 'claude', readOnly: true, selected: ['acme_tracker', 'docs'] })
+    expect(service.pluginToolUse(reader.id)).toEqual({ agent: 'claude', readOnly: true, selected: ['acme_tracker', 'docs'] })
+    expect(service.pluginToolUse(randomUUID())).toBeNull()
+    expect(service.profileCarryOver(profile, 'codex').skippedMcpServers).toEqual(['acme_tracker', 'docs'])
+    await service.stop(chat.id)
+    expect(service.pluginToolUse(chat.id)).toBeNull()
   })
 
   it('gives a Codex conversation the skills its agent selected, as a skills root', async () => {
@@ -2450,6 +2472,190 @@ describe('ConversationService', () => {
     expect(service.awaitsApproval(chat.id)).toBe(true)
   })
 
+  describe('plugins asked before an agent acts', () => {
+    const REFUSED = { plugin: 'acme.guard', name: 'Guard', text: 'No pushes.' }
+    // What the plugins say, once say() is called; a call of `git status` matches none of them.
+    let say: (verdict: ToolVerdict) => void
+    let asked: PluginToolCall[]
+    let sent: string[]
+    beforeEach(() => {
+      asked = []
+      sent = []
+      service.setBeforeTool({
+        size: 1,
+        kinds: () => ['command'],
+        ask: (call) => {
+          asked.push(call)
+          return call.command === 'git status' ? null : new Promise((resolve) => { say = resolve })
+        },
+        sending: (plugin, _id, ref) => { sent.push(`${plugin} ${ref}`) }
+      })
+    })
+    const bash = (requestId: string, command = 'git push') => ({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: `toolu_${requestId}` } })
+    const card = (id: string) => service.chatPage(id).items.findLast((item) => item.kind === 'approval')
+    const replies = (sessionId: string) => daemon.written(sessionId).flatMap((frame) => {
+      const text = JSON.stringify(frame)
+      return text.includes('"control_response"') ? [text] : []
+    })
+
+    it('answers an open request with the refusal, which reads as the plugin\'s, to the agent and in a replayed chat', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      expect(asked).toEqual([{ conversationId: chat.id, kind: 'command', tool: 'Bash', title: 'git push', command: 'git push' }])
+      // Meanwhile it waits on the user, as any would.
+      expect(service.get(chat.id).chat).toMatchObject({ turn: 'awaiting', request: { requestId: 'r1' } })
+      say({ refusedBy: REFUSED, notes: [] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', refusedBy: REFUSED })
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+      expect(replies(chat.sessionId!)[0]).toContain('"behavior":"deny"')
+      expect(replies(chat.sessionId!)[0]).toContain('插件「Guard」拒绝了这次操作（git push），不是用户拒绝的。理由：No pushes.')
+      // Claude hears it in the answer, so nothing is sent, nor shown as the user's words.
+      expect(sent).toEqual([])
+      expect(service.chatPage(chat.id).items.filter((item) => item.kind === 'user')).toEqual([])
+      daemon.exit(chat.sessionId!, 0)
+      await settle()
+      service = serve()
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', refusedBy: REFUSED })
+    })
+
+    it('does nothing where the user answered first', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      await service.respond(chat.id, 'r1', { decision: 'allow' })
+      say({ refusedBy: REFUSED, notes: [] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: 'allowed' })
+      expect(card(chat.id)).not.toHaveProperty('refusedBy')
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+    })
+
+    it('keeps a note on the card, which stays the user\'s to answer, and asks once', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      say({ refusedBy: null, notes: [REFUSED] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: null, notes: [REFUSED] })
+      expect(service.get(chat.id).chat?.turn).toBe('awaiting')
+      expect(replies(chat.sessionId!)).toEqual([])
+      expect(asked).toHaveLength(1)
+      await service.respond(chat.id, 'r1', { decision: 'deny' })
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', notes: [REFUSED] })
+      expect(card(chat.id)).not.toHaveProperty('refusedBy')
+    })
+
+    it('holds an allow of a run nobody watches for the plugins, which waits on nobody meanwhile', async () => {
+      const chat = await service.create('claude', [], true, { permissionMode: 'bypass' })
+      service.markUnattended(chat.id, 'bypass', 'bypass')
+      daemon.emit(chat.sessionId!, bash('plain', 'git status'))
+      await settle()
+      expect(card(chat.id)).toMatchObject({ requestId: 'plain', resolution: 'allowed' })
+      for (const [id, verdict, resolution] of [['no', { refusedBy: REFUSED, notes: [] }, 'denied'], ['yes', { refusedBy: null, notes: [] }, 'allowed']] as const) {
+        daemon.emit(chat.sessionId!, bash(id))
+        await settle()
+        expect(card(chat.id)).toMatchObject({ requestId: id, resolution: null })
+        expect(service.get(chat.id).chat?.turn).toBe('running')
+        expect(service.get(chat.id).chat?.request).toBeUndefined()
+        expect(service.awaitsApproval(chat.id)).toBe(false)
+        say({ refusedBy: verdict.refusedBy, notes: [...verdict.notes] })
+        await settle()
+        expect(card(chat.id)).toMatchObject({ requestId: id, resolution })
+      }
+    })
+
+    it('gives the request back to the user where the held allow does not go out', async () => {
+      const told: Conversation[] = []
+      service = serve((event) => { if (event.type === 'changed') told.push(event.conversation) })
+      service.setBeforeTool({ size: 1, kinds: () => [], ask: () => new Promise((resolve) => { say = resolve }), sending: () => {} })
+      const chat = await service.create('claude', [], true, { permissionMode: 'bypass' })
+      service.markUnattended(chat.id, 'bypass', 'bypass')
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      expect(service.get(chat.id).chat?.turn).toBe('running')
+      vi.spyOn(service, 'respond').mockRejectedValueOnce(new Error('gone'))
+      told.length = 0
+      say({ refusedBy: null, notes: [] })
+      await settle()
+      expect(told.at(-1)?.chat).toMatchObject({ turn: 'awaiting', request: { requestId: 'r1' } })
+    })
+
+    it('asks nothing of what Antumi refuses or answers itself, of a plan or of a question', async () => {
+      const chat = await service.create('claude', [], true)
+      const ask = (id: string, tool: string, input: unknown) => daemon.emit(chat.sessionId!, { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${id}` } })
+      ask('own', 'mcp__antumi__antumi_task_dispatch', {})
+      ask('plan', 'ExitPlanMode', { plan: '# Plan' })
+      ask('question', 'AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] })
+      service.markUnattended(chat.id, 'acceptEdits', 'acceptEdits')
+      daemon.emit(chat.sessionId!, bash('refused'))
+      await settle()
+      expect(card(chat.id)).toMatchObject({ requestId: 'refused', resolution: 'denied' })
+      expect(asked).toEqual([])
+    })
+
+    const held = (id: string, command: string, tool = 'Bash') => ({ type: 'control_request', request_id: `hook-${id}`, request: { subtype: 'hook_callback', callback_id: 'antumi-before-tool', input: { tool_name: tool, tool_input: { command }, tool_use_id: `toolu_${id}` } } })
+
+    it('is asked once of a call Claude Code holds first, whose note goes on the approval that follows', async () => {
+      const chat = await service.create('claude', [])
+      expect(JSON.stringify(daemon.written(chat.sessionId!)[0])).toContain('"PreToolUse"')
+      daemon.emit(chat.sessionId!, held('r1', 'git push'))
+      await settle()
+      expect(service.get(chat.id).chat?.turn).not.toBe('awaiting')
+      say({ refusedBy: null, notes: [REFUSED] })
+      await settle()
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+      expect(replies(chat.sessionId!)[0]).toContain('"response":{}')
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      expect(asked).toEqual([{ conversationId: chat.id, kind: 'command', tool: 'Bash', title: 'git push', command: 'git push' }])
+      expect(card(chat.id)).toMatchObject({ requestId: 'r1', resolution: null, notes: [REFUSED] })
+      // Nothing but the user's own word lets it go on.
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+    })
+
+    it('leaves the hook out where plugins may not know of the conversation or none is there', async () => {
+      const hook = { size: 1, kinds: () => [], ask: () => null, sending: () => {} }
+      service.setBeforeTool(hook)
+      const unseen = await service.create('claude', [])
+      service.setBeforeTool({ ...hook, size: 0, kinds: () => ['command'] })
+      const none = await service.create('claude', [])
+      for (const chat of [unseen, none]) expect(JSON.stringify(daemon.written(chat.sessionId!)[0])).not.toContain('PreToolUse')
+      // Turned off since a stage registered it: the call still goes on at once.
+      daemon.emit(none.sessionId!, held('r1', 'git push'))
+      expect(replies(none.sessionId!)).toHaveLength(1)
+    })
+
+    it('does not put Antumi\'s own tools, which it allows, to the plugins', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, held('t1', '', 'mcp__antumi__antumi_task_dispatch'))
+      expect(asked).toEqual([])
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+    })
+
+    it('tells an agent whose denial carries no reason in a message marked as the plugin\'s, into the turn', async () => {
+      const chat = await codexOpens(service.create('codex', []))
+      const sessionId = chat.sessionId!
+      daemon.reply = () => {}
+      await service.send(chat.id, 'release it')
+      daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
+      daemon.emit(sessionId, { id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'cmd-1', command: 'git push', cwd: root } })
+      await settle()
+      expect(asked).toMatchObject([{ kind: 'command', tool: 'commandExecution', command: 'git push' }])
+      say({ refusedBy: REFUSED, notes: [] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', refusedBy: REFUSED })
+      expect(sent).toHaveLength(1)
+      const steer = daemon.written(sessionId).filter((frame) => JSON.stringify(frame).includes('turn/steer'))
+      expect(steer).toHaveLength(1)
+      expect(JSON.stringify(steer[0])).toContain('不是用户拒绝的。理由：No pushes.')
+      daemon.emit(sessionId, { ...z.object({ id: z.unknown() }).parse(steer[0]), result: { turnId: 'turn-1' } })
+      await settle()
+      expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'user')?.id).toBe(`u:${sent[0]!.split(' ')[1]}`)
+    })
+  })
+
   it('lets idle agents go for a start that finds no slot, the one idle longest first, never one awaiting the user', async () => {
     service.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 3 } }, () => {})
     const asking = await service.create('claude', [])
@@ -4202,6 +4408,91 @@ describe('ConversationService', () => {
     } finally { resolveBackend.mockRestore(); catalog.mockRestore(); prepare.mockRestore() }
   })
 
+  it('retries agy-cli cold-start failures with backoff and succeeds once a retry opens', async () => {
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    daemon.answerInit = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const creating = service.create('antigravity', [], false, { permissionMode: 'ask' })
+      // Attempt 1 fails immediately on cold start -> backoff 500ms.
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(1))
+      daemon.exit('pipe-1', 1)
+      await vi.advanceTimersByTimeAsync(500)
+
+      // Attempt 2 fails immediately -> backoff 1000ms.
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(2))
+      daemon.exit('pipe-2', 1)
+      await vi.advanceTimersByTimeAsync(1000)
+
+      // Attempt 3 succeeds.
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(3))
+      await vi.waitFor(() => expect(daemon.written('pipe-3')).toContainEqual(expect.objectContaining({ id: 'antigravity-init', method: 'initialize' })))
+      daemon.emit('pipe-3', { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+      await vi.waitFor(() => expect(daemon.written('pipe-3')).toContainEqual(expect.objectContaining({ id: 'antigravity-auth', method: 'authenticate' })))
+      daemon.emit('pipe-3', { id: 'antigravity-auth', result: {} })
+      await vi.waitFor(() => expect(daemon.written('pipe-3')).toContainEqual(expect.objectContaining({ id: 'antigravity-session', method: 'session/new' })))
+      daemon.emit('pipe-3', {
+        id: 'antigravity-session',
+        result: { sessionId: 'agy-cold-ok', configOptions: [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }] }
+      })
+      const created = await creating
+      expect(created).toMatchObject({ sessionId: 'pipe-3', starting: false })
+      expect(daemon.spawns).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
+  it('exhausts agy-cli cold-start retries after 3 backoff attempts and fails', async () => {
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    daemon.answerInit = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const creating = service.create('antigravity', [], false, { permissionMode: 'ask' })
+      const failed = expect(creating).rejects.toMatchObject({ reason: 'chat-start-failed' })
+      for (const [attempt, delay] of [[1, 500], [2, 1000], [3, 2000], [4, 0]] as const) {
+        await vi.waitFor(() => expect(daemon.spawns).toHaveLength(attempt))
+        daemon.exit(`pipe-${attempt}`, 1)
+        if (delay > 0) await vi.advanceTimersByTimeAsync(delay)
+      }
+      await failed
+      expect(daemon.spawns).toHaveLength(4)
+    } finally {
+      vi.useRealTimers()
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
+  it('cancels agy-cli cold-start retry immediately when stopped during backoff', async () => {
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    daemon.answerInit = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const created = await service.create('antigravity', [], false, { permissionMode: 'ask', deferStart: true })
+      const starting = service.continue(created.id)
+      const cancelled = expect(starting).rejects.toMatchObject({ reason: 'chat-start-cancelled' })
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(1))
+      daemon.exit('pipe-1', 1)
+      await vi.waitFor(() => expect(service.get(created.id).sessionId).toBeNull())
+      await service.stop(created.id)
+      await cancelled
+      expect(daemon.spawns).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
   it.each([
     ['stop', false],
     ['interrupt', false],
@@ -5449,7 +5740,7 @@ describe('ConversationService', () => {
       await service.send(created.id, 'routine says ABC-1')
       const host = pluginConversationMethods({
         chats: service, origins: { recordMessage() {}, forgetMessage() {}, messagePlugin: () => null }, profiles: { saved: () => null, heldMode: async () => null },
-        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits()
+        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits(), interrupt: async () => {}, archiveQuestion: async () => null
       })
       const manifest = { id: 'other.plugin', version: '1.0.0', engines: { antumi: '*' }, contributes: { sources: [], pages: [] }, env: [] }
       await host['conversations.send']!({ id: created.id, text: 'plugin says ABC-1' }, { manifest, signal: AbortSignal.timeout(5000) })
@@ -5458,6 +5749,27 @@ describe('ConversationService', () => {
       })
       expect(prepare).not.toHaveBeenCalled()
       expect(ask).not.toHaveBeenCalled()
+    })
+
+    it('lets a plugin rename, stop and archive one under the rules the user has', async () => {
+      const created = await service.create('claude', [])
+      await service.settled(created.id)
+      daemon.reply = () => {}
+      await service.send(created.id, 'long work')
+      const host = pluginConversationMethods({
+        chats: service, origins: { recordMessage() {}, forgetMessage() {}, messagePlugin: () => null }, profiles: { saved: () => null, heldMode: async () => null },
+        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits(), interrupt: (id) => service.interrupt(id), archiveQuestion: async () => null
+      })
+      const manifest = { id: 'other.plugin', version: '1.0.0', engines: { antumi: '*' }, contributes: { sources: [], pages: [] }, access: { antumi: [{ scope: 'conversations:read' as const }], network: [], files: [], processes: [] }, env: [] }
+      const caller = { manifest, signal: AbortSignal.timeout(5000) }
+      expect(await host['conversations.rename']!({ id: created.id, title: 'Release' }, caller)).toMatchObject({ ok: true, conversation: { title: 'Release', state: 'running' } })
+      expect(service.get(created.id).titleLocked).toBe(true)
+      expect(await host['conversations.archive']!({ id: created.id }, caller)).toMatchObject({ ok: false, reason: 'chat-busy' })
+      expect(await host['conversations.interrupt']!({ id: created.id }, caller)).toMatchObject({ ok: true })
+      daemon.emit(created.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'aborted_streaming' })
+      await service.settled(created.id)
+      expect(await host['conversations.archive']!({ id: created.id }, caller)).toMatchObject({ ok: true, conversation: { archived: true, state: 'stopped' } })
+      expect(await host['conversations.interrupt']!({ id: created.id }, caller)).toMatchObject({ ok: false, reason: 'no-turn' })
     })
 
     it('costs a length check when no plugin declares prompt context', async () => {

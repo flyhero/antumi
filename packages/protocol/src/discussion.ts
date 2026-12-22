@@ -352,13 +352,12 @@ export function currentTopic(discussion: Pick<Discussion, 'topic'>, posts: reado
   return posts.findLast((post) => post.topic)?.text ?? discussion.topic
 }
 
-export type DiscussionProjectsBlocker = 'no-projects' | 'busy'
+export type DiscussionProjectsBlocker = 'busy'
 
 // Each member's agent works in the first project and is given the others as it starts, so only those
-// others change, and only while every member is idle. One begun without projects works in a folder of
-// Antumi's own, and stays there.
-export function checkEditDiscussionProjects(discussion: Pick<Discussion, 'projectPaths' | 'members'>): DiscussionProjectsBlocker | null {
-  if (discussion.projectPaths.length === 0) return 'no-projects'
+// others change, and only while every member is idle. A group begun without projects may bind its
+// first ones while every member is idle; the first picked project becomes its primary one.
+export function checkEditDiscussionProjects(discussion: Pick<Discussion, 'members'>): DiscussionProjectsBlocker | null {
   return discussion.members.every((member) => member.status === 'idle') ? null : 'busy'
 }
 

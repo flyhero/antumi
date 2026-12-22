@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import {
+  isPluginToolsServer,
   AgentProfileFields,
   ChatCommandFields,
   ConfigTransferBundle,
@@ -255,7 +256,7 @@ export class ConfigTransferService {
         newApiThreshold: provider.newApiThreshold
       }
     }) : []
-    const mcpServers = wanted.has('mcpServers') ? this.deps.mcp.list().map((server): ConfigTransferMcpServer => {
+    const mcpServers = wanted.has('mcpServers') ? this.deps.mcp.list().filter((server) => !isPluginToolsServer(server)).map((server): ConfigTransferMcpServer => {
       const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
       if (keys.length) notes.push({ code: 'credential-missing', message: `MCP 服务器「${server.name}」的 ${keys.length} 项环境变量或请求头的值不会写入文件，导入后请重新填写。` })
       return serverExportFields(server)

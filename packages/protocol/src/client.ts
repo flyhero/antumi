@@ -1,5 +1,6 @@
 import { AGENT_READS } from './agents'
 import { PET_PNG_READ } from './pet'
+import { PLUGIN_SCOPES_READ } from './plugin-access'
 import { CLIENT_READS } from './pull-request'
 import {
   PROTOCOL_VERSION,
@@ -150,7 +151,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
       if (ended) return
       opened = true
       try {
-        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, PET_PNG_READ, ...AGENT_READS, ...reads], ...(client ? { client } : {}) })
+        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, PET_PNG_READ, PLUGIN_SCOPES_READ, ...AGENT_READS, ...reads], ...(client ? { client } : {}) })
         if (hello.protocolVersion !== PROTOCOL_VERSION) {
           throw new Error(
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`

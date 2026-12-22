@@ -71,6 +71,21 @@ describe('delegation surfaces', () => {
     expect(awaiting).toContain('取消委派')
   })
 
+  it('says since when a running member has been silent, still as running, until it has output again or ends', () => {
+    const member = (silentSince?: number) => useCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, chat: { turn: 'running', ...(silentSince === undefined ? {} : { silentSince }) } } } }))
+    member(new Date(2026, 11, 22, 14, 32).getTime())
+    const silent = renderCard({ state: 'running' })
+    expect(silent).toContain('自 14:32 起没有新的输出')
+    expect(silent).toContain('chat-delegation-waiting-note')
+    expect(silent).toContain('data-active="true"')
+    expect(renderCard({ state: 'awaiting' })).not.toContain('没有新的输出')
+    expect(renderCard({ state: 'completed' })).not.toContain('没有新的输出')
+    member()
+    const back = renderCard({ state: 'running' })
+    expect(back).toContain('独立执行中')
+    expect(back).not.toContain('chat-delegation-waiting-note')
+  })
+
   it('keeps the goal and final outcome readable, leaving the rest of the record to the inspector', () => {
     const html = renderCard({ state: 'completed', result: 'Everything passed', delivered: true })
     for (const text of ['委派智能体', '审查员', '检查变更', 'Everything passed', '详情']) expect(html).toContain(text)

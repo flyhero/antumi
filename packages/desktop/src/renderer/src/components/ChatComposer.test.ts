@@ -1,11 +1,12 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { EditorState } from '@codemirror/state'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, type ChatItem, type ChatQueued, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
-import { ChatComposer, queuedText, steerShortcutMode } from './ChatComposer'
+import { ChatComposer, queuedText, steerShortcutMode, suggestionTransaction } from './ChatComposer'
 import { ChatPlanCard } from './ChatPlan'
 import { ChatSurfaceContext, conversationSurface } from './chat-surface'
 
@@ -43,6 +44,14 @@ function render(value: Conversation, inspector: 'task' | 'conversation' = 'conve
   return renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: { ...conversationSurface(value), inspector } },
     createElement(ChatComposer, { conversation: value, state, onSendNow() {} })))
 }
+
+it('continues typing at the end of an accepted suggestion', () => {
+  const { state } = suggestionTransaction(EditorState.create(), '检查代码\r\n运行测试 🧪')
+  expect(state.selection.main.empty).toBe(true)
+  expect(state.selection.main.head).toBe(state.doc.length)
+  const typed = state.update(state.replaceSelection('，再提交'))
+  expect(typed.state.doc.toString()).toBe('检查代码\n运行测试 🧪，再提交')
+})
 
 describe('commands on stopped and running chat surfaces', () => {
   it('hides scheduling for a forced read-only workspace while keeping instruction-only members', () => {

@@ -3,7 +3,7 @@ import { AgentProfile, Discussion, DiscussionPreset, Squad, SquadRun, Task, crea
 import { actionableItems } from './attention'
 import {
   conversationDraftKey, reusableAgentAccount, reusableAgentProfile, openAttentionItem, openConversationDraft, selectConversation, selectTask, openOverview, openGit, setGitLocation, setGitMaximized, toggleGitPanel, toggleFilesPanel, setFilesMaximized, toggleBrowserPanel, filesContext, setOverviewFilter, setOverviewScroll, setOverviewView, setRoutinesOpen,
-  openPluginPage, leavePluginPage, receivePlugins, refreshAttentionSummaries, setInboxOpen, setTaskStarting, openChatWhileStarting, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, useCore,
+  openPluginPage, leavePluginPage, receivePlugins, receivePluginsState, refreshAttentionSummaries, setInboxOpen, setTaskStarting, openChatWhileStarting, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, useCore,
   clearInspectorFile, closeConversationDraft, closeSaveDiscussionPreset, installAgentCli, openConversationTarget, openDiscussionDraft, openDiscussionDraftPreset, openDiscussionPresets, openSaveDiscussionPreset, switchDraftMode, showConversationChanges, showInspectorFile, showTaskChanges, selectSquad, selectDiscussion
 } from './core-store'
 import { conversationSurface } from './components/chat-surface'
@@ -605,6 +605,15 @@ describe('plugin pages', () => {
     openPluginPage(forum.id, 'forum')
     receivePlugins([{ ...forum, pages: [] }])
     expect(useCore.getState()).toMatchObject({ section: 'conversations', pluginPage: null })
+  })
+
+  it('holds no list, rather than an empty one, when core cannot read its plugin records', () => {
+    useCore.setState({ plugins: [forum] })
+    receivePluginsState({})
+    expect(useCore.getState().plugins).toEqual([forum])
+    receivePluginsState({ unreadable: { file: '/plugins/active.json', cause: 'broken', detail: 'bad' } })
+    expect(useCore.getState()).toMatchObject({ plugins: null, pluginsState: { unreadable: { file: '/plugins/active.json' } } })
+    useCore.setState({ pluginsState: null })
   })
 
   it('forgets a page gone while elsewhere without moving the user', () => {

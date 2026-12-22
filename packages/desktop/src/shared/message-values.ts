@@ -712,6 +712,8 @@ export interface MessageValues {
   "AgentChannels.stepTasksHint": NoValues
   "AgentChannels.taskCreationChip": NoValues
   "AgentChannels.ownersHint": NoValues
+  "AgentChannels.showExecutionStats": NoValues
+  "AgentChannels.showExecutionStatsHint": NoValues
   "AgentChannels.cardStartHint": NoValues
   "AgentChannels.cardReviewOwnerOrAskerHint": NoValues
   "AgentChannels.cardReviewOwnerHint": NoValues
@@ -890,6 +892,11 @@ export interface MessageValues {
   "ProfileEditor.memoryCount": { count: number | string }
   "ProfileEditor.memoryCountWaiting": { count: unknown; waiting: unknown }
   "ProfileEditor.memorySaveHint": NoValues
+  "ProfileEditor.selectAllTargets": NoValues
+  "ProfileEditor.selectNoTargets": NoValues
+  "ProfileEditor.selectGroup": NoValues
+  "ProfileEditor.clearGroup": NoValues
+  "ProfileEditor.targetLimit": { count: unknown }
   "AgentRoutines.hint": NoValues
   "AgentRoutines.none": NoValues
   "AgentRoutines.create": NoValues
@@ -978,6 +985,7 @@ export interface MessageValues {
   "AgentProfiles.waitingForCapacity": NoValues
   "AgentProfiles.needsAttention": NoValues
   "AgentProfiles.questionWaiting": NoValues
+  "AgentProfiles.silenceHint": { time: unknown }
   "AgentProfiles.workingHint": NoValues
   "AgentProfiles.noResult": NoValues
   "AgentProfiles.details": NoValues
@@ -1099,6 +1107,10 @@ export interface MessageValues {
   "AgentProfiles.audienceLocked": NoValues
   "AgentProfiles.channelsRunHint": NoValues
   "AgentProfiles.discussions": NoValues
+  "AgentProfiles.deleteSelected": NoValues
+  "AgentProfiles.deleteSelectedQuestion": { count: number }
+  "AgentProfiles.deleteSelectedDescription": NoValues
+  "AgentProfiles.deleteSelectedBlocked": { count: number }
   "SchedulePicker.schedule": NoValues
   "SchedulePicker.waitsIfQuotaOrRunSlotsAreUnavailable": NoValues
   "SchedulePicker.whenQuotaResets": NoValues
@@ -1243,6 +1255,22 @@ export interface MessageValues {
   "ChatDelivery.taskRetryUpgrade": NoValues
   "ChatDelivery.taskRetrySyncUpgrade": NoValues
   "SourceAutomation.flow": NoValues
+  "SourceAutomation.filter": NoValues
+  "SourceAutomation.filterRowHint": NoValues
+  "SourceAutomation.filterAny": NoValues
+  "SourceAutomation.filterConfigure": NoValues
+  "SourceAutomation.filterHint": NoValues
+  "SourceAutomation.filterClear": NoValues
+  "SourceAutomation.filterTypes": NoValues
+  "SourceAutomation.filterTypesHint": NoValues
+  "SourceAutomation.filterPriorities": NoValues
+  "SourceAutomation.filterPrioritiesHint": NoValues
+  "SourceAutomation.filterStatuses": NoValues
+  "SourceAutomation.filterStatusesHint": NoValues
+  "SourceAutomation.filterTitleIncludes": NoValues
+  "SourceAutomation.filterTitleIncludesHint": NoValues
+  "SourceAutomation.filterTitleExcludes": NoValues
+  "SourceAutomation.filterTitleExcludesHint": NoValues
   "SourceAutomation.analyze": NoValues
   "SourceAutomation.task": NoValues
   "SourceAutomation.check": NoValues
@@ -2031,6 +2059,7 @@ export interface MessageValues {
   "McpSettingsSection.agentToolNamesIncludeThisNameEG": NoValues
   "McpSettingsSection.type": NoValues
   "McpSettingsSection.localCommand": NoValues
+  "McpSettingsSection.pluginTools": NoValues
   "McpSettingsSection.remoteUrl": NoValues
   "McpSettingsSection.onePerLinePassedDirectlyWithoutAShell": NoValues
   "McpSettingsSection.workingDirectory": NoValues
@@ -2065,6 +2094,14 @@ export interface MessageValues {
   "McpSettingsSection.agentConfigurationsStayUntouchedAndTheirExistingServers": NoValues
   "McpSettingsSection.importFromClaudeCodexCursor": NoValues
   "McpSettingsSection.addServer": NoValues
+  "McpSettingsSection.signIn": NoValues
+  "McpSettingsSection.signOut": NoValues
+  "McpSettingsSection.signedIn": NoValues
+  "McpSettingsSection.signInRequired": NoValues
+  "McpSettingsSection.signInDone": NoValues
+  "McpSettingsSection.clientId": NoValues
+  "McpSettingsSection.clientIdOptional": NoValues
+  "McpSettingsSection.clientIdHint": NoValues
   "SettingsPage.quotaAuthExpired": NoValues
   "SettingsPage.quotaRefreshFailed": NoValues
   "SettingsPage.quotaKeyRejected": NoValues
@@ -2948,6 +2985,10 @@ export interface MessageValues {
   "InstalledAgentsSettings.foundOnThisComputerButCannotRunIn": NoValues
   "InstalledAgentsSettings.antumiSearchesTheseDirectoriesForCommands": { value1: unknown }
   "InstalledAgentsSettings.pathUsedByCoreAndAgentsPlusCommon": NoValues
+  "InstalledAgentsSettings.startupTimeout": NoValues
+  "InstalledAgentsSettings.startupTimeoutHint": NoValues
+  "InstalledAgentsSettings.startupTimeoutDefault": NoValues
+  "InstalledAgentsSettings.startupTimeoutSeconds": NoValues
   "ModelsUnavailable.text": { reason: unknown }
   "ModelsUnavailable.openSettings": NoValues
   "ProblemDetail.view": NoValues
@@ -3621,6 +3662,10 @@ export interface MessageValues {
   "ChatHandoff.stopTheCurrentAndHandOffTo": { value1: unknown; value2: unknown }
   "ChatHandoff.permissionMode": NoValues
   "ChatHandoff.thisCoreCannotHandOffImagesYet": NoValues
+  "ChatHandoff.memberWorking": NoValues
+  "ChatHandoff.memberImages": NoValues
+  "ChatHandoff.memberQueued": NoValues
+  "ChatHandoff.memberDone": NoValues
   "ChatHandoff.keepsProvider": { value1: unknown }
   "ChatHandoff.ownAccountInstead": { value1: unknown }
   "ChatImages.upToImagesPerMessage": { MAX_CHAT_IMAGES: number | string }
@@ -3798,6 +3843,8 @@ export interface MessageValues {
   "ChatRequestCards.agentWantsToRunInTheTerminal": { value1: unknown }
   "ChatRequestCards.approvalNeeded": { value1: unknown }
   "ChatRequestCards.whyAgentIsAsking": { value1: unknown }
+  "ChatRequestCards.pluginRefused": { name: unknown; reason: unknown }
+  "ChatRequestCards.pluginNote": { name: unknown; text: unknown }
   "ChatRequestCards.runInATabInAntumiSTerminal": { value1: unknown }
   "ChatRequestCards.directory": { value1: unknown }
   "ChatRequestCards.denyWithAReason": NoValues
@@ -3951,6 +3998,7 @@ export interface MessageValues {
   "ConversationList.noGrouping": NoValues
   "ConversationList.agent": NoValues
   "ConversationList.runStatus": NoValues
+  "ConversationList.month": NoValues
   "ConversationList.recentActivity": NoValues
   "ConversationList.created": NoValues
   "ConversationList.manualOrder": NoValues
@@ -4123,6 +4171,31 @@ export interface MessageValues {
   "ProductHelp.placeholder": NoValues
   "ProductHelp.instruction": { skill: unknown }
   "ProductHelp.introduction": NoValues
+  "FeatureTour.title": NoValues
+  "FeatureTour.stepOf": { current: unknown; total: unknown }
+  "FeatureTour.back": NoValues
+  "FeatureTour.next": NoValues
+  "FeatureTour.finish": NoValues
+  "FeatureTour.skip": NoValues
+  "FeatureTour.escapeHint": NoValues
+  "FeatureTour.overviewTitle": NoValues
+  "FeatureTour.overviewBody": NoValues
+  "FeatureTour.conversationsTitle": NoValues
+  "FeatureTour.conversationsBody": NoValues
+  "FeatureTour.composerTitle": NoValues
+  "FeatureTour.composerBody": NoValues
+  "FeatureTour.groupChatTitle": NoValues
+  "FeatureTour.groupChatBody": NoValues
+  "FeatureTour.tasksTitle": NoValues
+  "FeatureTour.tasksBody": NoValues
+  "FeatureTour.routinesTitle": NoValues
+  "FeatureTour.routinesBody": NoValues
+  "FeatureTour.agentsTitle": NoValues
+  "FeatureTour.agentsBody": NoValues
+  "FeatureTour.panelsTitle": NoValues
+  "FeatureTour.panelsBody": NoValues
+  "FeatureTour.helpTitle": NoValues
+  "FeatureTour.helpBody": NoValues
   "GuideView.guide": NoValues
   "GuideView.backToOverview": NoValues
   "ConversationSplit.rightPane": NoValues
@@ -4423,6 +4496,7 @@ export interface MessageValues {
   "DiscussionView.startAnotherGroupChatWithTheseMembersProjects": NoValues
   "DiscussionView.waitUntilThisRoundEndsToChangeProjects": NoValues
   "DiscussionView.theFirstProjectIsFixedOtherProjectsCan": NoValues
+  "DiscussionView.bindProjectsForAllMembers": NoValues
   "DiscussionView.loadingPosts": { value1: unknown }
   "DiscussionView.groupChat_910": NoValues
   "DiscussionView.posts": NoValues
@@ -4969,6 +5043,11 @@ export interface MessageValues {
   "PluginSettings.searchInstalled": NoValues
   "PluginSettings.moreActions": { name: unknown }
   "PluginSettings.openRepository": NoValues
+  "PluginSettings.allOff": NoValues
+  "PluginSettings.allOffDescription": NoValues
+  "PluginSettings.allTurnedOff": NoValues
+  "PluginSettings.allTurnedOn": NoValues
+  "PluginSettings.refusedAllOff": NoValues
   "PortsPanel.listening": NoValues
   "PortsPanel.openPage": { value1: unknown }
   "PortsPanel.terminal": { value1: unknown }
@@ -6160,6 +6239,9 @@ export interface MessageValues {
   "AgentAccounts.checkinSignInMissing": NoValues
   "AgentAccounts.checkinSignInExpired": NoValues
   "AgentAccounts.checkinSignInClaimExpired": NoValues
+  "AgentAccounts.checkinOpenApp": { value1: unknown }
+  "AgentAccounts.checkinOpenAppFailed": { value1: unknown }
+  "AgentAccounts.checkinReadOnlyHint": { value1: unknown }
   "AgentAccounts.browserSignIn": NoValues
   "AgentAccounts.browserSignInAgain": NoValues
   "AgentAccounts.browserOpen": NoValues
@@ -6189,7 +6271,6 @@ export interface MessageValues {
   "AgentAccounts.onAccount": { value1: unknown }
   "WorkbuddyPlugins.title": NoValues
   "WorkbuddyPlugins.intro": NoValues
-  "WorkbuddyPlugins.warning": NoValues
   "WorkbuddyPlugins.load": NoValues
   "WorkbuddyPlugins.loading": NoValues
   "WorkbuddyPlugins.search": NoValues
@@ -6200,6 +6281,9 @@ export interface MessageValues {
   "WorkbuddyPlugins.unknownAuthor": NoValues
   "WorkbuddyPlugins.none": NoValues
   "WorkbuddyPlugins.failed": NoValues
+  "WorkbuddyPlugins.manage": NoValues
+  "WorkbuddyPlugins.signIn": NoValues
+  "WorkbuddyPlugins.signInHint": NoValues
   "WorkbuddyPlugins.confirm": { value1: unknown; value2: unknown }
   "WorkbuddyPlugins.confirmUnknownAuthor": { value1: unknown }
   "AccountPicker.label": NoValues
@@ -7423,6 +7507,7 @@ export interface MessageValues {
   "PluginAccess.kindSkill": NoValues
   "PluginAccess.kindChatCommand": NoValues
   "PluginAccess.kindMcpServer": NoValues
+  "PluginAccess.kindTool": NoValues
   "PluginAccess.kindPet": NoValues
   "PluginAccess.installTitle": { name: unknown }
   "PluginAccess.installBody": { version: unknown; code: unknown }
@@ -7445,6 +7530,7 @@ export interface MessageValues {
   "PluginAccess.addedCode": NoValues
   "PluginAccess.addedMcpRemote": { name: unknown; url: unknown }
   "PluginAccess.addedMcpScript": { name: unknown }
+  "PluginAccess.addedTools": { name: unknown }
   "PluginAccess.kindMarkdownTheme": NoValues
   "PluginAccess.kindPalette": NoValues
   "PluginMarket.title": NoValues
@@ -7453,6 +7539,7 @@ export interface MessageValues {
   "PluginMarket.kindSkills": NoValues
   "PluginMarket.kindChatCommands": NoValues
   "PluginMarket.kindMcpServers": NoValues
+  "PluginMarket.kindTools": NoValues
   "PluginMarket.kindPets": NoValues
   "PluginMarket.scanned": { version: unknown }
   "PluginMarket.unscanned": NoValues
@@ -7537,11 +7624,50 @@ export interface MessageValues {
   "PluginEvents.paused": { error: unknown }
   "PluginEvents.resume": NoValues
   "PluginEvents.resumed": NoValues
+  "PluginRuns.menu": NoValues
+  "PluginRuns.title": { name: unknown }
+  "PluginRuns.refresh": NoValues
+  "PluginRuns.loading": NoValues
+  "PluginRuns.loadFailed": NoValues
+  "PluginRuns.none": NoValues
+  "PluginRuns.totals": { runs: number; failures: unknown; time: unknown }
+  "PluginRuns.kept": NoValues
+  "PluginRuns.waited": { time: unknown }
+  "PluginRuns.output": NoValues
+  "PluginRuns.failed": NoValues
+  "PluginRuns.timeout": NoValues
+  "PluginRuns.cancelled": NoValues
+  "PluginRuns.page": NoValues
+  "PluginRuns.event": NoValues
+  "PluginRuns.schedule": NoValues
+  "PluginRuns.command": NoValues
+  "PluginRuns.view": NoValues
+  "PluginRuns.mention": NoValues
+  "PluginRuns.tool": NoValues
+  "PluginRuns.beforeTool": NoValues
+  "PluginRuns.context": NoValues
+  "PluginRuns.handshake": NoValues
+  "PluginRuns.login": NoValues
+  "PluginRuns.list": NoValues
+  "PluginRuns.fetch": NoValues
+  "PluginRuns.comments": NoValues
+  "PluginRuns.image": NoValues
+  "PluginRuns.transitions": NoValues
+  "PluginRuns.transition": NoValues
+  "PluginRuns.comment": NoValues
+  "PluginRuns.normalizeSettings": NoValues
+  "PluginRuns.normalizeKey": NoValues
+  "PluginRuns.envCredential": NoValues
   "PluginUninstall.dataQuestion": NoValues
   "PluginUninstall.keep": NoValues
   "PluginUninstall.keepHint": NoValues
   "PluginUninstall.delete": NoValues
   "PluginUninstall.deleteHint": NoValues
+  "PluginButtons.group": NoValues
+  "PluginButtons.of": { title: unknown; plugin: unknown }
+  "PluginButtons.all": NoValues
+  "PluginButtons.hide": NoValues
+  "PluginButtons.show": NoValues
   "PluginCommands.ran": { title: unknown }
   "PluginCommands.failed": { plugin: unknown; title: unknown; message: unknown }
   "PluginCommands.running": { title: unknown }
@@ -7585,6 +7711,19 @@ export interface MessageValues {
   "PluginPromptContext.when": { condition: unknown; label: unknown }
   "PluginPromptContext.paused": { error: unknown }
   "PluginPromptContext.resumed": NoValues
+  "PluginBeforeTool.when": { actions: unknown; label: unknown }
+  "PluginBeforeTool.whenMatching": { actions: unknown; condition: unknown; label: unknown }
+  "PluginBeforeTool.command": NoValues
+  "PluginBeforeTool.edit": NoValues
+  "PluginBeforeTool.other": NoValues
+  "PluginBeforeTool.or": NoValues
+  "PluginBeforeTool.paused": { error: unknown }
+  "PluginBeforeTool.resumed": NoValues
+  "PluginRecords.title": NoValues
+  "PluginRecords.broken": NoValues
+  "PluginRecords.newer": NoValues
+  "PluginRecords.kept": NoValues
+  "PluginRecords.refused": NoValues
   "Native.about": NoValues
   "Native.services": NoValues
   "Native.hide": NoValues

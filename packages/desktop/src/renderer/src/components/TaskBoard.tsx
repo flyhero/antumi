@@ -219,7 +219,7 @@ export function TaskBoard() {
           onClick={() => setPreference('showAbandonedTasks', !abandoned)}
         >{t('ChatRequestCards.cancelled')}</button>
         <SortButton value={sort} />
-        <button type="button" className="button primary task-board-new" onClick={() => setNewTaskOpen(true)}>{tr('TaskBoard.newTask', { value1: <span className="task-board-key">{newTaskKey}</span> })}</button>
+        <button type="button" className="button primary task-board-new" data-tour-target="new-task" onClick={() => setNewTaskOpen(true)}>{tr('TaskBoard.newTask', { value1: <span className="task-board-key">{newTaskKey}</span> })}</button>
       </header>
       {view === 'board' ? (
         <TaskDependencies columns={columns}>

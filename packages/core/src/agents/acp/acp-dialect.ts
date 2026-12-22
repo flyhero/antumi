@@ -117,6 +117,8 @@ export interface AcpDialect {
   readonly ownMcpOnCommand?: boolean
   // The auth method Antumi starts the agent with; an agent naming others is signed in elsewhere.
   readonly authMethod?: string
+  // Its own words for a failed authenticate, where the agent's say nothing to a user; null keeps them.
+  authError?(text: string): string | null
   // How to sign in, said when it answers auth_required, or exits with output `signedOut` matches
   // (one that will not start at all while signed out).
   readonly signIn?: { hint: string; signedOut?: RegExp }

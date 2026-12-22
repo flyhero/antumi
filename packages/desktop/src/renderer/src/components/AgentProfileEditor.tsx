@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, unattendedPermission, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, MAX_CALLABLE_TARGETS, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, unattendedPermission, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
 import { agentProfileTemplateModel, startingAgent, type AgentProfileTemplate } from '../agent-profile-templates'
 import { draftAskers, draftedText, redrafted, redraftOverwrites, requestAgentProfileDraft, type DraftFailure } from '../agent-profile-drafting'
@@ -273,6 +273,9 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     const missing = selected.filter((id) => !group.available.some((item) => item.id === id))
     return { ...group, selected, missing }
   }) : []
+  // Adds or drops a run of targets at once; what is past the limit stays unselected.
+  const withTargets = (selected: readonly string[], ids: readonly string[], on: boolean) =>
+    on ? [...selected, ...ids.filter((id) => !selected.includes(id))].slice(0, MAX_CALLABLE_TARGETS) : selected.filter((id) => !ids.includes(id))
   // An agent for a chat platform is one its agent kind can run on each of its connections as set.
   const opens = channelOpen ? ownedChannels.map((channel) => channel.open === true) : null
   const blocker = channelsEnabled ? channelBlocker(fields, opens) : null
@@ -471,8 +474,19 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         <ListRow key={field} list={field === 'callableProfiles' ? callableList : undefined} label={label} hint={hint} value={selected.length > 0 ? t('ProfileEditor.selectedCount', { count: selected.length }) : t('ProfileEditor.noneSelected')} open={missing.length > 0}>
           {missing.map((id) => <label key={id} className="agent-profile-check"><input type="checkbox" checked onChange={() => setFields({ ...fields, [field]: selected.filter((each) => each !== id) })} />{t('ProfileEditor.unavailableTarget', { name: records[id]?.name ?? id })}</label>)}
           {!lockedDown && available.length === 0 && <p className="muted">{empty}</p>}
+          {!lockedDown && available.length > 1 && <div className="profile-editor-bulk">
+            <button type="button" className="link-button" onClick={() => setFields({ ...fields, [field]: withTargets(selected, available.map((item) => item.id), true) })}>{t('ProfileEditor.selectAllTargets')}</button>
+            <button type="button" className="link-button" disabled={selected.length === missing.length} onClick={() => setFields({ ...fields, [field]: withTargets(selected, available.map((item) => item.id), false) })}>{t('ProfileEditor.selectNoTargets')}</button>
+            {selected.length >= MAX_CALLABLE_TARGETS && available.some((item) => !selected.includes(item.id)) && <span className="muted" role="status">{t('ProfileEditor.targetLimit', { count: MAX_CALLABLE_TARGETS })}</span>}
+          </div>}
           {!lockedDown && targetSections(field, available).map((section) => <Fragment key={section.id}>
-            {section.label && <p className="profile-editor-group-heading">{section.label}</p>}
+            {section.label && <p className="profile-editor-group-heading">{section.label}
+              {section.items.length > 1 && (() => {
+                const ids = section.items.map((item) => item.id)
+                const all = ids.every((id) => selected.includes(id))
+                return <button type="button" className="link-button" onClick={() => setFields({ ...fields, [field]: withTargets(selected, ids, !all) })}>{t(all ? 'ProfileEditor.clearGroup' : 'ProfileEditor.selectGroup')}</button>
+              })()}
+            </p>}
             {section.items.map((item) => <label key={item.id} className="agent-profile-check"><input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setFields({ ...fields, [field]: event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id) })} />{item.name}</label>)}
           </Fragment>)}
         </ListRow>)}

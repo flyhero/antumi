@@ -1336,4 +1336,120 @@ describe('ChannelService', () => {
     expect(() => conversations.get(request!.conversationId!)).toThrow()
     expect(channels.hasChannels(profile.id)).toBe(false)
   })
+
+  it('sends a single Feishu/Lark reply card, and process and usage only when the connection asks for them', async () => {
+    const lark = await channels.save({
+      profileId: profile.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_1', appSecret: 'sec_1' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_1'],
+      allowedPlaces: ['oc_1'],
+      showExecutionStats: true
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+    // Saving without the field keeps what was chosen.
+    const { showExecutionStats: _stats, ...withoutStats } = lark
+    const resaved = await channels.save(withoutStats)
+    expect(resaved.showExecutionStats).toBe(true)
+
+    daemon.reply = () => {}
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLark1', kind: 'mention', tenant: 'T_lark', place: 'oc_1', thread: null, messageId: 'm_lark_1', user: 'ou_1', ignorable: false, text: 'hello', images: [], otherFiles: 0 })
+    await settle()
+    const [request] = channels.requests(lark.id, null, 1).items
+    expect(request?.state).toBe('running')
+    const sessionId = conversations.get(request!.conversationId!).sessionId!
+    now += 61_000
+    daemon.emit(sessionId, {
+      type: 'assistant',
+      uuid: 'u1',
+      parent_tool_use_id: null,
+      message: { id: 'msg_1', role: 'assistant', content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'src/auth.ts' } }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'user',
+      uuid: 'u2',
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'ok' }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'assistant',
+      uuid: 'u3',
+      parent_tool_use_id: null,
+      message: { id: 'msg_2', content: [{ type: 'text', text: '一切正常。' }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: '一切正常。',
+      terminal_reason: 'completed',
+      duration_ms: 6000,
+      usage: { input_tokens: 100, cache_read_input_tokens: 400, cache_creation_input_tokens: 0, output_tokens: 50 }
+    })
+    await settle()
+    await deliverAll()
+    const delivered = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
+    expect(delivered.map((message) => message.op)).toEqual(['card'])
+    expect(delivered[0]?.card).toMatchObject({
+      schema: '2.0',
+      body: {
+        elements: [
+          { tag: 'markdown', content: '⚠️ **已完成 · 61.0s**' },
+          { tag: 'markdown', content: '一切正常。' },
+          {
+            tag: 'collapsible_panel',
+            expanded: false,
+            header: { title: { content: '📋 执行过程（1 次工具调用）' } }
+          },
+          {
+            tag: 'markdown',
+            text_size: 'notation',
+            content: '累计 ↑500 ↓50 · 缓存命中 80%\n⚠️ 建议优化：耗时超过 60 秒'
+          }
+        ]
+      }
+    })
+    expect(channels.requests(lark.id, null, 1).items[0]?.delivery).toEqual({ state: 'sent', sent: 1, total: 1, error: null })
+  })
+
+  it('keeps a long Feishu/Lark reply in one card when it fits, and falls back wholly to plain-text pieces when over the card limit', async () => {
+    const lark = await channels.save({
+      profileId: profile.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_2', appSecret: 'sec_2' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_1'],
+      allowedPlaces: ['oc_2']
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark2', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+
+    // 6000 ASCII chars exceeds the 4000-char plain-text limit, yet fits in one 28 KB card.
+    const medium = 'a'.repeat(6_000)
+    daemon.reply = (sessionId) => {
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'u_med', message: { id: 'm_med_a', content: [{ type: 'text', text: medium }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: medium, terminal_reason: 'completed', duration_ms: 5 })
+    }
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLarkMedium', kind: 'mention', tenant: 'T_lark2', place: 'oc_2', thread: null, messageId: 'm_med', user: 'ou_1', ignorable: false, text: 'medium', images: [], otherFiles: 0 })
+    await settle()
+    await deliverAll()
+    const mediumSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
+    expect(mediumSent.map((message) => message.op)).toEqual(['card'])
+    // With stats off the card is the answer alone.
+    expect(mediumSent[0]?.card).toMatchObject({ body: { elements: [{ tag: 'markdown', content: medium }] } })
+    expect(JSON.stringify(mediumSent[0]?.card)).toContain(medium)
+
+    // 11000 CJK chars (~33 KB UTF-8) exceeds the card byte limit: fall back wholly to plain-text pieces.
+    const huge = '中'.repeat(11_000)
+    daemon.reply = (sessionId) => {
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'u_huge', message: { id: 'm_huge_a', content: [{ type: 'text', text: huge }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: huge, terminal_reason: 'completed', duration_ms: 5 })
+    }
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLarkHuge', kind: 'mention', tenant: 'T_lark2', place: 'oc_2', thread: null, messageId: 'm_huge', user: 'ou_1', ignorable: false, text: 'huge', images: [], otherFiles: 0 })
+    await settle()
+    await deliverAll()
+    const hugeSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post')).slice(mediumSent.length)
+    expect(hugeSent.length).toBeGreaterThan(1)
+    expect(hugeSent.every((message) => message.op === 'post')).toBe(true)
+  })
 })

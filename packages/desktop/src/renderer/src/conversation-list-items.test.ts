@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Conversation, Discussion, Task } from '@antumi/protocol'
+import { setLanguage, setLocale } from './i18n'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, groupActivity, groupOf, itemArchived, itemConversation, itemMatches, itemOrigin, itemRunning, itemShown, shownFamilies, shownRows, taskItem, type ListItem } from './conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, relationLabel, visibleItems } from './conversation-list-lineage'
 import type { LineageNode } from '@antumi/protocol'
@@ -97,6 +98,49 @@ describe('conversation list items', () => {
   it('sorts both kinds together, pinned ones first in the chosen order', () => {
     const groups = arrangeItems([chat(1), group(2), chat(3, { pinnedAt: 1 }), group(4, { pinnedAt: 9 }), chat(5, { pinnedAt: 5 })], 'none', 'recent')
     expect(groups.map((each) => each.items.map((item) => item.id))).toEqual([[id(5), id(4), id(3)], [id(2), id(1)]])
+  })
+
+  it('groups conversations, group chats and tasks by local activity month, newest month first', () => {
+    setLocale('zh-CN')
+    const localDate = (year: number, month: number, day = 1) => new Date(year, month - 1, day).getTime()
+    const groups = arrangeItems([
+      chat(1, { updatedAt: localDate(2025, 12, 5) }),
+      group(2, { updatedAt: localDate(2026, 1, 2) }),
+      task(3, { updatedAt: localDate(2025, 11, 2) }, { updatedAt: localDate(2026, 1, 8) }),
+      task(4, { updatedAt: localDate(2026, 2, 2) }, { updatedAt: localDate(2025, 10, 1) })
+    ], 'month', 'recent')
+    expect(groups.map(({ key, label, items }) => [key, label, items.map((item) => item.id)])).toEqual([
+      ['month:2026-02', '2026年2月', [id(4)]],
+      ['month:2026-01', '2026年1月', [id(3), id(2)]],
+      ['month:2025-12', '2025年12月', [id(1)]]
+    ])
+    setLocale('en')
+    expect(arrangeItems([chat(5, { updatedAt: localDate(2026, 2) })], 'month', 'recent')[0]?.label).toBe('February 2026')
+    setLocale('zh-CN')
+  })
+
+  it('names months in the interface language, capitalised as a heading', async () => {
+    await setLanguage('pt-BR')
+    expect(arrangeItems([chat(1, { updatedAt: new Date(2026, 1, 1).getTime() })], 'month', 'recent')[0]?.label).toBe('Fevereiro de 2026')
+    await setLanguage('zh-CN')
+  })
+
+  it('keeps the selected item sort within each month and groups archived pins by month', () => {
+    const localDate = (year: number, month: number, day = 1) => new Date(year, month - 1, day).getTime()
+    const groups = arrangeItems([
+      chat(1, { title: 'Zulu', updatedAt: localDate(2026, 3, 1) }),
+      chat(2, { title: 'Alpha', updatedAt: localDate(2026, 3, 2) }),
+      chat(3, { title: 'Pinned', updatedAt: localDate(2025, 1, 1), pinnedAt: 1 })
+    ], 'month', 'title')
+    expect(groups.map(({ key, items }) => [key, items.map((item) => item.id)])).toEqual([
+      ['pinned', [id(3)]],
+      ['month:2026-03', [id(2), id(1)]]
+    ])
+    const archived = arrangeItems([
+      chat(3, { updatedAt: localDate(2025, 1, 1), archivedAt: 1, pinnedAt: 1 }),
+      chat(4, { updatedAt: localDate(2025, 1, 2), archivedAt: 1 })
+    ], 'month', 'recent', { separatePinned: false })
+    expect(archived.map(({ key, items }) => [key, items.map((item) => item.id)])).toEqual([['month:2025-01', [id(4), id(3)]]])
   })
 
   it('counts a group chat as running while it discusses or a member is at work', () => {

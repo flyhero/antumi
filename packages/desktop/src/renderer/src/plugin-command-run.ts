@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { translationFor, type PluginCommand, type PluginCommandArgs, type PluginCommandResult, type PluginCommandTarget, type PluginInfo } from '@antumi/protocol'
+import { translationFor, type PluginCommand, type PluginCommandArgs, type PluginCommandResult, type PluginCommandTarget, type PluginIcon, type PluginInfo, type PluginMenus } from '@antumi/protocol'
 import { showError, useCore } from './core-store'
 import { getLanguage, getLocale, t } from './i18n'
 import { openWebPage } from './browser-state'
@@ -63,8 +63,8 @@ export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs
 
 export const pluginCommandsOn = (): boolean => useCore.getState().rpc?.features.includes(PLUGIN_COMMANDS_FEATURE) ?? false
 
-export type PluginCommandPlace = 'task' | 'conversation' | 'message' | 'file'
-export type PluginCommandGroup = { pluginId: string; plugin: string; items: { id: string; title: string }[] }
+export type PluginCommandPlace = keyof PluginMenus
+export type PluginCommandGroup = { pluginId: string; plugin: string; items: { id: string; title: string; icon?: PluginIcon }[] }
 
 // The commands enabled plugins list for a place, grouped by plugin, in the plugin's own order.
 export function menuGroups(plugins: readonly PluginInfo[] | null, place: PluginCommandPlace, supported: boolean): PluginCommandGroup[] {
@@ -73,7 +73,7 @@ export function menuGroups(plugins: readonly PluginInfo[] | null, place: PluginC
     if (!plugin.enabled || plugin.problem) return []
     const items = (plugin.menus?.[place] ?? []).flatMap((id) => {
       const command = plugin.commands?.find((each) => each.id === id)
-      return command ? [{ id, title: commandTitle(command) }] : []
+      return command ? [{ id, title: commandTitle(command), ...(command.icon ? { icon: command.icon } : {}) }] : []
     })
     return items.length > 0 ? [{ pluginId: plugin.id, plugin: pluginOwnerName(plugins, plugin.id), items }] : []
   })

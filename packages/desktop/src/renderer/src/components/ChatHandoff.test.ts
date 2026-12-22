@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { AgentAccounts, AgentProfile, Conversation, ModelProvider, Task, RpcRequest, createRpcClient, type ChatImage, type RpcConnection } from '@antumi/protocol'
+import { AgentAccounts, AgentProfile, Conversation, ModelProvider, SquadRun, Task, RpcRequest, createRpcClient, type ChatImage, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { chooseHandoffAccount, chooseHandoffModel, chooseHandoffProvider, proposeHandoff, useHandoffs } from '../chat-handoff'
 import { handoffKept, handoffModelChoice, handoffTier, pickedTier, useComposerHandoff, type ComposerHandoff } from './ChatHandoff'
@@ -189,4 +189,51 @@ it('drops an effort or speed the next model does not take, as a new conversation
   expect(pickedTier('default', false)).toBeUndefined()
   expect(pickedTier('default', true)).toBe('default')
   expect(pickedTier('inherit', true)).toBeUndefined()
+})
+
+it('hands a team member’s work over through its team, and only once it has stopped', async () => {
+  const runId = '33333333-3333-4333-8333-333333333333'
+  const member = { id: '44444444-4444-4444-8444-444444444444', name: 'Build', agent: 'claude' as const, capability: 'develop' as const }
+  const leader = { ...member, id: '55555555-5555-4555-8555-555555555555', name: 'Lead' }
+  const conversation = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: 'Build', titleLocked: false, agent: 'claude', squadRunId: runId, workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
+  const work = { id: '66666666-6666-4666-8666-666666666666', memberId: member.id, conversationId: conversation.id, instruction: 'Build it', capability: 'develop' as const, state: 'running' as const, result: null, error: null, delivered: false, createdAt: 1, updatedAt: 1 }
+  const run = (state: 'running' | 'failed' | 'completed') => SquadRun.parse({ id: runId, taskId: 'task', squad: { id: '77777777-7777-4777-8777-777777777777', name: 'Team', leaderId: leader.id, members: [leader, member], archivedAt: null, createdAt: 1, updatedAt: 1 },
+    leaderConversationId: null, state: 'running', permissionMode: 'ask', allowBypass: false, summary: null, works: [{ ...work, state }], createdAt: 1, updatedAt: 1 })
+  const sent: ReturnType<typeof RpcRequest.parse>[] = []
+  const client = createRpcClient((wire) => sent.push(RpcRequest.parse(JSON.parse(wire))))
+  const connect = (features: string[]): RpcConnection => ({ ...client, features, close() {}, closed: new Promise(() => {}) })
+  proposeHandoff(conversation.id, 'codex')
+  useCore.setState({ rpc: connect(['handoff-model']), squadRuns: { [runId]: run('failed') } })
+  // An older core keeps a member on its agent.
+  expect(readHandoff(conversation, []).targets).toEqual([])
+  useCore.setState({ rpc: connect(['handoff-model', 'handoff-mode', 'squad-member-handoff']), squadRuns: { [runId]: run('running') } })
+  expect(readHandoff(conversation, []).blocker).toBe('成员正在工作，先停止它再移交')
+  useCore.setState({ squadRuns: { [runId]: run('completed') } })
+  expect(readHandoff(conversation, []).blocker).toBe('这项工作已经完成，不用移交')
+  useCore.setState({ squadRuns: { [runId]: run('failed') } })
+  const handoff = readHandoff(conversation, [])
+  expect(handoff).toMatchObject({ blocker: null, stopsRunning: false, target: { agent: 'codex', modes: [] } })
+  const sending = handoff.send('Out of credits')
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]).toMatchObject({ method: 'squads.handoffMember', params: { id: conversation.id, agent: 'codex', note: 'Out of credits' } })
+  client.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]!.id, result: run('failed') }))
+  expect(await sending).toBe(true)
+  expect(useHandoffs.getState()[conversation.id]).toBeUndefined()
+})
+
+it('offers a saved agent’s team member a handoff too, and a saved agent’s own conversation none', () => {
+  const runId = '33333333-3333-4333-8333-333333333333'
+  const profile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: 'Builder', agent: 'claude', capability: 'develop', archivedAt: null, createdAt: 1, updatedAt: 1 })
+  const member = { id: '44444444-4444-4444-8444-444444444444', name: 'Build', agent: 'claude' as const, capability: 'develop' as const, profileId: profile.id, profile }
+  const leader = { id: '55555555-5555-4555-8555-555555555555', name: 'Lead', agent: 'claude' as const, capability: 'readOnly' as const }
+  const conversation = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: 'Build', titleLocked: false, agent: 'claude', profile, squadRunId: runId, workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
+  const work = { id: '66666666-6666-4666-8666-666666666666', memberId: member.id, conversationId: conversation.id, instruction: 'Build it', capability: 'develop' as const, state: 'failed' as const, result: null, error: 'Limit reached', delivered: true, createdAt: 1, updatedAt: 1 }
+  const run = SquadRun.parse({ id: runId, taskId: 'task', squad: { id: '77777777-7777-4777-8777-777777777777', name: 'Team', leaderId: leader.id, members: [leader, member], archivedAt: null, createdAt: 1, updatedAt: 1 },
+    leaderConversationId: null, state: 'running', permissionMode: 'ask', allowBypass: false, summary: null, works: [work], createdAt: 1, updatedAt: 1 })
+  const client = createRpcClient(() => {})
+  useCore.setState({ rpc: { ...client, features: ['handoff-model', 'handoff-mode', 'squad-member-handoff'], close() {}, closed: new Promise(() => {}) }, squadRuns: { [runId]: run } })
+  proposeHandoff(conversation.id, 'codex')
+  expect(readHandoff(conversation, [])).toMatchObject({ blocker: null, target: { agent: 'codex', modes: [] } })
+  expect(readHandoff(conversation, []).targets).toContain('codex')
+  expect(readHandoff({ ...conversation, squadRunId: null }, []).targets).toEqual([])
 })

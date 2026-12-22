@@ -1,5 +1,5 @@
 import { t, tr } from '../i18n'
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { IMAGE_MIME_TYPES, MAX_CHAT_IMAGES, type ChatImage } from '@antumi/protocol'
 import { copyImageToClipboard, imageFilesOf, uploadImageFiles, useImageUrl } from '../attachment-images'
 import { useCore } from '../core-store'
@@ -75,7 +75,8 @@ export function composerImageInput(
 // The ＋ at the start of the row under the input: a menu of what can go into the message; the
 // picker it opens takes several at once. With `onFiles` it takes any file, images included, as a
 // drop would (useComposerFiles); without, images only.
-export function ChatAddMenu({ disabled, onAdd, onFiles, accept, fileLabel }: { disabled?: boolean; onAdd: (files: File[]) => void; onFiles?: (files: File[]) => void; accept?: string; fileLabel?: string }) {
+// more: what else the menu offers, given what closes it.
+export function ChatAddMenu({ disabled, onAdd, onFiles, accept, fileLabel, more }: { disabled?: boolean; onAdd: (files: File[]) => void; onFiles?: (files: File[]) => void; accept?: string; fileLabel?: string; more?: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const input = useRef<HTMLInputElement>(null)
@@ -109,6 +110,7 @@ export function ChatAddMenu({ disabled, onAdd, onFiles, accept, fileLabel }: { d
             <span className="menu-item-title">{label}</span>
           </button>
           <div className="menu-label">{t('ChatImages.youCanAlsoPasteOrDragThemInto')}</div>
+          {more?.(close)}
         </Popover>
       )}
       <input

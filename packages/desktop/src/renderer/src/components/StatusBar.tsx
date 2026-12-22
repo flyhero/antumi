@@ -7,12 +7,13 @@ import { useWorktrees } from '../worktree-store'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { usePanelShortcut } from '../panel-shortcuts'
 import { useCompactToolbar } from '../toolbar-layout'
-import { BoltIcon, BookIcon, BugIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, TerminalIcon } from './icons'
+import { BoltIcon, BookIcon, BugIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, SparkIcon, TerminalIcon } from './icons'
 import { pluginOwnerName } from '../plugin-owner-name'
 import { PLUGIN_VIEWS_FEATURE, pluginViewEntries, viewMark } from '../plugin-view-surfaces'
 import { pluginPanelKind } from '../utility-panel-order'
 import { setPreference, usePreferences } from '../preferences'
 import { usePorts } from '../port-state'
+import { PluginButtons } from './PluginButtons'
 import { UsageBar } from './UsageBar'
 import { ProviderQuotaAlert } from './ProviderQuotaAlert'
 import { useFolderChanges } from './ConversationInspector'
@@ -22,6 +23,7 @@ import { UpdatesButton } from './UpdatesButton'
 import { supportsProductHelp } from '../chat-commands'
 import { useInstalledAgents } from '../installed-agents'
 import { openSetup } from '../setup-controller'
+import { startFeatureTour } from '../feature-tour-controller'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { useOccludesBrowser } from '../browser-occlusion'
 import wechatGroup from '../assets/wechat-group.png'
@@ -104,6 +106,7 @@ function HelpButton() {
         ref={trigger}
         type="button"
         className="tool-button statusbar-help"
+        data-tour-target="help"
         aria-label={t('StatusBar.help')}
         aria-haspopup="menu"
         aria-expanded={at !== null}
@@ -121,6 +124,7 @@ function HelpButton() {
           openConversationDraft([], null, null, null, { text: '', projects: [], agent: helpAgent, model: null, productHelp: true })
         })} />}
         <MenuItem icon={<BookIcon />} label={t('GuideView.guide')} onSelect={() => select(openGuide)} />
+        <MenuItem icon={<SparkIcon />} label={t('FeatureTour.title')} onSelect={() => select(startFeatureTour)} />
         <MenuItem icon={<PulseIcon />} label={t('SetupGuide.title')} onSelect={() => select(openSetup)} />
         <MenuItem icon={<BoltIcon />} label={t('KeyboardShortcuts.title')} onSelect={() => select(() => setSettingsOpen(true, 'keyboard-shortcuts'))} />
         <div className="menu-separator" role="separator" />
@@ -204,6 +208,7 @@ function BrowserButton({ side }: { side?: TooltipSide }) {
     <button
       type="button"
       className="tool-button utility-panel-button"
+      data-tour-target="panels"
       aria-label={t('BrowserSidePanel.browser')}
       aria-pressed={open}
       data-active={count > 0}
@@ -243,6 +248,7 @@ function FilesButton({ side }: { side?: TooltipSide }) {
     <button
       type="button"
       className="tool-button utility-panel-button statusbar-files"
+      data-tour-target="panels"
       aria-label={count > 0 ? t('StatusBar.filesWithUncommitted', { count }) : t('FilesPanel.files')}
       aria-pressed={open}
       data-active={open || count > 0}
@@ -267,6 +273,7 @@ function GitButton({ side }: { side?: TooltipSide }) {
     <button
       type="button"
       className="tool-button utility-panel-button statusbar-git"
+      data-tour-target="panels"
       aria-label="Git"
       aria-pressed={open}
       data-active={open}
@@ -289,6 +296,7 @@ function TerminalButton({ side }: { side?: TooltipSide }) {
     <button
       type="button"
       className="tool-button utility-panel-button"
+      data-tour-target="panels"
       aria-label={t('SettingsPage.terminal')}
       aria-pressed={open}
       data-active={running}
@@ -312,6 +320,7 @@ function PortsButton({ side }: { side?: TooltipSide }) {
     <button
       type="button"
       className="tool-button utility-panel-button statusbar-ports"
+      data-tour-target="panels"
       aria-label={t('PortsPanel.ports')}
       aria-pressed={open}
       data-active={count > 0}
@@ -357,6 +366,7 @@ type TooltipSide = 'top-end' | undefined
 
 // The dock's panels, one switch each. Beside the menu collapsed to icons they sit in the title bar
 // instead, under it rather than over the status bar.
+// Each button is the same data-tour-target, so the tour's ring covers the whole row.
 export function UtilityPanelButtons({ side }: { side?: TooltipSide }) {
   return (
     <>
@@ -550,6 +560,7 @@ export function StatusBar({ panelsInTitleBar }: { panelsInTitleBar: boolean }) {
       <ScheduleButton />
       <WorktreeButton />
       {!panelsInTitleBar && <UtilityPanelButtons side="top-end" />}
+      {!panelsInTitleBar && <PluginButtons place="titlebar" side="top-end" />}
       <DanmakuButton />
       <AwakeButton />
       <SupportButton />

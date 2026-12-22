@@ -1032,6 +1032,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .chat-archived { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px dashed var(--border-2); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-muted); font-size: 13px; }
 /* The archive closes the list, set apart from the groups above it. */
 .conversation-archive { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 4px; }
+.conversation-archive-month > .conversation-group-title { padding-left: 20px; }
 
 /* Icon buttons beside a sidebar section's ＋: search, the task filter, the conversations' view menu. */
 .sidebar-tool {
@@ -5964,6 +5965,16 @@ div.inspector-empty > p { margin: 0 0 8px; }
   line-height: 1.5;
 }
 
+.workbuddy-plugins { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+.workbuddy-plugins-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.workbuddy-plugins-note .link-button { margin-left: 6px; text-decoration: underline; text-underline-offset: 2px; }
+.workbuddy-plugins-toolbar { display: flex; align-items: center; gap: 12px; padding-top: 4px; }
+.workbuddy-plugins-toolbar .input { flex: 1; min-width: 0; }
+.workbuddy-plugin-list { margin: 0; padding: 0; list-style: none; }
+.workbuddy-plugin-list .settings-row { padding-block: 12px; }
+.workbuddy-plugin-list .settings-row-text > p { margin: 2px 0 0; }
+.workbuddy-plugin-list .settings-row-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
 .chat-command-hint {
   font-size: 12px;
   color: var(--text-muted);
@@ -6698,6 +6709,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .source-automation-limit > .settings-field-label { font-size: 12px; white-space: nowrap; }
 .source-automation-number { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
 .source-automation-number .input { width: 56px; min-width: 0; min-height: 32px; height: 32px; padding-inline: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.source-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; margin-top: 12px; }
+.source-filter-fields > .modal-field { min-width: 0; }
+.source-filter-footer > :first-child { margin-right: auto; }
 .source-automation-prompt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .source-automation-settings > .settings-field + .settings-field { margin-top: 20px; }
 .source-automation-settings .input { font-size: 14px; }
@@ -9322,15 +9336,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-plan-aside { margin-left: 8px; color: var(--text-3); font-weight: 400; font-size: var(--chat-font-small); }
 
 /* Inside the plan's approval card the comments sit between the plan and the answers, scrolling
-   on their own past a few; the card's submit row stays in view at its foot however tall it grows. */
+   on their own past a few. */
 .chat-plan .chat-quotes { flex-shrink: 0; max-height: 168px; padding: 0; overflow-y: auto; }
-.chat-plan .chat-approve-footer {
-  position: sticky;
-  bottom: -12px;
-  margin: 4px -12px -12px;
-  padding: 8px 12px 12px;
-  background: var(--surface);
-}
 
 
 /* In a sent message, the passages it quotes sit over what it says, each opening its reply. */
@@ -10356,13 +10363,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 .chat-approve-document-body[data-diff] { padding: 0; }
 .chat-approve-document-body[data-diff] .diff-view { width: max-content; min-width: 100%; overflow-x: visible; border: 0; border-radius: 0; }
-.chat-view .chat-request[data-document] .chat-approve-footer {
-  position: sticky;
-  bottom: -12px;
-  margin: 4px -12px -12px;
-  padding: 8px 12px 12px;
-  background: var(--surface);
-}
 
 /* A file the agent asked to show, framed where it asked: a head naming it, then the page itself,
    tall enough to read and draggable taller. */
@@ -10465,7 +10465,21 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font: inherit;
 }
 .chat-approve-reason::placeholder { color: var(--text-muted); }
-.chat-approve-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* The answers stay at the card's foot while what it asks about scrolls under them, so a long
+   command or document never pushes the submit button out of the card or the window. */
+.chat-approve-footer {
+  position: sticky;
+  bottom: -12px;
+  z-index: 1;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px -12px -12px;
+  padding: 8px 12px 12px;
+  background: var(--surface);
+}
 .chat-approve-hint { margin-right: auto; color: var(--text-3); font-size: 11px; }
 
 /* Where a task's branch starts, one line per git project on the detail page. */
@@ -11850,14 +11864,24 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 
 /* The card of waiting requests, alone in its own window at the top of the screen (main's
    request-popup.ts). The window is clear: the card draws its edge and shadow inside a margin, and
-   the window is as tall as the frame, so a taller card scrolls the page rather than squeezing. */
-:root[data-window='request-popup'] body { background: transparent; overflow-y: auto; }
+   is as tall as the frame up to the height main says it may take (--popup-max-height); past that
+   the card scrolls inside, so its answers stay in view at its foot. */
+:root[data-window='request-popup'] body { background: transparent; overflow: hidden; }
 :root[data-window='desktop-pet'],
 :root[data-window='desktop-pet'] body,
 :root[data-window='desktop-pet'] #root { background: transparent; overflow: hidden; }
-.request-popup-frame { padding: 8px 24px 32px; }
+.request-popup-frame {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--popup-max-height, none);
+  padding: 8px 24px 32px;
+}
+.request-popup-frame > .island { display: flex; flex-direction: column; min-height: 0; }
 .request-popup.chat-view {
-  flex: none;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
   border: 1px solid var(--border-2);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
@@ -11875,7 +11899,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
    anything drawn beside it over the menu bar shows as a spur. */
 :root[data-island] .request-popup-frame[data-expanded='true'] { --island-radius: 20px; }
 :root[data-island] { color-scheme: dark; }
-:root[data-island] .request-popup-frame { position: relative; display: flex; justify-content: center; padding: 0 0 24px; }
+:root[data-island] .request-popup-frame { position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 0 24px; }
 :root[data-island] .island { position: relative; border-radius: var(--island-radius); background: var(--notch); }
 :root[data-island] .request-popup-frame[data-expanded='true'] .island { width: 100%; }
 :root[data-island] .request-popup.chat-view { border: 0; border-radius: inherit; background: transparent; box-shadow: none; }
@@ -11955,6 +11979,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .island-row-state { flex-shrink: 0; font-size: 12px; color: var(--text-3); }
 .request-popup-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   min-height: 40px;
@@ -11990,8 +12015,8 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .request-popup-open:hover,
 .request-popup-close:hover { background: var(--fill); color: var(--text); }
 .request-popup-step[data-direction='previous'] svg { transform: scaleX(-1); }
-.request-popup .chat-intervention { max-height: none; border: 0; border-radius: 0; }
-.request-popup-error { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--danger); font-size: var(--chat-font-small); }
+.request-popup .chat-intervention { flex: 1 1 auto; min-height: 0; max-height: none; border: 0; border-radius: 0; }
+.request-popup-error { flex-shrink: 0; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--danger); font-size: var(--chat-font-small); }
 .request-popup-loading { margin: 0; padding: 12px; color: var(--text-3); }
 
 /* Group chats share the conversation list: a group mark before their members' marks tells them apart. */
@@ -12485,6 +12510,10 @@ button.squad-member-main { cursor: pointer; }
 .plugin-installed-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
 .plugin-installed-head .settings-subsection-title { margin: 0; }
 .plugin-installed-head .input { width: min(240px, 60%); }
+.plugin-unreadable { padding: 12px 14px; border-radius: var(--radius); background: var(--fill); font-size: 13px; line-height: 1.6; }
+.plugin-unreadable p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.plugin-unreadable .settings-subsection-title { margin: 0; }
+.plugin-unreadable-file { font-size: 12px; user-select: text; }
 .plugin-row { padding: 14px 0; border-top: 1px solid var(--border); }
 .plugin-row:first-child { border-top: 0; }
 .plugin-row-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
@@ -12585,6 +12614,21 @@ button.squad-member-main { cursor: pointer; }
 .plugin-settings-dialog[data-page] .modal-body { height: 100%; max-height: none; }
 .plugin-settings-page { flex: 1 0 360px; display: flex; flex-direction: column; min-height: 0; }
 .plugin-settings-page[data-below-fields] { padding-top: 16px; border-top: 1px solid var(--border); }
+.modal.plugin-runs-dialog { width: min(640px, calc(100vw - 32px)); }
+.plugin-runs-dialog .modal-header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plugin-runs { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.plugin-runs > li + li { border-top: 1px solid var(--border); }
+.plugin-run { display: flex; align-items: center; gap: 8px; padding: 8px 0 8px 20px; }
+summary.plugin-run { padding-left: 0; list-style: none; cursor: pointer; }
+summary.plugin-run::-webkit-details-marker { display: none; }
+summary.plugin-run > svg { flex-shrink: 0; width: 12px; height: 12px; color: var(--text-3); }
+.plugin-runs details[open] > summary > svg { transform: rotate(90deg); }
+summary.plugin-run:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.plugin-run-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plugin-run-name, .plugin-run-when { color: var(--text-muted); }
+.plugin-run-when { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.plugin-run-error { margin: 0 0 8px 20px; font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
+.plugin-run-output { max-height: 240px; margin: 0 0 8px 20px; padding: 8px 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--fill); font: 12px/1.6 var(--mono); color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-setting-required { color: var(--danger); }
 .plugin-setting-error { color: var(--danger); }
 .plugin-setting-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
@@ -13349,7 +13393,7 @@ button.squad-member-main { cursor: pointer; }
 
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.chat-input-card, .chat-intervention, .button:not(.primary, .ghost), .stepper, .chat-picker:is([data-size='large'], [data-size='field']), .settings .settings-card, .settings .settings-search .input, .task-card, .overview-panel, .dashboard-panel, .dashboard-kpi, .squad-card, .todo-group, .task-row[aria-current='true']) { background: var(--surface-elevated); }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .settings .settings-card .settings-card { background: transparent; }
-:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.conversation-header, .file-diff-header, .session-import-list-actions, .session-import-actions, .git-history-columns, .source-updates-footer, .chat-plan .chat-approve-footer, .chat-view .chat-request[data-document] .chat-approve-footer, .chat-command-keys, .task-board-column-title) {
+:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.conversation-header, .file-diff-header, .session-import-list-actions, .session-import-actions, .git-history-columns, .source-updates-footer, .chat-approve-footer, .chat-command-keys, .task-board-column-title) {
   background: var(--surface-sticky);
   backdrop-filter: blur(max(var(--backdrop-glass-blur, 12px), 12px));
 }

@@ -79,3 +79,13 @@ export function checkCleanWorktree(
   if (worktree.changes > 0) return 'worktree-dirty'
   return worktree.alone ? 'worktree-alone' : null
 }
+
+// The worktrees a conversation goes by that could go once it is archived or deleted: no task's or
+// planning checkout, and none holding anything that would be lost. A delegation's only for one of the
+// members going with it (delegated), whose call has ended. Core looks at each again as it cleans.
+export function cleanableOnceAway(list: readonly ManagedWorktree[], conversationId: string, delegated = false): string[] {
+  return list
+    .filter((worktree) => worktree.conversationId === conversationId && !worktree.taskId && (delegated || !worktree.agentCall) && !worktree.planning)
+    .filter((worktree) => checkCleanWorktree({ ...worktree, conversationArchived: true, inUse: false }, null) === null)
+    .map((worktree) => worktree.path)
+}

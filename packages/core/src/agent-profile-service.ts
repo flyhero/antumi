@@ -4,7 +4,7 @@ import { adapterOf } from './agents'
 import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentBypassMode, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
-import { backgroundWork } from './background-work'
+import { BACKGROUND_WAIT_MS, BackgroundWaits, backgroundWork, backgroundWorkNote } from './background-work'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
 import { committedHead, describeWorktreeOutcome, isGitCheckout, layOutDelegationWorktree, readWorktreeOutcome, worktreeMemberNote } from './delegation-worktree'
 import type { TrustedSetup } from './project-config'
@@ -73,6 +73,7 @@ export class AgentProfileService {
   // Calls whose worktree's setup runs now, outside the chain: a long install must not hold it.
   // Cancelling the call calls the setup off through its controller.
   private readonly settingUp = new Map<string, AbortController>()
+  private readonly backgroundWaits = new BackgroundWaits(() => this.tick())
   constructor(private readonly store: AgentProfileStore, private readonly chats: Chats,
     private readonly events: { profile: (profile: AgentProfile) => void; deleted?: (id: string) => void; call: (call: AgentCall) => void; groups?: (groups: AgentGroup[]) => void },
     private readonly stopTerminals: (id: string) => Promise<void> = async () => {},
@@ -845,12 +846,18 @@ export class AgentProfileService {
       const sent = at >= 0
       const ended = sent ? items.slice(at + 1).findLast((item) => item.kind === 'turn') : null
       if (ended?.kind === 'turn') {
+        // Background work it waits on: the turn that work wakes is the one its result is read from.
+        const verdict = this.backgroundWaits.judge(child, items, ended.id)
+        if (verdict.wait) continue
         const result = this.chats.messages(child.id).findLast((message) => message.role === 'assistant' && message.complete)?.text ?? ''
         // The member's own leftovers go with it; its result may still speak of them as running.
-        const left = backgroundWork(items)
+        const { left, timedOut, userStopped } = verdict
         await this.stopChild(call)
-        const stopped = left.length ? `\n\n（委派结束时，已停止成员留在后台的命令：${left.join('；')}）` : ''
-        const finished = await this.end(call.id, { state: ended.state === 'completed' && result.trim() ? 'completed' : 'failed', result: result.trim() ? `${result.trim()}${stopped}` : null,
+        const stopped = timedOut ? `\n\n（等后台工作超过 ${BACKGROUND_WAIT_MS / 60_000} 分钟，已停止成员${left.length ? `和它留在后台的命令：${left.join('；')}` : ''}）`
+          : left.length ? `\n\n（委派结束时，已停止成员留在后台的命令：${left.join('；')}）` : ''
+        // Its result may still say it waits on these: they will not finish.
+        const halted = userStopped.length ? `\n\n（用户停止了成员的后台命令，它不会再跑完：${userStopped.join('；')}）` : ''
+        const finished = await this.end(call.id, { state: ended.state === 'completed' && result.trim() ? 'completed' : 'failed', result: result.trim() ? `${result.trim()}${stopped}${halted}` : null,
           error: ended.state === 'completed' ? (result.trim() ? null : '没有返回结果') : ended.error ?? ended.state })
         const { worktree } = finished
         if (finished.result && worktree?.outcome) this.patch(call.id, { result: `${finished.result}\n\n${describeWorktreeOutcome(worktree.branch, worktree.outcome)}` })
@@ -1027,7 +1034,7 @@ export class AgentProfileService {
       : `\n\n这些目录里还有其他会话留在后台运行的命令，修改文件时留意它们，不要停止或重启：\n${listed}`
     const where = isolated ? `\n\n${worktreeMemberNote(isolated, isolated.setupFailures)}` : call.scope ? `\n\n${delegationScopeNote(call.scope, conversationRoots(parent)[0] ?? parent.workspacePath)}` : ''
     const reads = call.readOnly ? '这次只读：只阅读、分析和审查，可以运行不改动项目的命令（查看、检索、类型检查这类），不要修改、新建或删除文件，也不要提交、切换分支或运行会写入项目的命令。需要改动时在结果里写明，由主会话安排。' : ''
-    const task = `这是一个由主会话委派的子任务。仅完成以下工作，返回具体结果、证据和验证情况。${reads}需要用户批准的操作仍通过正常审批处理。不要继续委派，也不要把后续事项记进用户待办；交给主会话汇总。${note}${where}\n\n${call.instruction}`
+    const task = `这是一个由主会话委派的子任务。仅完成以下工作，返回具体结果、证据和验证情况。${reads}需要用户批准的操作仍通过正常审批处理。不要继续委派，也不要把后续事项记进用户待办；交给主会话汇总。${backgroundWorkNote(call.profile.agent)}${note}${where}\n\n${call.instruction}`
     return call.attempt > 0 && call.resumedFrom ? resumePrompt(call.resumedFrom, task) : task
   }
   // On a turn, waiting on the user or starting. A command or subagent left running in the background
@@ -1049,7 +1056,7 @@ export class AgentProfileService {
     this.chain = next
     return next
   }
-  async close(): Promise<void> { this.closed = true; await this.chain.catch(() => {}); this.store.close() }
+  async close(): Promise<void> { this.closed = true; this.backgroundWaits.close(); await this.chain.catch(() => {}); this.store.close() }
 }
 
 const RESUME_BLOCKED: Record<NonNullable<AgentCallResumeCheck['blocker']>, string> = {

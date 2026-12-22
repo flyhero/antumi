@@ -81,8 +81,8 @@ describe('changing a group chat midway', () => {
     expect(checkRemoveDiscussionMember(group([member('a', 0), member('c', 2)]), 'c')).toBe('too-few')
   })
 
-  it('changes projects only where there are some and everyone is idle', () => {
-    expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1)], []))).toBe('no-projects')
+  it('changes projects while everyone is idle, including binding a group without projects', () => {
+    expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1)], []))).toBeNull()
     expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1, 'working')]))).toBe('busy')
     expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1)]))).toBeNull()
   })

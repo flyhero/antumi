@@ -6,6 +6,7 @@ import { useCompactToolbar } from '../toolbar-layout'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { newConversation } from './ConversationActions'
 import { AgentIcon, BoardIcon, ChatIcon, PlusIcon, SearchIcon } from './icons'
+import { PluginButtons } from './PluginButtons'
 import { UtilityPanelButtons } from './StatusBar'
 import './window-frame.css'
 
@@ -19,6 +20,7 @@ export function TitleBar() {
       <SearchField />
       <div className="title-bar-end">
         <Activity />
+        <PluginButtons place="titlebar" />
         <NewMenu />
         <span className="title-bar-divider" aria-hidden="true" />
         <UtilityPanelButtons />

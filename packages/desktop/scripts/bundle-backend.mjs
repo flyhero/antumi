@@ -33,9 +33,9 @@ const buildId = `${JSON.parse(readFileSync(path.join(repo, 'packages/core/packag
 // Some bundled CJS dependencies call require() at runtime; give the ESM output one.
 const banner = `import { createRequire as __antumiRequire } from 'node:module';\nconst require = __antumiRequire(import.meta.url);\n`
 
-// With --linux-backend, the programs only a backend on another Linux machine has, which the app
-// runs there (docs/WSL.md, docs/REMOTE.md): the tunnel helper, what tells it which of daemon and
-// core to start, and the peer bridge the initiator starts on the peer's machine over ssh
+// With --linux-backend, the programs only a backend on another machine has, a Linux one or a Mac,
+// which the app runs there (docs/WSL.md, docs/REMOTE.md): the tunnel helper, what tells it which of
+// daemon and core to start, and the peer bridge the initiator starts on the peer's machine over ssh
 // (design-T9b §3.1). No app's own backend carries them.
 const forLinuxBackend = process.argv.includes('--linux-backend')
   ? [

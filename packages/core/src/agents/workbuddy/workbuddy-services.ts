@@ -36,7 +36,8 @@ export function workbuddyServices(deps: {
     agent: AGENT,
     plugins,
     // A browser sign-in due for renewal is renewed before its balance is read, so the read does not meet an expired token. One the
-    // service refuses anyway is renewed then and read again; if it cannot be, the account says its sign-in has ended.
+    // service refuses anyway is renewed then and read again; if it cannot be, or the new token is refused too, the account says its
+    // sign-in has ended.
     async usage(home?: string): Promise<UsageReading> {
       const account = accountAt(home)
       if (account) await deps.accounts().renewCredits(AGENT, account.id)
@@ -49,7 +50,13 @@ export function workbuddyServices(deps: {
         await deps.accounts().accessRefused(AGENT, account.id, token)
         const newToken = deps.accounts().creditsAuth(AGENT, account.id)?.token
         if (!newToken || newToken === token) throw error
-        return read(home)
+        try {
+          return await read(home)
+        } catch (again) {
+          // The renewed token is refused too: the sign-in is revoked, which the account says by ending it.
+          if (again instanceof UsageFetchError && again.details?.httpStatus === 401) await deps.accounts().accessRefused(AGENT, account.id, newToken)
+          throw again
+        }
       }
     },
     // An account's check-in was turned on, or it was given a new token: its round runs now rather than when next due.

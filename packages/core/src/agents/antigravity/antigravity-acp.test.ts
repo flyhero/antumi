@@ -20,6 +20,7 @@ import * as backendRuntime from './antigravity-backend'
 import { backendDataDir, agyCliTokenFile, setAntigravityRuntimeMode } from './antigravity-backend'
 import { writePrivateJson } from './antigravity-credentials'
 import { antigravitySessionRoots, discoverAntigravitySessionRoots, antigravityTranscripts } from './antigravity-transcripts'
+import { Rejection } from '../../rejection'
 
 // As Antigravity ACP 1.4.1 answered on darwin-arm64 (2026-10-22), trimmed to what Antumi reads.
 const initialized = {
@@ -1146,5 +1147,37 @@ describe('Antigravity agy-cli takeover steering', () => {
     expect(driver.canSteer()).toBe(false)
     expect(items(driver, 'state').at(-1)?.steerable).toBe(false)
     expect(() => driver.steer('do not send')).toThrow(expect.objectContaining({ reason: 'chat-no-steer' }))
+  })
+})
+
+describe('agy cold-start retry policy', () => {
+  const baseLaunch: AgentLaunch = {
+    backend: 'agy-cli',
+    instructions: '',
+    providerSessionId: null,
+    resume: false,
+    handoffPath: null,
+    cwd: '/project',
+    extraProjects: [],
+    todos: false
+  }
+
+  it('retries transient agy-cli and provider cold-start failures with exponential backoff', () => {
+    const delays = antigravity.launch?.startRetry?.delaysMs
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity 进程已退出'))).toEqual([500, 1000, 2000])
+    expect(delays?.({ ...baseLaunch, backend: 'managed-acp', provider: { providerId: 'p1', apiKey: 'k', headers: {}, endpoint: { wire: 'gemini', baseUrl: 'https://example.com', anthropic: null }, models: [], defaultModel: 'gemini-3.8-flash', smallModel: 'gemini-3.8-flash' } }, new Rejection('chat-start-failed', 'exited'))).toEqual([500, 1000, 2000])
+  })
+
+  it('skips retry for managed-acp, non-startup-failure reasons, and permanent auth or version errors', () => {
+    const delays = antigravity.launch?.startRetry?.delaysMs
+    expect(delays?.({ ...baseLaunch, backend: 'managed-acp' }, new Rejection('chat-start-failed', 'exited'))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-timeout', 'the agent did not start in time'))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-session-lost', 'conversation not found'))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-cancelled', '智能体启动已取消'))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity 未登录，请先在终端里登录后重试', undefined, undefined, true))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity ACP 协议版本不兼容，请升级 CLI', undefined, undefined, true))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', '此 Antigravity CLI 不支持恢复会话，请升级', undefined, undefined, true))).toBeUndefined()
+    // The same Chinese text without the driver's mark is still retried: retry follows the mark, not the words.
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity 未登录，请先在终端里登录后重试'))).toEqual([500, 1000, 2000])
   })
 })

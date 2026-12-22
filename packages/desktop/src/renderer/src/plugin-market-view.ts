@@ -9,6 +9,7 @@ const KIND_TEXT: Record<string, () => string> = {
   skills: () => t('PluginMarket.kindSkills'),
   chatCommands: () => t('PluginMarket.kindChatCommands'),
   mcpServers: () => t('PluginMarket.kindMcpServers'),
+  tools: () => t('PluginMarket.kindTools'),
   pets: () => t('PluginMarket.kindPets')
 }
 

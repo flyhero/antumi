@@ -180,8 +180,36 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The backend the app installs on a Mac reached over SSH (docs/REMOTE.md), both architectures.
+  # node-pty's macOS bindings are its prebuilds, copied rather than compiled, so any runner packs
+  # them; they land beside the Linux archives.
+  mac-backend:
+    needs: verify
+    name: macOS backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node packages/desktop/scripts/bundle-backend.mjs --platform darwin --linux-backend
+      - run: node packages/desktop/scripts/pack-mac-backend.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-backend-darwin
+          path: packages/desktop/build/linux-backend/
+          if-no-files-found: error
+          retention-days: 7
+
   build:
-    needs: [verify, linux-backend]
+    needs: [verify, linux-backend, mac-backend]
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30

@@ -484,7 +484,17 @@ describe('ACP agents that run a little off the standard', () => {
     due(driver)
     receive(driver, { id: 'plain-session', error: { code: -32000, message: 'Authentication required' } })
     expect(driver.failure()).toBe('Plain 未登录，请先在终端里登录后重试')
+    expect(driver.permanentFailure()).toBe(true)
   })
+
+  it('marks an incompatible ACP protocol as a permanent start failure', () => {
+    const driver = new AcpDriver(plain, 'stage', OPTIONS)
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 'nope' } })
+    expect(driver.failure()).toBe('Plain ACP 协议版本不兼容，请升级 CLI')
+    expect(driver.permanentFailure()).toBe(true)
+  })
+
 
   it('names an untitled approval after the call it announced, and shows a subagent’s brief once it streams in', () => {
     const driver = openedWith(plain)

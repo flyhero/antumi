@@ -243,7 +243,7 @@ describe('backend location on a server', () => {
       [{ kind: 'ssh-auth', detail: 'Permission denied (publickey).' }, ['登录「dev@box」要输入密码或口令。', 'ssh-add', 'Permission denied (publickey).']],
       [{ kind: 'ssh-unreachable', detail: 'Could not resolve hostname box' }, ['连不上「dev@box」。', 'Could not resolve hostname box']],
       [{ kind: 'ssh-shared-storage', filesystem: 'lustre' }, ['共享文件系统（lustre）', '接受共享存储并重启', '数据库仍在共享盘上']],
-      [{ kind: 'os', os: 'Darwin' }, ['「dev@box」运行的是 Darwin，后端只能运行在 Linux 上。']],
+      [{ kind: 'os', os: 'MINGW64_NT-10.0' }, ['「dev@box」运行的是 MINGW64_NT-10.0，后端只能运行在 Linux 或 macOS 上。']],
       [{ kind: 'arch', arch: 'riscv64' }, ['「dev@box」是 riscv64，后端只有 x86_64 和 aarch64 的。']],
       [{ kind: 'linger' }, ['ssh 断开时结束你的所有进程', '<code>sudo loginctl enable-linger $USER</code>']],
       [{ kind: 'node-old', version: 'v20.1.0', path: '/usr/bin/node' }, ['「dev@box」上的 Node 是 v20.1.0，需要 24 以上。', '后端用服务器上的 Node']],
@@ -257,7 +257,7 @@ describe('backend location on a server', () => {
       expect(html, problem.kind).toContain('服务器「dev@box」上的后端没能启动，这次先用本机的')
       for (const text of expected) expect(html, problem.kind).toContain(text)
     }
-    expect(settings(sshFailed({ kind: 'os', os: 'Darwin' }))).not.toContain('重启 Antumi 再试')
+    expect(settings(sshFailed({ kind: 'os', os: 'MINGW64_NT-10.0' }))).not.toContain('重启 Antumi 再试')
   })
 
   it('lets the user allow a shared data folder once the server reports one', () => {

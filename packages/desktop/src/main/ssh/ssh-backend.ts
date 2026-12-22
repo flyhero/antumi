@@ -1,6 +1,6 @@
 import type { CoreEndpoint } from '@antumi/protocol'
 import type { SshBackendProblem, SshStartupStage } from '../../shared/backend-location'
-import { linuxArch, type LinuxArch } from '../linux-backend/bundled-archive'
+import { remotePlatform, remoteSystem, type RemotePlatform } from '../linux-backend/bundled-archive'
 import {
   backendFolder,
   ensureLinuxBackend,
@@ -17,7 +17,8 @@ import { installPhoneHelper } from '../linux-backend/phone-helper'
 import { runOverSsh, spawnOverSsh, sshExecutable, type SshHost } from './ssh-command'
 
 // Daemon and core on a server reached over SSH (docs/REMOTE.md): what the connection and the server
-// must be, then the steps every Linux machine takes (linux-backend.ts), with ssh as the way in.
+// must be, then the steps every Linux machine or Mac takes (linux-backend.ts), with ssh as the way
+// in.
 
 // Where the backend runs on the server: what a later call needs to ask it something or start more.
 export type SshBackendPlace = LinuxBackendPlace & { destination: string }
@@ -26,8 +27,8 @@ export type SshBackendOptions = {
   destination: string
   // The app's version: the backend of any other is asked to leave, as backend.ts does here.
   version: string
-  // The archive for the server's architecture, null for one this build carries none for.
-  archive(arch: LinuxArch): Promise<LinuxBackendArchive | null>
+  // The archive for the server's system and architecture, null for one this build carries none for.
+  archive(platform: RemotePlatform): Promise<LinuxBackendArchive | null>
   host: SshHost
   // This app's way to Node for a server that has none new enough and cannot download it.
   fetchNode?: FetchNode | null
@@ -41,7 +42,7 @@ export type SshBackendOptions = {
 export type SshBackendStart = { ok: true; place: SshBackendPlace; endpoint: CoreEndpoint } | { ok: false; problem: SshBackendProblem }
 
 // Off this connection's session, so a closing ssh sends it no hangup, with its output in the
-// server's own logs. $1 names the log.
+// server's own logs; macOS has no setsid, and nohup alone keeps it. $1 names the log.
 const LAUNCH_SCRIPT = [
   'logs="$HOME/.antumi/logs"',
   'mkdir -p -m 700 "$logs"',
@@ -57,17 +58,23 @@ const LAUNCH_SCRIPT = [
 
 // Inspect the effective data home, including a symlink to a local disk under a shared login home.
 // Use the nearest existing path on first launch, when the data home or database may not exist.
+// macOS has neither findmnt nor readlink -m: its df names the mount, which mount gives the type of.
 const PROBE_SCRIPT = [
   'os=$(uname -s)',
   'printf "os=%s\\n" "$os"',
   'printf "arch=%s\\n" "$(uname -m)"',
-  'if [ "$os" = Linux ] && cd "$HOME"; then',
+  'if { [ "$os" = Linux ] || [ "$os" = Darwin ]; } && cd "$HOME"; then',
   '  mount_type() {',
   '    target=$(readlink -m -- "$1" 2> /dev/null) || target=$1',
   '    while [ ! -e "$target" ] && [ "$target" != / ] && [ "$target" != . ]; do',
   '      target=$(dirname -- "$target")',
   '    done',
-  '    findmnt -n -o FSTYPE -T "$target" 2> /dev/null || stat -f -c %T -- "$target" 2> /dev/null',
+  '    if [ "$os" = Darwin ]; then',
+  `      on=$(df -P -- "$target" 2> /dev/null | awk 'NR == 2 { for (i = 6; i <= NF; i++) printf "%s%s", (i > 6 ? " " : ""), $i }')`,
+  `      mount | awk -v on=" on $on (" 'i = index($0, on) { t = substr($0, i + length(on)); sub(/[,)].*/, "", t); print t; exit }'`,
+  '    else',
+  '      findmnt -n -o FSTYPE -T "$target" 2> /dev/null || stat -f -c %T -- "$target" 2> /dev/null',
+  '    fi',
   '  }',
   '  data_home=${ANTUMI_HOME:-"$HOME/.antumi"}',
   '  if [ -f "$data_home/allow-shared-storage" ]; then',
@@ -125,9 +132,9 @@ export function parseProbe(stdout: string): ServerProbe | null {
   return { os, arch, endsSessions, ...(sharedFilesystem ? { sharedFilesystem } : {}) }
 }
 
-// The server as the backend needs it: reachable without a prompt, Linux, an architecture this build
-// carries the backend for, keeping processes past the connection, with a login shell that names a
-// Node new enough. Nothing is installed or started by asking.
+// The server as the backend needs it: reachable without a prompt, Linux or macOS, an architecture
+// this build carries the backend for, keeping processes past the connection, with a login shell
+// that names a Node new enough. Nothing is installed or started by asking.
 export async function findSshBackendPlace(options: SshBackendOptions): Promise<{ ok: true; place: SshBackendPlace; archive: LinuxBackendArchive } | { ok: false; problem: SshBackendProblem }> {
   const problem = (found: SshBackendProblem) => ({ ok: false as const, problem: found })
   options.report?.('probe')
@@ -137,14 +144,15 @@ export async function findSshBackendPlace(options: SshBackendOptions): Promise<{
   if (probed.code === 255 || probed.code === null) return problem(connectionProblem(probed))
   const probe = parseProbe(probed.stdout)
   if (!probe) return problem({ kind: 'ssh-unreachable', detail: said(probed) })
-  if (probe.os !== 'Linux') return problem({ kind: 'os', os: probe.os })
+  const system = remoteSystem(probe.os)
+  if (!system) return problem({ kind: 'os', os: probe.os })
   if (probe.sharedFilesystem && !options.allowSharedStorage) return problem({ kind: 'ssh-shared-storage', filesystem: probe.sharedFilesystem })
-  const arch = linuxArch(probe.arch)
-  const archive = arch ? await options.archive(arch) : null
-  if (!archive) return problem({ kind: 'arch', arch: probe.arch })
+  const platform = remotePlatform(system, probe.arch)
+  const archive = platform ? await options.archive(platform) : null
+  if (!platform || !archive) return problem({ kind: 'arch', arch: probe.arch })
   if (probe.endsSessions) return problem({ kind: 'linger' })
   options.report?.('node')
-  const found = await findLinuxBackendPlace(target, backendFolder(options.version, archive), { arch: linuxArch(probe.arch) ?? undefined, fetchNode: options.fetchNode ?? null, ...(options.report ? { report: options.report } : {}) })
+  const found = await findLinuxBackendPlace(target, backendFolder(options.version, archive), { platform, fetchNode: options.fetchNode ?? null, ...(options.report ? { report: options.report } : {}) })
   if (!found.ok) return found
   return { ok: true, place: { ...found.place, destination: options.destination }, archive }
 }

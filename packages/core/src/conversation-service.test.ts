@@ -4201,6 +4201,91 @@ describe('ConversationService', () => {
     } finally { resolveBackend.mockRestore(); catalog.mockRestore(); prepare.mockRestore() }
   })
 
+  it('retries agy-cli cold-start failures with backoff and succeeds once a retry opens', async () => {
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    daemon.answerInit = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const creating = service.create('antigravity', [], false, { permissionMode: 'ask' })
+      // Attempt 1 fails immediately on cold start -> backoff 500ms.
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(1))
+      daemon.exit('pipe-1', 1)
+      await vi.advanceTimersByTimeAsync(500)
+
+      // Attempt 2 fails immediately -> backoff 1000ms.
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(2))
+      daemon.exit('pipe-2', 1)
+      await vi.advanceTimersByTimeAsync(1000)
+
+      // Attempt 3 succeeds.
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(3))
+      await vi.waitFor(() => expect(daemon.written('pipe-3')).toContainEqual(expect.objectContaining({ id: 'antigravity-init', method: 'initialize' })))
+      daemon.emit('pipe-3', { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+      await vi.waitFor(() => expect(daemon.written('pipe-3')).toContainEqual(expect.objectContaining({ id: 'antigravity-auth', method: 'authenticate' })))
+      daemon.emit('pipe-3', { id: 'antigravity-auth', result: {} })
+      await vi.waitFor(() => expect(daemon.written('pipe-3')).toContainEqual(expect.objectContaining({ id: 'antigravity-session', method: 'session/new' })))
+      daemon.emit('pipe-3', {
+        id: 'antigravity-session',
+        result: { sessionId: 'agy-cold-ok', configOptions: [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }] }
+      })
+      const created = await creating
+      expect(created).toMatchObject({ sessionId: 'pipe-3', starting: false })
+      expect(daemon.spawns).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
+  it('exhausts agy-cli cold-start retries after 3 backoff attempts and fails', async () => {
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    daemon.answerInit = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const creating = service.create('antigravity', [], false, { permissionMode: 'ask' })
+      const failed = expect(creating).rejects.toMatchObject({ reason: 'chat-start-failed' })
+      for (const [attempt, delay] of [[1, 500], [2, 1000], [3, 2000], [4, 0]] as const) {
+        await vi.waitFor(() => expect(daemon.spawns).toHaveLength(attempt))
+        daemon.exit(`pipe-${attempt}`, 1)
+        if (delay > 0) await vi.advanceTimersByTimeAsync(delay)
+      }
+      await failed
+      expect(daemon.spawns).toHaveLength(4)
+    } finally {
+      vi.useRealTimers()
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
+  it('cancels agy-cli cold-start retry immediately when stopped during backoff', async () => {
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    daemon.answerInit = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const created = await service.create('antigravity', [], false, { permissionMode: 'ask', deferStart: true })
+      const starting = service.continue(created.id)
+      const cancelled = expect(starting).rejects.toMatchObject({ reason: 'chat-start-cancelled' })
+      await vi.waitFor(() => expect(daemon.spawns).toHaveLength(1))
+      daemon.exit('pipe-1', 1)
+      await vi.waitFor(() => expect(service.get(created.id).sessionId).toBeNull())
+      await service.stop(created.id)
+      await cancelled
+      expect(daemon.spawns).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
   it.each([
     ['stop', false],
     ['interrupt', false],

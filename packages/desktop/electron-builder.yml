@@ -22,9 +22,9 @@ extraResources:
     to: backend/plugins
   - from: out/backend/node_modules/node-pty
     to: backend/node_modules/node-pty
-  # The backend as another Linux machine runs it: a WSL distro on Windows, an SSH host anywhere
-  # (docs/WSL.md, docs/REMOTE.md), packed on Linux by pack-linux-backend. A build made without it
-  # simply offers neither.
+  # The backend as another machine runs it: a WSL distro on Windows, a Linux or macOS SSH host
+  # anywhere (docs/WSL.md, docs/REMOTE.md), packed by pack-linux-backend on Linux and by
+  # pack-mac-backend. A build made without it simply offers neither.
   - from: build/linux-backend
     to: linux-backend
 # All native code arrives prebuilt (node-pty via bundle-backend); nothing to rebuild.

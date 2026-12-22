@@ -50,7 +50,7 @@ Antumi 是一个任务优先的多智能体管理器，有 macOS、Windows、Lin
 
 ### 支持的 Agent
 
-二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，不一定要装 Claude Code；它们都能当智能体的底座，彼此能相互移交，也都能被 @ 委派。各 Agent 的权限模式和功能支持表在项目 README 的「支持的 Agent」里。
+二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，不一定要装 Claude Code；它们都能当智能体的底座，彼此能相互移交，也都能被 @ 委派。各 Agent 的权限模式和功能支持表在下面的[常见权限模式](#常见权限模式)里。
 
 ### 和「直接开一个 Claude Code 会话」有什么不同
 
@@ -189,7 +189,7 @@ Agent 可通过自己的账号或兼容的模型服务商使用；具体需求�
 - 发行版要是 WSL 2、x64，里面装好 Node 24 以上，并且是登录 shell 默认的那个版本。不满足时设置页会说缺什么、怎么补，这次先用本机的后端。
 - 两边的任务、会话和设置各是一份，互不相通；切回本机时，原来的都还在。
 - 后端在 WSL 里时暂时没有：手机在局域网里直连，以及保持电脑唤醒。
-- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
+- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器或 Mac 上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
 
 ## 模型服务商
 
@@ -348,19 +348,36 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ### 常见权限模式
 
-每种 Agent 的模式名字略有不同，在输入框右下角切换：
+每种 Agent 的模式名字略有不同，在输入框右下角切换。下表同时列出各 Agent 是否支持只读成员、定时运行、多账号和自定义服务商：
 
-| Agent | 常用权限模式 |
-| --- | --- |
-| Claude Code | 逐项确认 · 自动接受编辑 · 规划 · 自动判断 |
-| Codex | 逐项确认 · 自动 · 规划 · 只读 |
-| Cursor | Agent · Plan · Ask |
-| OpenCode / CodeArts | Build · 自动 · 规划 · 只读 |
-| Pi / DeepSeek Harness / omp | 默认 · 自动 · 规划 · 只读 |
-| Gemini CLI | Default · Auto Edit · Plan |
-| Kimi Code | Default · Plan · Auto |
+| Agent | 常用启动模式 | 只读成员 | 定时 / 预约 | 多账号 | 自定义服务商 |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Claude Code](https://github.com/anthropics/claude-code) | 逐项确认 · 自动接受编辑 · 规划 · 自动判断 | ✓ | ✓ | ✓ | ✓ |
+| [Codex](https://github.com/openai/codex) | 自动 · 逐项确认 · 规划 · 只读 | ✓ | ✓ | ✓ | ✓ |
+| [Cursor](https://cursor.com/cli) | Agent · Plan · Ask · 自动审核 | ✓ | — | — | — |
+| [OpenCode](https://opencode.ai) | Build · 自动 · Plan · 只读 | ✓ | ✓ | — | ✓ |
+| [Pi](https://pi.dev) | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ | — | ✓ |
+| [DeepSeek Harness](DEEPSEEK.md) | 工作区内修改 · 仅可查看 · 规划 | ✓ | ✓ | — | ✓ |
+| [Antigravity](ANTIGRAVITY.md) | 逐项确认 · 自动接受编辑 | ✓ | ✓ | ✓ | ✓ |
+| [ZCode](ZCODE.md) | 修改前询问 · 自由编辑 · 规划 · 只读 | ✓ | ✓ | — | ✓ |
+| [Kimi Code](KIMI.md) | Default · Plan · Auto | — | ✓ | — | — |
+| [Gemini CLI](GEMINI.md) | Default · Auto Edit · Plan | — | ✓ | — | — |
+| [CodeBuddy](CODEBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 · 不询问 · 完全访问 | — | ✓ | ✓ | — |
+| [CodeArts](CODEARTS.md) | Build · 自动 · 规划 · 只读 | ✓ | ✓ | — | — |
+| [TRAE CLI](TRAE.md) | 工作区编辑 · 规划 · 自动审查 | — | ✓ | ✓ | — |
+| [omp](OMP.md) | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ | — | — |
+| [Hermes Agent](HERMES.md) | 默认 · 自动接受编辑 · 不询问 | — | ✓ | — | ✓ |
+| [WorkBuddy](WORKBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 · 不询问 · 完全访问 | — | ✓ | ✓ | ✓ |
+| [MiniMax Code](MINIMAX-CODE.md) | 询问 · 自动 | — | — | — | — |
+| [Qoder（国际版）](QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | ✓ | ✓ | — |
+| [Qoder CN（国内版）](QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | ✓ | ✓ | — |
+| [Kiro CLI](KIRO.md) | 监督确认 · 自动执行 | ✓ | ✓ | — | — |
+| 豆包 | 始终询问 · 有风险时询问 | — | — | — | — |
+| 小浣熊 | 默认 · 不限文件 | — | — | — | — |
+| [OpenClaw](OPENCLAW.md) | Gateway 默认 | — | — | — | — |
+| [PenguinHarness](PENGUIN.md) | 默认 | — | — | — | — |
 
-其余 Agent（CodeBuddy、Kiro、Qoder、TRAE CLI、ZCode、Hermes 等）的模式和支持的功能见 README 的 Agent 对照表。
+具体模式取决于工具版本、后端和模型。运行前可在「设置 → 外部智能体」查看安装要求，安排无人值守工作前请检查下面的规则。
 
 ### 几条规则
 
@@ -392,9 +409,11 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ## 在手机上使用
 
-**可选，** 有 Android 版和鸿蒙原生版。离开电脑时，在手机上看会话、回答确认、发消息和文件、新建和开始任务，让 Agent 接着做。Agent 仍在电脑上运行，手机断开不影响它们。目前发布的是 Android 和鸿蒙版，iOS 版尚未发布。
+**可选，** 有 Android 版、iOS 版和鸿蒙原生版。离开电脑时，在手机上看会话、回答确认、发消息和文件、新建和开始任务，让 Agent 接着做。Agent 仍在电脑上运行，手机断开不影响它们。Android 和鸿蒙版在 GitHub Releases 提供安装包，iOS 版通过 TestFlight 公测。
 
 1. 在 [GitHub Releases](https://github.com/flyhero/antumi/releases) 下载 `Antumi-…-android-arm64-v8a.apk` 并安装，绝大多数手机都用这个；很老的 32 位手机装不上时，改下 `Antumi-…-android-armeabi-v7a.apk`。第一次要允许「安装未知来源应用」；手机提示有风险时，确认来源后选继续安装。
+
+   iOS 手机先在 App Store 安装 TestFlight，再打开[公测链接](https://testflight.apple.com/join/dgFaHhws)加入并安装。
 
    鸿蒙（HarmonyOS NEXT）手机下载 `Antumi-…-harmony-unsigned.hap`：它没有签名，要手机开着开发者模式，用自己的华为开发者账号（要实名认证）签名后安装。步骤见下面的「鸿蒙手机：签名安装」。
 2. 在 [**设置 → 手机**](antumi:settings/mobile) 打开 **允许手机连接**，点 **添加手机**，电脑上出现二维码。
@@ -672,7 +691,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 | 把常用的指令存成聊天命令 | 设置 → 会话 →「聊天命令」 |
 | 把终端里聊到一半的会话导进来 | 设置 → 会话页右上「导入会话」 |
 | 在聊天里用麦克风口述：选本地离线模型或 OpenAI 兼容接口、按住说话还是点按切换、麦克风设备 | [设置 → 语音输入](antumi:settings/voice) |
-| Windows 上让后端跑在 WSL 里，或放到一台 Linux 服务器上 | [设置 → 运行位置](antumi:settings/backend-location) |
+| Windows 上让后端跑在 WSL 里，或放到一台 Linux 服务器或 Mac 上 | [设置 → 运行位置](antumi:settings/backend-location) |
 
 ### 集成与扩展
 
@@ -810,7 +829,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 **不在同一个 Wi‑Fi 时怎么用？** 四选一：Tailscale、自己服务器上的 Antumi 中转、WireGuard，或加作者微信申请共用中转。内容都是端到端加密，中转只转发它看不懂的数据。见「在外面用」各节。
 
-**有 iOS 版吗？手机 App 能新建任务吗？** 目前发布的是 Android 和鸿蒙版，iOS 版尚未发布，关注 Releases 页。手机端可以看会话、回答确认、发消息和文件、新建和开始任务，Android 还能在「智能体」页处理派出去的活；Agent 始终在电脑上运行。
+**有 iOS 版吗？手机 App 能新建任务吗？** 有，iOS 版目前通过 TestFlight 公测：先在 App Store 安装 TestFlight，再打开[公测链接](https://testflight.apple.com/join/dgFaHhws)加入。手机端可以看会话、回答确认、发消息和文件、新建和开始任务，Android 还能在「智能体」页处理派出去的活；Agent 始终在电脑上运行。
 
 **手机丢了怎么办？** 在电脑的 设置 → 手机 设备列表里点「撤销」即可；手机端设置里还可以打开「打开时验证指纹或面容」。
 
@@ -835,7 +854,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 ## 延伸阅读
 
 - 项目主页与下载：GitHub `flyhero/antumi`（Releases 里有各系统安装包）。
-- 仓库文档：README（功能总览与 Agent 对照表）、`docs/ARCHITECTURE.md`（技术架构）、`docs/CHANNELS.md`（聊天平台接入与信任模型）、`docs/MOBILE.md`（手机端与微信远程）、`docs/PLUGINS.md`（插件开发）、`docs/REMOTE.md`（远程服务器）。
+- 仓库文档：README（功能总览）、`docs/ARCHITECTURE.md`（技术架构）、`docs/CHANNELS.md`（聊天平台接入与信任模型）、`docs/MOBILE.md`（手机端与微信远程）、`docs/PLUGINS.md`（插件开发）、`docs/REMOTE.md`（远程服务器）。
 - 在线教程（飞书，版本可能比应用内的旧）：<https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e>
 - 社区：微信交流群（扫 README 里的二维码）、GitHub issue。
 

@@ -377,9 +377,22 @@ describe('AgentAccountStore', () => {
       expect(browserSignIn.renew).toHaveBeenCalledTimes(1)
       expect(accounts.creditsAuth('workbuddy', cn)).toMatchObject({ token: 'acc-2' })
       expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: true })
-      // The token that renewal gave refused as well: the refusal is not the sign-in's, so it is not renewed on every read.
+      // The token that renewal gave refused as well: the sign-in is revoked, so it ends and is not renewed again.
       await accounts.accessRefused('workbuddy', cn, 'acc-2')
       expect(browserSignIn.renew).toHaveBeenCalledTimes(1)
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+    })
+
+    it('signs a revoked sign-in in again after it ended on a refused renewed token', async () => {
+      const { accounts, cn } = await make()
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+      await accounts.accessRefused('workbuddy', cn, 'acc-1')
+      await accounts.accessRefused('workbuddy', cn, 'acc-2')
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: false })
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: true })
     })
 
     it('backs off a transient forced renewal failure and tries again on a later 401', async () => {

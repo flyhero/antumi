@@ -15,7 +15,7 @@ import { ContextUsage } from './ContextUsage'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { RouteBadge, routeText } from './RouteBadge'
 import { agentLabel } from '../labels'
-import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon } from './icons'
+import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon, ShieldXIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
 // The fixed provider's row in the route's column; never sent, as nothing there can be picked.
@@ -63,6 +63,7 @@ export function modeIcon(mode: string | null): ReactNode {
     case 'auto': return <ShieldCheckIcon />
     case 'plan': return <ShieldEllipsisIcon />
     case 'readOnly': return <LockIcon />
+    case 'dontAsk': return <ShieldXIcon />
     case 'bypass': case 'fullAccess': case 'danger-full-access': return <ShieldOffIcon />
     default: return undefined
   }

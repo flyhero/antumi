@@ -18,6 +18,7 @@ import { antigravityProviderCommand, prepareAntigravityProvider, antigravityProv
 import { readAntigravityTurnRequests } from './antigravity-turn-metrics'
 
 const CATALOG_TIMEOUT_MS = 60_000
+const AGY_COLD_START_RETRY_DELAYS_MS = [500, 1000, 2000] as const
 
 // The registry's Linux launch: started as root without it, the server drops to nobody.
 const args = (): string[] => process.platform === 'linux' ? ['--uid='] : []
@@ -140,7 +141,14 @@ export const antigravity: AgentAdapter = {
       }
       return { command: await requireAntigravity(), env: antigravityBrowserEnv() }
     },
-    ready: async () => {}
+    ready: async () => {},
+    startRetry: {
+      delaysMs: (launch, error) => {
+        if (launch.backend !== 'agy-cli' && !launch.provider) return undefined
+        if (error.reason !== 'chat-start-failed' || error.permanent) return undefined
+        return AGY_COLD_START_RETRY_DELAYS_MS
+      }
+    }
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },
   optionsFromState: true,

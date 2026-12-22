@@ -54,7 +54,7 @@ export async function findWslBackendPlace(distro: string, folder: string, host: 
 
   const arch = (await runInDistro(entry.name, ['/bin/uname', '-m'], { host })).stdout.trim()
   if (arch !== 'x86_64') return problem(arch ? { kind: 'arch', arch } : { kind: 'wsl-unknown', detail: 'uname gave no answer' })
-  const found = await findLinuxBackendPlace(wslTarget(entry.name, host), folder, { searchPath: linuxSearchPath, arch: 'x64', fetchNode })
+  const found = await findLinuxBackendPlace(wslTarget(entry.name, host), folder, { searchPath: linuxSearchPath, platform: 'linux-x64', fetchNode })
   if (!found.ok) return problem(found.problem.kind === 'start' ? { kind: 'wsl-unknown', detail: found.problem.detail } : found.problem)
   return { ok: true, place: { ...found.place, distro: entry.name } }
 }

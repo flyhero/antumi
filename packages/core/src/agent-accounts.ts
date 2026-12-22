@@ -188,6 +188,8 @@ export class AgentAccountStore {
   private readonly ended = new Set<string>()
   // Retry after a transient failure. A successful forced renewal spends the sign-in's retry.
   private readonly forcedRenewalAfter = new Map<string, number>()
+  // The access token a forced renewal gave: refused as well, the sign-in itself is revoked and not only its token.
+  private readonly forcedTokens = new Map<string, string>()
   // The day's check-in each account last read successfully, by its token and the service's day: not carried into another
   // account's slot, another token, or another day.
   private readonly checkins = new Map<string, { creditsUpdatedAt: number; day: string; at: number; read: AccountCheckin }>()
@@ -613,6 +615,7 @@ export class AgentAccountStore {
           if (this.browserSignIns.get(key(agent, id)) !== mine) return false
           await this.keepSession(agent, id, session)
           this.forcedRenewalAfter.delete(key(agent, id))
+          this.forcedTokens.delete(key(agent, id))
           return true
         })
         if (!saved) return
@@ -636,6 +639,12 @@ export class AgentAccountStore {
     if (!flow || !edition || record?.payload.source !== 'browser' || this.ended.has(account)) return
     const session = sessionOf(record.payload)
     if (refusedToken !== undefined && refusedToken !== session.access) return
+    if (refusedToken !== undefined && this.forcedTokens.get(account) === refusedToken) {
+      await this.serially(async () => {
+        if (this.creditsUpdatedAt(agent, id) === record.updatedAt) this.endLogin(account)
+      })
+      return
+    }
     const force = refusedToken !== undefined && now >= (this.forcedRenewalAfter.get(account) ?? 0)
     const running = this.renewals.get(account)
     if (running?.attempt.stamp === record.updatedAt) {
@@ -652,18 +661,16 @@ export class AgentAccountStore {
         await this.serially(async () => {
           if (!current()) return
           await this.keepSession(agent, id, renewed)
-          if (attempt.accessRefused) this.forcedRenewalAfter.set(account, Infinity)
+          if (attempt.accessRefused) {
+            this.forcedRenewalAfter.set(account, Infinity)
+            this.forcedTokens.set(account, renewed.access)
+          }
         })
       } catch (error) {
         await this.serially(async () => {
           if (!current()) return
           if ((error as { refused?: boolean } | null)?.refused === true && (attempt.accessRefused || !this.sessionStillGood(session, now))) {
-            this.checkTokens.delete(account)
-            this.ended.add(account)
-            this.renewalErrors.delete(account)
-            this.signedIn.set(account, false)
-            this.authStates.set(account, 'signed-out')
-            this.deps.changed(this.list())
+            this.endLogin(account)
             return
           }
           if (attempt.accessRefused && this.forcedRenewalAfter.get(account) !== Infinity) {
@@ -677,6 +684,16 @@ export class AgentAccountStore {
     })()
     this.renewals.set(account, { attempt, work })
     return work
+  }
+
+  // Called inside the accounts write queue.
+  private endLogin(account: string): void {
+    this.checkTokens.delete(account)
+    this.ended.add(account)
+    this.renewalErrors.delete(account)
+    this.signedIn.set(account, false)
+    this.authStates.set(account, 'signed-out')
+    this.deps.changed(this.list())
   }
 
   // A 401 can make renewal due even while the token has time left.
@@ -793,6 +810,7 @@ export class AgentAccountStore {
       this.renewalErrors.delete(key(agent, id))
       this.ended.delete(key(agent, id))
       this.forcedRenewalAfter.delete(key(agent, id))
+      this.forcedTokens.delete(key(agent, id))
       this.checkins.delete(key(agent, id))
       // A login taken away leaves a key-less account signed out; one with a key goes on running on it.
       if (!this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) {
@@ -1120,6 +1138,7 @@ export class AgentAccountStore {
         this.renewalErrors.delete(key(agent, id))
         this.ended.delete(key(agent, id))
         this.forcedRenewalAfter.delete(key(agent, id))
+        this.forcedTokens.delete(key(agent, id))
         this.checkins.delete(key(agent, id))
       }
       else await agentCliAccess.use(agent, async () => {

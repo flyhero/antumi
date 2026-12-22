@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import type { CoreEndpoint } from '@antumi/protocol'
 import { backendToStart, daemonToStart, runningCore } from '@antumi/protocol/node'
 
@@ -72,19 +74,48 @@ function linuxBindingError(): string | null {
 }
 
 // Core writes its endpoint only once it has loaded everything, which a cold machine takes its time
-// over: a core.mjs of this backend's folder in some process's arguments is one on its way. Linux
-// only, as /proc is; the shell that execs it counts too.
+// over: a core.mjs of this backend's folder in some process's arguments is one on its way. The
+// shell that execs it counts too.
 const coreBesideRuns = () => coreRuns(path.join(path.dirname(fileURLToPath(import.meta.url)), 'core.mjs'))
 
-export async function coreRuns(coreFile: string, proc = '/proc'): Promise<boolean> {
+// Where the processes' arguments are read: Linux's /proc, each split as it was given; macOS has no
+// /proc, and ps prints a line per process with spaces between them, as a path may hold.
+export type ProcessArguments = { proc: string } | { ps: () => Promise<string> }
+
+const execute = promisify(execFile)
+const psCommands = async () => (await execute('ps', ['-axww', '-o', 'command='], { timeout: 10_000, maxBuffer: 64 * 1024 * 1024 })).stdout
+const processArguments = (): ProcessArguments => (process.platform === 'darwin' ? { ps: psCommands } : { proc: '/proc' })
+
+export async function coreRuns(coreFile: string, from: ProcessArguments = processArguments()): Promise<boolean> {
   const core = await realpath(coreFile).catch(() => null)
   if (!core) return false
-  for (const pid of await readdir(proc).catch(() => [])) {
+  const isCore = async (arg: string) => path.isAbsolute(arg) && path.basename(arg) === 'core.mjs' && (await realpath(arg).catch(() => null)) === core
+  if ('ps' in from) {
+    // Not knowing is no proof it is gone: the wait for it goes on.
+    const printed = await from.ps().catch(() => null)
+    if (printed === null) return true
+    for (const arg of psCandidates(printed)) if (await isCore(arg)) return true
+    return false
+  }
+  for (const pid of await readdir(from.proc).catch(() => [])) {
     if (!/^\d+$/.test(pid)) continue
-    const args = (await readFile(path.join(proc, pid, 'cmdline'), 'utf8').catch(() => '')).split('\0')
-    for (const arg of args) {
-      if (path.isAbsolute(arg) && path.basename(arg) === 'core.mjs' && (await realpath(arg).catch(() => null)) === core) return true
-    }
+    const args = (await readFile(path.join(from.proc, pid, 'cmdline'), 'utf8').catch(() => '')).split('\0')
+    for (const arg of args) if (await isCore(arg)) return true
   }
   return false
+}
+
+// In each line naming a core.mjs, every stretch that could be its path: from a "/" that starts an
+// argument up to the name.
+function psCandidates(printed: string): string[] {
+  const name = 'core.mjs'
+  const found: string[] = []
+  for (const line of printed.split('\n')) {
+    for (let end = line.indexOf(name); end !== -1; end = line.indexOf(name, end + 1)) {
+      for (let start = line.indexOf('/'); start !== -1 && start < end; start = line.indexOf('/', start + 1)) {
+        if (start === 0 || line[start - 1] === ' ') found.push(line.slice(start, end + name.length))
+      }
+    }
+  }
+  return found
 }

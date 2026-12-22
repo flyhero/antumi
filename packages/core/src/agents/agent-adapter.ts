@@ -342,6 +342,10 @@ export interface AgentAdapter {
       notice: string
       prepare(stage: AgentStage, launch: AgentLaunch, failure: Rejection): Promise<PreparedLaunch>
     }
+    // Backoff delays (ms) for retrying transient cold-start failures before the stage is ready.
+    startRetry?: {
+      delaysMs(launch: AgentLaunch, error: Rejection): readonly number[] | undefined
+    }
   }
   // How its turns are handled beyond what its driver does.
   readonly turns?: {

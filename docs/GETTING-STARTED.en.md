@@ -50,7 +50,7 @@ How work flows: tasks and bugs (from the Inbox), colleagues' questions in group 
 
 ### Supported agents
 
-Twenty-four: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon, OpenClaw and PenguinHarness. Use whichever you have installed; Claude Code is not required. Any of them can be the base of an agent, hand work to another, and be delegated to with `@`. The table of permission modes and feature support per agent is in the project README under “Supported agents”.
+Twenty-four: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon, OpenClaw and PenguinHarness. Use whichever you have installed; Claude Code is not required. Any of them can be the base of an agent, hand work to another, and be delegated to with `@`. The table of permission modes and feature support per agent is under [Common permission modes](#common-permission-modes) below.
 
 ### How it differs from opening a Claude Code conversation
 
@@ -189,7 +189,7 @@ If you work inside WSL and your agents are installed only in the distro, run Ant
 - The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says what and how to fix it, and this machine's backend is used for the time being.
 - Each place has its own tasks, conversations and settings, separate from the other's; switching back brings the earlier ones back.
 - Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake.
-- The same Runtime location page (on every system) can also put the backend on a Linux server reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
+- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
 
 ## Model providers
 
@@ -348,19 +348,36 @@ A new group chat takes 2 to 5 members and a topic. There are four ways to discus
 
 ### Common permission modes
 
-Mode names differ a little between agents. Switch them at the bottom right of the input box:
+Mode names differ a little between agents. Switch them at the bottom right of the input box. The table also shows which agents support read-only roles, scheduling, multiple accounts and custom providers:
 
-| Agent | Common permission modes |
-| --- | --- |
-| Claude Code | Ask each time · Accept edits · Plan · Auto judgment |
-| Codex | Ask each time · Auto · Plan · Read-only |
-| Cursor | Agent · Plan · Ask |
-| OpenCode / CodeArts | Build · Auto · Plan · Read-only |
-| Pi / DeepSeek Harness / omp | Default · Auto · Plan · Read-only |
-| Gemini CLI | Default · Auto Edit · Plan |
-| Kimi Code | Default · Plan · Auto |
+| Agent | Common start modes | Read-only role | Scheduling | Multiple accounts | Custom provider |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Claude Code](https://github.com/anthropics/claude-code) | Ask each time · Accept edits · Plan | ✓ | ✓ | ✓ | ✓ |
+| [Codex](https://github.com/openai/codex) | Automatic · Ask each time · Plan · Read only | ✓ | ✓ | ✓ | ✓ |
+| [Cursor](https://cursor.com/cli) | Agent · Plan · Ask · Auto-review | ✓ | — | — | — |
+| [OpenCode](https://opencode.ai) | Build · Automatic · Plan · Read only | ✓ | ✓ | — | ✓ |
+| [Pi](https://pi.dev) | Default · Automatic · Plan · Read only | ✓ | ✓ | — | ✓ |
+| [DeepSeek Harness](DEEPSEEK.md) | Workspace Write · Read Only · Plan | ✓ | ✓ | — | ✓ |
+| [Antigravity](ANTIGRAVITY.md) | Ask each time · Accept edits | ✓ | ✓ | ✓ | ✓ |
+| [ZCode](ZCODE.md) | Ask before changes · Edit freely · Plan · Read only | ✓ | ✓ | — | ✓ |
+| [Kimi Code](KIMI.md) | Default · Plan · Auto | — | ✓ | — | — |
+| [Gemini CLI](GEMINI.md) | Default · Auto Edit · Plan | — | ✓ | — | — |
+| [CodeBuddy](CODEBUDDY.md) | Always Ask · Accept Edits · Plan · Auto · Don't Ask · Full Access | — | ✓ | ✓ | — |
+| [CodeArts](CODEARTS.md) | Build · Automatic · Plan · Read only | ✓ | ✓ | — | — |
+| [TRAE CLI](TRAE.md) | Workspace Edit · Plan · Auto | — | ✓ | ✓ | — |
+| [omp](OMP.md) | Default · Automatic · Plan · Read only | ✓ | ✓ | — | — |
+| [Hermes Agent](HERMES.md) | Default · Accept Edits · Don't Ask | — | ✓ | — | ✓ |
+| [WorkBuddy](WORKBUDDY.md) | Always Ask · Accept Edits · Plan · Auto · Don't Ask · Full Access | — | ✓ | ✓ | ✓ |
+| [MiniMax Code](MINIMAX-CODE.md) | Ask · Auto | — | — | — | — |
+| [Qoder (Global)](QODER.md) | Default · Accept Edits · Auto | — | ✓ | ✓ | — |
+| [Qoder CN](QODER.md) | Default · Accept Edits · Auto | — | ✓ | ✓ | — |
+| [Kiro CLI](KIRO.md) | Supervised · Autopilot | ✓ | ✓ | — | — |
+| Doubao | Always ask · Ask when risky | — | — | — | — |
+| SenseTime Raccoon | Default · Any files | — | — | — | — |
+| [OpenClaw](OPENCLAW.md) | Gateway default | — | — | — | — |
+| [PenguinHarness](PENGUIN.md) | Default | — | — | — | — |
 
-The modes and supported features of the other agents (CodeBuddy, Kiro, Qoder, TRAE CLI, ZCode, Hermes and so on) are in the README's agent table.
+Available modes depend on the version, backend and model. Check **Settings → External agents** for installation requirements and review the rules below before scheduling unattended work.
 
 ### A few rules
 
@@ -392,9 +409,11 @@ Going further, “item automation” can hand each new item to an agent you pick
 
 ## On your phone
 
-**Optional,** with Android and native HarmonyOS apps. Away from the computer, read conversations, answer requests, send messages and files, and create and start tasks to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them. There is no iOS app released yet.
+**Optional,** with Android, iOS and native HarmonyOS apps. Away from the computer, read conversations, answer requests, send messages and files, and create and start tasks to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them. The Android and HarmonyOS apps are installed from GitHub Releases; the iOS app is in a public TestFlight beta.
 
 1. Download `Antumi-…-android-arm64-v8a.apk` from [GitHub Releases](https://github.com/flyhero/antumi/releases) and install it; nearly every phone takes this one. If a very old 32-bit phone will not install it, get `Antumi-…-android-armeabi-v7a.apk` instead. The first time, allow installing apps from unknown sources; if the phone warns you, check the source and continue.
+
+   On an iPhone, install TestFlight from the App Store first, then open the [beta link](https://testflight.apple.com/join/dgFaHhws) to join and install.
 
    On a HarmonyOS (HarmonyOS NEXT) phone, download `Antumi-…-harmony-unsigned.hap`. It is unsigned: with developer mode on, sign it with your own Huawei developer account (real-name verification required) and install it. See “HarmonyOS phones: sign and install” below.
 2. In [**Settings → Phone**](antumi:settings/mobile), turn on **Allow phones to connect** and click **Add a phone**; a QR code appears on the computer.
@@ -672,7 +691,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Save frequently used prompts as chat commands | Settings → Chats → “Chat commands” |
 | Bring in a half-finished terminal session | “Import sessions” at the top right of the Chats page |
 | Dictate with the microphone: local offline model or an OpenAI-compatible API, hold to talk or toggle, which microphone | [Settings → Voice input](antumi:settings/voice) |
-| On Windows, run the backend inside WSL, or on a Linux server | [Settings → Runtime location](antumi:settings/backend-location) |
+| On Windows, run the backend inside WSL, or on a Linux server or a Mac | [Settings → Runtime location](antumi:settings/backend-location) |
 
 ### Integrations and extensions
 
@@ -810,7 +829,7 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 
 **How do I use it when not on the same Wi‑Fi?** One of four: Tailscale, an Antumi bridge on your own server, WireGuard, or the author's shared bridge via WeChat. Everything is encrypted end to end, and a relay only passes on data it cannot read. See the “Away from home” sections.
 
-**Is there an iOS app? Can the phone app create tasks?** The released apps are Android and HarmonyOS; an iOS app has not been released yet, so watch the Releases page. The phone can read conversations, answer requests, send messages and files, and create and start tasks; on Android it can also handle work delegated from the Agents page. The agents always run on the computer.
+**Is there an iOS app? Can the phone app create tasks?** Yes. The iOS app is in a public TestFlight beta: install TestFlight from the App Store, then open the [beta link](https://testflight.apple.com/join/dgFaHhws) to join. The phone can read conversations, answer requests, send messages and files, and create and start tasks; on Android it can also handle work delegated from the Agents page. The agents always run on the computer.
 
 **I lost my phone.** Click **Revoke** in the device list under Settings → Phone on the computer; in the phone app's settings you can also ask for fingerprint or face when it opens.
 
@@ -835,7 +854,7 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 ## Further reading
 
 - Project home and downloads: GitHub `flyhero/antumi` (installers for every system are under Releases).
-- Repository docs: the README (feature overview and the agent table), `docs/ARCHITECTURE.md` (architecture), `docs/CHANNELS.md` (chat platform connections and the trust model), `docs/MOBILE.md` (phone app and WeChat remote), `docs/PLUGINS.md` (writing plugins) and `docs/REMOTE.md` (remote servers); most of these are in Chinese.
+- Repository docs: the README (feature overview), `docs/ARCHITECTURE.md` (architecture), `docs/CHANNELS.md` (chat platform connections and the trust model), `docs/MOBILE.md` (phone app and WeChat remote), `docs/PLUGINS.md` (writing plugins) and `docs/REMOTE.md` (remote servers); most of these are in Chinese.
 - The online tutorial in Chinese (Feishu; it may be older than the installed version): <https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e>
 - Community: the WeChat group (scan the code in the README) and GitHub issues.
 

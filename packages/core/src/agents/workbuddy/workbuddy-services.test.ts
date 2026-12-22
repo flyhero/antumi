@@ -40,6 +40,13 @@ describe('WorkBuddy balance per account', () => {
     expect(accessRefused).toHaveBeenCalledWith('workbuddy', 'a1', 'old')
   })
 
+  it('has the account end the sign-in when the renewed token is refused too', async () => {
+    const { wb, accessRefused } = services(await serve(new Set()), 'new')
+    await expect(wb.usage('/homes/a1')).rejects.toMatchObject({ code: 'auth-expired' })
+    expect(accessRefused).toHaveBeenNthCalledWith(1, 'workbuddy', 'a1', 'old')
+    expect(accessRefused).toHaveBeenNthCalledWith(2, 'workbuddy', 'a1', 'new')
+  })
+
   it('says the token was refused when there is no new one to read with', async () => {
     const { wb, accessRefused } = services(await serve(new Set()), null)
     await expect(wb.usage('/homes/a1')).rejects.toMatchObject({ code: 'auth-expired' })

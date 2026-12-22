@@ -82,7 +82,7 @@ const backend = new AppBackend({
     }
   },
   onCoreReady: broadcastCoreReady,
-  // From source: pack-linux-backend's output, to try a backend in WSL or on a server.
+  // From source: pack-linux-backend's and pack-mac-backend's output, to try a backend in WSL or on a server.
   ...(process.env.ANTUMI_LINUX_BACKEND ? { linuxBackendFolder: process.env.ANTUMI_LINUX_BACKEND } : {}),
   ...(process.env.ANTUMI_SSH_CONFIG ? { sshConfig: process.env.ANTUMI_SSH_CONFIG } : {})
 })

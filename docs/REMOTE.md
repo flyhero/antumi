@@ -2,14 +2,14 @@
 
 > 状态：第一阶段已实现（分支 `feat/remote-ssh`），对着容器里的 sshd 验证过，见「验证」。还没有在真实的远程服务器、x64 服务器和 Windows 客户端上用过，见「待验证」。
 
-有的用户想让 Agent 跑在一台 Linux 服务器上：机器更强、开着不关、代码和数据本来就在那里。界面仍留在自己的电脑上。
+有的用户想让 Agent 跑在一台 Linux 服务器或一台 Mac 上：机器更强、开着不关、代码和数据本来就在那里。界面仍留在自己的电脑上。
 
 ## 做法：和 WSL 同一个形状，把 `wsl.exe` 换成 `ssh`
 
 core 和 daemon 在服务器上以那台机器的用户运行，桌面端是它们的客户端。git、PTY、Agent、Antumi 的 MCP 服务、登录状态、用量和历史会话都在服务器上，和在本机时一样。
 
 ```
-本机                                       服务器（Linux）
+本机                                       服务器（Linux 或 macOS）
 ┌────────────────────┐   ssh（标准输入输出）  ┌──────────────────────────────┐
 │ desktop（界面）     │── RPC（WebSocket）──▶│ core ── daemon ── Agent / PTY │
 │ 内置浏览器的标签页   │◀─ 浏览器 host ───────│   └─ mcp.mjs（Agent 启动）     │
@@ -19,7 +19,7 @@ core 和 daemon 在服务器上以那台机器的用户运行，桌面端是它�
 
 WSL 已经把这条路走通了（[WSL.md](WSL.md)）：后端包、安装、替换旧 daemon、等 core 应答、经一个子进程的标准输入输出转发两个方向的连接。远程服务器复用这一切，只换掉「怎么在那台 Linux 上跑一条命令」：
 
-- 安装、启动、问 core 在哪，这些步骤与通道无关（`desktop/src/main/linux-backend/`），WSL 和 SSH 各给它一个「在那台 Linux 上运行」的实现。
+- 安装、启动、问 core 在哪，这些步骤与通道无关（`desktop/src/main/linux-backend/`），WSL 和 SSH 各给它一个「在那台 Linux 上运行」的实现。SSH 连的也可以是一台 Mac，见下面「macOS 服务器」。
 - 转发程序（`backend-tunnel.mjs`，原来叫 `wsl-tunnel.mjs`）原样复用，由 `ssh host node backend-tunnel.mjs` 启动。
 
 其他项目和工具大多也是这么做的（VS Code Remote-SSH、Zed、Claude 桌面端、t3code、orca）。不选「服务器监听网络端口、桌面端直连」，因为那要另做加密和配对，暴露面也更大。这条路留给第二阶段：复用手机的 Noise 网关。
@@ -49,17 +49,17 @@ WSL 已经把这条路走通了（[WSL.md](WSL.md)）：后端包、安装、替
 
 和 WSL 相同（`linux-backend.ts`），只有三处不同：
 
-1. **预检**多看两项：系统是 Linux（`uname -s`），架构是 x86_64 或 aarch64，分别用对应的后端包。
-2. **启动**：WSL 靠一直开着的 `wsl.exe` 保住发行版；SSH 断开后后端要继续跑，所以在服务器上用 `setsid nohup … &` 脱离这次会话，输出接到 `~/.antumi/logs/`。
+1. **预检**多看两项：系统是 Linux 或 macOS（`uname -s` 为 `Linux` 或 `Darwin`），架构是 x86_64 或 aarch64（Mac 上是 arm64），按系统和架构用对应的后端包。Windows 等别的系统直接报不支持。
+2. **启动**：WSL 靠一直开着的 `wsl.exe` 保住发行版；SSH 断开后后端要继续跑，所以在服务器上用 `setsid nohup … &` 脱离这次会话，输出接到 `~/.antumi/logs/`。没有 `setsid` 的系统（macOS）只用 `nohup … &`。
 3. **logind**：主机设了 `KillUserProcesses=yes` 而用户没开 linger 时，SSH 一断 systemd 就会杀掉这个用户的所有进程，包括后端和正在跑的 Agent。预检发现这种情况就报出来，让用户执行 `loginctl enable-linger`。
 
-后端包和 WSL 用的是同一种，多打一个 arm64 的，并随所有桌面端安装包一起带上（`resources/linux-backend/`，每个约 3MB）。版本目录、替换旧 daemon 的规矩、清理旧版本目录都沿用 WSL 的。
+后端包和 WSL 用的是同一种，多打一个 arm64 的，并随所有桌面端安装包一起带上（`resources/linux-backend/`，每个约 3MB）。Mac 用的两个（`backend-darwin-arm64`、`backend-darwin-x64`，每个约 7MB）放在同一个目录：JS 部分相同，终端组件用 node-pty 自带的 macOS 预编译文件，每个包只带自己架构的那份，不用编译，所以由 `pack-mac-backend.mjs` 在任何系统上打（`release.yml` 的 `mac-backend`）。版本目录、替换旧 daemon 的规矩、清理旧版本目录都沿用 WSL 的。
 
 ## 自带 Node
 
 后端要 Node 24 以上（WSL.md 说了为什么）。服务器上有就用它；没有，或版本太旧，就装一份固定版本的官方 Node（`linux-backend/managed-node.ts`），WSL 也一样。官方 Node 24 的 Linux 包要 glibc 2.28 以上，CentOS 7 这类更老的系统得用它自己提供、能在上面跑的 Node 24；终端组件本身已按 glibc 2.17 编译，不受这条限制。做法照 VS Code 的远程服务器：
 
-- 版本和每个架构的 sha256 写在代码里（`MANAGED_NODE`，取自 nodejs.org 的 `SHASUMS256.txt`），跟着 Electron 里的 Node 升。用 `.tar.gz` 不用 `.tar.xz`：精简的系统未必有 xz。
+- 版本和每个系统、架构的 sha256 写在代码里（`MANAGED_NODE`，Linux 和 macOS 的 x64、arm64 各一个，取自 nodejs.org 的 `SHASUMS256.txt`），跟着 Electron 里的 Node 升。用 `.tar.gz` 不用 `.tar.xz`：精简的系统未必有 xz。
 - 先让服务器自己下载：依次试 nodejs.org 和 npmmirror（国内访问 nodejs.org 常常很慢），curl 或 wget 都行，按 sha256 校验，所以镜像和原站一样可信。只解出 `bin/node`，放在 `~/.antumi/node/<版本>/`，权限 700。
 - 服务器上不了网（或没有 curl、wget）时，由应用在本机下载、校验，存进应用目录的 `linux-node/`，再经标准输入送过去，脚本同样校验。
 - 清理旧版本目录时一并清掉别的 Node 版本，仍有进程从里面运行的留着。
@@ -97,6 +97,33 @@ core 只认服务器上的路径，本机的文件对它没有意义。WSL 能�
 - 转发程序断了按退避重启（WSL 已有）；重连后界面重新拉取状态，和 core 重启后一样。
 - 应用启动时连不上服务器，和 WSL 一样退回本机后端，并在列表上方提示「显示的是本机的任务」，「运行位置」页写明原因和怎么补。只退回界面：连不上之前没有任何东西要搬。
 - 已经连上之后断开，不退回本机：界面像 core 重启时那样等它回来，转发程序在后台重连。
+
+## macOS 服务器
+
+一台用 ssh 连得上的 Mac（系统设置 → 通用 → 共享 →「远程登录」打开）和 Linux 服务器走同一套步骤，只有几处用的工具不同：
+
+| 步骤 | Linux | macOS |
+| --- | --- | --- |
+| 脱离 ssh 会话 | `setsid nohup … &` | `nohup … &`（没有 `setsid`） |
+| 校验后端包和 Node 的 sha256 | `sha256sum` | 没有 `sha256sum` 的旧系统用 `shasum -a 256` |
+| 清理旧版本目录时看哪些还在用 | `/proc/*/cmdline` | `ps -axww -o command=`；`ps` 跑不了就一个都不删 |
+| core 起来之前是不是还在启动 | `/proc` | `ps`；`ps` 跑不了就当它还在启动，等到超时 |
+| 用户的登录 shell | `getent passwd` | `dscl . -read /Users/<用户> UserShell`，再不行用 sshd 给的 `$SHELL` |
+| 共享文件系统的检测 | `findmnt` | `df -P` 找挂载点，`mount` 给出类型（`smbfs`、`nfs` 算共享） |
+| 预览时文件大小 | `stat -c %s` | `stat -f %z` |
+
+登录 shell 是 zsh 时按 `zsh -ilc` 运行，读 `~/.zprofile` 和 `~/.zshrc`，所以 Homebrew（`/opt/homebrew/bin`）、nvm 加进 PATH 的 node、claude、codex 都找得到。没有 Node 24 时装官方的 macOS 版，同 Linux。不用 launchd：LaunchAgent 只在有人登录 Mac 桌面时运行。
+
+### macOS 上待验证
+
+下面几条只在本机按上面的工具逐项跑过（见「验证」），还没有经真的 ssh 连一台 Mac 用过：
+
+1. **ssh 断开后后端还在**：没有 `setsid`，后端和 core 仍在 sshd 那次会话里，只靠 `nohup` 忽略挂断信号，并且标准输入输出都接到了文件。
+2. **钥匙串**：Claude Code 把登录状态存在登录钥匙串里，ssh 进去的会话里钥匙串可能是锁着的，读不到就像没登录。可以给 Agent 配模型服务商（API key），或在服务器上先 `security unlock-keychain`。
+3. **隐私权限（TCC）**：sshd 启动的进程默认读不了「桌面」「文稿」「下载」等目录，项目放在这些目录里时 Agent 会被拒绝访问。在「远程登录」设置里打开「允许远程用户完全磁盘访问」，或把项目放到别处。
+4. **睡眠**：Mac 睡着时连不上，正在跑的 Agent 也会停下。要一直用就让它保持唤醒（接电源时防止自动睡眠）。
+5. **本地网络权限**（macOS 15 起）：经 ssh 启动的进程在 sshd 会话结束后，访问局域网里别的机器可能被拦下。
+6. x64 的 Mac：只在 Apple 芯片的 Mac 上跑过。
 
 ## 两台电脑连同一台服务器
 
@@ -149,6 +176,14 @@ core 只认服务器上的路径，本机的文件对它没有意义。WSL 能�
 - 内置浏览器打开 `http://localhost:3000` 得到的是服务器上只监听 `127.0.0.1:3000` 的页面（本机同一端口上另有一个应用）；`https://example.com` 照常打开，服务器上能看到去 443 的连接。在标签页里下载服务器上的一个 4KB 文件，下载记录写的是服务器上的路径，那份文件的 sha256 和原文件一致，目录是 700。
 - 服务器上的图片经 `antumi-preview://` 显示，不存在的文件得到 404；拖入的文件和文件夹出现在服务器的 `~/.antumi/drops/` 下（目录 700）；「用…打开」只剩 VS Code 和 Cursor；用默认应用打开服务器上的文件夹时说明不行；「在访达中显示」不出现。
 
+已验证 macOS 那一边（2026-12-21，macOS 27 arm64 本机，不经 ssh）：把上面的模块接到一个「ssh」上，它把远程命令交给 `/bin/zsh -c`，`HOME` 指向临时目录，`PATH` 和 sshd 给的一样：
+
+- 预检报 `os=Darwin`、`arch=arm64`、`dataFs=apfs`；登录 shell 经 `dscl` 找到 `/bin/zsh`。
+- `PATH` 里没有 `sha256sum` 时：自带 Node 从 nodejs.org 下载、用 `shasum` 校验后装好（v24.22.3）；后端包哈希不对时报 `shasum` 的错并且不留目录，对时装好并写下 `.ready`。
+- `backend-control check` 在官方 Node 24 上报 `pty: true`，node-pty 开出终端；daemon 和 core 经 `nohup` 启动，约 1 秒后 core 给出地址并应答 `system.hello`；启动期间 `endpoint` 依次答 `coreRunning: false`、`true`，然后给出地址。启动它们的进程退出后两者仍在，父进程是 1。
+- 清理旧版本目录：有进程从里面运行的留着，没有的和别的 Node 版本删掉；`ps` 跑不了时一个都不删；那个进程退出后再清理，目录被删掉。
+- 预览读文件（`stat -f %z`）、超出大小、文件不存在；拖入文件和文件夹都放到 `~/.antumi/drops/` 下。
+
 ## 待验证
 
 1. 真实的远程服务器：延迟高、会断线的网络下，界面、终端和内置浏览器用起来如何；隔一夜断网再连。
@@ -162,7 +197,7 @@ core 只认服务器上的路径，本机的文件对它没有意义。WSL 能�
 - SSH 后端只使用一台固定服务器上的 Antumi 数据目录。项目可以留在共享盘上，但数据库与运行状态需要放在同一台服务器的本地持久磁盘上。启动时识别到数据目录或数据库位于 NFS、Lustre 等共享文件系统会提示更换位置。共享 home 上可以让 `~/.antumi` 指向该服务器的本地目录，或者在该服务器的非交互 SSH 环境里设置绝对路径 `ANTUMI_HOME`。迁移已有数据前先停止使用旧目录的全部后端，备份完整目录，保留原有会话和工作树路径。数据必须留在共享 home 时，见下面「共享 home 与固定后端主机」。
 - **数据是两份**：本机和服务器的 `~/.antumi` 各有各的任务、会话和设置，切到哪边看到哪边。
 - 一个界面一次只连一个后端。
-- 服务器只支持 Linux。
+- 服务器只支持 Linux 和 macOS，不支持 Windows。macOS 要 13.5 以上（Node 24 的要求）。
 - 用户 pids 限额较小的 Linux 主机（不超过 1024）上，Codex 会话会限制 Tokio/Rayon 线程数，避免空闲对话占满限额；Codex 执行的命令也会继承这两个线程变量。
 
 ### 共享 home 与固定后端主机

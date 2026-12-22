@@ -1248,6 +1248,22 @@ export interface MessageValues {
   "ChatDelivery.taskRetryUpgrade": NoValues
   "ChatDelivery.taskRetrySyncUpgrade": NoValues
   "SourceAutomation.flow": NoValues
+  "SourceAutomation.filter": NoValues
+  "SourceAutomation.filterRowHint": NoValues
+  "SourceAutomation.filterAny": NoValues
+  "SourceAutomation.filterConfigure": NoValues
+  "SourceAutomation.filterHint": NoValues
+  "SourceAutomation.filterClear": NoValues
+  "SourceAutomation.filterTypes": NoValues
+  "SourceAutomation.filterTypesHint": NoValues
+  "SourceAutomation.filterPriorities": NoValues
+  "SourceAutomation.filterPrioritiesHint": NoValues
+  "SourceAutomation.filterStatuses": NoValues
+  "SourceAutomation.filterStatusesHint": NoValues
+  "SourceAutomation.filterTitleIncludes": NoValues
+  "SourceAutomation.filterTitleIncludesHint": NoValues
+  "SourceAutomation.filterTitleExcludes": NoValues
+  "SourceAutomation.filterTitleExcludesHint": NoValues
   "SourceAutomation.analyze": NoValues
   "SourceAutomation.task": NoValues
   "SourceAutomation.check": NoValues

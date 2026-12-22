@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, checkHubSquad, hubLeader, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, checkHubSquad, hubLeader, isStartRef, issuePassesFilter, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
   type Squad, type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
@@ -237,6 +237,7 @@ export class SourceInvestigationService {
     const previous = this.store.setting(provider, instance)
     // Older clients cannot edit repair policy; saving their investigation fields must keep it.
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
+    if (config.filter === undefined && previous?.config.filter) config = { ...config, filter: previous.config.filter }
     // A save from an older client keeps the team unless it chose a different agent.
     const { squadId: picked, ...single } = config
     const squadId = picked === undefined && !config.profileId && previous?.config.agent === config.agent ? previous?.config.squadId : picked
@@ -304,6 +305,8 @@ export class SourceInvestigationService {
         const baseline = !setting.baselineReady || setting.binding !== snapshot.binding || setting.scope !== snapshot.scope
         const cancelled = baseline ? this.cancelPending(snapshot.provider, snapshot.instance) : []
         for (const issue of snapshot.issues) {
+          // Left unrecorded, so an edit or a looser filter can still let it through.
+          if (!baseline && !issuePassesFilter(setting.config.filter, issue)) continue
           if (this.store.seen(snapshot.binding, issue.key)) continue
           const runId = baseline ? undefined : randomUUID()
           this.store.remember(snapshot.binding, issue.key, runId)

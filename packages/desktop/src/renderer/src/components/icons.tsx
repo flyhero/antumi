@@ -1517,6 +1517,10 @@ export function ShieldEllipsisIcon() {
   return <svg {...solarStroked}><path d={SHIELD} /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" strokeWidth="2.2" /></svg>
 }
 
+export function ShieldXIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="m9.5 9.5 5 5M14.5 9.5l-5 5" /></svg>
+}
+
 export function ShieldOffIcon() {
   return <svg {...solarStroked}><path d={SHIELD} /><path d="m5 4.5 14 15" /></svg>
 }

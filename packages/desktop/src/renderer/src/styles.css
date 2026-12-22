@@ -6708,6 +6708,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .source-automation-limit > .settings-field-label { font-size: 12px; white-space: nowrap; }
 .source-automation-number { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
 .source-automation-number .input { width: 56px; min-width: 0; min-height: 32px; height: 32px; padding-inline: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.source-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; margin-top: 12px; }
+.source-filter-fields > .modal-field { min-width: 0; }
+.source-filter-footer > :first-child { margin-right: auto; }
 .source-automation-prompt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .source-automation-settings > .settings-field + .settings-field { margin-top: 20px; }
 .source-automation-settings .input { font-size: 14px; }

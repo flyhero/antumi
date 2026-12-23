@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PluginMarketEntry } from '@antumi/protocol'
 import { setLocale } from './i18n'
-import { contributesLabels, flagReason, installedStatus, marketRows, marketStatus, statusText } from './plugin-market-view'
+import { cardDownloads, contributesLabels, flagReason, installedStatus, marketRows, marketStatus, statusText } from './plugin-market-view'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -40,6 +40,19 @@ describe('market rows', () => {
     const rows = marketRows(entries, new Set(['mid']))
     expect(rows.map((row) => row.name)).toEqual(['Alpha', 'Mid', 'Zed'])
     expect(rows.map((row) => row.installed)).toEqual([false, true, false])
+  })
+
+  it('puts the latest release first on request, by name where dates agree, and never by downloads', () => {
+    const stats = { zed: { downloads: 5, releasedAt: '2026-12-22T10:00:00Z' }, alpha: { downloads: 9000 } }
+    const rows = marketRows([...entries, pinned('beta', 'Beta')], new Set(), '', false, { stats, sort: 'updated' })
+    // Alpha and Beta fall back to the day they were scanned; Mid has no date at all.
+    expect(rows.map((row) => row.name)).toEqual(['Zed', 'Alpha', 'Beta', 'Mid'])
+    expect(rows.map((row) => row.downloads)).toEqual([5, 9000, null, null])
+    expect(rows[3]?.updatedAt).toBeNull()
+  })
+
+  it.each([[null, null], [99, null], [100, 100]])('shows %s downloads on a card as %s', (downloads, shown) => {
+    expect(cardDownloads({ downloads })).toBe(shown)
   })
 
   it('shows the repository owner for an unpinned entry and the author for a pinned one', () => {

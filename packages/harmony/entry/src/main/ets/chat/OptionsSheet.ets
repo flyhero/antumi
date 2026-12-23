@@ -10,6 +10,7 @@ import { OptionLocks, OptionPick, memberModeSwitchable, offeredPermissionModes, 
 import { PaletteColors } from '../model/palettes';
 import { ModelProvider, agentTakesProviders, effortDetail, effortName } from '../model/usage';
 import { say } from '../model/words';
+import { AccountChoice, AccountChoices, accountChoices } from '../model/accounts';
 import { ServiceTierChoice, serviceTierChoices } from '../model/service-tier';
 import { Session } from '../session/session';
 import { tap } from '../platform/Haptics';
@@ -81,6 +82,7 @@ export struct OptionsSheet {
   }
 
   private reported(option: string): string | null {
+    if (option === 'account') return this.accounts()?.current ?? null;
     const shown = chatShownOptions(this.stage(), this.conversation());
     if (shown === null) return null;
     if (option === 'permissionMode') return shown.permissionMode;
@@ -137,13 +139,31 @@ export struct OptionsSheet {
     return choices === null ? [] : choices.map((choice: ServiceTierChoice): Choice => ({ value: choice.value, label: choice.label, detail: choice.detail.length > 0 ? choice.detail : null }));
   }
 
+  // The accounts it may run on, on its agent's own configuration; a helper's, a team's and a
+  // delegated member's stay their caller's.
+  private accounts(): AccountChoices | null {
+    const conversation = this.conversation();
+    if (conversation === null || conversation.modelProvider !== null || conversation.helper || conversation.squadRunId !== null || conversation.parentId !== null) return null;
+    return accountChoices(this.live().accounts, conversation.agent, conversation.nextAccount);
+  }
+
+  private accountRows(): Choice[] {
+    const accounts = this.accounts();
+    return accounts === null ? [] : accounts.choices.map((choice: AccountChoice): Choice => ({ value: choice.value, label: choice.label, detail: choice.detail.length > 0 ? choice.detail : null }));
+  }
+
+  private save(option: string, value: string): Promise<boolean> {
+    if (option === 'account') return this.live().switchAccount(this.conversationId, value.length > 0 ? value : null);
+    return this.live().setOption(this.conversationId, option, value);
+  }
+
   private pick(option: string, value: string): void {
     if (value === this.current(option)) return;
     const next = new Map<string, OptionPick>(this.picks);
     next.set(option, { value: value, reported: this.reported(option) });
     this.picks = next;
     this.onSaving(1);
-    this.live().setOption(this.conversationId, option, value).then((saved: boolean) => {
+    this.save(option, value).then((saved: boolean) => {
       this.onSaving(-1);
       // Refused: back to what the computer still reports. A newer pick for it stays.
       const held = this.picks.get(option);
@@ -275,7 +295,7 @@ export struct OptionsSheet {
         Column() {
           ForEach(choices, (choice: Choice, index: number) => {
             this.OptionRow(choice.label, choice.detail, choice.value === this.current(option), index === 0, disabled, false, () => this.pick(option, choice.value))
-          }, (choice: Choice, index: number) => `${option}:${choice.value}:${choice.value === this.current(option)}:${disabled}:${index}`)
+          }, (choice: Choice, index: number) => `${option}:${choice.value}:${choice.label}:${choice.detail ?? ''}:${choice.value === this.current(option)}:${disabled}:${index}`)
         }
         .width('100%')
         .borderRadius(Radius.group)
@@ -347,6 +367,14 @@ export struct OptionsSheet {
                 .fontColor(this.colors.textMuted)
                 .width('100%')
             }
+          }
+          if (this.accountRows().length > 0) {
+            this.ChoiceList(say('account'), 'account', this.accountRows(), this.locks().model)
+            Text($r('app.string.account_kept_hint'))
+              .fontSize(Type.rowSub.size)
+              .lineHeight(Type.rowSub.line)
+              .fontColor(this.colors.textMuted)
+              .width('100%')
           }
           if (this.stage() !== null) {
             this.ChoiceList(say('permission_mode'), 'permissionMode', this.modes(), this.locks().permissionMode)

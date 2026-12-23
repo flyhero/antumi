@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 
-const home = process.env.ANTUMI_HOME || path.join(process.env.HOME || '', '.antumi')
+// What the desktop installed sits beside this helper, wherever ANTUMI_HOME puts the data.
+const installed = path.resolve(import.meta.dirname, '..')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const fail = (code, message) => {
@@ -16,8 +17,8 @@ const fail = (code, message) => {
 
 function backendDirs() {
   try {
-    return readdirSync(path.join(home, 'backend')).flatMap((name) => {
-      const dir = path.join(home, 'backend', name)
+    return readdirSync(path.join(installed, 'backend')).flatMap((name) => {
+      const dir = path.join(installed, 'backend', name)
       const ready = path.join(dir, '.ready')
       if (!existsSync(ready) || !existsSync(path.join(dir, 'backend-control.mjs'))) return []
       return [{ name, dir, mtime: statSync(ready).mtimeMs }]
@@ -66,7 +67,7 @@ async function waitEndpoint(ms) {
 }
 
 function launch(dir, name) {
-  const logs = path.join(home, 'logs')
+  const logs = path.join(installed, 'logs')
   const script = [
     'logs=$1; name=$2; shift 2',
     'mkdir -p -m 700 "$logs"',
@@ -100,7 +101,7 @@ async function start() {
     if (name === 'daemon' || name === 'core') launch(found.dir, name)
   }
   const started = await waitEndpoint(60_000)
-  if (!started) fail('ERR_BACKEND_START', `Antumi did not start; see ${path.join(home, 'logs', 'core.log')}`)
+  if (!started) fail('ERR_BACKEND_START', `Antumi did not start; see ${path.join(installed, 'logs', 'core.log')}`)
   return started
 }
 
@@ -190,7 +191,7 @@ async function pair(access) {
 
 // Off this SSH session: the phone needs time to open the tunnel and finish the handshake.
 function confirmLater(id, access) {
-  const logs = path.join(home, 'logs')
+  const logs = path.join(installed, 'logs')
   const script = [
     'logs=$1; shift',
     'mkdir -p -m 700 "$logs"',

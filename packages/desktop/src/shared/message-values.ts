@@ -505,8 +505,8 @@ export interface MessageValues {
   "labels.clauseSeparator": NoValues
   "labels.semicolonSeparator": NoValues
   "labels.parenthesized": { text: unknown }
-  "AgentCoordinator.workMode": NoValues
-  "AgentCoordinator.hands": NoValues
+  "labels.holdsOtherWorktrees": NoValues
+  "labels.channelNotConnected": NoValues
   "AgentCoordinator.coordinates": NoValues
   "AgentCoordinator.coordinatesHint": NoValues
   "AgentCoordinator.unattendedHint": NoValues
@@ -526,6 +526,7 @@ export interface MessageValues {
   "Squads.developmentSquads": NoValues
   "Squads.search": NoValues
   "Squads.noSearchMatches": { query: unknown }
+  "Squads.dragToReorder": NoValues
   "Squads.inUse": { value1: unknown }
   "Squads.archived": { value1: unknown }
   "Squads.noArchivedSquads": NoValues
@@ -610,6 +611,8 @@ export interface MessageValues {
   "TaskExecutorPicker.developmentSquadMembers": { value1: number | string; value2: unknown }
   "TaskExecutorPicker.archived": NoValues
   "TaskExecutorPicker.taskAssignee": NoValues
+  "TaskExecutorPicker.search": NoValues
+  "TaskExecutorPicker.noMatches": NoValues
   "TaskLaunchDialog.runsAsAgent": { name: unknown }
   "TaskLaunchDialog.startTask": NoValues
   "TaskLaunchDialog.mode": NoValues
@@ -810,6 +813,33 @@ export interface MessageValues {
   "AgentChannels.scopeAskers": { count: unknown }
   "AgentChannels.scopeDaily": { count: unknown }
   "AgentChannels.none": NoValues
+  "AgentChannels.stepRunHintOwner": NoValues
+  "AgentChannels.runOwner": NoValues
+  "AgentChannels.runOthers": NoValues
+  "AgentChannels.runOwnerOpenHint": { how: unknown }
+  "AgentChannels.runOwnerUnpaired": NoValues
+  "AgentChannels.eachLineOwner": { how: unknown }
+  "AgentChannels.ownerChip": { run: unknown }
+  "AgentChannels.othersChip": { run: unknown }
+  "AgentChannels.usersOthers": NoValues
+  "AgentChannels.ownerMayAsk": NoValues
+  "AgentChannels.cardHandlers": NoValues
+  "AgentChannels.cardHandlersHint": NoValues
+  "AgentChannels.cardHandlersMissing": NoValues
+  "AgentChannels.ownerPaired": NoValues
+  "AgentChannels.ownerUnpaired": NoValues
+  "AgentChannels.ownerUnpairedHint": NoValues
+  "AgentChannels.ownerConnectFirst": NoValues
+  "AgentChannels.ownerPair": NoValues
+  "AgentChannels.ownerRepair": NoValues
+  "AgentChannels.ownerUnpair": NoValues
+  "AgentChannels.ownerUnpairConfirm": NoValues
+  "AgentChannels.pairSend": { platform: unknown }
+  "AgentChannels.pairLeft": { time: unknown }
+  "AgentChannels.pairOpens": { how: unknown }
+  "AgentChannels.pairLocked": NoValues
+  "AgentChannels.pairExpired": NoValues
+  "AgentChannels.pairAgain": NoValues
   "ProfileEditor.work": NoValues
   "ProfileEditor.workIdle": NoValues
   "ProfileEditor.none": NoValues
@@ -827,12 +857,11 @@ export interface MessageValues {
   "ProfileEditor.platformUnattendedUnsupported": NoValues
   "ProfileEditor.channels": NoValues
   "ProfileEditor.navigation": NoValues
-  "ProfileEditor.notEnabled": NoValues
   "ProfileEditor.connectionCount": { count: number | string }
-  "ProfileEditor.localAvailable": NoValues
   "ProfileEditor.platformOnly": NoValues
   "ProfileEditor.unsaved": NoValues
   "ProfileEditor.rerollAvatar": NoValues
+  "ProfileEditor.rerollFace": NoValues
   "ProfileEditor.rerollAvatarHint": NoValues
   "ProfileEditor.saved": NoValues
   "ProfileEditor.savedConfiguration": NoValues
@@ -875,9 +904,6 @@ export interface MessageValues {
   "ProfileEditor.defaultModel": NoValues
   "ProfileEditor.askFollows": NoValues
   "ProfileEditor.askMode": { mode: unknown }
-  "ProfileEditor.groupRunner": NoValues
-  "ProfileEditor.groupOthers": NoValues
-  "ProfileEditor.groupRules": NoValues
   "ProfileEditor.engineRoute": NoValues
   "ProfileEditor.engineRouteHint": NoValues
   "ProfileEditor.route": NoValues
@@ -886,15 +912,21 @@ export interface MessageValues {
   "ProfileEditor.workModeHint": NoValues
   "ProfileEditor.dispatchOnly": NoValues
   "ProfileEditor.dispatchNobody": NoValues
-  "ProfileEditor.pickCallable": NoValues
   "ProfileEditor.when": NoValues
   "ProfileEditor.whenHint": NoValues
+  "ProfileEditor.help": NoValues
+  "ProfileEditor.helpHint": NoValues
+  "ProfileEditor.helpNone": NoValues
+  "ProfileEditor.helpSet": { who: unknown }
+  "ProfileEditor.helpAgents": { count: number | string }
+  "ProfileEditor.helpTeams": { count: number | string }
+  "ProfileEditor.helpNobody": NoValues
+  "ProfileEditor.helpAway": NoValues
+  "ProfileEditor.rulesOff": NoValues
   "ProfileEditor.unattended": NoValues
   "ProfileEditor.unattendedHint": NoValues
   "ProfileEditor.callable": NoValues
-  "ProfileEditor.callableHint": NoValues
   "ProfileEditor.callableTeams": NoValues
-  "ProfileEditor.callableTeamsHint": NoValues
   "ProfileEditor.codingRulesHint": NoValues
   "ProfileEditor.skillsHint": NoValues
   "ProfileEditor.mcpHint": NoValues
@@ -907,7 +939,6 @@ export interface MessageValues {
   "ProfileEditor.createHint": NoValues
   "ProfileEditor.tryPrompt": NoValues
   "ProfileEditor.goTo": { section: unknown }
-  "ProfileEditor.platformOffNote": NoValues
   "ProfileEditor.memory": NoValues
   "ProfileEditor.memoryOff": NoValues
   "ProfileEditor.memoryCount": { count: number | string }
@@ -918,6 +949,8 @@ export interface MessageValues {
   "ProfileEditor.selectGroup": NoValues
   "ProfileEditor.clearGroup": NoValues
   "ProfileEditor.targetLimit": { count: unknown }
+  "ProfileEditor.onlyChannels": NoValues
+  "ProfileEditor.onlyChannelsHint": NoValues
   "AgentRoutines.hint": NoValues
   "AgentRoutines.none": NoValues
   "AgentRoutines.create": NoValues
@@ -993,7 +1026,6 @@ export interface MessageValues {
   "ConversationHandoff.hint": NoValues
   "ConversationHandoff.submit": NoValues
   "AgentProfiles.archiveWithRoutines": { name: unknown; count: number | string }
-  "AgentProfiles.audienceChannelsOpenDetail": NoValues
   "AgentProfiles.archiveSelectedQuestion": { count: unknown }
   "AgentProfiles.createSubtitle": NoValues
   "AgentProfiles.restart": NoValues
@@ -1041,7 +1073,6 @@ export interface MessageValues {
   "AgentProfiles.role": NoValues
   "AgentProfiles.speed": NoValues
   "AgentProfiles.defaultSpeed": NoValues
-  "AgentProfiles.configure": NoValues
   "AgentProfiles.create": NoValues
   "AgentProfiles.noArchived": NoValues
   "AgentProfiles.chat": NoValues
@@ -1119,13 +1150,6 @@ export interface MessageValues {
   "AgentProfiles.summaryAwaiting": { count: unknown }
   "AgentProfiles.summaryDone": { count: unknown }
   "AgentProfiles.summaryFailed": { count: unknown }
-  "AgentProfiles.audience": NoValues
-  "AgentProfiles.audienceUser": NoValues
-  "AgentProfiles.audienceChannels": NoValues
-  "AgentProfiles.audienceUserHint": NoValues
-  "AgentProfiles.audienceChannelsHint": NoValues
-  "AgentProfiles.audienceChannelsDetail": NoValues
-  "AgentProfiles.audienceLocked": NoValues
   "AgentProfiles.channelsRunHint": NoValues
   "AgentProfiles.discussions": NoValues
   "AgentProfiles.deleteSelected": NoValues
@@ -1254,6 +1278,19 @@ export interface MessageValues {
   "DelegationDelivery.waitingForDirectoryCard": NoValues
   "DelegationDelivery.waitingForOwnWriterCard": NoValues
   "DelegationDelivery.writerEditing": { name: unknown; dirs: unknown }
+  "PromptEnhance.settingDescription": NoValues
+  "PromptEnhance.requirements": NoValues
+  "PromptEnhance.requirementsDescription": NoValues
+  "PromptEnhance.requirementsPlaceholder": NoValues
+  "PromptEnhance.tooLong": { max: unknown }
+  "PromptEnhance.enhance": NoValues
+  "PromptEnhance.hint": NoValues
+  "PromptEnhance.enhancing": NoValues
+  "PromptEnhance.undo": NoValues
+  "PromptEnhance.unchanged": NoValues
+  "PromptEnhance.failed": { detail: unknown }
+  "PromptEnhance.unsupported": NoValues
+  "PromptEnhance.dismiss": NoValues
   "ChatDelivery.sending": NoValues
   "ChatDelivery.failedSummary": NoValues
   "ChatDelivery.unconfirmed": NoValues
@@ -2141,6 +2178,7 @@ export interface MessageValues {
   "SettingsPage.accountEmptyHint": NoValues
   "SettingsPage.noAccountAgents": NoValues
   "SettingsPage.noAccountAgentsHint": NoValues
+  "SettingsPage.disabledAccountsHidden": { agents: unknown }
   "SettingsPage.viewAgents": NoValues
   "SettingsPage.accountSwitchingHelp": NoValues
   "SettingsPage.backToProviders": NoValues
@@ -2322,6 +2360,7 @@ export interface MessageValues {
   "SettingsPage.original": NoValues
   "SettingsPage.translation": NoValues
   "SettingsPage.usageQuota": NoValues
+  "SettingsPage.usageKeyword": NoValues
   "SettingsPage.agentSubscriptionQuotaInTheStatusBar": NoValues
   "SettingsPage.statusBar": NoValues
   "SettingsPage.quota": NoValues
@@ -2708,13 +2747,30 @@ export interface MessageValues {
   "MobileSettings.relayChangeServer": NoValues
   "MobileSettings.relayRemove": NoValues
   "MobileSettings.relayRemoveConfirm": NoValues
-  "MobileSettings.bridge": NoValues
+  "MobileSettings.bridgeInstall": NoValues
+  "MobileSettings.bridgeLead": NoValues
+  "MobileSettings.bridgeOfficial": NoValues
+  "MobileSettings.bridgeRecommended": NoValues
+  "MobileSettings.bridgeOfficialDescription": NoValues
+  "MobileSettings.bridgeOfficialUpkeep": NoValues
+  "MobileSettings.bridgeOfficialCost": NoValues
+  "MobileSettings.bridgeOfficialLimit": NoValues
+  "MobileSettings.bridgeSelf": NoValues
+  "MobileSettings.bridgeSelfDescription": NoValues
+  "MobileSettings.bridgeInvitation": NoValues
+  "MobileSettings.bridgeInvitationDescription": NoValues
+  "MobileSettings.bridgeInvitationMissing": NoValues
+  "MobileSettings.bridgeStep1": NoValues
+  "MobileSettings.bridgeSelfAddress": NoValues
   "MobileSettings.bridgeAuthor": NoValues
   "MobileSettings.bridgeAuthorDescription": { wechat: unknown; note: unknown }
   "MobileSettings.bridgeCopyWechat": NoValues
   "MobileSettings.bridgeSponsor": NoValues
   "MobileSettings.bridgeSuccess": NoValues
   "MobileSettings.bridgeSuccessSponsor": NoValues
+  "MobileSettings.bridgeSponsorTitle": NoValues
+  "MobileSettings.bridgeContinue": NoValues
+  "MobileSettings.bridgeThanks": NoValues
   "MobileSettings.bridgeSponsorDescription": NoValues
   "MobileSettings.bridgeStep1Description": { port: unknown }
   "MobileSettings.bridgeCopyScript": NoValues
@@ -3552,6 +3608,7 @@ export interface MessageValues {
   "BrowserActions.captureRegion": NoValues
   "BrowserActions.captureSelection": NoValues
   "BrowserActions.captureElement": NoValues
+  "BrowserActions.includeStyles": NoValues
   "BrowserActions.pickElementHint": NoValues
   "BrowserActions.pickRegionHint": NoValues
   "BrowserActions.share": NoValues
@@ -3840,6 +3897,8 @@ export interface MessageValues {
   "ChatPicker.reasoningEffort_373": NoValues
   "ChatPicker.searchModels": NoValues
   "ChatPicker.noMatchingModels": NoValues
+  "ChatPicker.searchAgents": NoValues
+  "ChatPicker.noMatchingAgents": NoValues
   "ChatPlan.scheduleApproval": NoValues
   "ChatPlan.scheduleApprovalOfThisPlan": NoValues
   "ChatPlan.approveAndStartWhenDueWithoutWaitingFor": NoValues
@@ -5489,6 +5548,7 @@ export interface MessageValues {
   "StatusBar.scanCommunityQr": NoValues
   "StatusBar.communityQr": NoValues
   "StatusBar.settings": NoValues
+  "StatusBar.stats": NoValues
   "StatusBar.manageDevelopmentServicePorts": NoValues
   "StatusBar.agentsWorking": { value1: unknown }
   "StatusBar.schedulesPending": { value1: number | string }
@@ -5767,6 +5827,7 @@ export interface MessageValues {
   "UsageBar.grantedBalance": NoValues
   "UsageBar.signInCredentialsExpiredRunToRefresh": { value1: unknown }
   "UsageBar.providerKeyRejected": NoValues
+  "UsageBar.accountUnconfirmed": NoValues
   "UsageBar.failedToLoadRetriesAutomatically": NoValues
   "UsageBar.noExpirationDate": NoValues
   "UsageBar.expired": NoValues
@@ -5872,6 +5933,16 @@ export interface MessageValues {
   "WorktreeManager.cleanedRow": NoValues
   "WorktreeManager.notCleaned": { reason: unknown }
   "WorktreeManager.freed": { size: unknown }
+  "WorktreeManager.elsewhere": NoValues
+  "WorktreeManager.elsewhereNote": NoValues
+  "WorktreeManager.storage": NoValues
+  "WorktreeManager.storageNote": NoValues
+  "WorktreeManager.agentFolder": NoValues
+  "WorktreeManager.agentFolderNote": NoValues
+  "WorktreeManager.temp": NoValues
+  "WorktreeManager.tempNote": NoValues
+  "WorktreeManager.othersTotal": { count: unknown; size: unknown; counting: string }
+  "WorktreeManager.externalCaution": { count: number | string; recent: number }
   "chatSurface.uncommittedProjectChangesMayIncludeYourOwnClick": NoValues
   "markdownLivePreview.clickToOpen": { PRIMARY_KEY_LABEL: unknown }
   "conversationState.justNow": NoValues
@@ -5904,6 +5975,7 @@ export interface MessageValues {
   "desktopBridge.thisClientCannotOpenFilesWithTheSystem": NoValues
   "desktopBridge.thisClientCannotOpenFilesWithOtherApps": NoValues
   "desktopBridge.putDroppedFailed": NoValues
+  "desktopBridge.folderNeedsDesktop": NoValues
   "environmentText.installGitWithYourSystemPackageManager": NoValues
   "environmentText.or": { value1: unknown; value2: unknown }
   "environmentText.foundVersionUnknown": NoValues
@@ -6079,6 +6151,7 @@ export interface MessageValues {
   "worktreeGroups.sameTree": { commit: unknown; into: unknown }
   "worktreeGroups.commitsNotMergedInto": { count: number | string; into: unknown }
   "worktreeGroups.mergedInto": { into: unknown }
+  "worktreeGroups.holdsOtherWorktrees": { count: number }
   "InboxIssueDetail.view": NoValues
   "InboxIssueDetail.original": NoValues
   "InboxIssueDetail.previous": NoValues
@@ -6181,6 +6254,7 @@ export interface MessageValues {
   "ModelProviderSettings.modelId": NoValues
   "ModelProviderSettings.modelLabel": NoValues
   "ModelProviderSettings.efforts": NoValues
+  "ModelProviderSettings.webSocketHint": NoValues
   "ModelProviderSettings.fastHint": NoValues
   "ModelProviderSettings.images": NoValues
   "ModelProviderSettings.newModel": NoValues
@@ -6299,6 +6373,10 @@ export interface MessageValues {
   "AgentAccounts.addAndSignIn": NoValues
   "AgentAccounts.signInHint": NoValues
   "AgentAccounts.rename": NoValues
+  "AgentAccounts.signOut": NoValues
+  "AgentAccounts.signOutWarning": NoValues
+  "AgentAccounts.signOutConfirm": NoValues
+  "AgentAccounts.signOutOtherSignIn": { cli: unknown }
   "AgentAccounts.removeWarning": NoValues
   "AgentAccounts.autoSwitch": NoValues
   "AgentAccounts.autoSwitchDescription": NoValues
@@ -6383,6 +6461,7 @@ export interface MessageValues {
   "AgentAccounts.subscriptionEnds": { value1: unknown }
   "AgentAccounts.keyAccount": { value1: unknown }
   "AgentAccounts.onAccount": { value1: unknown }
+  "AgentAccounts.onWeb": NoValues
   "WorkbuddyPlugins.title": NoValues
   "WorkbuddyPlugins.intro": NoValues
   "WorkbuddyPlugins.load": NoValues
@@ -6574,6 +6653,30 @@ export interface MessageValues {
   "SessionImportSettings.importing": NoValues
   "SessionImportSettings.importSelected": { count: unknown }
   "SessionImportSettings.imported": { count: number | string }
+  "WorkbenchImport.title": NoValues
+  "WorkbenchImport.description": NoValues
+  "WorkbenchImport.back": NoValues
+  "WorkbenchImport.note": NoValues
+  "WorkbenchImport.none": NoValues
+  "WorkbenchImport.read": NoValues
+  "WorkbenchImport.readAgain": NoValues
+  "WorkbenchImport.unread": { name: unknown; files: unknown }
+  "WorkbenchImport.remote": { count: number }
+  "WorkbenchImport.noProjects": { name: unknown }
+  "WorkbenchImport.summary": { name: unknown; projects: number; sessions: number }
+  "WorkbenchImport.selectAllSessions": NoValues
+  "WorkbenchImport.allSessions": NoValues
+  "WorkbenchImport.selectProject": { name: unknown }
+  "WorkbenchImport.selectSetup": { name: unknown }
+  "WorkbenchImport.added": NoValues
+  "WorkbenchImport.setup": NoValues
+  "WorkbenchImport.setupHint": NoValues
+  "WorkbenchImport.setupVariables": { names: unknown }
+  "WorkbenchImport.selected": { projects: number; setups: number; sessions: number }
+  "WorkbenchImport.done": { projects: number; setups: number; sessions: number }
+  "WorkbenchImport.import": NoValues
+  "WorkbenchImport.setupProblem.configured": NoValues
+  "WorkbenchImport.setupProblem.too-long": NoValues
   "UsageRings.tokenMix": NoValues
   "UsageRings.requests": { count: number | string }
   "UsageRings.total": NoValues
@@ -6588,10 +6691,56 @@ export interface MessageValues {
   "UsageDays.title": { range: number | string }
   "UsageDays.dayTooltip": { day: unknown; tokens: unknown; cost: unknown }
   "UsageDays.pricedCost": NoValues
+  "Poster.title": NoValues
+  "Poster.make": NoValues
+  "Poster.size": NoValues
+  "Poster.portrait": NoValues
+  "Poster.story": NoValues
+  "Poster.portraitHint": NoValues
+  "Poster.storyHint": NoValues
+  "Poster.showDescription": NoValues
+  "Poster.showModels": NoValues
+  "Poster.privacy": NoValues
+  "Poster.finishedCalls": { count: number }
+  "Poster.memberFinished": { count: number }
+  "Poster.finishedTogether": { count: number }
+  "Poster.teamOf": { count: number }
+  "Poster.moreMembers": { count: number }
+  "UsageShare.title": NoValues
+  "UsageShare.content": NoValues
+  "UsageShare.appearance": NoValues
+  "UsageShare.showCost": NoValues
+  "UsageShare.privacy": NoValues
+  "UsageShare.save": NoValues
+  "UsageShare.failed": NoValues
+  "UsageShare.overviewTitle": NoValues
+  "UsageShare.modelsTitle": NoValues
+  "UsageShare.agentsTitle": NoValues
+  "UsageShare.activityTitle": NoValues
+  "UsageShare.lastDays": { range: number }
+  "UsageShare.pastYear": NoValues
+  "UsageShare.tokens": NoValues
+  "UsageShare.estimatedCost": NoValues
+  "UsageShare.busiestDay": { day: unknown; tokens: unknown }
+  "UsageShare.shareOfTokens": { share: unknown; tokens: unknown }
+  "UsageShare.others": { count: unknown }
+  "UsageShare.activeDays": { count: number }
+  "UsageShare.longestStreak": NoValues
+  "UsageShare.oneAccount": NoValues
+  "UsageShare.insideAntumi": NoValues
+  "UsageShare.outsideAntumi": NoValues
+  "UsageShare.tagline": NoValues
+  "UsageShare.projectsTitle": NoValues
+  "UsageShare.projects": { count: number }
+  "UsageShare.projectNumber": { number: unknown }
+  "UsageShare.oneProject": NoValues
+  "UsageShare.showProjectNames": NoValues
   "UsageTables.byTokens": NoValues
   "UsageTables.requests": NoValues
   "UsageTables.allModels": { count: unknown }
   "UsageTables.fewerModels": NoValues
+  "UsageTables.projects": NoValues
+  "UsageTables.allProjects": { count: unknown }
   "FilesPanel.files": NoValues
   "FilesPanel.hideFiles": NoValues
   "FilesPanel.whichFolders": NoValues
@@ -6611,10 +6760,17 @@ export interface MessageValues {
   "ClaudeAutoCompactSettings.runtime": NoValues
   "ClaudeAutoCompactSettings.window": NoValues
   "ClaudeAutoCompactSettings.description": NoValues
+  "CodexContextSettings.window": NoValues
+  "CodexContextSettings.windowDescription": NoValues
+  "CodexContextSettings.limit": NoValues
+  "CodexContextSettings.limitDescription": NoValues
   "WorktreeCleanSettings.cleanUpUnusedWorktrees": NoValues
   "WorktreeCleanSettings.description": NoValues
   "WorktreeCleanSettings.after": NoValues
   "WorktreeCleanSettings.days": { each: number | string }
+  "WorktreeCleanSettings.all": NoValues
+  "WorktreeCleanSettings.allDescription": NoValues
+  "WorktreeCleanSettings.open": NoValues
   "WorktreeRootSettings.label": NoValues
   "WorktreeRootSettings.description": NoValues
   "WorktreeRootSettings.default": NoValues
@@ -6806,6 +6962,13 @@ export interface MessageValues {
   "SshConnection.fellBack": NoValues
   "SshConnection.localTasks": NoValues
   "SshConnection.elapsed": { seconds: unknown }
+  "BackendAutostart.label": NoValues
+  "BackendAutostart.description": NoValues
+  "BackendAutostart.unsupported": NoValues
+  "BackendAutostart.denied": NoValues
+  "BackendAutostart.notLingering": NoValues
+  "BackendAutostart.turnedOff": NoValues
+  "BackendAutostart.failed": NoValues
   "BackendLocation.title": NoValues
   "BackendLocation.description": NoValues
   "BackendLocation.choose": NoValues
@@ -7680,6 +7843,11 @@ export interface MessageValues {
   "PluginMarket.back": NoValues
   "PluginMarket.repository": NoValues
   "PluginMarket.updatedOn": { date: unknown }
+  "PluginMarket.downloads": { count: number }
+  "PluginMarket.sort": NoValues
+  "PluginMarket.sortName": NoValues
+  "PluginMarket.sortUpdated": NoValues
+  "PluginMarket.feedback": NoValues
   "PluginMarket.contributes": { kinds: unknown }
   "PluginMarket.accessHeading": NoValues
   "PluginMarket.noAccessList": NoValues
@@ -7726,6 +7894,8 @@ export interface MessageValues {
   "PluginEvents.sourceItemArrived": NoValues
   "PluginEvents.sourceCommentArrived": NoValues
   "PluginEvents.quotaAlert": NoValues
+  "PluginEvents.quotas": { titles: unknown }
+  "PluginEvents.checkins": { titles: unknown }
   "PluginEvents.installed": NoValues
   "PluginEvents.updated": NoValues
   "PluginEvents.uninstalling": NoValues
@@ -7759,6 +7929,9 @@ export interface MessageValues {
   "PluginRuns.mention": NoValues
   "PluginRuns.tool": NoValues
   "PluginRuns.beforeTool": NoValues
+  "PluginRuns.quota": NoValues
+  "PluginRuns.checkinInspect": NoValues
+  "PluginRuns.checkinClaim": NoValues
   "PluginRuns.context": NoValues
   "PluginRuns.handshake": NoValues
   "PluginRuns.login": NoValues
@@ -7772,6 +7945,39 @@ export interface MessageValues {
   "PluginRuns.normalizeSettings": NoValues
   "PluginRuns.normalizeKey": NoValues
   "PluginRuns.envCredential": NoValues
+  "PluginCheckin.title": NoValues
+  "PluginCheckin.of": { name: unknown }
+  "PluginCheckin.enable": NoValues
+  "PluginCheckin.enableNote": { plugin: unknown; quota: unknown }
+  "PluginCheckin.claim": NoValues
+  "PluginCheckin.inspect": NoValues
+  "PluginCheckin.manage": NoValues
+  "PluginCheckin.turnOff": NoValues
+  "PluginCheckin.off": NoValues
+  "PluginCheckin.changedAccount": NoValues
+  "PluginCheckin.changedDeclaration": NoValues
+  "PluginCheckin.identity": NoValues
+  "PluginCheckin.unchecked": NoValues
+  "PluginCheckin.available": NoValues
+  "PluginCheckin.done": NoValues
+  "PluginCheckin.inactive": NoValues
+  "PluginCheckin.ineligible": NoValues
+  "PluginCheckin.needsAction": NoValues
+  "PluginCheckin.unknown": NoValues
+  "PluginCheckin.pending": NoValues
+  "PluginCheckin.failed": NoValues
+  "PluginCheckin.inspecting": NoValues
+  "PluginCheckin.claiming": NoValues
+  "PluginCheckin.streak": { count: number }
+  "PluginCheckin.reward": { amount: unknown; unit: unknown }
+  "PluginCheckin.requestFailed": NoValues
+  "PluginCheckin.notSent": NoValues
+  "PluginCheckin.dayEnd": NoValues
+  "PluginCheckin.clock": NoValues
+  "PluginCheckin.records": NoValues
+  "PluginCheckin.stale": NoValues
+  "PluginCheckin.turnedOff": NoValues
+  "PluginCheckin.gone": NoValues
   "PluginUninstall.dataQuestion": NoValues
   "PluginUninstall.keep": NoValues
   "PluginUninstall.keepHint": NoValues
@@ -7964,4 +8170,69 @@ export interface MessageValues {
   "Webhook.invalid": NoValues
   "Webhook.invalidSecret": NoValues
   "Webhook.missing": NoValues
+  "WebAccess.title": NoValues
+  "WebAccess.description": NoValues
+  "WebAccess.loading": NoValues
+  "WebAccess.allow": NoValues
+  "WebAccess.allowDescription": NoValues
+  "WebAccess.warning": NoValues
+  "WebAccess.running": { port: unknown }
+  "WebAccess.starting": NoValues
+  "WebAccess.missingFiles": NoValues
+  "WebAccess.missingFilesHere": NoValues
+  "WebAccess.sendingFiles": NoValues
+  "WebAccess.sendFiles": NoValues
+  "WebAccess.filesOtherVersion": NoValues
+  "WebAccess.portDescription": { port: unknown }
+  "WebAccess.origins": NoValues
+  "WebAccess.originsDescription": NoValues
+  "WebAccess.originInvalid": { address: unknown }
+  "WebAccess.originsTooMany": { max: unknown }
+  "WebAccess.lanProxy": NoValues
+  "WebAccess.lanProxyDescription": NoValues
+  "WebAccess.lanProxyWarning": NoValues
+  "WebAccess.browsers": NoValues
+  "WebAccess.noBrowsers": NoValues
+  "WebAccess.addBrowser": NoValues
+  "WebAccess.addBrowserDescription": NoValues
+  "WebAccess.createLink": NoValues
+  "WebAccess.newLink": NoValues
+  "WebAccess.linkExpires": { minutes: unknown; seconds: unknown }
+  "WebAccess.linkExpired": NoValues
+  "WebAccess.copyLink": NoValues
+  "WebAccess.open": NoValues
+  "WebAccess.tunnel": NoValues
+  "WebAccess.copyCommand": NoValues
+  "WebAccess.signedInAgo": { ago: unknown }
+  "WebAccess.revokeConfirm": { name: unknown }
+  "WebAccess.thisBrowser": NoValues
+  "WebAccess.signOut": NoValues
+  "WebAccess.signOutConfirm": NoValues
+  "WebAccess.notifications": NoValues
+  "WebAccess.notificationsAsk": NoValues
+  "WebAccess.notificationsAllowed": NoValues
+  "WebAccess.notificationsBlocked": NoValues
+  "WebAccess.allowNotifications": NoValues
+  "WebAccess.approvedBy": { phone: unknown }
+  "WebPage.title": NoValues
+  "WebPage.howTo": NoValues
+  "WebPage.linkOrCode": NoValues
+  "WebPage.signIn": NoValues
+  "WebPage.signingIn": NoValues
+  "WebPage.refused": NoValues
+  "WebPage.unreachable": NoValues
+  "WebPage.ended": NoValues
+  "WebPage.invalid": NoValues
+  "WebPage.updated": NoValues
+  "WebPage.reload": NoValues
+  "WebPage.later": NoValues
+  "WebPage.dropTooLarge": NoValues
+  "WebPage.dropFailed": NoValues
+  "WebPage.scanHowTo": NoValues
+  "WebPage.scanLabel": NoValues
+  "WebPage.scanDigits": { code: unknown }
+  "WebPage.scanRefused": NoValues
+  "WebPage.scanExpired": NoValues
+  "WebPage.scanAgain": NoValues
+  "WebPage.orLink": NoValues
 }

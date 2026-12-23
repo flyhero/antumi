@@ -4,13 +4,14 @@ import { t } from '../i18n'
 import { refreshUsage, setChatSettings, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
 import { setPreference, usePreferences } from '../preferences'
 import { agentLabel } from '../labels'
+import { shownPluginQuotas, usePluginQuotas, type ShownPluginQuota } from '../plugin-quotas'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
-import { InfoTip } from './InfoTip'
-import { useInstalledAgents } from '../installed-agents'
 import { UsageAutomationSettings } from './UsageAutomationSettings'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { AgentIcon, GaugeIcon, RefreshIcon, SlidersIcon } from './icons'
+import { PluginCheckinRow, useQuotaCheckin } from './PluginCheckinRow'
+import { PluginIconMark } from './PluginIconMark'
 import { ProviderMark } from './ProviderMark'
 
 function QuotaAgentRow({ agent, disabled }: { agent: AgentKind; disabled: boolean }) {
@@ -29,7 +30,7 @@ function QuotaAgentRow({ agent, disabled }: { agent: AgentKind; disabled: boolea
   )
 }
 
-// A provider's coding plan, read with the key saved under 服务商.
+// A provider's coding plan, read with the key saved under 模型服务商.
 function QuotaProviderRow({ provider, usage, disabled }: { provider: ModelProvider; usage: ProviderPlanUsage; disabled: boolean }) {
   const labelId = useId()
   const hidden = usePreferences((s) => s.hiddenUsageProviders)
@@ -45,6 +46,26 @@ function QuotaProviderRow({ provider, usage, disabled }: { provider: ModelProvid
   )
 }
 
+// A quota a plugin reads, with the plugin it comes from.
+function QuotaPluginRow({ quota, disabled }: { quota: ShownPluginQuota; disabled: boolean }) {
+  const { key, name, icon, pluginName, usage } = quota
+  const checkin = useQuotaCheckin(quota)
+  const labelId = useId()
+  const hidden = usePreferences((s) => s.hiddenUsagePluginQuotas)
+  return (
+    <div className="quota-agent-row">
+      <div className="quota-agent-identity"><span className="provider-mark"><PluginIconMark icon={icon} /></span><div><span id={labelId}>{name}</span>{usage.plan && <span className="settings-quota-note">{usage.plan}</span>}<span className="settings-quota-note">{t('PluginOriginPill.fromPlugin', { name: pluginName })}</span></div></div>
+      <SettingsQuotaReadout usage={usage} />
+      <Toggle labelId={labelId} checked={!hidden.includes(key)} disabled={disabled} onChange={(next) => {
+        const others = usePreferences.getState().hiddenUsagePluginQuotas.filter((entry) => entry !== key)
+        setPreference('hiddenUsagePluginQuotas', next ? others : [...others, key])
+      }} />
+      {/* What it shows in the status bar has no say in whether it can be used here. */}
+      {checkin && <PluginCheckinRow quota={quota} checkin={checkin} place="settings" />}
+    </div>
+  )
+}
+
 export function UsageSettings() {
   const showUsage = usePreferences((s) => s.showUsage)
   const usage = useCore((s) => s.usage)
@@ -53,13 +74,14 @@ export function UsageSettings() {
   const automation = useCore((s) => s.rpc?.features.includes('usage-analytics') ?? false)
   const [refreshing, setRefreshing] = useState(false)
   const refresh = async () => { setRefreshing(true); try { await refreshUsage() } finally { setRefreshing(false) } }
-  const agents = AGENT_KINDS.filter((agent) => usage?.[agent] !== undefined)
+  const disabled = usePreferences((s) => s.disabledAgents)
+  const agents = AGENT_KINDS.filter((agent) => usage?.[agent] !== undefined && !disabled.includes(agent))
   const providers = useCore((s) => s.modelProviders)
   const plans = providers.flatMap((provider) => (provider.planUsage ? [{ provider, plan: provider.planUsage }] : []))
+  const readings = usePluginQuotas((s) => s.quotas)
+  const quotas = shownPluginQuotas(readings, useCore((s) => s.plugins))
   const display = usePreferences((s) => s.usageDisplay)
   const advice = usePreferences((s) => s.quotaAdvice)
-  const loginPoints = useCore((s) => s.chatSettings?.raccoonLoginPoints)
-  const raccoonInstalled = useInstalledAgents().includes('raccoon')
   const announcements = useCore((s) => s.chatSettings?.resetAnnouncements)
   return (
     <div className="quota-settings">
@@ -92,22 +114,15 @@ export function UsageSettings() {
           <div><h3 id="quota-agent-heading"><GaugeIcon />{t('SettingsPage.quotaAgents')}</h3><p>{showUsage ? t('SettingsPage.quotaAgentsHint') : t('SettingsPage.quotaBarHidden')}</p></div>
           <button type="button" className="button ghost" disabled={!connected || refreshing} onClick={() => void refresh()}><RefreshIcon />{refreshing ? t('UsageBar.refreshing') : t('UsageBar.refreshNow')}</button>
         </div>
-        {agents.length || plans.length ? (
+        {agents.length || plans.length || quotas.length ? (
           <div className="quota-agent-list settings-card">
             {agents.map((agent) => <QuotaAgentRow key={agent} agent={agent} disabled={!showUsage} />)}
             {plans.map(({ provider, plan }) => <QuotaProviderRow key={provider.id} provider={provider} usage={plan} disabled={!showUsage} />)}
+            {quotas.map((quota) => <QuotaPluginRow key={quota.key} quota={quota} disabled={!showUsage} />)}
           </div>
         ) :
           <SettingsEmptyState icon={<GaugeIcon />} title={t('AgentAccounts.noUsage')} actions={accountsSupported ? <button type="button" className="button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}</button> : undefined}>{connected ? t('SettingsPage.quotaEmptyHint') : t('ChatCommandSettings.connectToAntumiCoreToView')}</SettingsEmptyState>}
       </section>
-      {loginPoints !== undefined && raccoonInstalled && (
-        <SettingsRow
-          label={<>{t('SettingsPage.raccoonLoginPoints')} <InfoTip text={t('SettingsPage.raccoonLoginPointsHint')} /></>}
-          control={(labelId) => (
-            <Toggle labelId={labelId} checked={loginPoints} disabled={!connected} onChange={(next) => void setChatSettings({ raccoonLoginPoints: next })} />
-          )}
-        />
-      )}
       <details className="settings-disclosure">
         <summary>{t('SettingsPage.quotaAdviceAndAlerts')}</summary>
       <SettingsRow

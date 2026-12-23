@@ -5,6 +5,8 @@ import { contentText, t, translation } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
 import { pluginRunsLines } from '../plugin-events-view'
+import { PLUGIN_CHECKINS_FEATURE } from '../plugin-checkins'
+import { PLUGIN_QUOTAS_FEATURE } from '../plugin-quotas'
 import { usePluginLooks } from '../plugin-looks'
 import type { PluginPalette } from '../plugin-palettes'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
@@ -75,7 +77,9 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   const promptContextOn = useCore((state) => state.rpc?.features.includes('plugin-prompt-context') ?? false)
   const beforeToolOn = useCore((state) => state.rpc?.features.includes('plugin-before-tool') ?? false)
   const mentionsOn = useCore((state) => state.rpc?.features.includes('plugin-mentions') ?? false)
-  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, beforeTool: beforeToolOn, mentions: mentionsOn })
+  const quotasOn = useCore((state) => state.rpc?.features.includes(PLUGIN_QUOTAS_FEATURE) ?? false)
+  const checkinsOn = useCore((state) => state.rpc?.features.includes(PLUGIN_CHECKINS_FEATURE) ?? false)
+  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, beforeTool: beforeToolOn, mentions: mentionsOn, quotas: quotasOn, checkins: checkinsOn })
   const at = { pluginId: plugin.id }
   const name = pluginName(plugin)
   const description = pluginDescription(plugin)

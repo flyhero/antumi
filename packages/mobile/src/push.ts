@@ -26,6 +26,7 @@ type Native = {
   quotaPairing?(computer: string, pairedAt: number): void
   showQuota?(computer: string, pairedAt: number, key: string, id: string, title: string, zh: string, en: string): void
   setOnScreen(conversation: string | null): void
+  setAllOnScreen?(conversations: string[]): void
   notificationsAllowed(): boolean
   openAppSettings(): void
   addListener(event: 'changed', listener: (event: { instance: string }) => void): { remove(): void }
@@ -154,13 +155,22 @@ export function openAppSettings(): void {
   native?.openAppSettings()
 }
 
-// No push for the conversation the user is looking at, while the app is in front.
-let onScreen: string | null = null
+// No push for the conversation the user is looking at, while the app is in front; for a group chat,
+// for any of its members' conversations.
+let onScreen: readonly string[] = []
+function tellNative(ids: readonly string[]): void {
+  if (native?.setAllOnScreen) native.setAllOnScreen([...ids])
+  // A build made before group chats knows one conversation.
+  else native?.setOnScreen(ids[0] ?? null)
+}
+export function showingConversations(ids: readonly string[]): void {
+  onScreen = ids
+  tellNative(AppState.currentState === 'active' ? ids : [])
+}
 export function showingConversation(id: string | null): void {
-  onScreen = id
-  native?.setOnScreen(AppState.currentState === 'active' ? id : null)
+  showingConversations(id === null ? [] : [id])
 }
-export function conversationOnScreen(): string | null {
-  return AppState.currentState === 'active' ? onScreen : null
+export function isOnScreen(id: string): boolean {
+  return AppState.currentState === 'active' && onScreen.includes(id)
 }
-if (native) AppState.addEventListener('change', (state) => native.setOnScreen(state === 'active' ? onScreen : null))
+if (native) AppState.addEventListener('change', (state) => tellNative(state === 'active' ? onScreen : []))

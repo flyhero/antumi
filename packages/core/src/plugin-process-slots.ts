@@ -5,7 +5,8 @@ import { SourceError } from './source-error'
 // what a page (4), a message being sent (3) and the menus beside them ask for at once fits without waiting.
 export const MAX_PLUGIN_PROCESSES = 12
 // One more than events and schedules may take (MAX_EVENT_PROCESSES), so they never hold up every
-// source; the other 7 are always there for whoever is waiting.
+// source but while plugins' quotas are read too (two at most, every 5 minutes or less often); the other 7 are
+// always there for whoever is waiting.
 export const MAX_BACKGROUND_PROCESSES = 5
 
 type Kind = 'waited' | 'background' | 'none'
@@ -14,11 +15,11 @@ type Kind = 'waited' | 'background' | 'none'
 // source's writes and single items count as waited, as they mostly follow what a person did.
 // none: a login is mostly the user reading its questions, for up to 15 minutes.
 const KIND: Readonly<Record<PluginMethod, Kind>> = {
-  page: 'waited', command: 'waited', view: 'waited', mention: 'waited', context: 'waited', tool: 'waited', beforeTool: 'waited',
+  page: 'waited', command: 'waited', view: 'waited', mention: 'waited', context: 'waited', tool: 'waited', beforeTool: 'waited', checkinInspect: 'waited', checkinClaim: 'waited',
   normalizeSettings: 'waited', normalizeKey: 'waited', fetch: 'waited', image: 'waited', transitions: 'waited', transition: 'waited', comment: 'waited',
   // Part of a load whose handshake already waited its turn, with only 10 seconds of its own.
   envCredential: 'waited',
-  handshake: 'background', event: 'background', schedule: 'background', list: 'background', comments: 'background',
+  handshake: 'background', event: 'background', schedule: 'background', quota: 'background', list: 'background', comments: 'background',
   login: 'none'
 }
 

@@ -37,7 +37,7 @@ export function checkinStatusText(status: AccountCheckin | null | undefined, now
         : `${t('AgentAccounts.checkinCheckedIn')} · ${t('AgentAccounts.checkinStreak', { value1: status.streakDays })}`
     case 'available': return status.blocked ? `${t('AgentAccounts.checkinAvailable')} · ${blockedText(status.blocked, agent)}` : t('AgentAccounts.checkinAvailable')
     case 'not-eligible': return t('AgentAccounts.checkinNotEligible')
-    case 'ended': return t('AgentAccounts.checkinEnded')
+    case 'ended': return (agent && agentDescriptor(agent, getLocale()).nativeCheckin?.ended) || t('AgentAccounts.checkinEnded')
     case 'unsupported':
       if (status.blocked === 'device-missing') return (agent && agentDescriptor(agent, getLocale()).nativeCheckin?.deviceMissing) || t('AgentAccounts.checkinUnsupported')
       return (status.unsupported === 'sign-in' && agent && (agentDescriptor(agent, getLocale()).accountCheckin?.signInUnsupported ?? agentDescriptor(agent, getLocale()).nativeCheckin?.signInUnsupported)) || t('AgentAccounts.checkinUnsupported')

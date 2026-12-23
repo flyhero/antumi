@@ -10,6 +10,8 @@ import { isPluginHostMethod, MAX_PLUGIN_STORAGE_BYTES, PLUGIN_HOST_FEATURE, PLUG
 import { PluginMentionResolved, PluginMentionResults, type PluginMentionItem } from '../../protocol/src/plugin-mentions.js'
 import type { PluginBeforeToolAnswer, PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
 import type { PluginPromptContextAnswer } from '../../protocol/src/plugin-prompt-context.js'
+import type { PluginQuotaReading } from '../../protocol/src/plugin-quotas.js'
+import type { PluginCheckinClaim, PluginCheckinInspection, PluginCheckinReceipt } from '../../protocol/src/plugin-checkins.js'
 import { acceptsValue, pluginSettingValues } from '../../protocol/src/plugin-settings.js'
 import { PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import { resolveUiLocale } from '../../protocol/src/localization.js'
@@ -59,6 +61,12 @@ export type TestPlugin = {
   // name as the manifest has it, without the plugin's prefix an agent sees. The conversation reaches
   // the tool only with conversations:read, as from Antumi.
   tool(name: string, args?: Record<string, Json>, conversationId?: string): Promise<PluginToolResult>
+  quota(id: string): Promise<PluginQuotaReading>
+  inspectCheckin(id: string): Promise<PluginCheckinInspection>
+  // One submission, as from a click. Antumi's own checks before it (the user turned it on, the
+  // account and the day still stand, nothing was submitted today) are not made here. attemptId is a
+  // new one unless given.
+  claimCheckin(id: string, claim: Omit<PluginCheckinClaim, 'attemptId'> & { attemptId?: string }): Promise<PluginCheckinReceipt>
   // Every host call that reached Antumi, refused ones included, in order and across calls.
   readonly calls: { method: string; params: unknown }[]
   // The plugin's stored data, kept across calls: fill it before one, read it after.
@@ -141,6 +149,9 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     resolveMention: async (source, item, conversationId) => PluginMentionResolved.parse(await run('mention', { action: 'resolve', source, item, conversationId })),
     promptContext: async (message) => run('context', message),
     beforeTool: async (call) => run('beforeTool', call),
+    quota: async (id) => run('quota', { id }),
+    inspectCheckin: async (id) => run('checkinInspect', { id }),
+    claimCheckin: async (id, claim) => run('checkinClaim', { attemptId: crypto.randomUUID(), ...claim, id }),
     tool: async (name, args = {}, conversationId) => run('tool', { name, args, ...(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ? { conversationId } : {}) })
   }
 }

@@ -62,7 +62,7 @@ function fakeSlack() {
         if (state.limited > 0) { state.limited -= 1; return json({ ok: false, error: 'ratelimited' }, 429, { 'retry-after': '1' }) }
         return json({ ok: true, ts: `9${calls.length}.000` })
       }
-      if (method === 'reactions.add') return json({ ok: true })
+      if (method === 'reactions.add' || method === 'reactions.remove') return json({ ok: true })
       return json({ ok: false, error: 'unknown_method' })
     })
   })
@@ -181,7 +181,12 @@ describe('a question from Slack to an agent and back', () => {
     const sentAs = slack.send({ type: 'app_mention', user: 'U1', text: '<@UBOT> where is <https://example.com|this> &amp; that?', ts: '100.1', channel: 'C1', team: 'T1' })
     await when(() => slack.posts().length === 1)
     expect(slack.acks).toEqual([sentAs.envelopeId])
-    expect(slack.calls.filter((call) => call.method === 'reactions.add')).toEqual([{ method: 'reactions.add', token: 'xoxb-good', body: { channel: 'C1', timestamp: '100.1', name: 'eyes' } }])
+    await when(() => slack.calls.some((call) => call.method === 'reactions.remove'))
+    expect(slack.calls.filter((call) => call.method.startsWith('reactions.')).map(({ method, body }) => ({ method, ...body }))).toEqual([
+      { method: 'reactions.add', channel: 'C1', timestamp: '100.1', name: 'eyes' },
+      { method: 'reactions.add', channel: 'C1', timestamp: '100.1', name: 'white_check_mark' },
+      { method: 'reactions.remove', channel: 'C1', timestamp: '100.1', name: 'eyes' }
+    ])
     expect(slack.posts()).toEqual([{ channel: 'C1', text: 'echo: where is this (https://example.com) &amp; that?', thread_ts: '100.1', mrkdwn: true, unfurl_links: false, unfurl_media: false }])
     expect(channels.requests(channel.id, null, 5).items[0]).toMatchObject({ asker: 'U1', text: 'where is this (https://example.com) & that?', state: 'answered' })
   })

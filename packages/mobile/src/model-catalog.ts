@@ -4,8 +4,9 @@ import type { AgentKind, ChatCatalog, RpcParams } from '@antumi/protocol'
 export async function requestModelCatalog(
   read: (params: RpcParams<'conversations.chatCatalog'>) => Promise<ChatCatalog | null | undefined>,
   agent: AgentKind,
-  modelProvider?: string | null
+  modelProvider?: string | null,
+  account?: string | null
 ): Promise<ChatCatalog | null> {
-  try { return await read({ agent, ...(modelProvider ? { modelProvider } : {}) }) ?? null }
+  try { return await read({ agent, ...(modelProvider ? { modelProvider } : account ? { account } : {}) }) ?? null }
   catch { return null }
 }

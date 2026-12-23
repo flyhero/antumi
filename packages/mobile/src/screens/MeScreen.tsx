@@ -15,7 +15,7 @@ export function MeScreen() {
   const now = useNow(60_000, useTabShown('me'))
   return (
     <TabScreen title={t('tabMe')}>
-      <ComputerList title={t('computers')} onPick={openPairedComputer} onPair={() => push({ name: 'pair' })} />
+      <ComputerList webSignIn title={t('computers')} onPick={openPairedComputer} onPair={() => push({ name: 'pair' })} />
       {computer ? <QuotaRows title={several ? t('quotaOn', { name: computerLabel(computer) }) : t('quota')} now={now} /> : null}
       <NotificationGroup computer={computer} />
       <AppearanceGroup />

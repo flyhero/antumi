@@ -58,22 +58,28 @@ export function beforeToolText(declaration: NonNullable<PluginInfo['beforeTool']
 }
 
 // Which of a plugin's declarations the core in use understands: one it does not is not listed.
-export type RunsFeatures = { events: boolean; promptContext: boolean; beforeTool: boolean; mentions: boolean }
-const ALL_FEATURES: RunsFeatures = { events: true, promptContext: true, beforeTool: true, mentions: true }
+export type RunsFeatures = { events: boolean; promptContext: boolean; beforeTool: boolean; mentions: boolean; quotas: boolean; checkins: boolean }
+const ALL_FEATURES: RunsFeatures = { events: true, promptContext: true, beforeTool: true, mentions: true, quotas: true, checkins: true }
 
+type Runs = Pick<PluginInfo, 'events' | 'schedules' | 'promptContext' | 'beforeTool' | 'mentions' | 'quotas' | 'checkins'>
 // When the plugin runs on its own, or does something to a message, in plain words, one line each;
 // none when it never does.
-export function pluginRunsLines(plugin: Pick<PluginInfo, 'events' | 'schedules' | 'promptContext' | 'beforeTool' | 'mentions'>, features: RunsFeatures = ALL_FEATURES): string[] {
+export function pluginRunsLines(plugin: Runs, features: RunsFeatures = ALL_FEATURES): string[] {
   const mentions = features.mentions ? plugin.mentions ?? [] : []
+  const quotas = features.quotas ? plugin.quotas ?? [] : []
+  const checkins = features.checkins ? quotas.filter((quota) => plugin.checkins?.some((checkin) => checkin.target.quota === quota.id)) : []
+  const titles = (named: typeof quotas) => named.map((quota) => translation(quota.translations)?.title ?? quota.title).join(t('labels.listSeparator'))
   return [
     ...(features.events ? [...(plugin.events ?? []).map(eventText), ...(plugin.schedules ?? []).map(scheduleText)] : []),
+    ...(quotas.length > 0 ? [t('PluginEvents.quotas', { titles: titles(quotas) })] : []),
+    ...(checkins.length > 0 ? [t('PluginEvents.checkins', { titles: titles(checkins) })] : []),
     ...(features.promptContext && plugin.promptContext ? [promptContextText(plugin.promptContext)] : []),
     ...(features.beforeTool && plugin.beforeTool ? [beforeToolText(plugin.beforeTool)] : []),
     ...(mentions.length > 0 ? [t('PluginMention.sources', { labels: mentions.map((source) => translation(source.translations)?.label ?? source.label).join(t('labels.listSeparator')) })] : [])
   ]
 }
 
-export function pluginRunsWhen(plugin: Pick<PluginInfo, 'events' | 'schedules' | 'promptContext' | 'beforeTool' | 'mentions'>): string | null {
+export function pluginRunsWhen(plugin: Runs): string | null {
   const lines = pluginRunsLines(plugin)
   return lines.length > 0 ? lines.join(t('labels.listSeparator')) : null
 }

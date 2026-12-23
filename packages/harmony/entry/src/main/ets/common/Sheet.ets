@@ -108,7 +108,7 @@ export struct ChoiceList {
           tap();
           this.onPick(choice.value);
         })
-      }, (choice: SheetChoice, index: number) => `${index}:${choice.value}:${choice.label}:${this.current.indexOf(choice.value) >= 0}`)
+      }, (choice: SheetChoice, index: number) => `${index}:${choice.value}:${choice.label}:${choice.detail}:${this.current.indexOf(choice.value) >= 0}`)
     }
     .width('100%')
     .borderRadius(Radius.group)

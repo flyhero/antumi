@@ -277,6 +277,10 @@ export const PLUGIN_NOTIFICATIONS_READ = 'plugin-notifications'
 export const PLUGIN_VIEWS_READ = 'plugin-views'
 export const PLUGIN_BADGES_READ = 'plugin-badges'
 export const PLUGIN_CHAT_CARDS_READ = 'plugin-chat-cards'
+// plugins.quotasChanged, on the same terms.
+export const PLUGIN_QUOTAS_READ = 'plugin-quotas'
+// plugins.checkinsChanged, on the same terms.
+export const PLUGIN_CHECKINS_READ = 'plugin-checkins'
 // plugins.pageEvents, to the connection that subscribed with plugins.subscribe and to no other.
 export const PLUGIN_PAGE_EVENTS_READ = 'plugin-page-events'
 export const PluginNotification = z.object({

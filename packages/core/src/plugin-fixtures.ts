@@ -105,29 +105,29 @@ async function sourceStores(root: string) {
 
 // The whole plugin system as main.ts starts it (events, schedules, badges), with no tasks or
 // conversations behind it. listChanged: what clients are told.
-export async function systemFixture(root: string, listChanged: (plugins: PluginInfo[]) => void = () => {}) {
+export async function systemFixture(root: string, listChanged: (plugins: PluginInfo[]) => void = () => {}, version = '0.15.11', clients: Parameters<typeof startPlugins>[0]['clients'] = () => []) {
   const { config, credentials, sources } = await sourceStores(root)
   const database = path.join(root, 'antumi.db')
   new TaskStore(database).close()
   const origins = new PluginOrigins(database)
   const system = await startPlugins({
-    home: root, version: '0.15.11', credentials, sources, sourceConfig: config, sourceUpdates: { setArrivals: () => {} },
+    home: root, version, credentials, sources, sourceConfig: config, sourceUpdates: { setArrivals: () => {} },
     browser: { pluginSession: async () => { throw new Error('unused') } }, tasks: { find: () => null, setCreatedListener: () => {} },
     conversations: { get: () => { throw new Error('unused') }, chatPage: () => { throw new Error('unused') }, setLifecycleListener: () => {} },
-    storedConversation: () => null, origins, clients: () => [], listChanged
+    storedConversation: () => null, origins, clients, listChanged
   })
-  return { system, plugins: system.service, sources, credentials, async close() { sources.stop(); await system.close(); origins.close() } }
+  return { system, plugins: system.service, checkins: system.checkins, sources, credentials, async close() { sources.stop(); await system.close(); origins.close() } }
 }
 
 // A plugin service wired as main.ts wires it, with the host, data and settings, in a test home.
-export async function backendService(root: string, options: PluginServiceOptions = {}, changed: (plugins: PluginInfo[]) => void = () => {}) {
+export async function backendService(root: string, options: PluginServiceOptions = {}, changed: (plugins: PluginInfo[]) => void = () => {}, version = '0.15.11') {
   const { config, credentials, sources } = await sourceStores(root)
   const data = new PluginData(path.join(root, 'plugin-data'))
   const settings = new PluginSettingsStore(path.join(root, 'plugin-settings.json'), credentials)
   await settings.load()
   const host = new PluginHost()
   host.register(pluginStorageMethods(data, new PluginRateLimits()))
-  const plugins = new PluginService(path.join(root, 'plugins'), '0.15.11', sources, config, [], changed, undefined, { ...options, host, data, settings })
+  const plugins = new PluginService(path.join(root, 'plugins'), version, sources, config, [], changed, undefined, { ...options, host, data, settings })
   await plugins.load()
   return { plugins, sources, credentials, data, settings, host, async close() { sources.stop(); await plugins.close() } }
 }

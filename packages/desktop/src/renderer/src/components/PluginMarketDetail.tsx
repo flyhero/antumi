@@ -1,6 +1,6 @@
 import { isPinnedPluginEntry } from '@antumi/protocol'
 import { t } from '../i18n'
-import { statusText, type MarketRow } from '../plugin-market-view'
+import { statusText, updatedText, type MarketRow } from '../plugin-market-view'
 import { accessView, type AccessLine } from '../plugin-access-view'
 import { useBackendLocationShown } from '../backend-location-state'
 import { CodeIcon, FileChangesIcon, GlobeIcon, ShieldCheckIcon, TerminalIcon } from './icons'
@@ -49,7 +49,7 @@ export function PluginMarketDetail({ row, busy, installing, status, onInstall }:
         <span className="plugin-mark"><PluginIconMark icon={row.icon} /></span>
         <div>
         <h3 className="plugin-market-detail-name">{row.name}</h3>
-        <p className="plugin-market-detail-meta">{t('PluginMarket.by', { author: row.author })} · {t('PluginMarket.repository')} <PluginRepositoryLink repository={entry.repository} /></p>
+        <p className="plugin-market-detail-meta">{t('PluginMarket.by', { author: row.author })} · {t('PluginMarket.repository')} <PluginRepositoryLink repository={entry.repository} /> · <a className="plugin-repository" href={`https://github.com/${entry.repository}/issues`} target="_blank" rel="noreferrer">{t('PluginMarket.feedback')}</a></p>
         </div>
       </div>
       <div className="plugin-market-detail-action">
@@ -63,7 +63,8 @@ export function PluginMarketDetail({ row, busy, installing, status, onInstall }:
     <div className="plugin-card-marks">
       <span className="plugin-tag" data-scanned={row.status.kind === 'scanned' ? '' : undefined}>{statusText(row.status)}</span>
       {row.code !== null && <span className="plugin-tag">{row.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode')}</span>}
-      {row.status.kind === 'scanned' && <span className="plugin-card-scan">{t('PluginMarket.updatedOn', { date: row.status.at })}</span>}
+      {row.updatedAt !== null && <span className="plugin-card-scan">{updatedText(row.updatedAt)}</span>}
+      {row.downloads !== null && <span className="plugin-card-scan">{t('PluginMarket.downloads', { count: row.downloads })}</span>}
     </div>
     {row.kinds.length > 0 && <p className="plugin-market-detail-meta">{t('PluginMarket.contributes', { kinds: row.kinds.join(t('labels.listSeparator')) })}</p>}
     <section className="plugin-market-detail-access">

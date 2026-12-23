@@ -47,7 +47,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkOpen, remoteWorkStateAllows, narrowPermissionMode, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, mobileAccounts, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkOpen, remoteWorkStateAllows, narrowPermissionMode, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -144,6 +144,7 @@ import { useSystemProxy } from './system-proxy'
 import { MobileStore } from './mobile-store'
 import { MobileService } from './mobile-service'
 import { mobileChatUpdates } from './mobile-chat-page'
+import { WebAccessService } from './web-access-service'
 import { harmonyPushSender, readHarmonyPushAccount } from './harmony-push'
 import { gitTopLevel } from './workspace'
 import { ChannelStore } from './channel-store'
@@ -254,6 +255,13 @@ const mobile = new MobileService(mobileStore, {
   changed: (status) => server?.broadcast('mobile.changed', { status }),
   harmonyPush: harmonyAccount ? harmonyPushSender(harmonyAccount) : null,
   turnReply: (conversationId, turn) => conversations.turnReply(conversationId, turn)
+})
+const web = new WebAccessService({
+  home: paths.home,
+  version: packageJson.version,
+  connections: () => server?.connections ?? [],
+  changed: (status) => server?.broadcast('web.changed', { status }),
+  phones: () => mobile.approvingComputerId()
 })
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
@@ -773,7 +781,8 @@ const analytics = new UsageAnalytics(paths.database, {
   }),
   opencode: () => [process.env.OPENCODE_DB || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'opencode.db')],
   accounts: () => accounts.list(), stages: (session) => conversationsStore.usageStages(session),
-  changed: () => server?.broadcast('usage.analyticsChanged', {}), cursor: cursorHistoryReader()
+  changed: () => server?.broadcast('usage.analyticsChanged', {}), cursor: cursorHistoryReader(),
+  projects: () => ({ sessionsDir: paths.sessions, sessions: conversationsStore.sessionProjects(), known: projects.recent() })
 })
 usage.decorateWith((entry) => analytics.withRates(entry))
 // Each agent's quota as what runs on it next sees it: its active account's, or, every account
@@ -1010,7 +1019,10 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   },
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
   quotaRestored: (agent) => schedules.quotaRestored(agent),
-  changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
+  changed: (list) => {
+    server?.broadcast('accounts.changed', { accounts: list })
+    server?.broadcast('mobile.accountsChanged', mobileAccounts(list))
+  },
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
   checkinWanted: (agent) => agent === workbuddy.agent ? workbuddy.checkinWanted() : wakeSignInCheckins(agent),
@@ -1079,6 +1091,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
   conversations.setClaudeAutoCompactWindow(settings.claudeAutoCompactWindow ?? null)
+  conversations.setCodexContext(settings.codexContextWindow ?? null, settings.codexAutoCompactLimit ?? null)
   conversations.setIsolatedHistory(settings.isolatedHistoryByAgent ?? {})
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
   conversations.setAgentStartTimeoutSeconds(settings.agentStartTimeoutSeconds ?? {})
@@ -1091,6 +1104,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
   loginPoints.setEnabled(raccoonLoginPointsOn(settings))
+  usage.setPaused(settings.disabledAgents ?? [])
   server?.broadcast('system.chatSettingsChanged', { settings })
   const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
   const nextProjectColors = settings.projectColors ?? {}
@@ -1119,6 +1133,7 @@ const initialChatSettings = await chatSettings.load(freshInstall)
 let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 let lastProjectColors = initialChatSettings.projectColors
 let lastDisabledAgents = initialChatSettings.disabledAgents
+usage.setPaused(initialChatSettings.disabledAgents ?? [])
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)
@@ -1233,7 +1248,7 @@ const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broa
       if (conversation.archivedAt != null && conversation.projectPaths.includes(worktree.dir)) conversationsStore.addCleanedWorktree(conversation.id, worktree)
     }
   }
-}, Date.now, (taskId) => pullRequestStore.list(taskId))
+}, Date.now, (taskId) => pullRequestStore.list(taskId), projects)
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>
   server?.broadcast('system.awakeChanged', { status })
 )
@@ -1243,6 +1258,7 @@ const announcements = new ResetAnnouncements(
 )
 usage.onManualRefresh(() => void announcements.refresh())
 usage.onManualRefresh(() => void planUsage.refresh())
+usage.onManualRefresh(() => void pluginSystem?.quotas.refresh())
 const autoArchive = new ConversationAutoArchive(
   () => chatSettings.current().autoArchiveDays,
   (before) => conversationsStore.idleSince(before),
@@ -1296,6 +1312,7 @@ conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
 conversations.setClaudeAutoCompactWindow(initialChatSettings.claudeAutoCompactWindow ?? null)
+conversations.setCodexContext(initialChatSettings.codexContextWindow, initialChatSettings.codexAutoCompactLimit)
 conversations.setIsolatedHistory(initialChatSettings.isolatedHistoryByAgent)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
 conversations.setAgentStartTimeoutSeconds(initialChatSettings.agentStartTimeoutSeconds)
@@ -1522,8 +1539,8 @@ async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: Inv
   if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(agent)) throw new Rejection('agent-unavailable', '中枢选择的执行 Agent 当前不可用')
   if (modelProvider) {
     const resolved = modelProviders.resolve(modelProvider)
-    if (!resolved) throw new Rejection('model-provider-unavailable', '中枢选择的服务商不存在或没有 API Key')
-    if (!providerEndpoint(resolved.provider, agent)) throw new Rejection('model-provider-agent-unsupported', '中枢选择的服务商不支持这个执行 Agent')
+    if (!resolved) throw new Rejection('model-provider-unavailable', '中枢选择的模型服务商不存在或没有 API Key')
+    if (!providerEndpoint(resolved.provider, agent)) throw new Rejection('model-provider-agent-unsupported', '中枢选择的模型服务商不支持这个执行 Agent')
   }
   const known = new Set(await Promise.all([...projects.recent(), ...(run.config?.projectPaths ?? [])].map((folder) => realpath(folder).catch(() => folder))))
   const picked = new Set<string>()
@@ -2519,7 +2536,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, onRemoteEditChanged, peerConnect)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, onRemoteEditChanged, peerConnect, web)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -2533,6 +2550,7 @@ void accounts.startInitialCheck().then(() => {
   webhooks.seed(initial)
 }
 await mobile.start(coreUrl({ port: server.port, token }))
+await web.start(coreUrl({ port: server.port, token }))
 channels.start()
 wechat.start()
 void channelReports.drain()
@@ -2542,6 +2560,7 @@ refreshAwake()
 usage.start()
 modelProviders.startQuotaMonitoring(quotaAlerts)
 planUsage.start()
+pluginSystem.quotas.start()
 pullRequests.current?.start()
 analytics.start()
 automation.start()
@@ -2717,6 +2736,7 @@ async function shutdown(): Promise<void> {
   sessionStream.clear()
   daemon.stop()
   mobile.stop()
+  await web.stop()
   await webhooks.stop()
   channels?.stop()
   wechat?.stop()

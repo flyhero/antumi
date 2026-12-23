@@ -2,7 +2,7 @@ import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, PeerAud
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLanguage, t } from './i18n'
-import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccount, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -12,8 +12,9 @@ import {
   USAGE_WINDOW_KINDS,
   connectRpc,
   CoreEndpoint,
-  coreUrl,
   PLUGIN_BADGES_READ,
+  PLUGIN_CHECKINS_READ,
+  PLUGIN_QUOTAS_READ,
   PLUGIN_CHAT_CARDS_READ,
   PLUGIN_NOTIFICATIONS_READ,
   PLUGIN_PAGE_EVENTS_READ,
@@ -80,6 +81,8 @@ import {
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
 import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { PLUGIN_CHECKINS_FEATURE, receivePluginCheckins } from './plugin-checkins'
+import { PLUGIN_QUOTAS_FEATURE, receivePluginQuotas } from './plugin-quotas'
 import { emitPluginPageEvents } from './plugin-page-event-bus'
 import { emitPluginViewChanged } from './plugin-view-events'
 import { withoutGonePluginPanels } from './plugin-view-surfaces'
@@ -101,14 +104,14 @@ import { focusBrowserTab, receiveBrowserTabs } from './browser-state'
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import type { TodoLocateTarget } from './todo-chat-locate'
-import { resolveCoreEndpoint } from './core-endpoint'
+import { resolveCoreEndpoint, rpcTarget } from './core-endpoint'
 import { connectionFailure } from './connection-failure'
 import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
 import { receiveTodos } from './conversation-todos'
 import { isPluginPanel, openUtilityPanel, pluginPanelKind, visibleUtilityPanelOrder, type PluginPanelKind, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
-import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
+import { asOffered, closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
 import type { PanelKind } from '../../shared/panel-window'
 import { exclusivePanels } from './side-panels'
 import { actionableItems, type ActionableItem } from './attention'
@@ -345,7 +348,7 @@ export type CoreState = {
   skillRepos: SkillRepo[]
   // The user's MCP servers (Settings → MCP), on a core that keeps them.
   mcpServers: McpServer[]
-  // The user's model providers (Settings → 服务商), on a core that keeps them.
+  // The user's model providers (Settings → 模型服务商), on a core that keeps them.
   modelProviders: ModelProvider[]
   // Model provider ids currently running an on-demand New API quota refresh.
   refreshingProviderQuotas: string[]
@@ -1603,6 +1606,15 @@ export function setOverviewView(view: OverviewPane): void {
   useCore.setState({ overviewView: view, overviewScroll: 0 })
 }
 
+// The statistics are a pane of the overview, reached in one step from the status bar.
+export function openStats(): void {
+  useCore.setState({ ...OVERVIEW, overviewView: 'stats', overviewScroll: 0 })
+}
+
+export function useStatsOpen(): boolean {
+  return useCore((s) => s.overviewOpen && !s.guideOpen && s.overviewView === 'stats')
+}
+
 export function setOverviewFilter(filter: OverviewFilter): void {
   useCore.setState({ overviewFilter: filter, overviewScroll: 0 })
 }
@@ -1865,6 +1877,15 @@ export async function renameAccount(agent: AgentKind, id: string, label: string 
 
 export async function removeAccount(agent: AgentKind, id: string): Promise<void> {
   await perform((rpc) => rpc.call('accounts.remove', { agent, id }))
+}
+
+// The account as it stands after: still signed in where the agent found another sign-in to run on.
+export async function signOutAccount(agent: AgentKind, id: string): Promise<AgentAccount | null> {
+  return await perform((rpc) => rpc.call('accounts.signOut', { agent, id }))
+}
+
+export function useAccountSignOutSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-sign-out') ?? false)
 }
 
 export async function activateAccount(agent: AgentKind, id: string): Promise<void> {
@@ -2171,6 +2192,10 @@ export function importConfigTransfer(params: ConfigTransferImportRequest): Promi
     }
     return rpc.call('config.import', params)
   })
+}
+
+export function useWorkbenchImportSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('workbench-import') ?? false)
 }
 
 export function useSessionImportSupported(): boolean {
@@ -2651,9 +2676,9 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             reject(new Error('superseded by newer core endpoint'))
           }
         })
-        const attempt = connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ] : [])
+        const attempt = connectRpc(rpcTarget(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ, PLUGIN_QUOTAS_READ, PLUGIN_CHECKINS_READ] : [])
         void attempt.then((late) => { if (aborted || mySeq !== connectionSeq) late.close() }, () => {})
-        const rpc = await Promise.race([attempt, connectAborted])
+        const rpc = asOffered(await Promise.race([attempt, connectAborted]))
         connectingEndpoint = null
         abortPendingConnect = null
         activeRpc = rpc
@@ -2787,6 +2812,17 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             for (const change of early) receiveBadgesChange(change)
           }).catch(() => {}).finally(() => { listed = true })
         }
+        if (full && rpc.features.includes(PLUGIN_QUOTAS_FEATURE)) {
+          // Each carries them all, so a change heard before the first listing arrives is the newer.
+          let heard = false
+          rpc.on('plugins.quotasChanged', ({ quotas }) => { heard = true; receivePluginQuotas(quotas) })
+          void rpc.call('plugins.quotas', {}).then(({ quotas }) => { if (!disconnected && !heard) receivePluginQuotas(quotas) }).catch(() => {})
+        } else if (full) receivePluginQuotas([])
+        if (full && rpc.features.includes(PLUGIN_CHECKINS_FEATURE)) {
+          let heard = false
+          rpc.on('plugins.checkinsChanged', ({ checkins }) => { heard = true; receivePluginCheckins(checkins) })
+          void rpc.call('plugins.checkins', {}).then(({ checkins }) => { if (!disconnected && !heard) receivePluginCheckins(checkins) }).catch(() => {})
+        } else if (full) receivePluginCheckins([])
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState((s) => ({
           workFailure,
           workFailureAfterTurn: lastTurnKey(s.conversations[workFailure.conversationId])
@@ -2794,7 +2830,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
         if (full) rpc.on('browser.changed', ({ status }) => useCore.setState({ browser: status }))
-        if (full) rpc.on('browser.showTab', ({ tabId }) => showBrowserTab(tabId))
+        if (full && rpc.features.includes('browser')) rpc.on('browser.showTab', ({ tabId }) => showBrowserTab(tabId))
         if (full) rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         if (full) rpc.on('system.chatSettingsChanged', ({ settings }) => {
           if (summariesLoaded) receiveChatSettings(rpc, settings)

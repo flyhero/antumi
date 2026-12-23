@@ -3,22 +3,33 @@ import { connect, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AGENT_READS, AgentCall, PROTOCOL_VERSION, RpcError, base64Url, coreUrl, decodePairingCode, rpcSchemas, type MobilePairingCode, type MobileStatus, type RpcMethod } from '@antumi/protocol'
+import { AGENT_READS, AgentCall, ATTACHMENT_CHUNK_BYTES, PROTOCOL_VERSION, RpcError, base64Url, coreUrl, decodePairingCode, rpcSchemas, type MobilePairingCode, type MobileStatus, type RpcMethod } from '@antumi/protocol'
 import { connectMobile, generateKeyPair, keyPairFromPrivate, MAX_FRAME_BYTES, MobileConnectError, type MobileConnection, type NoiseKeyPair } from '@antumi/protocol/mobile'
+import { AttachmentStore } from './attachment-store'
+import { AttachmentUploads } from './attachment-uploads'
 import { BridgeAdmission } from './bridge-admission'
-import { signPass } from './bridge-pass'
-import { base64url, bridgePhoneUrl } from './bridge-protocol'
+import { bridgePhoneUrl } from './bridge-protocol'
 import { BridgeServer } from './bridge-server'
+import { ConversationService } from './conversation-service'
+import { ConversationStore } from './conversation-store'
+import { DiscussionService } from './discussion-service'
+import { FakeBridge } from './fake-bridge'
 import { bridgeIdentity, bridgeInvitation } from './fake-bridge-computer'
-import { bridgePublicKey } from './mobile-bridge'
+import { fakeChatDaemon } from './fake-chat-agent'
+import { pngBytes } from './image-fixtures'
 import { Gateway, isPrivateAddress } from './gateway'
 import type { GatewayLauncher } from './mobile-service'
 import { MobileService } from './mobile-service'
 import { MobileStore } from './mobile-store'
+import { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import { createRpcHandlers } from './rpc-handlers'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
+import { SourceService } from './source-service'
+import { TaskService } from './task-service'
 import { TaskStore } from './task-store'
 import { until } from './fake-connection'
+import { WorktreeService } from './worktree-service'
 
 // The whole phone link in one process: core's RPC server, the gateway, and a phone using the
 // connector the app uses.
@@ -33,11 +44,14 @@ const BIG = Array.from({ length: 300 }, (_, index) => `/projects/${index}/${'x'.
 
 // Answers the waiting mobile.chatDefaults call.
 let release = () => {}
+// Told to a connection that says hello, before its answer.
+let early: MobileStatus | null = null
 
 function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
   const implemented: Partial<RpcHandlers> = {
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads)
+      if (early) connection.notify('mobile.changed', { status: early })
       if (client?.kind === 'mobile') mobile().authorize(connection, client.deviceId)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: ['mobile'] }
     },
@@ -128,6 +142,8 @@ describe('the phone link', () => {
   let tasks: TaskStore
   let store: MobileStore
   let server: RpcServer
+  // What core serves, looked up on each call.
+  let served: RpcHandlers
   let mobile: MobileService
   let port = 0
   let statuses: MobileStatus[]
@@ -141,7 +157,8 @@ describe('the phone link', () => {
     statuses = []
     calls = []
     const token = 'test-token'
-    server = await startRpcServer({ port: 0, token, handlers: handlers(() => mobile, calls) })
+    served = handlers(() => mobile, calls)
+    server = await startRpcServer({ port: 0, token, handlers: served })
     mobile = new MobileService(store, {
       dir: path.join(dir, 'mobile'),
       connections: () => server.connections,
@@ -193,6 +210,16 @@ describe('the phone link', () => {
     expect(mobile.status().devices).toMatchObject([{ name: 'Pixel', platform: 'android', access: 'view', online: true }])
     expect(mobile.status().pairing).toBeNull()
     if (process.platform !== 'win32') expect(statSync(path.join(dir, 'mobile', 'key.json')).mode & 0o777).toBe(0o600)
+  })
+
+  it('lets a phone in when core tells every connection of something before answering its hello', async () => {
+    early = mobile.status()
+    try {
+      const { connection } = await pair(generateKeyPair())
+      expect(connection.welcome).toMatchObject({ access: 'view', serverVersion: 'test' })
+    } finally {
+      early = null
+    }
   })
 
   it('forwards the phone’s own agent capabilities on each connection', async () => {
@@ -249,6 +276,77 @@ describe('the phone link', () => {
     expect(view.welcome.access).toBe('view')
     await expect(view.call('conversations.delete', { id: '00000000-0000-4000-8000-000000000000' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
     expect(calls).toHaveLength(3)
+  })
+
+  it('lets a viewing phone read group chats, and an operating one post, pictures included, but never start one', async () => {
+    const database = path.join(dir, 'antumi.db')
+    mkdirSync(path.join(dir, 'attachments'))
+    const attachments = new AttachmentStore(path.join(dir, 'attachments'))
+    const conversationStore = new ConversationStore(database)
+    const projects = new ProjectRegistry(database)
+    const daemon = fakeChatDaemon()
+    // Every answer waits, so nothing moves on by itself.
+    daemon.reply = () => {}
+    const conversations: ConversationService = new ConversationService(conversationStore, daemon, path.join(dir, 'sessions'), (event) => {
+      if (event.type === 'changed') discussions.conversationChanged(event.conversation)
+    }, projects, attachments)
+    daemon.deliver = (event) => { if (event.event === 'data') conversations.handleData(event) }
+    const discussions = new DiscussionService(database, { conversations, attachments, events: {
+      changed: (discussion) => server.broadcast('discussions.changed', { discussion }),
+      deleted: (id) => server.broadcast('discussions.deleted', { id }),
+      posts: (discussionId, posts) => server.broadcast('discussions.posts', { discussionId, posts })
+    } })
+    try {
+      const worktreesRoot = path.join(dir, 'worktrees')
+      const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, conversations)
+      const real = createRpcHandlers(
+        taskService, conversations, projects, undefined!, undefined!, undefined!, new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!), { store: attachments, uploads: new AttachmentUploads(attachments) },
+        undefined!, new WorktreeService(worktreesRoot, taskService, () => {}), undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
+        discussions, undefined!
+      )
+      Object.assign(served, Object.fromEntries(Object.entries(real).filter(([method]) => method.startsWith('discussions.') || method.startsWith('attachments.'))))
+      const members = [{ agent: 'claude' as const, name: 'Ann' }, { agent: 'claude' as const, name: 'Bob' }]
+      const discussion = await discussions.create({ topic: 'Which cache?', projectPaths: [], members, chair: 0, maxRounds: 2, format: 'free' })
+      const { id } = discussion
+
+      const phone = generateKeyPair()
+      const { connection, computerKey } = await pair(phone)
+      expect(await connection.call('discussions.list', {})).toMatchObject([{ id, lastPost: null }])
+      expect(await connection.call('discussions.get', { id })).toMatchObject({ id })
+      expect(await connection.call('discussions.posts', { id })).toEqual(discussions.posts(id))
+      const refused = { reason: 'mobile-not-allowed' }
+      await expect(connection.call('discussions.post', { id, text: 'Hi' })).rejects.toMatchObject(refused)
+      await expect(connection.call('discussions.control', { id, action: 'stop' })).rejects.toMatchObject(refused)
+      await expect(connection.call('discussions.create', { topic: 'Mine', projectPaths: [], members, chair: 0 })).rejects.toMatchObject(refused)
+
+      mobile.setAccess(connection.welcome.deviceId, 'operate')
+      expect(await connection.closed).toBe('replaced')
+      const operate = await connectMobile({ urls: url(), mode: 'connect', staticKey: phone, computerKey, hello: { name: 'Pixel', platform: 'android', app: 'test' } })
+      open.push(operate)
+      const seen: string[] = []
+      operate.on('discussions.posts', ({ posts }) => seen.push(...posts.map((post) => `post ${post.id}`)))
+      operate.on('discussions.changed', ({ discussion }) => seen.push(`last ${discussion.lastPost?.text}`))
+
+      const picture = pngBytes(5, 4)
+      expect(picture.byteLength).toBeLessThanOrEqual(ATTACHMENT_CHUNK_BYTES)
+      const { uploadId } = await operate.call('attachments.begin', { size: picture.byteLength })
+      await operate.call('attachments.append', { uploadId, offset: 0, data: Buffer.from(picture).toString('base64') })
+      const image = await operate.call('attachments.commit', { uploadId })
+      const sent = { id, text: 'Like **this**', images: [image.id], ref: '55555555-5555-4555-8555-555555555555' }
+      const post = await operate.call('discussions.post', sent)
+      expect(post).toMatchObject({ kind: 'user', text: 'Like **this**', images: [{ id: image.id, width: 5, height: 4 }] })
+      expect(await operate.call('discussions.post', sent)).toEqual(post)
+      expect(discussions.posts(id).filter((each) => each.kind === 'user')).toHaveLength(1)
+      await until(() => (seen.includes(`post ${post.id}`) && seen.includes('last Like this') ? true : undefined))
+
+      await expect(operate.call('discussions.create', { topic: 'Mine', projectPaths: [], members, chair: 0 })).rejects.toMatchObject(refused)
+      expect(discussions.list()).toHaveLength(1)
+      expect(await operate.call('discussions.control', { id, action: 'stop' })).toMatchObject({ id })
+    } finally {
+      discussions.close()
+      projects.close()
+      conversationStore.close()
+    }
   })
 
   it('carries delegation progress through the encrypted gateway to a view-only phone', async () => {
@@ -346,19 +444,18 @@ describe('the phone link', () => {
   })
 
   it('serves a phone through a node its bridge grants, while the bridge itself is down', async () => {
-    const issuer = bridgeIdentity()
-    const home = new BridgeServer({ port: 0, host: '127.0.0.1' })
-    const node = new BridgeServer({ port: 0, host: '127.0.0.1', admission: new BridgeAdmission({ config: { mode: 'token', issuers: [{ key: issuer.key }] } }) })
-    const homeAddress = `127.0.0.1:${await home.start()}`
+    const home = await FakeBridge.start()
+    // Open, it lets the computer in whatever its pass.
+    const node = new BridgeServer({ port: 0, host: '127.0.0.1' })
+    const homeAddress = home.address
     const nodeAddress = `127.0.0.1:${await node.start()}`
     try {
       await mobile.setBridge(homeAddress)
       await until(() => (mobile.status().bridge?.state === 'connected' ? true : undefined))
       const file = path.join(dir, 'mobile', 'bridge.json')
-      const { id, key } = JSON.parse(readFileSync(file, 'utf8'))
-      const at = Math.floor(Date.now() / 1000)
-      const pass = signPass({ key: base64url(bridgePublicKey(key)), name: 'u-abcdef', iat: at, exp: at + 3600 }, issuer.privateKey)
-      home.grant(id, { pass, exp: Date.now() + 3_600_000, nodes: [{ address: nodeAddress, name: 'Tokyo' }] })
+      const { id } = JSON.parse(readFileSync(file, 'utf8'))
+      const pass = 'a.pass'
+      home.send(id, { type: 'grant', pass, exp: Date.now() + 3_600_000, nodes: [{ address: nodeAddress, name: 'Tokyo' }] })
       expect(await until(() => (mobile.status().bridge?.nodes?.[0]?.state === 'connected' ? mobile.status().bridge : undefined)))
         .toMatchObject({ nodesEnabled: true, nodes: [{ address: nodeAddress, name: 'Tokyo', state: 'connected' }] })
       await until(() => {
@@ -370,7 +467,7 @@ describe('the phone link', () => {
       const urls = [bridgePhoneUrl(nodeAddress, id), bridgePhoneUrl(homeAddress, id)]
       const { connection, computerKey } = await pair(phone, 'operate', (code) => {
         expect(code.bridges).toEqual(urls)
-        return code.bridges?.slice(1) ?? []
+        return code.bridges?.slice(0, 1) ?? []
       })
       expect(connection.welcome.bridges).toEqual(urls)
       connection.close()

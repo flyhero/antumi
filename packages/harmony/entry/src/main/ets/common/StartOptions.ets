@@ -5,6 +5,7 @@ import { providerChoiceShown, servingProviders } from '../model/conversation-opt
 import { agentName } from '../model/conversation';
 import { modeDescription, modeName } from '../model/chat-text';
 import { say } from '../model/words';
+import { AccountChoices, accountChoices, activeAccount } from '../model/accounts';
 import { ServiceTierChoice, keptStartTier, serviceTierChoices, serviceTierName } from '../model/service-tier';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from './Theme';
 import { PaletteColors } from '../model/palettes';
@@ -19,6 +20,10 @@ import { LOCKED_KEY } from '../platform/AppLock';
 export class StartPick {
   agent: string | null = null;
   provider: string | null = null;
+  // The account picked here, null for the active one (a new conversation only).
+  account: string | null = null;
+  // The account the models were asked of: accounts differ in what they list.
+  modelsAccount: string = '';
   models: StartModel[] | null = null;
   loading: boolean = false;
   model: string | null = null;
@@ -96,11 +101,37 @@ export async function loadModels(session: Session, pick: StartPick): Promise<voi
   const agent = pick.agent;
   const provider = pick.provider;
   if (agent === null) return;
+  const account = startAccount(session, pick);
+  const asked = catalogAccount(session, pick);
   pick.loading = true;
-  const models = await session.agentModels(agent, provider);
-  if (pick.agent !== agent || pick.provider !== provider) return;
+  pick.modelsAccount = asked;
+  const models = await session.agentModels(agent, provider, account);
+  if (pick.agent !== agent || pick.provider !== provider || pick.modelsAccount !== asked) return;
   pick.models = models ?? [];
   pick.loading = false;
+}
+
+// The accounts to pick from; null where there is nothing to pick, or a provider is what it runs on.
+export function startAccounts(session: Session | null, pick: StartPick): AccountChoices | null {
+  if (session === null || pick.agent === null || pick.provider !== null) return null;
+  return accountChoices(session.accounts, pick.agent, pick.account);
+}
+
+// The account picked, while the computer still has it.
+export function startAccount(session: Session | null, pick: StartPick): string | null {
+  const accounts = startAccounts(session, pick);
+  return accounts !== null && accounts.current.length > 0 ? accounts.current : null;
+}
+
+function catalogAccount(session: Session, pick: StartPick): string {
+  if (pick.agent === null || pick.provider !== null) return '';
+  return startAccount(session, pick) ?? activeAccount(session.accounts, pick.agent);
+}
+
+// Asks the models again once the account they came from is not the one a start would run on: another
+// was picked, or the computer moved to another. What was picked stays, where the new list has it.
+export function followAccount(session: Session, pick: StartPick): void {
+  if (pick.agent !== null && pick.modelsAccount !== catalogAccount(session, pick)) loadModels(session, pick);
 }
 
 // Whether there is a provider to pick (the Android app's ProviderChoice): the computer takes one, the
@@ -151,6 +182,7 @@ export function startOptionTitle(kind: string): string {
   if (kind === 'mode') return say('permission_mode');
   if (kind === 'model') return say('model');
   if (kind === 'service_tier') return say('service_tier');
+  if (kind === 'account') return say('account');
   return say('effort');
 }
 
@@ -162,12 +194,15 @@ export struct StartOptionSheet {
   @ObjectLink pick: StartPick;
   session: Session | null = null;
   @Prop picking: string = '';
+  // The session's change counter: what the computer says while the sheet is open redraws it.
+  @Prop version: number = 0;
   @Prop modes: string[] = [];
   onClose: () => void = () => {};
 
   private choices(): SheetChoice[] {
     const agent = this.pick.agent ?? '';
     const out: SheetChoice[] = [];
+    if (this.version < 0) return out;
     if (this.picking === 'provider') {
       out.push({ value: '', label: say('own_configuration'), detail: '' });
       const serving = this.session === null ? [] : servingProviders(this.session.providers, agent);
@@ -178,6 +213,11 @@ export struct StartOptionSheet {
       }
     } else if (this.picking === 'model') {
       for (const model of this.pick.models ?? []) out.push({ value: model.id, label: model.label, detail: model.description ?? '' });
+    } else if (this.picking === 'account') {
+      const accounts = startAccounts(this.session, this.pick);
+      if (accounts !== null) {
+        for (const account of accounts.choices) out.push({ value: account.value, label: account.label, detail: account.detail });
+      }
     } else if (this.picking === 'service_tier') {
       out.push({ value: '', label: say('follow_default'), detail: '' });
       for (const tier of this.pick.serviceTierChoices(this.session !== null && this.session.serviceTiersSupported()) ?? []) {
@@ -196,6 +236,7 @@ export struct StartOptionSheet {
       const model = this.pick.shownModel();
       return model !== null ? [model.id] : [];
     }
+    if (this.picking === 'account') return [startAccount(this.session, this.pick) ?? ''];
     if (this.picking === 'service_tier') return [this.pick.pickedServiceTier() ?? ''];
     const effort = this.pick.pickedEffort();
     return effort !== null ? [effort] : [];
@@ -205,7 +246,10 @@ export struct StartOptionSheet {
     if (this.picking === 'provider') pickProvider(this.session, this.pick, value.length > 0 ? value : null);
     else if (this.picking === 'mode') this.pick.mode = value;
     else if (this.picking === 'model') this.pick.pickModel(value);
-    else if (this.picking === 'service_tier') this.pick.serviceTier = value.length > 0 ? value : null;
+    else if (this.picking === 'account') {
+      this.pick.account = value.length > 0 ? value : null;
+      if (this.session !== null) followAccount(this.session, this.pick);
+    } else if (this.picking === 'service_tier') this.pick.serviceTier = value.length > 0 ? value : null;
     else this.pick.effort = value;
     this.onClose();
   }
@@ -216,6 +260,13 @@ export struct StartOptionSheet {
         ChoiceList({ choices: this.choices(), current: this.current(), detailLines: this.picking === 'mode' ? 3 : 1, onPick: (value: string) => this.choose(value) })
         if (this.picking === 'provider') {
           Text($r('app.string.configure_providers_on_computer'))
+            .fontSize(Type.rowSub.size)
+            .lineHeight(Type.rowSub.line)
+            .fontColor(this.colors.textMuted)
+            .width('100%')
+        }
+        if (this.picking === 'account') {
+          Text($r('app.string.account_kept_hint'))
             .fontSize(Type.rowSub.size)
             .lineHeight(Type.rowSub.line)
             .fontColor(this.colors.textMuted)

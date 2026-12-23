@@ -1,9 +1,11 @@
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import { communityThemePackages } from './community-theme-packages.vite'
 import { AGENT_PREVIEW_SCHEME } from './src/shared/agent-preview'
 import { WALLPAPER_SCHEME } from './src/shared/wallpaper'
+import { WEB_PAGE, webBuild } from './web-build.vite'
 
 // Everything lives in devDependencies so electron-vite bundles it (including the
 // TS-source @antumi/protocol) instead of externalizing it into a runtime require. playwright-core
@@ -26,12 +28,15 @@ export const PRODUCTION_CSP = [
   `frame-src antumi-preview: ${AGENT_PREVIEW_SCHEME}: antumi-visualization: antumi-plugin:`
 ].join('; ')
 
-// Build-only: the dev server injects an inline React Refresh preamble a strict CSP would block.
+const page = (name: string) => fileURLToPath(new URL(`./src/renderer/${name}`, import.meta.url))
+
+// Build-only: the dev server injects an inline React Refresh preamble a strict CSP would block. The
+// page browsers get has none of its own: its gateway sends one as a header (docs/WEB.md).
 export function productionCsp(): Plugin {
   return {
     name: 'antumi-production-csp',
     apply: 'build',
-    transformIndexHtml: () => [
+    transformIndexHtml: (_html, context) => context.path === `/${WEB_PAGE}` ? [] : [
       {
         tag: 'meta',
         attrs: { 'http-equiv': 'Content-Security-Policy', content: PRODUCTION_CSP },
@@ -45,6 +50,7 @@ export default defineConfig({
   main: { build: { rollupOptions: { external: ['playwright-core', 'bufferutil', 'utf-8-validate'] } } },
   preload: {},
   renderer: {
-    plugins: [react(), productionCsp(), communityThemePackages()]
+    plugins: [react(), productionCsp(), webBuild(), communityThemePackages()],
+    build: { rollupOptions: { input: { index: page('index.html'), web: page(WEB_PAGE) } } }
   }
 })

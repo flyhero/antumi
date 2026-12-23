@@ -1,3 +1,14 @@
+// A Windows path (C:\x, \\server\share), which core on Windows hands over; either separator goes.
+export const isWindowsPath = (path: string) => /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\')
+
+// An absolute path as a URL's path, each part escaped so a # or a space stays part of the name.
+// A Windows one goes as /C:/x, the drive left as it is.
+export function urlPath(path: string): string {
+  const forward = isWindowsPath(path) ? path.replaceAll('\\', '/') : path
+  const rooted = /^[a-zA-Z]:\//.test(forward) ? `/${forward}` : forward
+  return rooted.split('/').map((part, index) => (index === 1 && /^[a-zA-Z]:$/.test(part) ? part : encodeURIComponent(part))).join('/')
+}
+
 // Matches UNC / network share prefixes, including Windows mixed separators like /\host or \/host.
 // A WSL distro's share is this machine's own, and where a project opened on Windows may live.
 export function isNetworkSharePath(path: string): boolean {

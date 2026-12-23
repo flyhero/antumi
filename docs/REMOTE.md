@@ -55,6 +55,19 @@ WSL 已经把这条路走通了（[WSL.md](WSL.md)）：后端包、安装、替
 
 后端包和 WSL 用的是同一种，多打一个 arm64 的，并随所有桌面端安装包一起带上（`resources/linux-backend/`，每个约 3MB）。Mac 用的两个（`backend-darwin-arm64`、`backend-darwin-x64`，每个约 7MB）放在同一个目录：JS 部分相同，终端组件用 node-pty 自带的 macOS 预编译文件，每个包只带自己架构的那份，不用编译，所以由 `pack-mac-backend.mjs` 在任何系统上打（`release.yml` 的 `mac-backend`）。版本目录、替换旧 daemon 的规矩、清理旧版本目录都沿用 WSL 的。
 
+## 开机自启
+
+服务器重启后，后端默认要等一台电脑或手机连上来才会再启动，这期间定时、群聊接入都停着。「设置 → 运行位置」的「随服务器启动」补上这一段，默认关闭，只支持用 systemd 的 Linux 服务器。
+
+- 由服务器上的 core 自己开关（`backend-autostart.ts`，`system.backendAutostart` / `system.setBackendAutostart`），不经过桌面端的 SSH。只有桌面端经 SSH 装过的后端才支持：判断依据是 `~/.antumi/bin/antumi-phone` 在不在，本机和 WSL 里没有它。
+- 打开时做两件事：`loginctl enable-linger`，让这个用户的服务在没人登录时也能跑；写 `~/.config/systemd/user/antumi-backend.service`，并在 `default.target.wants` 里放一个链接。只写文件，不调用 `systemctl`：它到下次开机才用得上，core 也未必有用户级 systemd 可以连。
+- 单元执行 `antumi-phone start`：路径不随版本变，每次都找最新装好的后端，已经在跑就什么也不做。所以升级不用改单元。
+- `KillMode=process`：启动脚本退出后 daemon 和 core 留下。`ConditionHost` 写的是这台机器的 machine-id：共享 home 时，别的机器登录不会再起一个后端。
+- 关闭时删掉单元和链接，正在跑的后端不受影响。**linger 不收回**：后端可能正跑在这个用户的 systemd 下，收回会连同 Agent 一起杀掉，用户自己的服务也可能靠它。界面会给出 `loginctl disable-linger` 让用户自己决定。
+- 服务器的 polkit 不许普通用户开 linger 时，开关打不开，也不留下文件，界面给出管理员要执行的命令。
+
+没有 systemd 的系统（部分 NAS、容器）和 macOS 不支持；macOS 的用户级启动项要等登录才运行，解决不了重启后没人登录的情况。
+
 ## 自带 Node
 
 后端要 Node 24 以上（WSL.md 说了为什么）。服务器上有就用它；没有，或版本太旧，就装一份固定版本的官方 Node（`linux-backend/managed-node.ts`），WSL 也一样。官方 Node 24 的 Linux 包要 glibc 2.28 以上，CentOS 7 这类更老的系统得用它自己提供、能在上面跑的 Node 24；终端组件本身已按 glibc 2.17 编译，不受这条限制。做法照 VS Code 的远程服务器：
@@ -183,6 +196,13 @@ core 只认服务器上的路径，本机的文件对它没有意义。WSL 能�
 - `backend-control check` 在官方 Node 24 上报 `pty: true`，node-pty 开出终端；daemon 和 core 经 `nohup` 启动，约 1 秒后 core 给出地址并应答 `system.hello`；启动期间 `endpoint` 依次答 `coreRunning: false`、`true`，然后给出地址。启动它们的进程退出后两者仍在，父进程是 1。
 - 清理旧版本目录：有进程从里面运行的留着，没有的和别的 Node 版本删掉；`ps` 跑不了时一个都不删；那个进程退出后再清理，目录被删掉。
 - 预览读文件（`stat -f %z`）、超出大小、文件不存在；拖入文件和文件夹都放到 `~/.antumi/drops/` 下。
+
+已验证开机自启（2026-12-23，macOS arm64 → Ubuntu 24.04 arm64 虚拟机，systemd 255，普通用户、没有 sudo，Node 只在 `~/.bashrc` 加的 PATH 里）：
+
+- 在设置里打开后真的重启虚拟机，这个用户没有登录：daemon 和 core 自己起来，PATH 和从桌面端启动时一样，环境里没有 systemd 给服务的变量；启动脚本退出、SSH 进出之后都还在。
+- 自启的旧版后端被新版应用替换，旧目录清掉；再重启时起来的是最后装的那个。
+- 关闭后单元和链接都删掉，正在跑的后端不受影响，重启后不再启动。
+- polkit 不许开 linger 时开关打不开、不留文件，界面给出管理员命令；打开之后 linger 被收回时界面会提示。
 
 ## 待验证
 

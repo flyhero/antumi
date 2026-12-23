@@ -13,7 +13,7 @@ beforeEach(() => { useCore.setState(useCore.getInitialState(), true); takeCompos
 afterEach(() => vi.unstubAllGlobals())
 
 describe('browser feedback in the chat composer', () => {
-  it('queues page context and its image without starting a conversation or replacing existing input', async () => {
+  it('queues page context and its image without CSS by default, without starting a conversation or replacing existing input', async () => {
     useCore.setState({ section: 'conversations', selectedConversationId: conversation.id, overviewOpen: false, conversations: { [conversation.id]: conversation } })
     const context = { url: tab.url, title: 'Example', text: 'Selected text', selector: '#buy', html: '<button id="buy">Buy</button>', styles: { display: 'flex' } }
     const text = browserContextText(context, tab.id)
@@ -21,10 +21,20 @@ describe('browser feedback in the chat composer', () => {
     const pending = takeComposerInsertions(conversation.id)
     expect(pending).toHaveLength(1)
     expect(pending[0]?.text).toContain('#buy')
-    expect(pending[0]?.text).toContain('display: flex;')
+    expect(pending[0]?.text).toContain('<button id="buy">Buy</button>')
+    expect(pending[0]?.text).not.toContain('CSS:')
+    expect(pending[0]?.text).not.toContain('display: flex;')
     expect(pending[0]?.images).toHaveLength(1)
     expect(takeComposerInsertions(conversation.id)).toEqual([])
     expect(useCore.getState().conversationDraft).toBe(false)
+  })
+
+  it('includes computed CSS only when requested and styles are present', () => {
+    const context = { url: tab.url, title: 'Example', text: '', selector: '#buy', html: '<button id="buy">Buy</button>', styles: { display: 'flex', color: 'rgb(0, 0, 0)' } }
+    const withCss = browserContextText(context, tab.id, { includeStyles: true })
+    expect(withCss).toContain('CSS:\ndisplay: flex;\ncolor: rgb(0, 0, 0);')
+    const emptyCss = browserContextText({ ...context, styles: {} }, tab.id, { includeStyles: true })
+    expect(emptyCss).not.toContain('CSS:')
   })
 
   it('uses the task conversation even if it is not listed as a free conversation', () => {

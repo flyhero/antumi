@@ -21,9 +21,27 @@ describe('the phone allowlist', () => {
     for (const method of ['mobile.setBridge', 'mobile.removeBridge', 'mobile.setBridgeNodes'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
   })
 
+  it('lets a phone open what a conversation showed, not read the project', () => {
+    for (const method of ['mobile.openPreview', 'mobile.readPreview'] as const) expect(mobileMayCall(method, 'view'), method).toBe(true)
+    for (const method of ['previews.read', 'previews.check', 'previews.grant', 'files.read'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
+  })
+
   it('lets a phone remove its own pairing', () => {
     expect(mobileMayCall('mobile.revoke', 'view')).toBe(true)
     expect(mobileMayCall('mobile.revoke', 'operate')).toBe(true)
+  })
+
+  it('lets phones read group chats, and an operating one speak in them, but set none up', () => {
+    for (const method of ['discussions.list', 'discussions.get', 'discussions.posts', 'discussions.readText'] as const) expect(mobileMayCall(method, 'view'), method).toBe(true)
+    for (const method of ['discussions.post', 'discussions.control', 'discussions.setPinned', 'discussions.setArchived', 'discussions.delete'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
+    }
+    for (const method of ['discussions.create', 'discussions.newTopic', 'discussions.rename', 'discussions.addMember', 'discussions.removeMember', 'discussions.setProjects', 'discussions.suggestFormat', 'discussionPresets.list', 'discussionPresets.save'] as const) {
+      expect(mobileMayCall(method, 'operate'), method).toBe(false)
+    }
+    for (const name of ['discussions.changed', 'discussions.deleted', 'discussions.posts'] as const) expect(MOBILE_NOTIFICATIONS.has(name), name).toBe(true)
+    expect(CORE_FEATURES).toContain('mobile-discussions')
   })
 
   it('lets phones read routine summaries and history with view access', () => {
@@ -98,6 +116,13 @@ describe('the phone allowlist', () => {
     for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota', 'todos.checkMany'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
+    // Accounts: a phone reads their names and keeps one for a conversation; the rest is the computer's.
+    expect(mobileMayCall('mobile.accounts', 'view')).toBe(true)
+    expect(mobileMayCall('conversations.setAccount', 'view')).toBe(false)
+    expect(mobileMayCall('conversations.setAccount', 'operate')).toBe(true)
+    for (const method of ['accounts.activate', 'accounts.add', 'accounts.remove', 'accounts.login', 'accounts.setAutoSwitch'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
+    expect(MOBILE_NOTIFICATIONS.has('mobile.accountsChanged')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('accounts.changed')).toBe(false)
     expect(CORE_FEATURES).toContain('todo-batch-check')
     expect(rpcSchemas['todos.checkMany'].params.parse({ items: [{ conversationId: 'c1', groupId: 'g1', itemId: 'i1' }], done: true })).toEqual({
       items: [{ conversationId: 'c1', groupId: 'g1', itemId: 'i1' }],
@@ -130,7 +155,7 @@ describe('pairing codes', () => {
     for (const address of ['ws://8.8.8.8', '8.8.8.8:99999', 'fd00::2', 'host:', '']) expect(MobileBridgeAddress.safeParse(address).success, address).toBe(false)
   })
 
-  // Signed as core's bridge-pass.ts signs one.
+  // Signed as core's bridge-invitation.ts signs one.
   function invitation(name = 'studio'): string {
     const b64u = (bytes: Buffer) => bytes.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     const iat = Math.floor(Date.now() / 1000)

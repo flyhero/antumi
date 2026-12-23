@@ -3,6 +3,7 @@ import type { BrowserCaptureMode, BrowserTab } from '@antumi/protocol'
 import { browserContextText, browserConversationChoices, browserConversationTarget, sendBrowserContextToComposer, shownChoices } from '../browser-context'
 import { perform, useCore } from '../core-store'
 import { t } from '../i18n'
+import { setPreference, usePreferences } from '../preferences'
 import { CheckIcon, CodeIcon, QuoteIcon, RobotIcon } from './icons'
 import { Popover } from './Popover'
 import { Spinner } from './Spinner'
@@ -13,6 +14,7 @@ export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<BrowserCaptureMode | null>(null)
   const [done, setDone] = useState(false)
+  const includeStyles = usePreferences((state) => state.browserCaptureStyles)
   const active = useRef(false)
   const close = useCallback(() => setOpen(false), [])
   const cancel = useCallback(() => { void perform((rpc) => rpc.call('browser.cancelCapture', { tabId: tab.id })) }, [tab.id])
@@ -32,7 +34,7 @@ export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
     try {
       const context = await perform((rpc) => rpc.call('browser.capture', { tabId: tab.id, mode, accent }))
       if (!context) { if (mode === 'selection') useCore.setState({ error: t('BrowserActions.noSelection') }); return }
-      setDone(await sendBrowserContextToComposer(tab, browserContextText(context, tab.id), context.image ? [context.image] : []))
+      setDone(await sendBrowserContextToComposer(tab, browserContextText(context, tab.id, { includeStyles: usePreferences.getState().browserCaptureStyles }), context.image ? [context.image] : []))
     } finally { active.current = false; setBusy(null) }
   }
   return <>
@@ -44,6 +46,11 @@ export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
         <button type="button" className="menu-item" onClick={() => void capture('region')}>{t('BrowserActions.captureRegion')}</button>
         <button type="button" className="menu-item" onClick={() => void capture('selection')}>{t('BrowserActions.captureSelection')}</button>
         <button type="button" className="menu-item" onClick={() => void capture('element')}>{t('BrowserActions.captureElement')}</button>
+        <div className="menu-separator" role="separator" />
+        <button type="button" role="menuitemcheckbox" aria-checked={includeStyles} className="menu-item" onClick={() => setPreference('browserCaptureStyles', !includeStyles)}>
+          <span>{t('BrowserActions.includeStyles')}</span>
+          <span className="menu-check">{includeStyles && <CheckIcon />}</span>
+        </button>
       </Popover>}
       {done && <span className="visually-hidden" role="status">{t('BrowserActions.added')}</span>}
     </span>

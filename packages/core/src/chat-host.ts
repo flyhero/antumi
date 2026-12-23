@@ -163,7 +163,8 @@ function openRequests(driver: ChatDriver): OpenRequest[] {
   return driver.items.list().filter((item): item is OpenRequest => (item.kind === 'approval' || item.kind === 'question') && item.resolution === null)
 }
 
-// The call a running turn is on, its latest first; else what the agent says it is doing.
+// The call a running turn is on, its latest first; else what the agent says it is doing, else the
+// step it marked in progress for this turn.
 function doingOf(driver: ChatDriver): ConversationDoing | null {
   const items = driver.items.list()
   for (let index = items.length - 1; index >= 0; index--) {
@@ -171,7 +172,15 @@ function doingOf(driver: ChatDriver): ConversationDoing | null {
     if (item?.kind === 'tool' && item.status === 'running') return { tool: item.name, title: clip(item.title, 200) }
   }
   const state = items.find((item) => item.kind === 'state')
-  return state?.kind === 'state' && state.activity ? { tool: null, title: clip(state.activity, 200) } : null
+  if (state?.kind === 'state' && state.activity) return { tool: null, title: clip(state.activity, 200) }
+  const ref = driver.activeTurnRef?.()
+  const todos = ref ? driver.items.get(`todos:${ref}`) : undefined
+  if (todos?.kind === 'todos') {
+    const step = todos.todos.find((todo) => todo.status === 'in_progress')
+    const title = step ? (step.activeForm?.trim() || step.content.trim()) : ''
+    if (title) return { tool: null, title: clip(title, 200) }
+  }
+  return null
 }
 
 function asksOf(driver: ChatDriver): OpenRequest[] {
@@ -1444,7 +1453,7 @@ export class ChatHost {
 
   private withinStartTimeout(live: Live, started: Promise<void>, timeoutMs: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(this.withSnapshot(live, new Rejection('chat-start-timeout', 'the agent did not start in time'))), timeoutMs)
+      const timer = setTimeout(() => reject(this.withSnapshot(live, new Rejection('chat-start-timeout', live.driver.startWaitsFor?.() ?? 'the agent did not start in time'))), timeoutMs)
       timer.unref()
       started.then(resolve, reject).finally(() => clearTimeout(timer))
     })

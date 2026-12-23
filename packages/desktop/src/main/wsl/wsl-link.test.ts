@@ -126,6 +126,14 @@ describe('WslLink', () => {
     await until(() => existsSync(join(where.home, '.antumi/browser/host.json')))
   })
 
+  it('offers the built-in browser no proxy, its helper connecting to core alone', async () => {
+    const { host } = windows()
+    const link = new WslLink(place(), { host, log: () => {} })
+    cleanups.push(() => link.stop())
+    await link.connect({ corePort: await named('core'), browserHost: null })
+    expect(await link.socksPort()).toBeNull()
+  })
+
   it('starts the helper again when it goes', async () => {
     const { host, spawned } = windows()
     const link = new WslLink(place(), { host, log: () => {}, retryMs: 10 })

@@ -43,6 +43,9 @@ describe('suggestProjectConfig', () => {
     expect(superset.config.setup).toBe('bun install\ncp $SUPERSET_ROOT_PATH/.env .env')
     expect(superset.from).toEqual(['Superset', 'bun'])
     expect(suggestProjectConfig(project({ 'conductor.json': JSON.stringify({ scripts: { setup: 'make setup' } }) })).config).toEqual({ setup: 'make setup' })
+    expect(suggestProjectConfig(project({ 'orca.yaml': 'scripts:\n  setup: |\n    make deps\n    make setup\n' }))).toEqual({ config: { setup: 'make deps\nmake setup' }, from: ['Orca'] })
+    expect(suggestProjectConfig(project({ 't3.json': JSON.stringify({ scripts: [{ name: 'Dev', command: 'bun dev' }, { name: 'Setup', command: 'bun i', runOnWorktreeCreate: true }] }) }))).toEqual({ config: { setup: 'bun i' }, from: ['T3 Code'] })
+    expect(suggestProjectConfig(project({ 'orca.yaml': 'scripts: [', 't3.json': '{' }))).toEqual({ config: {}, from: [] })
   })
 
   it('has nothing to say about a project it does not know', () => {

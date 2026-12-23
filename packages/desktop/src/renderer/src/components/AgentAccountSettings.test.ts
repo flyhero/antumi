@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import type { AgentAccount, AgentKind, AgentUsage, Environment, EnvironmentCheck } from '@antumi/protocol'
 import { useCore } from '../core-store'
+import { usePreferences } from '../preferences'
+import { UsageSettings } from './UsageSettings'
 import { accountPickerOptions } from './AccountPicker'
 import { AgentAccountSettings } from './AgentAccountSettings'
 
@@ -53,6 +55,54 @@ describe('account settings availability', () => {
   it('keeps a detected CLI available when its version probe is inconclusive', () => {
     useCore.setState({ environment: { ...environment, checks: [check('codebuddy', 'unknown')] } })
     expect(render()).toContain('aria-label="CodeBuddy"')
+  })
+
+  it('shows daily login points only under Accounts even when Raccoon is the only installed agent', () => {
+    useCore.setState({
+      environment: { ...environment, checks: [check('raccoon', 'ok')] },
+      chatSettings: { promptSuggestions: true, raccoonLoginPoints: true }
+    })
+    const html = render()
+    expect(html).toContain('aria-label="小浣熊"')
+    expect(html).toContain('自动领取每日登录积分')
+    expect(html).toContain('class="settings-row-description">请先登录小浣熊桌面版')
+    expect(html).toContain('「今日积分」需要验证码')
+    expect(html).toMatch(/role="switch"[^>]*checked=""/)
+    expect(html).not.toContain('添加小浣熊账号')
+    expect(renderToStaticMarkup(createElement(UsageSettings))).not.toContain('登录积分')
+  })
+
+  it('hides the login reward for an older core or a missing or disabled Raccoon', () => {
+    const installed = { ...environment, checks: [check('raccoon', 'ok')] }
+    useCore.setState({ environment: installed, chatSettings: { promptSuggestions: true } })
+    expect(render()).not.toContain('登录积分')
+    useCore.setState({ environment: { ...environment, checks: [check('raccoon', 'missing')] }, chatSettings: { promptSuggestions: true, raccoonLoginPoints: false } })
+    expect(render()).not.toContain('登录积分')
+    useCore.setState({ environment: installed })
+    expect(render()).toContain('自动领取每日登录积分')
+    usePreferences.setState({ disabledAgents: ['raccoon'] })
+    try {
+      expect(render()).not.toContain('登录积分')
+    } finally {
+      usePreferences.setState({ disabledAgents: [] })
+    }
+  })
+
+  it('hides the accounts of agents turned off, saying so, and shows them again once on', () => {
+    const cursor = { ...check('cursor', 'ok'), nativeAccountLogin: true as const }
+    useCore.setState({ environment: { ...environment, checks: [...environment.checks, cursor] } })
+    usePreferences.setState({ disabledAgents: ['codex', 'cursor'] })
+    try {
+      const html = render()
+      expect(html).toContain('aria-label="Claude Code"')
+      expect(html).not.toContain('aria-label="Codex"')
+      expect(html).not.toContain('aria-label="Cursor"')
+      expect(html).toContain('Codex和Cursor 已停用')
+    } finally {
+      usePreferences.setState({ disabledAgents: [] })
+    }
+    expect(render()).toContain('aria-label="Codex"')
+    expect(render()).not.toContain('已停用')
   })
 
   it('offers sign-in for a detected Cursor CLI even with no managed accounts', () => {

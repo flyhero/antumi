@@ -22,16 +22,15 @@
 
 ```sh
 git clone https://github.com/flyhero/antumi.git
-# 复制模板和许可证，SDK 从 npm 安装（@antumi/plugin-sdk）
+# 复制模板，SDK 从 npm 安装（@antumi/plugin-sdk）
 cp -R antumi/templates/view-plugin my-plugin && cd my-plugin
-cp ../antumi/LICENSE .
 npm install
 npm run check
 ```
 
-首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。
+首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
 
-`npm run check` 依次做类型检查、测试（假宿主，不需要 Antumi 运行）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 的更多说明见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+`npm run check` 依次做类型检查、测试（假宿主，不需要 Antumi 运行）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 的更多说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
 ## 本地试一下
 
@@ -46,3 +45,5 @@ npm run check
 - 改 `manifest.json` 的插件 ID、名称和版本（`package.json` 的版本要相同），`engines.antumi` 写成你验证过、带这些功能的 Antumi 版本范围。
 - 要换成别的数据，改 `src/handlers.ts` 里视图函数调用的宿主方法，并在访问清单里加上对应权限和理由；清单里没有的权限，宿主会拒绝。
 - 面板的内容由视图函数现算。要在事件或命令里通知客户端重新取，调用 `host.call('ui.refresh', { view: 'changes' })`（不需要权限）。
+
+从开发到上架插件市场的完整步骤见[插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)。

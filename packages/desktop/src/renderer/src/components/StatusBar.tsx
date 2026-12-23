@@ -1,13 +1,13 @@
 import { localized, t, tr, useLocale } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openConversationDraft, openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePluginPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, useProductHelpEnabled, type ConnectionState } from '../core-store'
+import { openConversationDraft, openGuide, openStats, setAwakeMode, setSchedulesOpen, setOverviewView, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePluginPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useDashboardSupported, useSchedulesOpen, useSchedulesSupported, useStatsOpen, useWorktreesSupported, useProductHelpEnabled, type ConnectionState } from '../core-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
 import { useWorktrees } from '../worktree-store'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { usePanelShortcut } from '../panel-shortcuts'
 import { useCompactToolbar } from '../toolbar-layout'
-import { BoltIcon, BookIcon, BugIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, SparkIcon, TerminalIcon } from './icons'
+import { BoltIcon, BookIcon, BugIcon, ChartIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, SparkIcon, TerminalIcon } from './icons'
 import { pluginOwnerName } from '../plugin-owner-name'
 import { PLUGIN_VIEWS_FEATURE, pluginViewEntries, viewMark } from '../plugin-view-surfaces'
 import { pluginPanelKind } from '../utility-panel-order'
@@ -90,6 +90,25 @@ function SettingsButton() {
       onClick={() => setSettingsOpen(!open)}
     >
       <GearIcon />
+    </button>
+  )
+}
+
+function StatsButton() {
+  const supported = useDashboardSupported()
+  const open = useStatsOpen()
+  if (!supported) return null
+  return (
+    <button
+      type="button"
+      className="tool-button statusbar-stats"
+      aria-label={t('StatusBar.stats')}
+      aria-pressed={open}
+      data-tooltip={t('StatusBar.stats')}
+      data-tooltip-side="top"
+      onClick={() => open ? setOverviewView('now') : openStats()}
+    >
+      <ChartIcon />
     </button>
   )
 }
@@ -553,6 +572,7 @@ export function StatusBar({ panelsInTitleBar }: { panelsInTitleBar: boolean }) {
     <footer ref={bar} className="statusbar">
       <SettingsButton />
       <HelpButton />
+      <StatsButton />
       <ConnectionStatus />
       <UpdatesButton />
       <UsageBar />

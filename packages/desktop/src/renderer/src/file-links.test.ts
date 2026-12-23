@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileCandidates, fileReference, isImagePath, linkTarget, previewUrl } from './file-links'
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('fileReference', () => {
   it('reads Windows paths and filenames containing spaces or Unicode', () => {
@@ -75,5 +77,10 @@ describe('images', () => {
   it('escapes each part of the path for the preview protocol', () => {
     expect(previewUrl('/Users/me/My Shots/#1.png')).toBe('antumi-preview://file/Users/me/My%20Shots/%231.png')
     expect(previewUrl('C:\\Users\\me\\My Shots\\#1.png')).toBe('antumi-preview://file/C:/Users/me/My%20Shots/%231.png')
+  })
+
+  it('reads through the web gateway in a browser', () => {
+    vi.stubGlobal('window', { antumi: { web: { fileUrl: (path: string) => `/files/key${path}` } } })
+    expect(previewUrl('/Users/me/My Shots/#1.png')).toBe('/files/key/Users/me/My%20Shots/%231.png')
   })
 })

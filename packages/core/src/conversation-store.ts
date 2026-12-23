@@ -450,6 +450,13 @@ export class ConversationStore {
     return (session === undefined ? query.all() : query.all(session)).map((row) => stage(row))
   }
 
+  // The project folder of each agent session's conversation, where it has one.
+  sessionProjects(): Map<string, string> {
+    return new Map(this.db.prepare(`SELECT s.provider_session_id AS session, coalesce(c.project_group_path, json_extract(c.project_paths, '$[0]')) AS folder
+      FROM conversation_stages s JOIN conversations c ON c.id = s.conversation_id WHERE s.provider_session_id IS NOT NULL`).all()
+      .flatMap((row): Array<[string, string]> => typeof row.folder === 'string' ? [[String(row.session), row.folder]] : []))
+  }
+
   activeStage(id: string): ConversationStage | null {
     const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).get(id)
     return row ? stage(row) : null

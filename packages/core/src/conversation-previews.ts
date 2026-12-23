@@ -44,11 +44,11 @@ export class ConversationPreviews {
     return { external: found.external }
   }
 
-  async read(id: string, entry: string, resource?: string): Promise<Buffer | null> {
-    return (await this.file(id, entry, resource, true))?.bytes ?? null
+  async read(id: string, entry: string, resource?: string, limit = MAX_AGENT_PREVIEW_BYTES): Promise<Buffer | null> {
+    return (await this.file(id, entry, resource, true, limit))?.bytes ?? null
   }
 
-  private async file(id: string, entry: string, resource: string | undefined, read: boolean) {
+  private async file(id: string, entry: string, resource: string | undefined, read: boolean, limit = MAX_AGENT_PREVIEW_BYTES) {
     entry = previewPath(entry)
     if (!PREVIEW_EXTENSIONS.has(extension(entry))) throw new Rejection('visualization-path-invalid')
     const roots = this.roots(id)
@@ -57,7 +57,7 @@ export class ConversationPreviews {
     const external = !projectLocation(entry, roots.map((each) => each.path)).root
     const exact = external ? this.granted(id, entry) : undefined
     if (external && (!exact || file !== entry)) throw new Rejection('visualization-outside-workspace')
-    const found = await previewFile(exact ?? file, external ? [] : roots, MAX_AGENT_PREVIEW_BYTES, read, exact)
+    const found = await previewFile(exact ?? file, external ? [] : roots, limit, read, exact)
     return found ? { ...found, external } : null
   }
 }

@@ -15,6 +15,14 @@ export type PluginHostAccess = {
   readonly methods: readonly string[]
   call(method: string, params: unknown, signal: AbortSignal): Promise<PluginHostAnswer>
 }
+// Between a call that is ready to go and its message being written, for one that must not be sent
+// twice. prepare may refuse it, and nothing is sent then. sending is called right before the write:
+// from then on the plugin may have it, whatever becomes of the call.
+export type PluginSendGate = { prepare(): Promise<void>; sending(): void }
+// A claim waits this long for its turn; once sent it has its whole time, however long it waited.
+const CLAIM_WAIT_MS = 15_000
+const CLAIM_RUN_MS = 60_000
+const CLAIM_MS = CLAIM_WAIT_MS + CLAIM_RUN_MS + 15_000
 const hostCalls = new Set<string>(PLUGIN_HOST_CALLS)
 const answeredMethods = new Set<string>(PLUGIN_ANSWERED_METHODS)
 
@@ -98,18 +106,18 @@ export class PluginProcess {
   }
 
   // host: offered (handshake feature host-api) only for the calls PLUGIN_HOST_CALLS names.
-  call<M extends PluginMethod>(method: M, params: PluginParams<M>, signal?: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess): Promise<PluginResult<M>> {
+  call<M extends PluginMethod>(method: M, params: PluginParams<M>, signal?: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess, gate?: PluginSendGate): Promise<PluginResult<M>> {
     if (this.stopped) return Promise.reject(new SourceError('request-failed', '插件已停止'))
     const controller = new AbortController()
     this.controllers.add(controller)
-    const abort = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), AbortSignal.timeout(method === 'login' ? 15 * 60_000 : hostCalls.has(method) ? 60_000 : 120_000)])
-    const result = this.start(method, params, abort, session, browser, hostCalls.has(method) ? host : undefined)
+    const abort = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), AbortSignal.timeout(method === 'login' ? 15 * 60_000 : method === 'checkinClaim' ? CLAIM_MS : hostCalls.has(method) ? 60_000 : 120_000)])
+    const result = this.start(method, params, abort, session, browser, hostCalls.has(method) ? host : undefined, gate)
     void result.finally(() => this.controllers.delete(controller)).catch(() => {})
     return result
   }
 
-  // The wait for a slot is part of the call's time.
-  private async start<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess): Promise<PluginResult<M>> {
+  // The wait for a slot is part of the call's time, but for a claim's.
+  private async start<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess, gate?: PluginSendGate): Promise<PluginResult<M>> {
     const recording = this.runs.record(this.manifest.id, method, params)
     // A login's own: what the user typed, then the credential it became.
     const learned: string[] = []
@@ -121,9 +129,9 @@ export class PluginProcess {
     const mask = (text: string) => masked(text, [...carriedSecrets(params), ...learned, ...this.secrets(), ...this.manifest.env.flatMap((name) => this.env[name] ?? [])])
     let release: (() => void) | undefined
     try {
-      release = await this.slots.acquire(method, signal)
+      release = await this.slots.acquire(method, method === 'checkinClaim' ? AbortSignal.any([signal, AbortSignal.timeout(CLAIM_WAIT_MS)]) : signal)
       recording.started()
-      const result = await this.invoke(method, params, signal, { recording, mask, exited: release }, asking, browser, host)
+      const result = await this.invoke(method, params, signal, { recording, mask, exited: release }, asking, browser, host, gate)
       if (method === 'login') learned.push(...carriedSecrets(result))
       recording.ended('ok', undefined, mask)
       return result
@@ -135,7 +143,7 @@ export class PluginProcess {
 
   // exited: the process is gone, which can come before the call settles: something it started may
   // still hold its output open.
-  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, { recording, mask, exited }: { recording: PluginRunRecording; mask: (text: string) => string; exited: () => void }, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess): Promise<PluginResult<M>> {
+  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, { recording, mask, exited }: { recording: PluginRunRecording; mask: (text: string) => string; exited: () => void }, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess, gate?: PluginSendGate): Promise<PluginResult<M>> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(new PluginCallEnded('cancelled', '插件调用已取消')); return }
       const child = spawn(process.execPath, [this.main], {
@@ -148,6 +156,9 @@ export class PluginProcess {
       let stderrBytes = 0
       let handshaken = false
       let answering = false
+      let preparing = false
+      let closed = false
+      let running: ReturnType<typeof setTimeout> | undefined
       const promptIds = new Set<string>()
       const browserIds = new Set<string>()
       let browsing = false
@@ -167,6 +178,7 @@ export class PluginProcess {
         if (outcome) return
         outcome = next
         clearTimeout(handshakeTimer)
+        clearTimeout(running)
         signal.removeEventListener('abort', cancel)
         child.stdin.end()
         kill(false)
@@ -204,6 +216,8 @@ export class PluginProcess {
           buffered = 0
           at = end + 1
           try {
+            // Nothing was asked of it yet, so nothing it says is an answer.
+            if (preparing) throw new Error('message before the call')
             const message = PluginMessage.parse(JSON.parse(line))
             if (message.type === 'browser') {
               if (!handshaken || method !== 'page' || !browser || browsing || browserIds.has(message.id) || browserIds.size >= 16) throw new Error('invalid browser callback')
@@ -266,7 +280,16 @@ export class PluginProcess {
               else if (answeredMethods.has(method) && !hello.features?.includes(method)) finish({ error: new SourceError('request-failed', `插件不支持 ${method} 调用，请更新插件`) })
               else {
                 handshaken = true
-                send({ type: 'call', id: 'call', method, params: pluginSchemas[method].params.parse(params) })
+                const call = { type: 'call', id: 'call', method, params: pluginSchemas[method].params.parse(params) }
+                if (!gate) { send(call); continue }
+                preparing = true
+                void gate.prepare().then(() => {
+                  preparing = false
+                  if (outcome || closed) return
+                  if (method === 'checkinClaim') running = setTimeout(() => finish({ error: new PluginCallEnded('timeout', '插件调用超时') }), CLAIM_RUN_MS)
+                  gate.sending()
+                  send(call)
+                }).catch((error: unknown) => finish({ error: error instanceof Error ? error : new Error(String(error)) }))
               }
             } else if (method === 'view') {
               // A view is the plugin author's to fix: say what is wrong with it.
@@ -278,6 +301,8 @@ export class PluginProcess {
         }
       })
       child.on('close', () => {
+        closed = true
+        clearTimeout(running)
         clearTimeout(handshakeTimer)
         clearTimeout(force)
         signal.removeEventListener('abort', cancel)

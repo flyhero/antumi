@@ -169,6 +169,8 @@ export interface ChatDriver {
   failure(): string | null
   // The start failure will not change on a retry: signed out, an incompatible CLI, an unsupported choice.
   permanentFailure?(): boolean
+  // What a start still under way is waiting for, said if it runs out of time.
+  startWaitsFor?(): string | null
   // It could not start because the provider session it was to resume is gone.
   sessionLost?(): boolean
   // What went wrong in words the user can act on, read off the agent's error output where this

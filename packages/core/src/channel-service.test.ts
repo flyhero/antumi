@@ -320,6 +320,7 @@ describe('ChannelService', () => {
     await ask()
     await deliverAll()
     expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'failed', errorReason: 'daemon-outdated' })
+    expect(sent('deliver').at(-1)).toMatchObject({ op: 'react', emoji: 'failed', replaces: { emoji: 'eyes', id: 'p-1' } })
   })
 
   it('keeps a project it already reads once that is no longer recent, but adds no other', async () => {
@@ -329,13 +330,44 @@ describe('ChannelService', () => {
     await expect(channels.save({ ...base, projectPaths: [repo, '/etc'] })).rejects.toMatchObject({ reason: 'channel-project-not-recent' })
   })
 
+  it('marks a question answered once its card is in the chat, in place of the mark before', async () => {
+    const feishu = await channels.save({ profileId: profile.id, platform: 'feishu', projectPaths: [repo], allowedUsers: ['ou_1'], allowedPlaces: ['oc_1'], allowDirect: true, credentials: { appId: 'cli_1', appSecret: 's' } })
+    fromGateway({ type: 'state', channelId: feishu.id, state: 'connected', error: null, tenant: 'T1', tenantName: 'Acme', botUserId: 'ou_bot' })
+    const asked = await ask({ channelId: feishu.id, place: 'oc_1', user: 'ou_1' })
+    await deliverAll()
+    expect(sent('deliver').map(({ op, target, emoji, replaces }) => ({ op, target, emoji, replaces }))).toEqual([
+      { op: 'react', target: asked.messageId, emoji: 'eyes', replaces: undefined },
+      { op: 'card', target: null, emoji: null, replaces: undefined },
+      { op: 'react', target: asked.messageId, emoji: 'done', replaces: { emoji: 'eyes', id: 'p-1' } }
+    ])
+    const channelOf = () => conversations.get(channels.requests(feishu.id, null, 1).items[0]!.conversationId!).channel
+    expect(channelOf()?.thread).toBe(asked.messageId)
+    // A direct chat goes on in one conversation, so no message of it is named.
+    await ask({ channelId: feishu.id, kind: 'direct', place: 'oc_dm', user: 'ou_1' })
+    expect(channelOf()).toMatchObject({ place: 'oc_dm' })
+    expect(channelOf()).not.toHaveProperty('thread')
+  })
+
+  it('does not mark a question answered when its answer was refused', async () => {
+    await ask()
+    const confirm = (index: number, ok: boolean) => fromGateway({ type: 'delivered', outboxId: sent('deliver')[index]!.outboxId, ok, platformId: null, retryAfterMs: null, error: null, ...(ok ? {} : { failure: 'permanent' as const }) })
+    confirm(0, true)
+    await vi.waitFor(() => expect(sent('deliver')).toHaveLength(2))
+    confirm(1, false)
+    now += 2000
+    channels.tick()
+    await settle()
+    expect(sent('deliver').map(({ op }) => op)).toEqual(['react', 'post'])
+  })
+
   it('answers a mention in its thread, from a locked-down conversation of the asker\'s own', async () => {
     const asked = await ask()
     expect(sent('accepted')).toEqual([{ type: 'accepted', channelId: channel.id, eventKey: asked.eventKey }])
     await deliverAll()
     expect(sent('deliver').map(({ op, place, thread, target, text, emoji }) => ({ op, place, thread, target, text, emoji }))).toEqual([
       { op: 'react', place: 'C1', thread: null, target: asked.messageId, text: null, emoji: 'eyes' },
-      { op: 'post', place: 'C1', thread: asked.messageId, target: null, text: 'echo: 登录在哪实现的？', emoji: null }
+      { op: 'post', place: 'C1', thread: asked.messageId, target: null, text: 'echo: 登录在哪实现的？', emoji: null },
+      { op: 'react', place: 'C1', thread: null, target: asked.messageId, text: null, emoji: 'done' }
     ])
     const [request] = channels.requests(channel.id, null, 10).items
     expect(request).toMatchObject({ asker: 'U1', place: 'C1', direct: false, text: '登录在哪实现的？', state: 'answered', refusal: null })
@@ -442,27 +474,32 @@ describe('ChannelService', () => {
       await vi.waitFor(() => expect(approval(reading.id)).toMatchObject({ resolution: expect.stringMatching(/^allow/) }))
     })
 
-    it('goes on in a thread as the agent was when the thread began, and in a new conversation once the owner archives it', async () => {
+    it('goes on in a thread until the connection is set otherwise or the owner archives it, then in a new conversation', async () => {
       profiles = [developer]
       channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10 })
       const first = await ask()
       const conversation = await answered()
       expect(conversation.channel?.open).toBe(true)
-      // Locked down since: the thread goes on open, a new one is locked.
-      channel = await channels.save({ ...channel, open: false })
       conversations.attend(conversation.id)
       await ask({ thread: first.messageId, text: '那登出呢？' })
       expect((await answered()).id).toBe(conversation.id)
       expect(conversations.isUnattended(conversation.id)).toBe(true)
-      await ask({ text: '另一个问题' })
-      expect((await answered()).channel?.open).toBeUndefined()
+      // Locked down since: what was open is not gone on with, in the thread it was opened in either.
+      channel = await channels.save({ ...channel, open: false })
+      await ask({ thread: first.messageId, text: '现在呢？' })
+      const locked = await answered()
+      expect(locked.channel?.open).toBeUndefined()
+      expect(locked.id).not.toBe(conversation.id)
       // Put away by the owner: the thread goes on in a new conversation, as when it is deleted.
       channel = await channels.save({ ...channel, open: true })
-      await conversations.setArchived(conversation.id, true)
+      await ask({ thread: first.messageId, text: '又放开了' })
+      const reopened = await answered()
+      expect(reopened.channel?.open).toBe(true)
+      await conversations.setArchived(reopened.id, true)
       await ask({ thread: first.messageId, text: '还在吗？' })
       const next = await answered()
       expect(next.channel?.open).toBe(true)
-      expect(next.id).not.toBe(conversation.id)
+      expect(next.id).not.toBe(reopened.id)
     })
 
     const OWNER_WAITS = '这一步需要主人确认，已经通知主人，确认后会继续。'
@@ -778,6 +815,166 @@ describe('ChannelService', () => {
       expect(lockedDown).toMatchObject({ channel: { channelId: locked.id }, workspaceReadOnly: true, projectPaths: [], profile: { capability: 'readOnly', skills: [], mcpServers: [] } })
       expect(lockedDown.channel?.open).toBeUndefined()
       expect(conversations.list(true, true, true).map((each) => each.id)).toEqual([opened.id])
+    })
+  })
+
+  describe('with its owner paired', () => {
+    const developer = AgentProfile.parse({ ...profile, capability: 'develop' })
+    const pairAs = async (user: string) => {
+      const { code } = channels.pairOwner(channel.id)
+      await ask({ kind: 'direct', place: `D-${user}`, user, text: ` ${code} ` })
+      channel = channels.list().find((each) => each.id === channel.id)!
+    }
+    const answered = (id = channel.id) => vi.waitFor(() => {
+      const request = channels.requests(id, null, 1).items[0]
+      expect(request).toMatchObject({ state: 'answered' })
+      return conversations.get(request!.conversationId!)
+    })
+    const wrong = (code: string) => (code === '000000' ? '000001' : '000000')
+
+    it('knows the owner by the code they send it in a direct chat, once, and asks no agent about it', async () => {
+      const { code, expiresInMs } = channels.pairOwner(channel.id)
+      expect(code).toMatch(/^\d{6}$/)
+      expect(expiresInMs).toBe(5 * 60_000)
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: code })
+      expect(channels.list()[0]).toMatchObject({ owner: { user: 'U9', pairedAt: now } })
+      expect(announced.at(-1)![0]).toMatchObject({ owner: { user: 'U9' } })
+      await deliverAll()
+      expect(posts()).toEqual(['已认出你是主人，现在可以直接私聊我提问。'])
+      expect(channels.requests(channel.id, null, 10).items).toEqual([])
+      expect(daemon.spawns).toEqual([])
+      // Spent: someone else who saw it is turned away as anyone not on the list is.
+      await ask({ kind: 'direct', place: 'D8', user: 'U8', text: code })
+      expect(channels.list()[0]!.owner).toMatchObject({ user: 'U9' })
+    })
+
+    it('takes no code in a group, from another workspace, too late, or after too many wrong ones', async () => {
+      let { code } = channels.pairOwner(channel.id)
+      await ask({ user: 'U9', text: code })
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', tenant: 'T2', text: code })
+      expect(channels.list()[0]!.owner).toBeNull()
+      now += 5 * 60_000
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: code })
+      expect(channels.list()[0]!.owner).toBeNull()
+      code = channels.pairOwner(channel.id).code
+      for (let i = 0; i < 5; i++) await ask({ kind: 'direct', place: 'D7', user: 'U7', text: wrong(code) })
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: code })
+      expect(channels.list()[0]!.owner).toBeNull()
+      await deliverAll()
+      expect(posts().filter((text) => text?.startsWith('配对码不对'))).toHaveLength(4)
+      expect(posts().filter((text) => text?.startsWith('配对码输错太多次'))).toHaveLength(1)
+    })
+
+    it('gives a code only while connected, and voids the one before it', async () => {
+      const first = channels.pairOwner(channel.id).code
+      let second = channels.pairOwner(channel.id).code
+      while (second === first) second = channels.pairOwner(channel.id).code
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: first })
+      expect(channels.list()[0]!.owner).toBeNull()
+      fromGateway({ type: 'state', channelId: channel.id, state: 'connecting', error: null })
+      expect(() => channels.pairOwner(channel.id)).toThrow(expect.objectContaining({ reason: 'channel-not-connected' }))
+    })
+
+    it('answers the owner open and everyone else locked down, in one thread too, telling the agent whose words they are', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, open: false, ownerOpen: true })
+      await pairAs('U9')
+      const first = await ask({ user: 'U9' })
+      const own = await answered()
+      expect(own).toMatchObject({ channel: { asker: 'U9', open: true, owner: true }, projectPaths: [repo] })
+      expect(daemon.spawns[0]!.args.join(' ')).toContain('提问的就是这台电脑的主人')
+      await ask({ user: 'U1', thread: first.messageId, text: '我也问一句' })
+      const others = await answered()
+      expect(others.id).not.toBe(own.id)
+      expect(isLocked(others)).toBe(true)
+      expect(others.channel?.owner).toBeUndefined()
+      // In a group nobody named, the owner is let in no more than anyone.
+      await ask({ user: 'U9', place: 'C9' })
+      expect(channels.requests(channel.id, null, 10).items).toHaveLength(2)
+    })
+
+    it.each([
+      ['slack', { appToken: 'xapp-2', botToken: 'xoxb-2' }],
+      ['feishu', { appId: 'cli_1', appSecret: 's' }],
+      ['lark', { appId: 'cli_1', appSecret: 's' }],
+      ['dingtalk', { appId: 'ding1', appSecret: 's' }],
+      ['wecom', { botId: 'bot', secret: 's' }]
+    ] as const)('pairs on %s, and answers the owner open and a colleague locked down there', async (platform, given) => {
+      profiles = [developer]
+      const tenant = platform === 'wecom' ? 'wecom:bot' : 'T1'
+      channel = await channels.save({ profileId: profile.id, platform, projectPaths: [repo], allowedUsers: ['U1'], allowedPlaces: ['C1'], open: false, ownerOpen: true, credentials: given })
+      // DingTalk names no bot of its own.
+      fromGateway({ type: 'state', channelId: channel.id, state: 'connected', error: null, tenant, tenantName: null, botUserId: platform === 'dingtalk' ? null : 'bot' })
+      const say = (user: string, direct: boolean, text: string) => ask({
+        tenant, user, text, kind: direct ? 'direct' : 'mention', place: direct ? `D-${user}` : 'C1',
+        ...(platform === 'wecom' ? { wecom: { reqId: `r-${user}-${text}`, tenant, receivedAt: now, user, direct } } : {})
+      })
+      await say('U9', true, channels.pairOwner(channel.id).code)
+      expect(channels.list().find((each) => each.id === channel.id)).toMatchObject({ owner: { user: 'U9' } })
+      await vi.waitFor(() => expect(posts().some((text) => text?.includes('已认出你是主人'))).toBe(true))
+      await say('U9', true, '改一下')
+      expect((await answered()).channel).toMatchObject({ platform, open: true, owner: true })
+      await say('U1', false, '在哪')
+      expect(isLocked(await answered())).toBe(true)
+    })
+
+    it('holds the owner to no daily count, nor counts theirs against everyone else', async () => {
+      channel = await channels.save({ ...channel, dailyPerUser: 1, dailyTotal: 1 })
+      await pairAs('U9')
+      for (let i = 0; i < 3; i++) {
+        await ask({ kind: 'direct', place: 'D9', user: 'U9', text: `第 ${i} 个` })
+        await answered()
+      }
+      await ask({ user: 'U1' })
+      await answered()
+      await ask({ user: 'U2' })
+      expect(channels.requests(channel.id, null, 10).items.map(({ asker, state }) => [asker, state])).toEqual([['U2', 'refused'], ['U1', 'answered'], ['U9', 'answered'], ['U9', 'answered'], ['U9', 'answered']])
+    })
+
+    it('goes on in no open conversation of the owner\'s once they are unpaired', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, open: false, ownerOpen: true })
+      await pairAs('U1')
+      await ask({ kind: 'direct', place: 'D1' })
+      const own = await answered()
+      expect(own.channel?.open).toBe(true)
+      expect(channels.unpairOwner(channel.id).owner).toBeNull()
+      await ask({ kind: 'direct', place: 'D1', text: '接着说' })
+      const after = await answered()
+      expect(after.id).not.toBe(own.id)
+      expect(isLocked(after)).toBe(true)
+    })
+
+    it('keeps the pairing through a save and new credentials for the same bot, and drops it for another', async () => {
+      await pairAs('U9')
+      const { owner: _owner, ownerOpen: _ownerOpen, ...older } = channel
+      expect((await channels.save({ ...older, credentials: { botToken: 'xoxb-new' } })).owner).toBeNull()
+      const connect = (botUserId: string) => fromGateway({ type: 'state', channelId: channel.id, state: 'connected', error: null, tenant: 'T1', tenantName: 'Acme', botUserId })
+      connect('B1')
+      expect(channels.list()[0]!.owner).toMatchObject({ user: 'U9' })
+      connect('B2')
+      expect(channels.list()[0]!.owner).toBeNull()
+    })
+
+    it('sets the owner apart only where it is told to, and keeps that from a client that leaves it out', async () => {
+      // From before: the owner is answered as everyone is.
+      expect(channel.ownerOpen).toBeUndefined()
+      profiles = [developer]
+      await pairAs('U9')
+      await ask({ kind: 'direct', place: 'D9', user: 'U9' })
+      expect(isLocked(await answered())).toBe(true)
+      channel = await channels.save({ ...channel, ownerOpen: true })
+      const { ownerOpen: _none, ...older } = channel
+      expect(await channels.save({ ...older, open: false })).toMatchObject({ open: false, ownerOpen: true })
+    })
+
+    it('connects an agent that cannot be locked down for its owner alone', async () => {
+      profiles = [{ ...developer, agent: 'opencode' }]
+      const base = { profileId: profile.id, platform: 'feishu' as const, open: false, ownerOpen: true }
+      const alone = await channels.save(base)
+      expect(alone).toMatchObject({ open: false, ownerOpen: true })
+      expect(channels.openings(profile.id)).toContain(true)
+      await expect(channels.save({ ...base, id: alone.id, allowedUsers: ['U1'] })).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
     })
   })
 

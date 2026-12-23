@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc, type ProviderPlanUsage } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
+import { decideRoute, providerLaunch } from './conversation-route'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { CredentialStore } from './credential-store'
@@ -352,6 +353,17 @@ describe('ModelProviderStore', () => {
     expect(saved.models[0]).toMatchObject({ contextWindow: 64_000, maxOutput: 8_000, efforts: own.models[0]?.efforts })
     const restored = await store.save(preset({ id: saved.id, apiKey: null, preset: 'zhipu-glm-coding', models: [...own.models], defaultModel: own.defaultModel, smallModel: own.smallModel, agents: ['claude'] }))
     expect(restored.modelsFromPreset).toBe(true)
+  })
+
+  it('keeps Codex WebSocket across older edits and passes it through the provider route until disabled', async () => {
+    const saved = await store.save(ModelProviderInput.parse(preset({ codexWebSocket: true })))
+    await store.load()
+    const edited = await store.save(preset({ id: saved.id, apiKey: null }))
+    const decision = decideRoute(saved.id, 'codex', null, { provider: edited, apiKey: KEY })
+    if (decision.kind !== 'provider') throw new Error('missing provider')
+    expect(providerLaunch(decision.route, KEY).codexWebSocket).toBe(true)
+    expect((await store.save(preset({ id: saved.id, apiKey: null, codexWebSocket: false }))).codexWebSocket).toBe(false)
+    expect((await store.save(custom({ codexWebSocket: true }))).codexWebSocket).toBe(false)
   })
 
   it('keeps headers and where small jobs go across an edit that leaves them out', async () => {

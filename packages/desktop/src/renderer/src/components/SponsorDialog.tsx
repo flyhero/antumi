@@ -3,11 +3,10 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { t } from '../i18n'
 import sponsorWechat from '../assets/sponsor-wechat.jpg'
 import sponsorAlipay from '../assets/sponsor-alipay.jpg'
-import { CloseIcon } from './icons'
+import { BridgeCelebration } from './BridgeCelebration'
+import { ArrowRightIcon, CloseIcon, HeartIcon } from './icons'
 
-export function SponsorDialog({ onClose, title = t('SupportSettings.sponsor'), description = t('SupportSettings.sponsorNote') }: {
-  onClose: () => void; title?: string; description?: string
-}) {
+export function SponsorDialog({ onClose, bridgeConnected = false }: { onClose: () => void; bridgeConnected?: boolean }) {
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -17,22 +16,44 @@ export function SponsorDialog({ onClose, title = t('SupportSettings.sponsor'), d
     element?.showModal()
     return () => element?.close()
   }, [])
-  return <dialog ref={dialog} className="modal sponsor-dialog" aria-labelledby={titleId} aria-describedby={descriptionId}
+  const close = <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
+  const codes = (
+    <div className="sponsor-codes">
+      <figure>
+        <img src={sponsorWechat} alt={t('SupportSettings.sponsorWechatQr')} />
+        <figcaption>{t('SupportSettings.sponsorWechat')}</figcaption>
+      </figure>
+      <figure>
+        <img src={sponsorAlipay} alt={t('SupportSettings.sponsorAlipayQr')} />
+        <figcaption>{t('SupportSettings.sponsorAlipay')}</figcaption>
+      </figure>
+    </div>
+  )
+  return <dialog ref={dialog} className={bridgeConnected ? 'modal bridge-welcome' : 'modal sponsor-dialog'}
+    aria-labelledby={titleId} aria-describedby={descriptionId}
     onCancel={(event) => { event.preventDefault(); onClose() }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="modal-body">
-      <header className="modal-header"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button></header>
-      <p id={descriptionId} className="sponsor-description">{description}</p>
-      <div className="sponsor-codes">
-        <figure>
-          <img src={sponsorWechat} alt={t('SupportSettings.sponsorWechatQr')} />
-          <figcaption>{t('SupportSettings.sponsorWechat')}</figcaption>
-        </figure>
-        <figure>
-          <img src={sponsorAlipay} alt={t('SupportSettings.sponsorAlipayQr')} />
-          <figcaption>{t('SupportSettings.sponsorAlipay')}</figcaption>
-        </figure>
+    {bridgeConnected ? (
+      <div className="modal-body">
+        {close}
+        <BridgeCelebration />
+        <h2 id={titleId}>{t('MobileSettings.bridgeSuccess')}</h2>
+        <div className="bridge-letter">
+          <div>
+            <p id={descriptionId} className="sponsor-description">{t('MobileSettings.bridgeSuccessSponsor')}</p>
+            <h3><HeartIcon />{t('MobileSettings.bridgeSponsorTitle')}</h3>
+            {codes}
+            <button type="button" className="button primary" onClick={onClose}>{t('MobileSettings.bridgeContinue')}<ArrowRightIcon /></button>
+            <small>{t('MobileSettings.bridgeThanks')}</small>
+          </div>
+        </div>
       </div>
-    </div>
+    ) : (
+      <div className="modal-body">
+        <header className="modal-header"><h2 id={titleId}>{t('SupportSettings.sponsor')}</h2>{close}</header>
+        <p id={descriptionId} className="sponsor-description">{t('SupportSettings.sponsorNote')}</p>
+        {codes}
+      </div>
+    )}
   </dialog>
 }

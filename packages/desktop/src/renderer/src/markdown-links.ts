@@ -1,4 +1,4 @@
-import { isNetworkSharePath } from '../../shared/preview-path'
+import { isNetworkSharePath } from '@antumi/protocol'
 import { linkTarget } from './file-links'
 
 type Node = {

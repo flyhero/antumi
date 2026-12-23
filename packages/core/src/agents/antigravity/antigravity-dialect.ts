@@ -87,6 +87,7 @@ export const antigravityAgyCliDialect: AcpDialect = {
   createTodos: () => new AntigravityTodos(),
   formQuestions: true,
   formFieldTitles: true,
+  formOtherSuffix: '_other',
   normalizePath: normalizeAntigravityPath,
   toolName: (rawInput, name, _title, _toolCallId, context) => {
     const previous = context?.previous

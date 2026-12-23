@@ -48,6 +48,8 @@ import { keepChatDelivery, NO_DELIVERIES, useChatDeliveries, withQueuedDeliverie
 import { sendChatDelivery } from '../chat-delivery-send'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
+import { usePromptEnhance } from '../prompt-enhance'
+import { PromptEnhanceButton, PromptEnhanceNotice } from './PromptEnhanceButton'
 import { parenthesized } from '../text-punctuation'
 
 export function sendsMessage(event: KeyboardEvent<HTMLElement>): boolean {
@@ -472,6 +474,10 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   })
   const { value } = inputHistory
   const { text } = value
+  const enhance = usePromptEnhance({
+    value, setValue, input: editorRef, agent: compact ? null : conversation.agent, modelProvider: conversation.modelProvider ?? null,
+    conversationId: id, quotes, disabled: hidden || inputReadOnly || voice.active
+  })
   const mentionMenu = useChatMentionMenu({
     conversationId: conversation.id, value, setText, setValue, roots: conversation.projectPaths,
     cwd: conversation.workspacePath, agent: conversation.agent, input: editorRef, suppressed: inputHistory.browsing
@@ -834,6 +840,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       </div>}
       {!hidden && <VoicePreviewBar voice={voice} />}
       {!hidden && <VoiceErrorNotice voice={voice} />}
+      {!hidden && <PromptEnhanceNotice enhance={enhance} />}
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
       {!hidden && <div className="chat-options">
         {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined}
@@ -884,6 +891,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {canInterruptSend && (
           <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.interruptAndSendTooltip', { value1: agentLabel(conversation.agent), keys: steerKey ? parenthesized(steerKey) : '' })} onClick={() => void send(false, written, true)}>{t('ChatComposer.interruptAndSend')}</button>
         )}
+        <PromptEnhanceButton enhance={enhance} />
         <VoiceInputButton voice={voice} />
         {handingOff && !opening ? (
           <button

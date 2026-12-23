@@ -32,7 +32,6 @@ export function bridgeAdminHandler(bridge: BridgeServer, installScript?: () => s
   const computer = (id: string, record: BridgeRecord) => ({
     id,
     label: record.label ?? null,
-    // What an issuer signs a pass for.
     ...(record.key ? { key: record.key } : {}),
     source: record.source ?? 'legacy',
     version: record.key ? 2 : 1,
@@ -45,8 +44,6 @@ export function bridgeAdminHandler(bridge: BridgeServer, installScript?: () => s
     // What was set for this computer in place of the defaults; null where the default applies.
     limit: { rate: record.limit?.rate ?? null, monthly: record.limit?.monthly ?? null },
     ...bridge.meter.rate(id),
-    ...(record.passExp !== undefined ? { passExp: record.passExp } : {}),
-    ...(record.issuer ? { issuer: record.issuer } : {}),
     ...(record.invite ? { invite: record.invite } : {})
   })
   const limits = () => {
@@ -137,15 +134,10 @@ export function bridgeAdminHandler(bridge: BridgeServer, installScript?: () => s
         if (invites !== undefined && typeof invites !== 'boolean') throw new BridgeAdminError('invalid', 'invites is true or false')
         admission.addIssuer(text(add, 'add'), name, invites)
       } else if (remove !== undefined) {
-        bridge.removeIssuer(text(remove, 'remove'))
+        admission.removeIssuer(text(remove, 'remove'))
       }
       return { issuers: admission.issuers() }
     },
-    grant: (request) => {
-      const target = text(request.target, 'target')
-      return request.clear === true ? bridge.clearGrant(target) : bridge.grant(target, { pass: request.pass, exp: request.exp, nodes: request.nodes })
-    },
-    grants: () => ({ grants: admission.grantList() }),
     'install-script': () => {
       if (!installScript) throw new BridgeAdminError('unavailable', 'this bridge is not running from its bundle')
       return { script: installScript() }
@@ -290,16 +282,13 @@ export function adminRequest(file: string, request: AdminRequest): Promise<Admin
   })
 }
 
-const VALUE_FLAGS = new Set(['port', 'data', 'admin', 'admin-group', 'rate', 'monthly', 'slow', 'reset-day', 'phones', 'name', 'pass', 'exp', 'node'])
-// Flags that may be given more than once; `flags` keeps the last.
-const LIST_FLAGS = new Set(['node'])
+const VALUE_FLAGS = new Set(['port', 'data', 'admin', 'admin-group', 'rate', 'monthly', 'slow', 'reset-day', 'phones', 'name', 'exp'])
 
-export type BridgeArgs = { positionals: string[]; flags: Record<string, string | true>; lists?: Record<string, string[]> }
+export type BridgeArgs = { positionals: string[]; flags: Record<string, string | true> }
 
 export function parseBridgeArgs(argv: string[]): BridgeArgs {
   const positionals: string[] = []
   const flags: Record<string, string | true> = {}
-  const lists: Record<string, string[]> = {}
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (!arg.startsWith('--')) {
@@ -310,20 +299,19 @@ export function parseBridgeArgs(argv: string[]): BridgeArgs {
     const value = argv[index + 1]
     if (VALUE_FLAGS.has(name) && value !== undefined) {
       flags[name] = value
-      if (LIST_FLAGS.has(name)) lists[name] = [...(lists[name] ?? []), value]
       index++
     } else {
       flags[name] = true
     }
   }
-  return { positionals, flags, lists }
+  return { positionals, flags }
 }
 
 export const BRIDGE_USAGE = `Usage: antumi-bridge <command> [arguments]
 
   status                          the bridge at a glance
   mode [open|token|code]          show or set who may join: open = any computer; token = only
-                                  computers with an invitation or a pass from a trusted issuer;
+                                  computers with an invitation from a trusted issuer;
                                   code = those with the shared code too
   code                            whether a shared code is set
   code generate                   make a code for your own computers (shown this once)
@@ -338,14 +326,11 @@ export const BRIDGE_USAGE = `Usage: antumi-bridge <command> [arguments]
                                   a computer's limits, or every computer's default
   cap [--monthly S] [--reset-day D] [--rate R] [--phones N]
                                   the whole bridge's monthly allowance, speed and phones at once
-  issuer                          issuers whose passes (and invitations, where allowed) let computers in
-  issuer add <key> [--name N] [--invites|--no-invites]
-                                  trust an issuer's public key (43 characters); --invites lets its
-                                  invitations in too, --no-invites takes that away again
-  issuer remove <key|name>        stop trusting it, cutting off the computers it let in
-  grant <name|id> --pass P --exp MS --node host:port [--node ...]
-  grant <name|id> --clear         hand a computer a pass and other bridges to use it at, or withdraw it
-  grants                          computers holding a grant
+  issuer                          issuers whose invitations let computers in
+  issuer add <key> --invites [--name N]
+                                  trust an issuer's public key (43 characters); --no-invites in place
+                                  of --invites stops taking its invitations, keeping it listed
+  issuer remove <key|name>        stop trusting it; computers already in stay in
   install-script                  the script that installs this same bridge on another server
 
 Rates: 1mbps, 500kbps (bits a second) or 200KB/s (bytes); sizes: 50GB, 1TB, 500MB. "off" for no
@@ -356,24 +341,15 @@ Add --json to any command for the bridge's answer as it is, and --admin <path> t
 admin socket. Without a command, the bridge itself runs: --port 7830 --data <dir>.`
 
 // The request a command line makes, or a usage error.
-export function cliRequest({ positionals, flags, lists }: BridgeArgs): AdminRequest | string {
+export function cliRequest({ positionals, flags }: BridgeArgs): AdminRequest | string {
   const [command, first, second] = positionals
   switch (command) {
     case 'status':
-    case 'grants':
     case 'install-script':
       return { op: command }
-    case 'grant': {
-      if (!first) return 'grant needs a name or id'
-      if (flags.clear) return { op: 'grant', target: first, clear: true }
-      const exp = typeof flags.exp === 'string' ? Number(flags.exp) : NaN
-      const nodes = lists?.node ?? []
-      if (typeof flags.pass !== 'string' || !Number.isSafeInteger(exp) || !nodes.length) return 'grant needs --pass, --exp (ms) and at least one --node'
-      return { op: 'grant', target: first, pass: flags.pass, exp, nodes: nodes.map((address) => ({ address })) }
-    }
     case 'issuer': {
       if (first === undefined) return { op: 'issuer' }
-      const usage = 'issuer add <key> [--name N] [--invites|--no-invites], or issuer remove <key|name>'
+      const usage = 'issuer add <key> --invites [--name N], or issuer remove <key|name>'
       if (!second || (first !== 'add' && first !== 'remove')) return usage
       if (first === 'remove') return { op: 'issuer', remove: second }
       if (flags.invites && flags['no-invites']) return usage
@@ -620,12 +596,6 @@ function formatAnswer(op: string, answer: Record<string, unknown>): string[] {
       return [`${String(get('id'))} is now ${String(get('label'))}.`]
     case 'revoke-invite':
       return [`Revoked invitation ${String(get('id'))}.`]
-    case 'grant':
-      return [typeof get('exp') === 'number' ? `Granted ${String(get('id'))} until ${formatTime(get('exp'))} UTC.` : `Withdrew the grant of ${String(get('id'))}.`]
-    case 'grants': {
-      const rows = records(get('grants')).map((entry) => [String(entry.id), formatTime(entry.exp), String(num(entry.nodes))])
-      return rows.length ? table([['ID', 'EXPIRES (UTC)', 'NODES'], ...rows]) : ['No grants.']
-    }
     case 'install-script':
       return [String(get('script')).trimEnd()]
     case 'issuer': {

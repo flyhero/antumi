@@ -116,11 +116,15 @@ export type RpcConnection = RpcClient & {
 
 const CONNECT_TIMEOUT_MS = 15_000
 
+// Where core answers: its address, or one with the subprotocols that carry what an address should
+// not, for a browser reaching it through the web gateway (docs/WEB.md).
+export type RpcTarget = string | { url: string; protocols: readonly string[] }
+
 // client: what the connection is to be held to from its first call on (see system.hello). reads:
 // what this client reads on top of CLIENT_READS, for one that shows what only it can (a notification).
-export function connectRpc(url: string, client?: RpcParams<'system.hello'>['client'], reads: readonly string[] = []): Promise<RpcConnection> {
+export function connectRpc(target: RpcTarget, client?: RpcParams<'system.hello'>['client'], reads: readonly string[] = []): Promise<RpcConnection> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url)
+    const socket = typeof target === 'string' ? new WebSocket(target) : new WebSocket(target.url, [...target.protocols])
     const rpc = createRpcClient((frame) => socket.send(frame))
     let markClosed: () => void = () => {}
     const closed = new Promise<void>((r) => (markClosed = r))

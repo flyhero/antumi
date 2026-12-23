@@ -12,6 +12,7 @@ import { projectGroupPath, projectGroupPaths } from './git-workspaces'
 import { Rejection } from './rejection'
 
 const MAX_LISTED = 500
+const MAX_WITHIN = 2000
 const RECENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 const SETTLE_MS = 2_000
 export type TranscriptOrigin = { agent: AgentKind; transcripts: TranscriptSource }
@@ -34,6 +35,12 @@ export function transcriptOrigins(): TranscriptOrigin[] {
 function inside(dir: string, file: string): boolean {
   const relative = path.relative(dir, file)
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+}
+// The nearest root holds the folder: a worktree may sit inside another project.
+function rootProject(roots: ReadonlyMap<string, string>, cwd: string): string | undefined {
+  let nearest = ''
+  for (const root of roots.keys()) if (root.length > nearest.length && inside(root, cwd)) nearest = root
+  return roots.get(nearest)
 }
 // A temp folder the home sits inside is not scratch: HarmonyOS PC sets TMPDIR to the home itself,
 // and every session under it would otherwise look like a throwaway.
@@ -61,7 +68,10 @@ export class SessionImports {
 
   list(): Promise<ExternalSession[]> { return this.serialize(() => this.listNow()) }
 
-  private async listNow(): Promise<ExternalSession[]> {
+  // Every session run in these folders, however long ago; roots maps each to the project it is listed under.
+  listWithin(roots: ReadonlyMap<string, string>): Promise<ExternalSession[]> { return this.serialize(() => this.listNow(roots)) }
+
+  private async listNow(roots?: ReadonlyMap<string, string>): Promise<ExternalSession[]> {
     const scanned = await this.scan()
     const knownGroups = new Map<string, string>()
     for (const record of this.store.sessionImports()) {
@@ -73,9 +83,11 @@ export class SessionImports {
     }
     const imports = this.imports()
     const since = this.now() - RECENT_WINDOW_MS
-    const listed = scanned.filter((summary) => summary.modifiedAt >= since).slice(0, MAX_LISTED).map((summary) => {
+    const recent = roots ? scanned.filter((summary) => rootProject(roots, summary.cwd)).slice(0, MAX_WITHIN)
+      : scanned.filter((summary) => summary.modifiedAt >= since).slice(0, MAX_LISTED)
+    const listed = recent.map((summary) => {
       const record = imports.get(`${summary.agent}:${summary.sessionId}`)
-      const knownProject = record && knownGroups.get(record.conversationId)
+      const knownProject = roots ? rootProject(roots, summary.cwd) : record && knownGroups.get(record.conversationId)
       return { summary, record, knownProject }
     })
     const groups = await projectGroupPaths(listed.filter(({ knownProject }) => !knownProject).map(({ summary }) => summary.cwd))

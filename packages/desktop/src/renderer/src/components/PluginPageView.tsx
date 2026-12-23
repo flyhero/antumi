@@ -85,7 +85,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null, em
     void pluginPageFiles(rpc, ref, version).then(async (files) => {
       if (canceled) return
       const url = await window.antumi?.pluginPageCreate?.(files)
-      if (typeof url !== 'string' || !url.startsWith(`${PLUGIN_PAGE_SCHEME}://`)) throw new Error('Plugin page host unavailable')
+      if (typeof url !== 'string' || !(window.antumi?.web?.isFrameUrl(url) ?? url.startsWith(`${PLUGIN_PAGE_SCHEME}://`))) throw new Error('Plugin page host unavailable')
       if (canceled) { void window.antumi?.pluginPageRemove?.(url); return }
       pageUrl = url
       setFrameSrc({ token, url })

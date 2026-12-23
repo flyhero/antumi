@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fromBuffer } from 'yauzl'
 import { prerelease, rcompare, satisfies, valid, validRange } from 'semver'
 import { createHash } from 'node:crypto'
-import { PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
+import { checkinEnginesReady, PLUGIN_CHECKINS_SINCE, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
@@ -13,6 +13,7 @@ import { readIconFile } from './plugin-icon-file'
 
 export { packagePath }
 
+export const CHECKIN_ENGINES = `这个插件带签到，但没有限定最低的 Antumi 版本（engines.antumi 要以 >=${PLUGIN_CHECKINS_SINCE} 或更高开头），请安装兼容的版本`
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 2048
 
@@ -37,6 +38,8 @@ export async function readPluginPackage(root: string, antumiVersion: string): Pr
   const engines = z.object({ engines: z.object({ antumi: z.string() }) }).parse(raw).engines
   // Beta hosts share the contract with stable releases.
   if (!validRange(engines.antumi) || !satisfies(antumiVersion, engines.antumi, { includePrerelease: true })) throw new Error('插件版本无效或不兼容当前 Antumi')
+  // Said in words: a package an older Antumi took without its check-ins is met here after an update.
+  if (z.object({ contributes: z.object({ checkins: z.array(z.unknown()).min(1) }) }).safeParse(raw).success && !checkinEnginesReady(engines.antumi)) throw new Error(CHECKIN_ENGINES)
   const manifest = PluginManifest.parse(raw)
   if (!valid(manifest.version)) throw new Error('插件版本无效或不兼容当前 Antumi')
   if (new Set(manifest.contributes.sources.map((source) => source.id)).size !== manifest.contributes.sources.length) throw new Error('插件重复声明了来源')
@@ -391,4 +394,10 @@ export async function fetchMarketIndex(etag: string | null): Promise<{ unchanged
   }
   const body: unknown = JSON.parse((await read(PLUGIN_MARKET_INDEX_URL, response, MAX_INDEX_BYTES)).toString('utf8'))
   return { unchanged: false, body, etag: response.headers.get('etag') }
+}
+
+// The market's download counts and dates. Decoration, so it gives up long before the index would.
+export async function fetchMarketStats(): Promise<unknown> {
+  const response = await request(PLUGIN_MARKET_STATS_URL, { redirect: 'error', headers: { Accept: 'application/json' } }, 5_000)
+  return JSON.parse((await read(PLUGIN_MARKET_STATS_URL, response, MAX_INDEX_BYTES)).toString('utf8'))
 }

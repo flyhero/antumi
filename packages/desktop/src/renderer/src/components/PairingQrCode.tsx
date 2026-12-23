@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import QRCode from 'qrcode'
 import { t } from '../i18n'
+import './pairing-qr-code.css'
 
 export function PairingQrCode({ text, label = t('MobileSettings.qrLabel') }: { text: string; label?: string }) {
   // One path of squares, drawn from the code's modules: no image, no innerHTML.

@@ -11,8 +11,8 @@ export type BackendFileRead = { kind: 'file'; real: string; bytes: Buffer } | { 
 export type BackendFilePut = { kind: 'ok'; path: string } | { kind: 'too-large' } | { kind: 'failed'; detail: string }
 
 // Where on the backend's machine what this one puts there goes: what was dropped into the
-// composer, what the built-in browser downloaded.
-export type PutArea = 'drops' | 'downloads'
+// composer, what the built-in browser downloaded, the interface files core there serves to browsers.
+export type PutArea = 'drops' | 'downloads' | 'web-files'
 
 // The backend's files where this machine has no path to them: read and written through the way it
 // reaches that machine.

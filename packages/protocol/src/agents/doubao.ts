@@ -29,6 +29,7 @@ export const doubao: AgentDescriptor = {
   nativeCheckin: {
     signInUnsupported: '当前系统暂不支持读取豆包 CLI 登录态查看签到状态（目前仅支持 Windows）',
     deviceMissing: '安装豆包桌面端并打开一次后，可以在这里查看今日签到',
+    ended: '签到活动未进行或已结束（飞书等账号可能没有此活动）',
     appUrl: 'doubaoapp://'
   },
   translations: {
@@ -44,6 +45,7 @@ export const doubao: AgentDescriptor = {
       nativeCheckin: {
         signInUnsupported: 'Doubao check-in status is currently readable on Windows only',
         deviceMissing: 'Install the Doubao desktop app and open it once to see today’s check-in here',
+        ended: 'The check-in activity is not running or has ended (Feishu and some other accounts have none)',
         appUrl: 'doubaoapp://'
       }
     }

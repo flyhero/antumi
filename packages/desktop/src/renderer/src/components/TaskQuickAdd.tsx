@@ -171,6 +171,7 @@ function ExecutorPick({ agent, squadId, profileId }: { agent: AgentKind | null; 
       placeholder={squadId ? t('NewTaskDialog.developmentSquad') : t('AgentPicker.chooseAgent')}
       placement="below"
       options={executorOptions(choices, squads, squadId, null, profiles, profileId)}
+      search={{ label: t('TaskExecutorPicker.search'), empty: t('TaskExecutorPicker.noMatches') }}
       onChange={(value) => {
         const picked = pickedExecutor(value)
         if (picked.kind === 'squad') useQuickAdd.setState({ squadId: picked.id, profileId: null })

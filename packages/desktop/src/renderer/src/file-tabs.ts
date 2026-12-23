@@ -77,6 +77,11 @@ export function updateFileTabs(id: string, change: (state: FileTabs) => FileTabs
   })
 }
 
+// Whether closing this page would lose edits of a file: they are kept nowhere but in it.
+export function hasUnsavedFiles(state = useFileTabs.getState()): boolean {
+  return Object.values(state).some((each) => each.tabs.some((tab) => tab.dirty))
+}
+
 export function forgetFileTabs(id: string): void {
   const { [id]: _deleted, ...kept } = useFileTabs.getState()
   useFileTabs.setState(kept, true)

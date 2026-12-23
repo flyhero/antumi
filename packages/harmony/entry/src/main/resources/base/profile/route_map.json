@@ -6,9 +6,19 @@
       "buildFunction": "PairBuilder"
     },
     {
+      "name": "webSignIn",
+      "pageSourceFile": "src/main/ets/pages/WebSignIn.ets",
+      "buildFunction": "WebSignInBuilder"
+    },
+    {
       "name": "chat",
       "pageSourceFile": "src/main/ets/pages/Chat.ets",
       "buildFunction": "ChatBuilder"
+    },
+    {
+      "name": "discussion",
+      "pageSourceFile": "src/main/ets/pages/Discussion.ets",
+      "buildFunction": "DiscussionBuilder"
     },
     {
       "name": "new",
@@ -44,6 +54,11 @@
       "name": "delegations",
       "pageSourceFile": "src/main/ets/pages/Delegations.ets",
       "buildFunction": "DelegationsBuilder"
+    },
+    {
+      "name": "preview",
+      "pageSourceFile": "src/main/ets/pages/Preview.ets",
+      "buildFunction": "PreviewBuilder"
     }
   ]
 }

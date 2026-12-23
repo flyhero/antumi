@@ -19,3 +19,17 @@ export function runtimeSummary({ agent, model, asking }: { agent: string; model:
 export function dispatchesToNobody(coordinating: boolean, callable: { agents: number; teams: number }): boolean {
   return coordinating && callable.agents === 0 && callable.teams === 0
 }
+
+// Who it can turn to for help, in a line; null where it works alone, as an agent does until set otherwise.
+export function helpSummary({ agents, teams, coordinating, away }: { agents: number; teams: number; coordinating: boolean; away: boolean }): string | null {
+  const who = [agents > 0 && t('ProfileEditor.helpAgents', { count: agents }), teams > 0 && t('ProfileEditor.helpTeams', { count: teams })].filter(Boolean)
+  if (coordinating) return [t('ProfileEditor.dispatchOnly'), ...(who.length > 0 ? who : [t('ProfileEditor.helpNobody')]), away && t('ProfileEditor.helpAway')].filter(Boolean).join(' · ')
+  return who.length > 0 || away ? [...(who.length > 0 ? who : [t('ProfileEditor.helpNobody')]), away && t('ProfileEditor.helpAway')].filter(Boolean).join(' · ') : null
+}
+
+// The line a saved agent's collapsed 更多设置 shows: what was changed in there, or the names of what
+// there is where nothing was, so a folded setting can still be found.
+export function restSummary(rows: readonly { label: string; changed: string | null }[]): string {
+  const changed = rows.flatMap((row) => row.changed ?? [])
+  return (changed.length > 0 ? changed : rows.map((row) => row.label)).join(' · ')
+}

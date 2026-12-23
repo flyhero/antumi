@@ -1,8 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentCall, AgentProfile, AgentUsage, AgentWork, ChatItem, Conversation, Environment, ModelProvider, RoutineSummary, RpcParams, ScheduledRun, Task, TaskCall, TodoGroup } from '@antumi/protocol'
+import type { AgentCall, AgentProfile, AgentUsage, AgentWork, ChatItem, Conversation, Environment, MobileAccounts, ModelProvider, RoutineSummary, RpcParams, ScheduledRun, Task, TaskCall, TodoGroup } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
-import { Session, readCache, type SessionStore } from '../entry/src/main/ets/session/session'
+import { Session, failureText, readCache, type SessionStore } from '../entry/src/main/ets/session/session'
+import { computerId } from '../entry/src/main/ets/link/web-scan'
+import { accountChoices, activeAccount } from '../entry/src/main/ets/model/accounts'
 import { conversationWaiting } from '../entry/src/main/ets/model/conversation'
 import { listed } from '../entry/src/main/ets/model/listed-conversations'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
@@ -13,6 +15,7 @@ import { taskActions } from '../entry/src/main/ets/model/task-board'
 import { openTodoCount } from '../entry/src/main/ets/model/todos'
 import { homeOf, listedAgents } from '../entry/src/main/ets/model/agents'
 import { workSections } from '../entry/src/main/ets/model/agent-work'
+import { PreviewRoute } from '../entry/src/main/ets/model/preview'
 import { runUnderWay } from '../entry/src/main/ets/model/routines'
 import { backgroundLabel, backgroundWork, bareCommand, limitAt } from '../entry/src/main/ets/model/background'
 import { openCallerQuestions, taskCallsToReview, waitersOf } from '../entry/src/main/ets/model/handed-out'
@@ -256,6 +259,14 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         if (whole.length !== upload!.size) throw new Rejection('size-mismatch')
         return { id: `${createHash('sha256').update(whole).digest('hex')}.jpg`, mime: 'image/jpeg', size: whole.length, width: 800, height: 600 }
       },
+      'web.scanRequest': ({ code }) => {
+        if (code !== '01234567') throw new Rejection('web-scan-unknown')
+        return { name: 'Chrome · macOS', origin: 'http://localhost:7840', expiresAt: 1 }
+      },
+      'web.answerScan': ({ code, allow }) => {
+        steps.push(`answerScan ${code} ${allow}`)
+        return { ok: true }
+      },
       'attachments.stat': ({ id }) => {
         if (id !== PICTURE_ID) throw new Rejection('not-found')
         return { id, mime: 'image/png', size: PICTURE.length, width: 640, height: 480 }
@@ -397,6 +408,85 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(await phone.image(`${'cd'.repeat(32)}.png`)).toBeNull()
   })
 
+  describe('opening a page an agent showed', () => {
+    const route = new PreviewRoute(ID, STAGE, 't9', '/Users/me/web/报告.html', '报告')
+    // A little over two chunks of three-byte characters, so that both cuts fall inside one.
+    const page = `<p>${'预览'.repeat(180_000)}</p>`
+    const html = Buffer.from(page)
+    let asked: RpcParams<'mobile.openPreview'>[]
+    let offsets: number[]
+    let whenRead: () => void
+
+    async function phoneOn(open: RpcHandlers['mobile.openPreview'], features = ['mobile-previews'], short = 0): Promise<Session> {
+      asked = []
+      offsets = []
+      whenRead = () => {}
+      await computer.close()
+      computer = await startComputer({
+        'conversations.list': () => [held],
+        'mobile.openPreview': (params, connection) => {
+          asked.push(params)
+          return open(params, connection)
+        },
+        'mobile.readPreview': ({ offset, length }) => {
+          offsets.push(offset)
+          whenRead()
+          return { data: html.subarray(offset, offset + length - short).toString('base64') }
+        }
+      }, null, features)
+      const phone = session()
+      await paired(phone)
+      return phone
+    }
+    const opened = () => ({ id: NEW_ID, size: html.length, omitted: 2 })
+
+    it('reads it whole, in chunks', async () => {
+      const phone = await phoneOn(opened)
+      expect(phone.previewsSupported()).toBe(true)
+      const read = await phone.previewPage(route, () => true)
+      expect(read?.failure).toBe('')
+      expect(read?.omitted).toBe(2)
+      expect(read?.html === page).toBe(true)
+      expect(offsets).toEqual([0, 512 * 1024, 1024 * 1024])
+      expect(asked).toEqual([{ conversationId: ID, stageId: STAGE, itemId: 't9', path: '/Users/me/web/报告.html' }])
+    })
+
+    it('says why there is none', async () => {
+      const reasons: Array<[string, string]> = [
+        ['visualization-outside-workspace', '这个文件在项目外，请先在电脑的预览卡片上允许'],
+        ['visualization-too-large', '页面太大，请在电脑上查看'],
+        ['visualization-unreadable', '找不到这个文件，可能已被移动或删除'],
+        ['preview-not-shown', '找不到这个文件，可能已被移动或删除']
+      ]
+      let reason = ''
+      const phone = await phoneOn(() => { throw new Rejection(reason) })
+      for (const [each, words] of reasons) {
+        reason = each
+        expect(await phone.previewPage(route, () => true), each).toEqual({ html: '', omitted: 0, failure: words })
+      }
+    })
+
+    it('shows nothing of a page that came short', async () => {
+      const phone = await phoneOn(opened, ['mobile-previews'], 3)
+      expect((await phone.previewPage(route, () => true))?.failure).toBe('页面没有传完，请重试')
+    })
+
+    it('stops reading once nobody wants it, and gives up when the link is lost', async () => {
+      const phone = await phoneOn(opened)
+      let wanted = true
+      whenRead = () => { wanted = false }
+      expect(await phone.previewPage(route, () => wanted)).toBeNull()
+      expect(offsets).toEqual([0])
+      whenRead = () => phone.forget(phone.current!)
+      expect((await phone.previewPage(route, () => true))?.failure).toBe('没有连上电脑，连上后再试')
+      expect(offsets).toEqual([0, 0])
+    })
+
+    it('is not offered by a computer that cannot', async () => {
+      expect((await phoneOn(opened, [])).previewsSupported()).toBe(false)
+    })
+  })
+
   it('names the persistent effort and says what it does, and shows an unknown one as the agent says it', () => {
     expect(effortName('persistent')).toBe('持续')
     expect(effortDetail('persistent')).toBe('持续工作，可能连续跑数小时，用量会很大')
@@ -429,6 +519,41 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     await phone.switchProvider(ID, 'custom-942a7d')
     expect(switched).toEqual(['custom-942a7d'])
     expect(phone.conversations.get(ID)?.modelProvider).toBe('custom-942a7d')
+  })
+
+  it('reads the accounts, follows their changes, and keeps one for a conversation', async () => {
+    const accounts = (active: string): MobileAccounts => ({ accounts: [{ agent: 'codex', id: 'default', name: null, signedIn: true }, { agent: 'codex', id: 'work', name: 'Work', signedIn: true }], active: { codex: active } })
+    const asked: unknown[] = []
+    const other = await startComputer({
+      'conversations.list': () => [conversation({ agent: 'codex' })], 'usage.list': () => [], 'tasks.list': () => [],
+      'mobile.accounts': () => accounts('default'),
+      'conversations.chatCatalog': (params) => { asked.push(params); return null },
+      'conversations.setAccount': (params) => {
+        asked.push(params)
+        return conversation({ agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null, account: params.account } })
+      },
+      'conversations.create': (params) => { asked.push(params); throw new Rejection('stop-here') }
+    }, null, ['mobile-accounts'])
+    const phone = session()
+    try {
+      const pairing = await other.mobile.beginPairing()
+      const done = phone.pair(pairing.uri, () => {})
+      await until(() => other.mobile.status().pairing?.request ?? undefined)
+      other.mobile.confirmPairing(pairing.id, 'operate')
+      expect(await done).toBeNull()
+      await until(() => (phone.accounts !== null && phone.conversations.size > 0 ? true : undefined))
+      expect(accountChoices(phone.accounts, 'codex', null)?.choices.map((each) => each.value)).toEqual(['', 'default', 'work'])
+      other.server.broadcast('mobile.accountsChanged', accounts('work'))
+      await until(() => (activeAccount(phone.accounts, 'codex') === 'work' ? true : undefined))
+      expect(await phone.switchAccount(ID, 'work')).toBe(true)
+      expect(phone.conversations.get(ID)?.nextAccount).toBe('work')
+      await phone.agentModels('codex', null, 'work')
+      await phone.startConversation({ agent: 'codex', projectPaths: ['/p'], worktree: false, text: 'hi', images: [], files: [], permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: 'work', serviceTier: null })
+      expect(asked).toMatchObject([{ id: ID, account: 'work' }, { agent: 'codex', account: 'work' }, { agent: 'codex', account: 'work' }])
+    } finally {
+      phone.close()
+      await other.close()
+    }
   })
 
   it('switches between paired computers, keeping each one\'s own state, and forgets one', async () => {
@@ -498,7 +623,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(catalogs).toEqual(['codex:', 'claude:custom-942a7d'])
     const id = await phone.startConversation({
       agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, text: 'fix the login',
-      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null, serviceTier: 'priority'
+      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null, account: null, serviceTier: 'priority'
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sent.length === 1 ? true : undefined))
@@ -726,6 +851,21 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     await until(() => (phone.status === 'online' ? true : undefined))
     expect(phone.takeOpening()).toBe(ID)
     expect(phone.takeOpening()).toBeNull()
+  })
+
+  it('shows which browser waits with a code, and lets it in or not', async () => {
+    const phone = session(new MemoryStore())
+    await paired(phone)
+    expect(phone.webScanComputer({ code: '01234567', computer: computerId(phone.computers[0]!.key) })).toBe(phone.computers[0])
+    expect(phone.webScanComputer({ code: '01234567', computer: null })).toBe(phone.computers[0])
+    expect(phone.webScanComputer({ code: '01234567', computer: 'c0ffee' })).toBeNull()
+    expect(await phone.webScanRequest('01234567')).toEqual({ name: 'Chrome · macOS', origin: 'http://localhost:7840' })
+    await phone.answerWebScan('01234567', true)
+    expect(steps).toContain('answerScan 01234567 true')
+    const gone = await phone.webScanRequest('76543210').then(() => null, (error: Error) => failureText(error))
+    expect(gone).toBe(STRINGS.get('web_sign_in_unknown'))
+    phone.disconnect()
+    await expect(phone.answerWebScan('01234567', true)).rejects.toThrow(STRINGS.get('offline'))
   })
 
   it('translates a reply only where the computer lets phones, once per language, and turns back to the original', async () => {
@@ -1446,7 +1586,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     order.length = 0
     const id = await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: null, serviceTier: null
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sends.length === 2 ? true : undefined))
@@ -1457,7 +1597,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = true
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', 'upload spec.pdf', `delete ${NEW_ID}`])
     expect(phone.notice).not.toBeNull()
@@ -1466,7 +1606,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = false
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '', images: [], files: [{ name: 'gone.pdf', read: () => { throw new Error('revoked') } }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', `delete ${NEW_ID}`])
     expect(phone.notice).toBe(STRINGS.get('file_pick_failed'))

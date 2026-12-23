@@ -229,7 +229,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
     }))
     expect(providerGoneHtml).toContain('relay-model-x')
     expect(providerGoneHtml).toContain('data-tone="warning"')
-    expect(providerGoneHtml).toContain('这个服务商已删除或不再服务该 Agent')
+    expect(providerGoneHtml).toContain('这个模型服务商已删除或不再服务该 Agent')
 
     const catalogDownHtml = renderToStaticMarkup(createElement(DiscussionMemberModelPicker, {
       agent: 'claude',

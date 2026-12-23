@@ -39,6 +39,7 @@ type Draft = {
   anthropicUrl: string
   anthropicAuth: 'auth_token' | 'api_key'
   chatUrl: string
+  codexWebSocket: boolean
   responsesUrl: string
   geminiUrl: string
   geminiAuth: GeminiAuth
@@ -65,7 +66,7 @@ const presetName = (id: ModelProviderPresetId) => contentText({ zh: MODEL_PROVID
 const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => contentText(note))
 
 export function draftOfPreset(preset: ModelProviderPreset): Draft {
-  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
+  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', codexWebSocket: false, geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
   if (preset === 'custom') return { ...blank, name: '', preset, rows: [blankRow()], defaultModel: '', smallModel: '', agents: [] }
   const entry = MODEL_PROVIDER_PRESETS[preset]
   return {
@@ -95,6 +96,7 @@ export function draftOf(provider: ModelProvider): Draft {
     rows: provider.models.map(rowOf),
     defaultModel: provider.defaultModel, smallModel: provider.smallModel, agents: [...provider.agents],
     anthropicUrl: provider.anthropic?.baseUrl ?? '', anthropicAuth: provider.anthropic?.auth ?? 'auth_token',
+    codexWebSocket: provider.codexWebSocket ?? false,
     chatUrl: provider.openai?.chatUrl ?? '', responsesUrl: provider.openai?.responsesUrl ?? '',
     geminiUrl: provider.gemini?.baseUrl ?? '', geminiAuth: provider.gemini?.auth ?? 'api_key', geminiProxy: provider.gemini?.proxy ?? 'follow'
   }
@@ -127,10 +129,11 @@ function withRows(draft: Draft, rows: readonly ModelRow[]): Draft {
 }
 
 // An older core keeps neither headers nor where small jobs go: they are sent only to one that does.
-export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean): ModelProviderInput {
+export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean, canWebSocket = false): ModelProviderInput {
   const endpoints = endpointsOf(draft, canGemini)
   const { gemini: _gemini, ...baseEndpoints } = endpoints
   return {
+    ...(canWebSocket && { codexWebSocket: draft.codexWebSocket }),
     ...(canQuota && draft.preset === 'custom' && { newApiThreshold: draft.quotaThreshold === null ? null : Number(draft.quotaThreshold) }),
     ...(extras ? { headers: parseProviderHeaders(draft.headers).headers, smallJobs: draft.smallJobs } : {}),
     id: draft.id, name: draft.name.trim(), preset: draft.preset, ...(draft.preset === 'custom' ? (canGemini ? endpoints : baseEndpoints) : {}),
@@ -306,7 +309,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const [picking, setPicking] = useState(choosing && initial.id === null)
   const [allRows, setAllRows] = useState(false)
   // What is set there already shows; otherwise it holds nothing most providers need.
-  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(initial.headers.trim()) || initial.quotaThreshold !== null)
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(initial.headers.trim()) || initial.codexWebSocket || initial.quotaThreshold !== null)
   const authId = useId()
   const geminiAuthId = useId()
   const geminiProxyId = useId()
@@ -320,6 +323,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   useLayoutEffect(() => { form.current?.closest('.settings-content')?.scrollTo({ top: 0 }) }, [])
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
   const endpoints = endpointsOf(draft, canGemini)
+  const canWebSocket = useCore((s) => s.rpc?.features.includes('provider-codex-websocket') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const canFast = useCore((s) => s.rpc?.features.includes('provider-codex-fast') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const models = modelsOf(draft, canImages)
   const ids = models.map((model) => model.id)
@@ -356,6 +360,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const advancedInvalid = (canExtras && badHeaders.length > 0) || (quotaMonitor && !validThreshold)
   const advancedParts = [
     ...(preset ? [t('ModelProviderSettings.addresses')] : []),
+    ...(canWebSocket ? ['Codex WebSocket'] : []),
     ...(quotaMonitor ? [t('ModelProviderSettings.newApiMonitor')] : []),
     ...(canExtras ? [t('ModelProviderSettings.smallJobs'), t('ModelProviderSettings.headers')] : [])
   ]
@@ -384,7 +389,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     event?.preventDefault()
     if (!ready || saving) return
     setSaving(true)
-    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota)))
+    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota, canWebSocket)))
     setSaving(false)
     // Tested again only where a test could answer differently: each test is requests the provider sees.
     const retest = draft.id === null || Boolean(draft.apiKey.trim()) || addressesOf(draft, canGemini) !== addressesOf(initial, canGemini) || draft.anthropicAuth !== initial.anthropicAuth
@@ -576,6 +581,11 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
               </ul>
             </div>
           )}
+          {canWebSocket && <div className="chat-command-field">
+            <label><input type="checkbox" checked={draft.codexWebSocket}
+              onChange={(event) => set({ codexWebSocket: event.target.checked })} /> Codex WebSocket</label>
+            <span className="chat-command-hint">{t('ModelProviderSettings.webSocketHint')}</span>
+          </div>}
           {quotaMonitor && <div className="chat-command-field">
             <label><input type="checkbox" checked={draft.quotaThreshold !== null}
               onChange={(event) => set({ quotaThreshold: event.target.checked ? '50000' : null })} /> {t('ModelProviderSettings.newApiMonitor')}</label>

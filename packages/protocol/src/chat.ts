@@ -82,6 +82,8 @@ export const DisabledAgents = z.array(z.string()).transform((agents) => agents.f
 // and left out by older cores.
 export const CLAUDE_AUTO_COMPACT_MIN = 100_000
 export const CLAUDE_AUTO_COMPACT_MAX = 10_000_000
+export const CODEX_CONTEXT_MIN = 50_000
+export const CODEX_CONTEXT_MAX = 10_000_000
 
 export const ChatSettings = z.object({
   agentProxy: AgentProxySettings.optional(),
@@ -118,6 +120,11 @@ export const ChatSettings = z.object({
   wireLog: z.boolean().optional(),
   // For conversations using Claude Code's local configuration. Null leaves the CLI in charge.
   claudeAutoCompactWindow: z.number().int().min(CLAUDE_AUTO_COMPACT_MIN).max(CLAUDE_AUTO_COMPACT_MAX).nullable().optional(),
+  // Codex's model_context_window and model_auto_compact_token_limit, for conversations on no
+  // provider. Codex holds the window to the model's largest, and the limit to 90% of the window.
+  // Null leaves the user's config.toml in charge. Older cores omit both.
+  codexContextWindow: z.number().int().min(CODEX_CONTEXT_MIN).max(CODEX_CONTEXT_MAX).nullable().optional(),
+  codexAutoCompactLimit: z.number().int().min(CODEX_CONTEXT_MIN).max(CODEX_CONTEXT_MAX).nullable().optional(),
   // Whether an agent that can may drive the user's own browser, signed in as they are (Claude Code
   // through Claude in Chrome), from its next start. Older cores omit it.
   userBrowser: z.boolean().optional(),
@@ -141,9 +148,9 @@ export const ChatSettings = z.object({
   // Free conversations idle this many days are archived; null is off, the default. Nullable so a
   // client can turn it off through a partial update. Older cores omit it.
   autoArchiveDays: z.number().int().min(1).max(365).nullable().optional(),
-  // The worktrees of archived and deleted conversations, and of deleted tasks, are cleaned this many
-  // days on when they provably hold nothing: no change, no commit only they hold, no ignored file
-  // setup would not make again. Branches stay. null is off. Older cores omit it.
+  // The worktrees of archived and deleted conversations, of deleted tasks, and of finished tasks and
+  // delegations whose work is merged, are cleaned this many days on when they provably hold nothing:
+  // no change, no commit only they hold, no ignored file setup would not make again. Branches stay. null is off. Older cores omit it.
   worktreeCleanDays: z.number().int().min(1).max(365).nullable().optional(),
   // The folder new worktrees are laid out under; null is the default under Antumi's home
   // (system.hello's worktreesDefault). Ones laid out before a change stay where they are. Nullable

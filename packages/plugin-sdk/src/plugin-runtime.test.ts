@@ -2,7 +2,8 @@ import { PassThrough } from 'node:stream'
 import { z } from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginMessage } from '../../protocol/src/plugin'
-import { runPlugin, runSourcePlugin, type PluginBeforeToolHandler, type PluginPages } from './plugin-runtime'
+import { PLUGIN_CHECKINS_SINCE, type PluginCheckinClaim } from '../../protocol/src/plugin-checkins'
+import { runPlugin, runSourcePlugin, type PluginBeforeToolHandler, type PluginCheckins, type PluginPages, type PluginQuotaHandler } from './plugin-runtime'
 import { SourceError } from './source-error'
 import { PluginError } from './plugin-error'
 import type { SourcePlugin } from './source-plugin'
@@ -351,7 +352,7 @@ describe('plugin SDK host channel', () => {
   it('says in its handshake which new methods it answers', async () => {
     const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
     await h.run('schedule', { id: 'sync', context: callContext })
-    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool'], events: ['plugin.installed'] } })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'], events: ['plugin.installed'] } })
   })
 
   it('answers host.has from what core says, or the methods of a core that does not', async () => {
@@ -476,7 +477,7 @@ const pageEventsManifest = PluginManifest.parse({
   ...manifest,
   contributes: { pages: [{ id: 'live', label: 'Live', entry: 'live/index.html' }], events: ['plugin.installed', 'plugin.updated'] }
 })
-function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'beforeTool'>) {
+function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'beforeTool' | 'quotas' | 'checkins'>) {
   const input = new PassThrough()
   const output = new PassThrough()
   const messages: (typeof PluginMessage._output)[] = []
@@ -537,6 +538,56 @@ describe('plugin SDK beforeTool', () => {
     expect(await run(() => ({ note: 'careful' }))).toMatchObject({ result: { note: 'careful' } })
     expect(await run(() => {})).toMatchObject({ result: null })
     expect(await run(() => JSON.parse('{"allow":true}'))).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringContaining('beforeTool 的结果无效') } })
+  })
+})
+
+describe('plugin SDK quotas', () => {
+  const quoting = PluginManifest.parse({ ...manifest, contributes: { quotas: [{ id: 'plan', title: 'Plan' }] } })
+  const run = (plan: PluginQuotaHandler) => composerHarness(quoting, { quotas: { plan } }).run('quota', { id: 'plan', context: callContext })
+
+  it('match the manifest exactly', () => {
+    expect(() => composerHarness(quoting, {})).toThrow('quotas must match the manifest exactly')
+    expect(() => composerHarness(manifest, { quotas: { plan: () => ({}) } })).toThrow('quotas must match the manifest exactly')
+  })
+
+  it('answers a reading, and says what is wrong with one that is not', async () => {
+    expect(await run(() => ({ wallet: { balance: ' $2 ' } }))).toEqual({ type: 'result', id: 'call', result: { wallet: { balance: '$2' } } })
+    const pack = { nextReadMinutes: 5, windows: [{ windowMinutes: 43_200, usedPercent: 5 }, { windowMinutes: 43_200, usedPercent: 1, label: 'Pack' }] }
+    expect(await run(() => pack)).toMatchObject({ type: 'result', result: pack })
+    expect(await run(() => ({ windows: [{ windowMinutes: 300, usedPercent: 5, resetsAt: 1_800_000_000 }] }))).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringMatching(/^额度读数无效：windows\.0\.resetsAt: .*milliseconds/) } })
+    expect(await run(() => ({}))).toMatchObject({ type: 'error', error: { message: expect.stringContaining('额度读数无效：reading: ') } })
+    expect(await run(() => { throw new Error('exit 1') })).toMatchObject({ type: 'error', error: { message: 'exit 1' } })
+  })
+})
+
+describe('plugin SDK check-ins', () => {
+  const checking = PluginManifest.parse({
+    ...manifest, engines: { antumi: `>=${PLUGIN_CHECKINS_SINCE}` },
+    contributes: { quotas: [{ id: 'plan', title: 'Plan' }], checkins: [{ id: 'daily', target: { quota: 'plan' }, timeZone: 'UTC' }] }
+  })
+  const quotas = { plan: () => ({ subject: 'user-1', wallet: { balance: '1' } }) }
+  const daily: PluginCheckins[string] = { inspect: () => ({ state: 'available', subject: 'user-1' }), claim: () => ({ state: 'claimed' }) }
+  const claim = { expectedSubject: 'user-1', expectedDay: '2026-01-02', attemptId: '6f1c1f0e-3f4b-4d0b-9a53-0c7a5a0f0c11' }
+  const run = (method: string, params: object, changes: Partial<PluginCheckins[string]> = {}) => composerHarness(checking, { quotas, checkins: { daily: { ...daily, ...changes } } }).run(method, { id: 'daily', ...params, context: callContext })
+
+  it('match the manifest exactly, each with both of its calls', () => {
+    expect(() => composerHarness(checking, { quotas })).toThrow('check-ins must match the manifest exactly')
+    expect(() => composerHarness(manifest, { checkins: { daily } })).toThrow('check-ins must match the manifest exactly')
+    expect(() => composerHarness(checking, { quotas, checkins: { daily: { inspect: daily.inspect } } as never })).toThrow('check-ins must match the manifest exactly')
+  })
+
+  it('looks without claiming, and claims with what it is held to', async () => {
+    const seen: unknown[] = []
+    const claims = { claim: ({ expectedSubject, expectedDay, attemptId }: PluginCheckinClaim) => { seen.push({ expectedSubject, expectedDay, attemptId }); return { state: 'claimed' as const, subject: expectedSubject, reward: { amount: 200, unit: ' pts ' } } } }
+    expect(await run('checkinInspect', {}, claims)).toEqual({ type: 'result', id: 'call', result: { state: 'available', subject: 'user-1' } })
+    expect(seen).toEqual([])
+    expect(await run('checkinClaim', claim, claims)).toEqual({ type: 'result', id: 'call', result: { state: 'claimed', subject: 'user-1', reward: { amount: 200, unit: 'pts' } } })
+    expect(seen).toEqual([claim])
+  })
+
+  it('says what is wrong with an answer that is not one', async () => {
+    expect(await run('checkinInspect', {}, { inspect: () => ({ state: 'available' }) })).toMatchObject({ type: 'error', error: { message: expect.stringContaining('签到状态无效：subject: ') } })
+    expect(await run('checkinClaim', claim, { claim: () => JSON.parse('{"state":"ok"}') })).toMatchObject({ type: 'error', error: { message: expect.stringContaining('签到回执无效：state: ') } })
   })
 })
 

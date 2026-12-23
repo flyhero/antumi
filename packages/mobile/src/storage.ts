@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store'
 import { File, Paths } from 'expo-file-system'
-import { base64Url, MobileAccess, type ChatItem, type Conversation } from '@antumi/protocol'
+import { base64Url, MobileAccess, type ChatItem, type Conversation, type Discussion } from '@antumi/protocol'
 import { generateKeyPair, keyPairFromPrivate, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { z } from 'zod'
 import { APPEARANCES, PALETTE_NAMES } from './appearance-choice'
@@ -116,9 +116,11 @@ export async function saveSettings(settings: Settings): Promise<void> {
 // The last few conversations opened, with their latest items, per computer.
 const Cache = z.object({
   conversations: z.array(z.unknown()),
-  chats: z.record(z.string(), z.object({ items: z.array(z.unknown()) }))
+  chats: z.record(z.string(), z.object({ items: z.array(z.unknown()) })),
+  // Absent from a cache written before the phone had group chats.
+  discussions: z.array(z.unknown()).default([])
 })
-export type CachedChats = { conversations: Conversation[]; chats: Record<string, ChatItem[]> }
+export type CachedChats = { conversations: Conversation[]; chats: Record<string, ChatItem[]>; discussions: Discussion[] }
 
 const CACHED_CHATS = 5
 const CACHED_ITEMS = 100
@@ -128,25 +130,27 @@ function cacheFile(computerKey: string): File {
   return new File(Paths.document, `cache-${computerKey.slice(0, 43)}.json`)
 }
 
-export async function readCache(computerKey: string, parse: { conversation(raw: unknown): Conversation | null; item(raw: unknown): ChatItem | null }): Promise<CachedChats> {
+export async function readCache(computerKey: string, parse: { conversation(raw: unknown): Conversation | null; item(raw: unknown): ChatItem | null; discussion(raw: unknown): Discussion | null }): Promise<CachedChats> {
   const file = cacheFile(computerKey)
-  if (!file.exists) return { conversations: [], chats: {} }
+  if (!file.exists) return { conversations: [], chats: {}, discussions: [] }
   try {
     const cache = Cache.parse(JSON.parse(await file.text()))
     return {
       conversations: cache.conversations.flatMap((raw) => parse.conversation(raw) ?? []),
-      chats: Object.fromEntries(Object.entries(cache.chats).map(([id, chat]) => [id, chat.items.flatMap((raw) => parse.item(raw) ?? [])]))
+      chats: Object.fromEntries(Object.entries(cache.chats).map(([id, chat]) => [id, chat.items.flatMap((raw) => parse.item(raw) ?? [])])),
+      discussions: cache.discussions.flatMap((raw) => parse.discussion(raw) ?? [])
     }
   } catch {
-    return { conversations: [], chats: {} }
+    return { conversations: [], chats: {}, discussions: [] }
   }
 }
 
-export async function writeCache(computerKey: string, conversations: readonly Conversation[], chats: Readonly<Record<string, readonly ChatItem[]>>, opened: readonly string[]): Promise<void> {
+export async function writeCache(computerKey: string, conversations: readonly Conversation[], chats: Readonly<Record<string, readonly ChatItem[]>>, opened: readonly string[], discussions: readonly Discussion[] = []): Promise<void> {
   const kept = opened.slice(-CACHED_CHATS).filter((id) => chats[id])
   const body = {
     conversations,
-    chats: Object.fromEntries(kept.map((id) => [id, { items: chats[id]!.slice(-CACHED_ITEMS) }]))
+    chats: Object.fromEntries(kept.map((id) => [id, { items: chats[id]!.slice(-CACHED_ITEMS) }])),
+    discussions
   }
   await cacheFile(computerKey).write(JSON.stringify(body))
 }

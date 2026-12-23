@@ -29,7 +29,7 @@ try {
     await writeFile(metadata, JSON.stringify(pkg, null, 2))
     return target
   }
-  for (const template of ['event-plugin', 'view-plugin']) {
+  for (const template of ['event-plugin', 'view-plugin', 'page-plugin', 'checkin-plugin']) {
     const target = await copy(template, template)
     command(['install', '--ignore-scripts'], target)
     for (const step of ['typecheck', 'test', 'build']) command(['run', step], target)

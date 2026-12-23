@@ -16,6 +16,7 @@ import { PetSpeech } from './PetSpeech'
 import { ResumableSessionList } from './ResumableSessions'
 import { usePetSkin } from './PetSprite'
 import { settingsSectionOf } from '../source-settings-route'
+import { canShowPet } from '../desktop-bridge'
 import { AgentIcon } from './icons'
 import './setup-guide.css'
 
@@ -26,7 +27,7 @@ export function SetupGuide() {
   const petMode = usePreferences((state) => state.petMode)
   const petLevel = usePreferences((state) => state.petLevel)
   const petStyle = usePreferences((state) => state.petStyle)
-  const petHidden = petMode === 'off' || petLevel === 'off'
+  const petHidden = !canShowPet() || petMode === 'off' || petLevel === 'off'
   const environment = useCore((state) => state.environment)
   const providers = useCore((state) => state.modelProviders)
   const sources = useCore((state) => state.sources)

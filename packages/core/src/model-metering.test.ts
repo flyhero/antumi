@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { parseChatRecord } from './chat-log'
 import { ClaudeStream } from './agents/claude/claude-stream'
 import { CodexAppServer } from './agents/codex/codex-app-server'
-import { parseClaudeQuick, parseCodexQuick, parseCursorQuick } from './model-metering'
+import { ClaudeTurnMeter, parseClaudeQuick, parseCodexQuick, parseCursorQuick } from './model-metering'
 
 const options = { cwd: '/work/repo', extraDirs: [], resume: null }
 
@@ -18,6 +18,24 @@ describe('model metering', () => {
     expect(answer).toMatchObject({ text: '译文', metering: { calls: 1, callsEstimated: false, reportedCostUsd: 0.01, models: [{ model: 'claude-haiku-4-5-20251001', input: 320, output: 5, cacheRead: 200, cacheWrite: 100, cacheWrite1h: 60, requestInputs: [320] }] } })
     expect(parseClaudeQuick('not json', null)).toEqual({ text: '' })
     expect(parseClaudeQuick(JSON.stringify({ result: 'still readable', usage: { input_tokens: -1 } }), null).text).toBe('still readable')
+  })
+
+  it('takes each turn out of the running totals Claude reports', () => {
+    const total = (input: number, output: number, costUSD: number) => ({ inputTokens: input, outputTokens: output, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD })
+    const frame = (usage: [number, number], modelUsage: Record<string, ReturnType<typeof total>>, cost: number) =>
+      ({ usage: { input_tokens: usage[0], output_tokens: usage[1] }, modelUsage, total_cost_usd: cost })
+    const meter = new ClaudeTurnMeter()
+    expect(meter.turn(frame([10, 1], { opus: total(10, 1, 1) }, 1), 'opus')).toMatchObject({ reportedCostUsd: 1, models: [{ model: 'opus', input: 10, output: 1, costUsd: 1 }] })
+    expect(meter.turn(frame([20, 2], { opus: total(30, 3, 3), haiku: total(5, 1, 0.5) }, 3.5), 'opus')).toMatchObject({ reportedCostUsd: 2.5, models: [{ model: 'opus', input: 20, output: 2, costUsd: 2 }, { model: 'haiku', input: 5 }] })
+    expect(meter.turn(frame([7, 1], { opus: total(37, 4, 4), haiku: total(5, 1, 0.5) }, 4.5), 'opus')?.models).toMatchObject([{ model: 'opus', input: 7, output: 1 }])
+    expect(meter.turn(frame([4, 1], { opus: total(4, 1, 0.25) }, 0.25), 'opus')).toMatchObject({ reportedCostUsd: 0.25, models: [{ input: 4 }] })
+  })
+
+  it('leaves out what a resumed session had used before its first turn', () => {
+    const meter = new ClaudeTurnMeter()
+    const total = (input: number) => ({ opus: { inputTokens: input, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 9 } })
+    expect(meter.turn({ usage: { input_tokens: 10, output_tokens: 1 }, modelUsage: total(5000), total_cost_usd: 9 }, 'opus')).toMatchObject({ reportedCostUsd: null, models: [{ model: 'opus', input: 10, costUsd: null }] })
+    expect(meter.turn({ usage: { input_tokens: 10, output_tokens: 1 }, modelUsage: total(5010), total_cost_usd: 9 }, 'opus')?.models).toMatchObject([{ input: 10 }])
   })
 
   it('keeps Codex progress separate from token usage and counts cached input as a subset', () => {

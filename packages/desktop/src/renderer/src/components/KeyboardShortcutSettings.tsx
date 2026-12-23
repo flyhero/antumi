@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { ShortcutAction, SHORTCUTS, SHORTCUT_GROUPS, SHORTCUT_GROUP_LABELS, SHORTCUT_SCOPE_LABELS, shortcutBindings, shortcutConflict, reservedActionShortcut, shortcutBinding, shortcutLabel, formatShortcut, withShortcut, type ShortcutBinding } from '../../../shared/keyboard-shortcuts'
+import { useCore } from '../core-store'
 import { messageSearchText, t } from '../i18n'
 import { SHORTCUT_PLATFORM } from '../keyboard-shortcuts'
+import { canUseShortcut } from '../panel-shortcuts'
 import { setPreference, usePreferences } from '../preferences'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
 import { BoardIcon, ChatIcon, DocumentIcon, FitPanelIcon, GroupChatIcon, MonitorIcon, PencilIcon, SearchIcon, SlidersIcon } from './icons'
@@ -50,7 +52,9 @@ export function KeyboardShortcutSettings() {
   }, [recording])
 
   const needle = query.trim().toLowerCase()
-  const actions = ShortcutAction.options.filter((action) => {
+  const rpc = useCore((s) => s.rpc)
+  const usable = ShortcutAction.options.filter((action) => canUseShortcut(action, rpc))
+  const actions = usable.filter((action) => {
     const bindings = shortcutBindings(settings, SHORTCUT_PLATFORM, action)
     const keys = bindings.map((binding) => `${binding.key} ${binding.ctrl ? 'ctrl control' : ''} ${binding.meta ? 'cmd command' : ''} ${binding.alt ? 'alt option' : ''} ${binding.shift ? 'shift' : ''}`).join(' ')
     return `${messageSearchText(label(action))} ${messageSearchText(t(SHORTCUT_GROUP_LABELS[SHORTCUTS[action].group]))} ${messageSearchText(t(SHORTCUT_SCOPE_LABELS[SHORTCUTS[action].scope]))} ${keys} ${shortcutLabel(settings, SHORTCUT_PLATFORM, action)}`.toLowerCase().includes(needle)
@@ -77,7 +81,7 @@ export function KeyboardShortcutSettings() {
         setError('')
       }}>{t('KeyboardShortcuts.resetAll')}</button>
     </div>
-    <p className="muted keyboard-shortcut-count">{t('KeyboardShortcuts.count', { count: ShortcutAction.options.length })}</p>
+    <p className="muted keyboard-shortcut-count">{t('KeyboardShortcuts.count', { count: usable.length })}</p>
     <p className="muted keyboard-shortcut-hint">{t('KeyboardShortcuts.hint')}</p>
     {error && !recording && <p className="keyboard-shortcut-error" role="alert">{error}</p>}
     {SHORTCUT_GROUPS.map((group) => {

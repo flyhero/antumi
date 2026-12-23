@@ -79,5 +79,6 @@ export const traeDialect: AcpDialect = {
   },
   planApprovalSetsMode: true,
   formQuestions: true,
+  formOtherSuffix: '_custom',
   startNote: (options) => options.extraDirs.length ? `此会话还包含以下项目，请按绝对路径访问；命令分别指定各项目的工作目录：\n${options.extraDirs.map((dir) => `- ${dir}`).join('\n')}` : null
 }

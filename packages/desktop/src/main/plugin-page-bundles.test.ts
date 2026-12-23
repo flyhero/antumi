@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_PLUGIN_PAGE_BYTES, type PluginPageFiles } from '@antumi/protocol'
-import { MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_OWNER_BYTES, PluginPageBundles } from './plugin-page-bundles'
+import { MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_OWNER_BYTES, type PluginPageFiles } from '@antumi/protocol'
+import { PluginPageBundles } from './plugin-page-bundles'
 
 const file = (path: string, text: string) => ({ path, base64: Buffer.from(text).toString('base64') })
 const page = (files: PluginPageFiles['files'], entry = 'index.html'): PluginPageFiles => ({ version: '1.0.0', entry, files })

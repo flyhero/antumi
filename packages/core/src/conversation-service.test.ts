@@ -6013,7 +6013,7 @@ describe('ConversationService', () => {
       expect(lastSpawn().args).toEqual(expect.arrayContaining(['--model', 'gw-big']))
       expect(lastSpawn().args).not.toContain('gw-small')
       const notices = service.chatPage(created.id).items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
-      expect(notices).toContain('服务商不再提供上次用的模型 gw-small，这次改用它的默认模型 GW Big')
+      expect(notices).toContain('模型服务商不再提供上次用的模型 gw-small，这次改用它的默认模型 GW Big')
     })
 
     it('validates and resumes a legacy 1M provider selection with its effort', async () => {
@@ -6028,7 +6028,7 @@ describe('ConversationService', () => {
       store.setChatOptions(created.id, { claude: { model, effort: 'high' } })
       await service.continue(created.id)
       expect(lastSpawn().args).toEqual(expect.arrayContaining(['--model', 'claude-opus-5-5[1m]', '--effort', 'high']))
-      expect(service.chatPage(created.id).items.some((item) => item.kind === 'notice' && item.text.includes('服务商不再提供上次用的模型'))).toBe(false)
+      expect(service.chatPage(created.id).items.some((item) => item.kind === 'notice' && item.text.includes('模型服务商不再提供上次用的模型'))).toBe(false)
     })
 
     it('refuses a provider that does not serve the agent, and offers each agent the provider\'s models', async () => {
@@ -6346,7 +6346,7 @@ describe('ConversationService', () => {
         const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
         const chat = await on(a)
         vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
-        vi.spyOn(hermes.launch!, 'prepare').mockRejectedValue(new Rejection('provider-route-busy', '无法确认上一个服务商的网关是否已退出，请稍后再试'))
+        vi.spyOn(hermes.launch!, 'prepare').mockRejectedValue(new Rejection('provider-route-busy', '无法确认上一个模型服务商的网关是否已退出，请稍后再试'))
 
         // The gateway went, and the start it clears the way for still cannot confirm the home: the switch is taken
         // back with it, so the conversation is not left named for a provider nothing started on.

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { githubRepository, type PluginInstallSource } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { perform, showError, useCore } from '../core-store'
-import { pickPlugin } from '../desktop-bridge'
+import { canPickPlugin, pickPlugin } from '../desktop-bridge'
 import { t, tr } from '../i18n'
 import { CloseIcon } from './icons'
 import { installAfterReview } from './PluginAccessConfirm'
@@ -85,7 +85,7 @@ export function PluginInstallDialog({ busy, installing, run, onClose }: { busy: 
       <div className="settings-field">
         <label className="settings-field-label" htmlFor={`${ids}-location`}>{kind === 'local' ? t('PluginSettings.pluginPath') : t('PluginSettings.githubRepository')}</label>
         <input id={`${ids}-location`} className="input mono" value={location} required disabled={busy} autoFocus placeholder={kind === 'local' ? t('PluginSettings.fullPathToPluginDirectoryOrZip') : 'https://github.com/owner/repository'} onChange={(event) => { setLocation(event.target.value); setTrusted(false) }} />
-        {kind === 'local' && window.antumi?.pickPlugin && <div className="plugin-actions">
+        {kind === 'local' && canPickPlugin() && <div className="plugin-actions">
           <button className="button ghost" type="button" disabled={busy} onClick={() => pick('directory')}>{t('PluginSettings.chooseDirectory')}</button>
           <button className="button ghost" type="button" disabled={busy} onClick={() => pick('zip')}>{t('PluginSettings.chooseZip')}</button>
         </div>}

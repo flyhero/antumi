@@ -1,5 +1,6 @@
 import { folderName } from './conversation'
 import type { Conversation } from './conversation'
+import type { Discussion } from './discussion'
 import type { Task } from './task'
 
 // Which project the list files a conversation under, and the projects it can be narrowed to, as
@@ -15,9 +16,13 @@ export function conversationListProject(conversation: Conversation, tasks: Map<s
   return conversation.projectPaths.length > 0 ? conversation.projectPaths[0] : null
 }
 
-// The projects a list can be narrowed to, by folder name, the full path parting the same names.
-export function listedProjects(conversations: Conversation[], tasks: Map<string, Task>): string[] {
+// The projects a list can be narrowed to, by folder name, the full path parting the same names. A
+// group chat is filed under its first.
+export function listedProjects(conversations: Conversation[], tasks: Map<string, Task>, discussions: Discussion[]): string[] {
   const paths: string[] = []
+  for (const discussion of discussions) {
+    if (discussion.projectPaths.length > 0 && paths.indexOf(discussion.projectPaths[0]) < 0) paths.push(discussion.projectPaths[0])
+  }
   for (const conversation of conversations) {
     const path = conversationListProject(conversation, tasks)
     if (path !== null && paths.indexOf(path) < 0) paths.push(path)

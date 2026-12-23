@@ -13,7 +13,8 @@ import { MAX_CHAT_FILES, MAX_FILE_BYTES, fileRoom } from '../model/uploaded-file
 import { newTaskMode, offersStartChoice, runModesOf } from '../model/task-start';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
-import { StartOptionSheet, StartPick, effortLabel, loadModels, modelLabel, providerName, providerShown, serviceTierLabel, startOptionTitle } from '../common/StartOptions';
+import { StartOptionSheet, StartPick, effortLabel, followAccount, loadModels, modelLabel, providerName, providerShown, serviceTierLabel, startAccount, startAccounts,
+  startOptionTitle } from '../common/StartOptions';
 import { ChoiceList, SheetChoice, sheetOptions } from '../common/Sheet';
 import { LinkBanner } from '../common/TabPage';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from '../common/Theme';
@@ -119,6 +120,7 @@ struct NewPage {
   private followSession(): void {
     const session = this.live();
     this.followDefaultMode();
+    if (session.status === 'online') followAccount(session, this.pick);
     if (session.status !== 'online' || session.welcome === null || session.welcome === this.readOn) return;
     this.readOn = session.welcome;
     this.loadProjects();
@@ -292,6 +294,7 @@ struct NewPage {
       images: images.map((image: NewImage): ChatImage => ({ id: image.id, width: image.width, height: image.height })),
       files: carried.files.map((file: PickedFile): FileToSend => ({ name: file.name, read: (): Uint8Array => readPickedFile(file.uri, MAX_FILE_BYTES) })),
       permissionMode: this.pick.shownMode(), modelProvider: this.pick.provider, model: this.pick.pickedModel(), effort: this.pick.pickedEffort(),
+      account: startAccount(session, this.pick),
       serviceTier: this.speedShown() ? this.pick.pickedServiceTier() : null
     });
     this.busy = false;
@@ -394,6 +397,11 @@ struct NewPage {
     return !this.task() && this.pick.serviceTierChoices(this.session !== null && this.session.serviceTiersSupported()) !== null;
   }
 
+  // A task runs on the agent's active account.
+  private accountShown(): boolean {
+    return !this.task() && startAccounts(this.live(), this.pick) !== null;
+  }
+
   private sheetTitle(): string {
     if (this.sheet === 'projects') return say('projects');
     if (this.sheet === 'agent') return this.task() ? say('assignee') : say('agent');
@@ -462,7 +470,7 @@ struct NewPage {
       .backgroundColor(this.colors.bg)
     } else if (this.sheet.length > 0) {
       StartOptionSheet({
-        pick: this.pick, session: this.session, picking: this.sheet, modes: this.task() ? runModesOf(this.pick.modes()) : [],
+        pick: this.pick, session: this.session, version: this.version, picking: this.sheet, modes: this.task() ? runModesOf(this.pick.modes()) : [],
         onClose: () => {
           this.sheet = '';
         }
@@ -631,6 +639,11 @@ struct NewPage {
       if (providerShown(this.session, this.pick)) {
         Chip({ label: say('provider'), value: providerName(this.session, this.pick), maxWidth: this.rowWidth, onTap: () => {
           this.sheet = 'provider';
+        } })
+      }
+      if (this.accountShown()) {
+        Chip({ icon: $r('sys.symbol.person'), label: say('account'), value: startAccounts(this.live(), this.pick)?.name ?? '', maxWidth: this.rowWidth, onTap: () => {
+          this.sheet = 'account';
         } })
       }
       if (this.pick.agent !== null && (this.pick.loading || (this.pick.models ?? []).length > 0)) {

@@ -3,7 +3,7 @@ import type { AccountCheckin, AgentAccount, AgentKind } from '@antumi/protocol'
 import { t } from '../i18n'
 import { accountCheckinStatus, claimAccountCheckin, nativeAccountCheckinStatus, refreshUsage, showError, useCore } from '../core-store'
 import { canClaimCheckin, canRetryCheckin, checkinDayChanged, checkinOutcomeText, checkinStatusText } from '../account-checkin'
-import { openCheckinApp } from '../desktop-bridge'
+import { canOpenCheckinApp, openCheckinApp } from '../desktop-bridge'
 import { agentLabel } from '../labels'
 import { useNow } from '../usage-format'
 import { SettingsRow } from './SettingsControls'
@@ -133,7 +133,7 @@ export function NativeAccountCheckinRow({ agent }: { agent: AgentKind }) {
       label={t('AgentAccounts.checkinStatus')}
       description={text}
       control={() => status?.state === 'available'
-        ? <button type="button" className="button" disabled={opening} onClick={() => void openApp()}>{t('AgentAccounts.checkinOpenApp', { value1: agentLabel(agent) })}</button>
+        ? canOpenCheckinApp() && <button type="button" className="button" disabled={opening} onClick={() => void openApp()}>{t('AgentAccounts.checkinOpenApp', { value1: agentLabel(agent) })}</button>
         : canRetry
           ? <button type="button" className="button ghost" onClick={() => setStatus(undefined)}>{t('AgentAccounts.checkinRetry')}</button>
           : null}

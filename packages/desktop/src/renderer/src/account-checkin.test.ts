@@ -18,6 +18,7 @@ describe('the account page’s check-in words', () => {
     expect(checkinStatusText(status({ state: 'available' }), now)).toBe('今日未签到')
     expect(checkinStatusText(status({ state: 'not-eligible' }), now)).toBe('这个账号不在签到活动范围内')
     expect(checkinStatusText(status({ state: 'ended' }), now)).toBe('签到活动未进行或已结束')
+    expect(checkinStatusText(status({ state: 'ended' }), now, 'doubao')).toBe('签到活动未进行或已结束（飞书等账号可能没有此活动）')
     expect(checkinStatusText(status({ state: 'unsupported', day: null }), now)).toBe('这个版本没有每日签到')
     expect(checkinStatusText(status({ state: 'unsupported', day: null, unsupported: 'sign-in' }), now, 'trae')).toBe('加密登录的账号暂不支持每日签到')
     expect(checkinStatusText(status({ state: 'missing', day: null }), now)).toBe('填写令牌后可以查询签到')

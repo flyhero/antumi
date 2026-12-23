@@ -42,8 +42,19 @@ describe('what a plugin adds to a message, in words', () => {
     const guard = { label: '推送', match: { kinds: ['command' as const], keywords: ['git push'] } }
     const plugin = { events: ['turn.ended' as const], promptContext: declaration, beforeTool: guard, mentions: [{ id: 'issues', label: '工单' }, { id: 'docs', label: '文档' }] }
     expect(pluginRunsLines(plugin)).toEqual(['一轮对话结束时', promptContextText(declaration), beforeToolText(guard), '可在输入框用 @ 引用：工单、文档'])
-    expect(pluginRunsLines(plugin, { events: false, promptContext: false, beforeTool: false, mentions: true })).toEqual(['可在输入框用 @ 引用：工单、文档'])
-    expect(pluginRunsLines(plugin, { events: true, promptContext: false, beforeTool: false, mentions: false })).toEqual(['一轮对话结束时'])
+    expect(pluginRunsLines(plugin, { events: false, promptContext: false, beforeTool: false, mentions: true, quotas: false, checkins: false })).toEqual(['可在输入框用 @ 引用：工单、文档'])
+    expect(pluginRunsLines(plugin, { events: true, promptContext: false, beforeTool: false, mentions: false, quotas: false, checkins: false })).toEqual(['一轮对话结束时'])
+  })
+
+  it('says a check-in is made when the user asks, never on its own', () => {
+    const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }], checkins: [{ id: 'daily', target: { quota: 'plan' } }] }
+    expect(pluginRunsLines(plugin)).toEqual(['一般每 15 分钟读取一次额度，最快 5 分钟一次（网关套餐、余额）', '启用签到后，在你点「签到」时提交（网关套餐）'])
+  })
+
+  it('says it reads quotas and how often, in one line', () => {
+    const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }] }
+    expect(pluginRunsLines(plugin)).toEqual(['一般每 15 分钟读取一次额度，最快 5 分钟一次（网关套餐、余额）'])
+    expect(pluginRunsLines(plugin, { events: true, promptContext: true, beforeTool: true, mentions: true, quotas: false, checkins: false })).toEqual([])
   })
 })
 

@@ -1,4 +1,4 @@
-import { ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
+import { MAX_ENHANCE_REQUIREMENTS, ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
@@ -111,6 +111,8 @@ const Preferences = z.object({
   hiddenUsageAgents: z.array(AgentKind).catch([]),
   // Model providers (by id) whose plan usage stays off the status bar.
   hiddenUsageProviders: z.array(z.string()).catch([]),
+  // Quotas plugins read (plugin id/quota id) that stay off the status bar.
+  hiddenUsagePluginQuotas: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
   pauseBackgroundAnimations: z.boolean().catch(true),
@@ -154,6 +156,8 @@ const Preferences = z.object({
   openBrowserOnTab: z.boolean().catch(false),
   // On, the browser's history lists and suggests the pages agents opened too, not only the user's.
   browserHistoryAgents: z.boolean().catch(false),
+  // On, quoting a page element or selected text into the composer includes its computed CSS too.
+  browserCaptureStyles: z.boolean().catch(false),
   // Set once Antumi has decided whether to show the guide at first launch, so it never comes up
   // unasked again.
   guideSeen: z.boolean().catch(false),
@@ -229,6 +233,9 @@ const Preferences = z.object({
   // The model each agent does small jobs with (helpers, translation, commit messages), where
   // the user picked one; otherwise its cheapest.
   quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // The composer's enhance button, and how the user wants messages rewritten.
+  promptEnhance: z.boolean().catch(true),
+  promptEnhanceRequirements: z.string().max(MAX_ENHANCE_REQUIREMENTS).catch(''),
   // Whether a new helper is given the main conversation's latest messages: as last chosen.
   helperContext: z.boolean().catch(false)
 })

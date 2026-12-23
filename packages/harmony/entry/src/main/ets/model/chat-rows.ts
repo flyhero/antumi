@@ -1,12 +1,13 @@
 import { chatItemKey } from './chat'
 import type { ChatItem, ToolCall } from './chat'
 import { isSubagent } from './chat-text'
+import { previewPages } from './preview'
 
 // The chat as rows to draw, as the Android chat screen's rowsOf: runs of tool calls become one,
 // each turn opens with the agent's name, a working line closes it while the agent is at it.
 export interface ChatRow {
   key: string
-  // item, tools, turn or working
+  // item, tools, previews, turn or working
   kind: string
   item: ChatItem | null
   tools: ToolCall[]
@@ -18,7 +19,9 @@ function solo(tool: ToolCall): boolean {
   return tool.diffs.length > 0 || isSubagent(tool.name) || tool.images.length > 0
 }
 
-export function chatRows(items: ChatItem[], working: boolean, docked: ChatItem | null): ChatRow[] {
+// previews: the computer lets a phone open what show_preview showed (mobile-previews), so such a call
+// is a row of its own rather than one of a run.
+export function chatRows(items: ChatItem[], working: boolean, docked: ChatItem | null, previews: boolean = false): ChatRow[] {
   const rows: ChatRow[] = []
   let afterUser = true
   let lastSolo = true
@@ -37,6 +40,10 @@ export function chatRows(items: ChatItem[], working: boolean, docked: ChatItem |
     const last = rows.length > 0 ? rows[rows.length - 1] : null
     const tool = item.tool
     if (tool !== null) {
+      if (previews && previewPages(tool).length > 0) {
+        rows.push({ key: `previews:${chatItemKey(item)}`, kind: 'previews', item: item, tools: [tool], version: `${item.revision}:${tool.status}` })
+        continue
+      }
       const alone = solo(tool)
       if (last !== null && last.kind === 'tools' && !lastSolo && !alone) {
         last.tools.push(tool)

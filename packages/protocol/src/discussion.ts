@@ -151,6 +151,12 @@ export const Discussion = z.object({
   // When the user put it away: out of the list and read-only until taken out again. Older cores
   // leave it out.
   archivedAt: z.number().nullable().default(null),
+  // What was last said, by a member or the user, for a list's second line: the start of its text on
+  // one line, without Markdown marks. Null before anyone spoke; older cores leave it out.
+  lastPost: z.object({ memberId: z.string().uuid().nullable(), text: z.string(), createdAt: z.number() }).nullable().optional().catch(undefined),
+  // When the earliest turn still out was asked, for a list's timer; null with none out. Older cores
+  // leave it out.
+  workingSince: z.number().nullable().optional().catch(undefined),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -188,6 +194,8 @@ export const DiscussionPost = z.object({
   stage: z.enum(['draft', 'review', 'revise', 'final', 'split', 'research']).nullable().catch(null).default(null),
   version: z.number().int().positive().nullable().catch(null).default(null),
   verdict: z.enum(['pass', 'change']).nullable().catch(null).default(null),
+  // The client's own name for it (discussions.post ref), null for one sent without.
+  ref: z.string().nullable().optional(),
   // Why a member's post failed: a reason code, then, on the lines after it, what the agent said.
   error: z.string().nullable(),
   createdAt: z.number(),

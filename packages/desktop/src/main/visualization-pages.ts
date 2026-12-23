@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { VISUALIZATION_POLICY, VISUALIZATION_SCHEME } from '../shared/visualization-policy'
+import { VISUALIZATION_POLICY, VISUALIZATION_SCHEME } from '@antumi/protocol'
 
 // Documents belong to the renderer that registered them, and never resolve local file paths.
 export class VisualizationPages {

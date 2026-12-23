@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { McpEnvKey, McpHeaderName, McpServerName, type AgentKind, type McpImportCandidate, type McpImportItem, type McpServer, type McpServerInput, type McpTransport } from '@antumi/protocol'
+import { McpEnvKey, McpHeaderName, McpServerName, McpTransport, type AgentKind, type McpImportCandidate, type McpImportItem, type McpServer, type McpServerInput } from '@antumi/protocol'
 import { planLaunch, readJsonIfExists } from '@antumi/protocol/node'
 import { Rejection } from './rejection'
 import { geminiHome } from './agents/gemini/gemini-cli'
@@ -142,23 +142,35 @@ function badKeys(transport: FoundTransport): string | null {
   return bad.length ? `${bad.join('、')} 不是有效的${transport.type === 'stdio' ? '环境变量名' : '请求头名'}` : null
 }
 
-// What the user is shown: names and keys, no value.
+// Names and keys, no value.
+function shown(transport: FoundTransport): McpImportCandidate['transport'] {
+  return transport.type === 'stdio'
+    ? { type: 'stdio', command: transport.command, args: transport.args, cwd: transport.cwd, envKeys: Object.keys(transport.env) }
+    : { type: 'http', url: transport.url, headerKeys: Object.keys(transport.headers) }
+}
+
+// Why Antumi cannot keep this transport. An import is saved unparsed, and a saved server past
+// McpTransport's limits would make the whole list unreadable.
+function unfit(transport: FoundTransport): string | null {
+  const bad = badKeys(transport)
+  if (bad) return bad
+  if (transport.type === 'http' && !(/^https?:/i.test(transport.url) && URL.canParse(transport.url))) return '地址不是有效的 http(s) 网址'
+  return McpTransport.safeParse(shown(transport)).success ? null : '超出了 Antumi 对长度或数量的限制'
+}
+
+// What the user is shown.
 export function importCandidate(found: FoundMcpServer, taken: readonly McpServer[]): McpImportCandidate {
-  const transport: McpTransport = !found.transport
-    ? { type: 'stdio', command: '', args: [], cwd: null, envKeys: [] }
-    : found.transport.type === 'stdio'
-      ? { type: 'stdio', command: found.transport.command, args: found.transport.args, cwd: found.transport.cwd, envKeys: Object.keys(found.transport.env) }
-      : { type: 'http', url: found.transport.url, headerKeys: Object.keys(found.transport.headers) }
+  const transport: McpImportCandidate['transport'] = found.transport ? shown(found.transport) : { type: 'stdio', command: '', args: [], cwd: null, envKeys: [] }
   const suggested = suggestedMcpName(found.name)
   const free = suggested && !taken.some((server) => server.name === suggested) ? suggested : null
-  const problem = found.problem ?? (found.transport ? badKeys(found.transport) : null) ?? (suggested ? null : '名字里没有能用的字母或数字')
+  const problem = found.problem ?? (found.transport ? unfit(found.transport) : null) ?? (suggested ? null : '名字里没有能用的字母或数字')
   return { source: found.source, name: found.name, suggestedName: free, transport, problem }
 }
 
 // The edit that takes a found server in under the name the user chose.
 export function importInput(found: FoundMcpServer, item: McpImportItem, agents: readonly AgentKind[]): McpServerInput {
   const transport = found.transport
-  if (!transport || found.problem || badKeys(transport)) throw new Rejection('mcp-import-unsupported', `${found.name} 不能导入`)
+  if (!transport || found.problem || unfit(transport)) throw new Rejection('mcp-import-unsupported', `${found.name} 不能导入`)
   return {
     name: item.as,
     previousName: null,

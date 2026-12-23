@@ -218,7 +218,8 @@ export function AppearanceSettings() {
         <SettingsGroup title={t('Backdrop.title')} icon={<ImageIcon />}>
           <SettingsRow label={t('Backdrop.mode')} description={t('Backdrop.modeDescription')} control={(labelId) => <Resettable label={t('Backdrop.mode')} changed={backdropMode !== DEFAULT_PREFERENCES.backdropMode} onReset={() => setPreference('backdropMode', DEFAULT_PREFERENCES.backdropMode)}>
             <Segmented labelId={labelId} value={backdropMode} onChange={(value) => setPreference('backdropMode', value)} options={[
-              { value: 'none', label: t('common.off') }, { value: 'preset', label: t('Backdrop.modePreset') }, { value: 'image', label: t('Backdrop.modeImage') }
+              { value: 'none', label: t('common.off') }, { value: 'preset', label: t('Backdrop.modePreset') },
+              ...(canManageWallpaper() || backdropMode === 'image' ? [{ value: 'image' as const, label: t('Backdrop.modeImage') }] : [])
             ]} />
           </Resettable>} />
           {backdropMode === 'preset' && <SettingsRow label={t('Backdrop.preset')} description={t('Backdrop.presetDescription')} control={(labelId) => <BackdropPicker labelId={labelId} />} />}

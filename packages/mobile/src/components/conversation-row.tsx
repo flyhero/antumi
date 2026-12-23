@@ -23,6 +23,9 @@ import { useQuickAnswer } from './waiting'
 // Where a row's text starts: its padding and the status column.
 export const ROW_STATUS_INSET = 12 + 24 + 4
 
+// A group chat's row (discussion-row.tsx) is laid out as a conversation's.
+export { styles as rowStyles }
+
 export const STATE_WORDS = { approval: 'needsApproval', question: 'asksYou', working: 'stateWorking', done: 'stateDone', failed: 'stateFailed' } as const satisfies Record<NonNullable<StateWord>, string>
 
 function preview(conversation: Conversation, snippet: string | undefined): string {
@@ -93,7 +96,7 @@ export const ConversationRow = memo(function ConversationRow({ conversation, sni
   )
 })
 
-function Elapsed({ since }: { since: number }) {
+export function Elapsed({ since }: { since: number }) {
   const theme = useTheme()
   const now = useNow(1_000, useTicking())
   return <Text style={[type.meta, { color: theme.running }]}>{elapsed(now - since)}</Text>
@@ -101,13 +104,13 @@ function Elapsed({ since }: { since: number }) {
 
 // How many monospaced characters of a command the line under a row shows beside its two buttons:
 // what is left of the window after the list's margins, the row's insets and the buttons, at 12pt.
-function useCommandRoom(): number {
+export function useCommandRoom(): number {
   const { width, fontScale } = useWindowDimensions()
   return Math.floor((width - 2 * space.inset - ROW_STATUS_INSET - 14 - 2 * (56 + 6) - 20) / (7.3 * fontScale))
 }
 
 // A plain approval answered under its row: what it runs, then deny and allow.
-function QuickAnswer({ conversation, room }: { conversation: Conversation; room: number }) {
+export function QuickAnswer({ conversation, room }: { conversation: Conversation; room: number }) {
   const theme = useTheme()
   const { quick, busy, answer } = useQuickAnswer(conversation, room)
   if (!quick) return null

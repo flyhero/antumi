@@ -42,7 +42,7 @@ describe('model provider presets', () => {
   it('runs both MiniMax presets on M4 with M3.1 Flash as the small model, without the retired M2.7', () => {
     for (const id of ['minimax-cn', 'minimax'] as const) {
       const preset = MODEL_PROVIDER_PRESETS[id]
-      for (const name of ['MiniMax-M4', 'MiniMax-M3.1-Flash']) expect(preset.models.find((model) => model.id === name)).toMatchObject({ contextWindow: 1_000_000 })
+      for (const name of ['MiniMax-M4', 'DeepSeek-Flash', 'MiniMax-M3.1-Flash']) expect(preset.models.find((model) => model.id === name)).toMatchObject({ contextWindow: 1_000_000 })
       expect(preset.models.map((model) => model.id)).not.toContain('MiniMax-M2.7')
       expect(preset.defaultModel).toBe('MiniMax-M4')
       expect(preset.smallModel).toBe('MiniMax-M3.1-Flash')

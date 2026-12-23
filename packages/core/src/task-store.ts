@@ -721,7 +721,12 @@ export const MIGRATIONS = [
      peer_id TEXT, data TEXT NOT NULL);`,
   // The commit a cross-host work started from, kept with its session so a restarted executor still
   // counts the work's git facts against the right base (FR-05).
-  `ALTER TABLE remote_sessions ADD COLUMN base_head TEXT;`
+  `ALTER TABLE remote_sessions ADD COLUMN base_head TEXT;`,
+  // The client's own name for a post it sends (discussions.post ref), so one sent again is told from
+  // a new one; and the turns still out, which every read of a group chat asks for.
+  `ALTER TABLE discussion_posts ADD COLUMN ref TEXT;
+   CREATE UNIQUE INDEX discussion_post_ref ON discussion_posts(discussion_id, ref) WHERE ref IS NOT NULL;
+   CREATE INDEX discussion_pending_posts ON discussion_posts(discussion_id, updated_at) WHERE state = 'pending';`
 ]
 
 

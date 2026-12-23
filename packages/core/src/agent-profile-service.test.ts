@@ -481,6 +481,40 @@ describe('reusable agent roles and delegated work', () => {
     profiles.archive(caller.id, true)
     expect(() => profiles.draftTargets(caller.id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
   })
+  it('starts both chats and delegated Codex agents with the provider WebSocket setting', async () => {
+    const credentials = new CredentialStore(path.join(root, 'credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
+    await providers.load()
+    chats.setModelProviders(providers)
+    const provider = await providers.save({
+      id: null, name: 'Gateway', preset: 'custom', agents: ['codex'], apiKey: 'fixture',
+      anthropic: null, openai: { responsesUrl: 'https://example.org/v1', chatUrl: null }, codexWebSocket: true,
+      models: [{ id: 'plain', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
+      defaultModel: 'plain', smallModel: 'plain'
+    })
+    const checkLaunch = async (session: string) => {
+      const sent = (method: string) => daemon.written(session).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      await waitFor(() => sent('initialize'))
+      expect(daemon.spawns.at(-1)?.args.join(' ')).toContain('supports_websockets=true')
+      daemon.emit(session, { id: 'antumi-init', result: {} })
+      await waitFor(() => sent('thread/start'))
+      daemon.emit(session, { id: 'antumi-thread', result: { thread: { id: session }, model: 'plain' } })
+    }
+    const chat = `pipe-${daemon.spawns.length + 1}`
+    const starting = chats.create('codex', [], false, { modelProvider: provider.id })
+    await checkLaunch(chat)
+    await starting
+    ready = [{ agent: 'codex', modelProvider: provider.id }]
+    await chats.send(parentId, 'Delegate')
+    const child = `pipe-${daemon.spawns.length + 1}`
+    const call = await profiles.dispatch(parentId, { agent: 'codex', modelProvider: provider.id }, 'Review')
+    complete(chats.get(parentId).sessionId!, 'Delegated')
+    await checkLaunch(child)
+    await waitFor(() => store.call(call.id).state === 'running')
+    await profiles.cancelForParent(parentId)
+  })
+
   it('checks a provider delegation speed against the selected model before queuing it', async () => {
     const credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()
@@ -1675,7 +1709,7 @@ describe('reusable agent roles and delegated work', () => {
       const call = await profiles.dispatch(parentId, developer.id, 'Edit', 'e', 'worktree')
       await waitFor(() => store.call(call.id).state === 'running')
       expect(profiles.callOpen(call.id)).toBe(true)
-      expect(profiles.worktreeCalls()).toEqual([{ dir: store.call(call.id).worktree!.dir, id: call.id, parentId, conversationId: call.conversationId, open: true }])
+      expect(profiles.worktreeCalls()).toEqual([{ dir: store.call(call.id).worktree!.dir, id: call.id, parentId, conversationId: call.conversationId, open: true, endedAt: expect.any(Number) }])
       await expect(profiles.confirmCallClosed(call.id)).rejects.toMatchObject({ reason: 'delegation-open' })
       await profiles.cancel(parentId, call.id)
       expect(store.call(call.id)).toMatchObject({ state: 'cancelled', worktree: { outcome: { commits: 0, changes: 0 } } })

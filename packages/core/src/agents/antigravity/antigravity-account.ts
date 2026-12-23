@@ -6,7 +6,7 @@ import type { AccountSupport } from '../agent-adapter'
 import { antigravityBrowserEnv } from './antigravity-browser'
 import { requireAntigravity } from './antigravity-runtime'
 import { type AntigravityBackend, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, defaultGeminiHome, agyCliCommand, ensureOAuthSettings, requireAgyCli } from './antigravity-backend'
-import { hasAnyAntigravityCredential, readAntigravityIdentity, syncAfterAntigravityLogin } from './antigravity-credentials'
+import { clearAntigravityCredentials, hasAnyAntigravityCredential, readAntigravityIdentity, syncAfterAntigravityLogin } from './antigravity-credentials'
 
 async function prepare(home: string): Promise<void> {
   const own = defaultGeminiHome()
@@ -148,6 +148,8 @@ export const antigravityAccounts: AccountSupport = {
   env: (home) => ({ GEMINI_HOME: home }),
   prepare,
   beforeRemove,
+  // Only the files Antumi has the two backends keep: agy's own sign-in (standaloneAgyCliTokenFiles) is the user's.
+  signOutOwn: () => clearAntigravityCredentials(),
   identity: async (home) => ({ email: (await readAntigravityIdentity(home)).email }),
   login: [],
   logout: [],

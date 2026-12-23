@@ -2,16 +2,16 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  BRIDGE_CLOSE, BRIDGE_INVITATION_MAX, BRIDGE_PASS_MAX, base64url, bridgeCodeKey, bridgeCodeProof, bridgeHelloSecret, bridgeKeyId, bridgeSignedText, ed25519Verifies,
-  fromBase64url, isBridgeCode, isBridgeKey, bridgeNodes, parsedBridgeMessage, validAddress, validLabel, type BridgeControl, type BridgeMode, type BridgeNode, type BridgeRefusal
+  BRIDGE_CLOSE, BRIDGE_INVITATION_MAX, base64url, bridgeCodeKey, bridgeCodeProof, bridgeHelloSecret, bridgeKeyId, bridgeSignedText, ed25519Verifies,
+  fromBase64url, isBridgeCode, isBridgeKey, parsedBridgeMessage, validAddress, validLabel, type BridgeMode, type BridgeRefusal
 } from './bridge-protocol'
-import { isInvitationId, verifyInvitation, verifyPass, type VerifiedPass } from './bridge-pass'
+import { isInvitationId, verifyInvitation } from './bridge-invitation'
 
 // Who the bridge lets in (docs/MOBILE.md). The bridge asks only `admit`; where a computer's right to
 // be here comes from (first come in open mode, an invitation in token mode, the shared code in code
-// mode, an issuer's pass) is decided here alone.
+// mode) is decided here alone.
 
-export type BridgeSource = 'open' | 'legacy' | 'token' | 'pass' | 'code'
+export type BridgeSource = 'open' | 'legacy' | 'token' | 'code'
 
 // A version 1 computer is known by its secret's hash, a version 2 one by its key. `removed` is a
 // tombstone: neither the id nor the key comes back.
@@ -26,9 +26,6 @@ export type BridgeRecord = {
   // In place of the bridge's defaults (bridge-meter.ts): bytes a second, bytes a period; 0 for none.
   limit?: { rate?: number; monthly?: number }
   usage?: BridgeUsage
-  // A computer let in by a pass: whose, and until when (ms). It needs a valid pass every time it connects.
-  issuer?: string
-  passExp?: number
   // The id of the invitation it joined with.
   invite?: string
 }
@@ -44,20 +41,15 @@ export type BridgeConfig = {
   address?: string
   limits?: { rate?: number; monthly?: number; slowRate?: number }
   cap?: { monthly?: number; resetDay?: number; rate?: number; phones?: number }
-  // Public keys whose passes let a computer in (bridge-pass.ts), and whose invitations too where
-  // `invites` is set.
+  // Public keys whose invitations let a computer in (bridge-invitation.ts), where `invites` is set.
   issuers?: BridgeIssuer[]
   // The shared code's key (bridgeCodeKey); the code itself is never kept.
   codeKey?: string
 }
 
-// Inviting is its own permission: a node trusts its sponsor's key for passes, and an invitation
-// would let a computer settle there for good.
+// `invites` is absent from an issuer trusted before inviting was its own permission, or one it was
+// taken from; such an issuer lets no one in.
 export type BridgeIssuer = { key: string; name?: string; invites?: true }
-
-// What the owner hands a computer through this bridge (its home bridge): a pass and the bridges
-// to use it at. This bridge passes the pass on unread; it may not trust its issuer itself.
-export type BridgeGrant = { pass: string; exp: number; nodes: BridgeNode[] }
 
 export type BridgeState = {
   records: Record<string, BridgeRecord>
@@ -65,14 +57,13 @@ export type BridgeState = {
   invites: Record<string, number>
   config: BridgeConfig
   usage?: BridgeUsage
-  grants?: Record<string, BridgeGrant>
 }
 
-export type BridgeStateFile = 'computers' | 'invites' | 'config' | 'usage' | 'grants'
+export type BridgeStateFile = 'computers' | 'invites' | 'config' | 'usage'
 
 export type ParsedHello =
   | { version: 1; secret: string }
-  | { version: 2; key: string; signature: string; token?: string; secret?: string; pass?: string; code?: string }
+  | { version: 2; key: string; signature: string; token?: string; secret?: string; code?: string }
 
 // `draining`: the bridge is near its monthly cap and takes no computer it does not know yet.
 export type HelloCheck = { host: string; nonce: string; purpose: string; draining?: boolean }
@@ -96,13 +87,11 @@ export function readHello(text: string): ParsedHello | null {
     const secret = bridgeHelloSecret(text)
     return secret ? { version: 1, secret } : null
   }
-  const { key, signature, token, secret, pass, code } = message
+  const { key, signature, token, secret, code } = message
   if (!isBridgeKey(key)) return null
   if (typeof signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(signature)) return null
-  if (pass !== undefined && (typeof pass !== 'string' || pass.length > BRIDGE_PASS_MAX)) return null
   if (code !== undefined && (typeof code !== 'string' || code.length > 64)) return null
   const hello: ParsedHello = { version: 2, key, signature }
-  if (pass) hello.pass = pass
   if (code) hello.code = code
   if (typeof token === 'string' && token.length > 0 && token.length <= BRIDGE_INVITATION_MAX) hello.token = token
   if (typeof secret === 'string' && secret.length >= 32 && secret.length <= 100) hello.secret = secret
@@ -124,7 +113,6 @@ export class BridgeAdmission {
   readonly records: Map<string, BridgeRecord>
   readonly invites: Map<string, number>
   readonly config: BridgeConfig
-  readonly grants: Map<string, BridgeGrant>
   // The whole bridge's use this period; bridge-meter.ts keeps it.
   usage: BridgeUsage | undefined
   private readonly keys = new Map<string, string>()
@@ -135,7 +123,6 @@ export class BridgeAdmission {
     this.records = new Map(Object.entries(options.records ?? {}))
     this.invites = new Map(Object.entries(options.invites ?? {}))
     this.config = { mode: 'open', ...options.config }
-    this.grants = new Map(Object.entries(options.grants ?? {}))
     this.usage = options.usage
     for (const [id, record] of this.records) if (record.key) this.keys.set(record.key, id)
   }
@@ -145,11 +132,10 @@ export class BridgeAdmission {
   }
 
   // What a challenge offers: invitations only once an issuer may invite, the code only where a
-  // credential is needed and one is set, passes only once an issuer is trusted.
+  // credential is needed and one is set.
   accepts(): string[] {
     return [
-      ...(this.issuerKeys(true).length ? ['token'] : []), ...(this.config.codeKey && this.mode !== 'open' ? ['code'] : []),
-      ...(this.issuerKeys().length ? ['pass'] : [])
+      ...(this.issuerKeys().length ? ['token'] : []), ...(this.config.codeKey && this.mode !== 'open' ? ['code'] : [])
     ]
   }
 
@@ -174,14 +160,7 @@ export class BridgeAdmission {
     if (owner !== undefined && this.records.get(owner)?.removed) return { refusal: BRIDGE_CLOSE.removed }
     if (record?.key) {
       if (record.key !== hello.key) return { refusal: BRIDGE_CLOSE.keyMismatch }
-      if (record.source !== 'pass') return { record: this.seen(record) }
-      // A pass computer shows a pass each time it connects; its other sockets ride on the last one.
-      if (!creating) return this.passExpired(record) ? { refusal: BRIDGE_CLOSE.passExpired } : { record: this.seen(record) }
-      const verified = this.pass(hello.pass, hello.key)
-      if ('refusal' in verified) return verified
-      this.renewed(record, verified)
-      record.seenAt = this.now()
-      return { record }
+      return { record: this.seen(record) }
     }
     if (owner !== undefined) return { refusal: BRIDGE_CLOSE.keyMismatch }
     if (record) {
@@ -203,19 +182,12 @@ export class BridgeAdmission {
     // Before an invitation is spent on it.
     if (check.draining) return { refusal: BRIDGE_CLOSE.draining }
     if (this.full()) return { refusal: BRIDGE_CLOSE.full }
-    // Tried before an invitation, which an invalid pass leaves unspent. A bridge that trusts no issuer
-    // ignores passes, as it always did.
-    if (hello.pass && this.issuerKeys().length) {
-      const verified = this.pass(hello.pass, hello.key)
-      if ('refusal' in verified) return verified
-      return this.add(id, { key: hello.key, label: verified.name, source: 'pass', issuer: verified.issuer, passExp: verified.exp })
-    }
     const credential = this.credential(hello, signed)
     if ('refusal' in credential) return credential
     return this.add(id, { key: hello.key, source: 'open', ...credential })
   }
 
-  // What lets a new computer in, past a pass. An invitation is tried when given, and in open mode,
+  // What lets a new computer in. An invitation is tried when given, and in open mode,
   // where none is needed; else the code's proof, where a code is set and the mode needs a credential.
   private credential(hello: Extract<ParsedHello, { version: 2 }>, signed: string): Pick<BridgeRecord, 'label' | 'source' | 'invite'> | { refusal: BridgeRefusal } {
     if (this.mode === 'open' || hello.token) return this.invitation(hello.token)
@@ -228,31 +200,8 @@ export class BridgeAdmission {
     return { refusal: this.mode === 'code' ? BRIDGE_CLOSE.codeRequired : BRIDGE_CLOSE.tokenRequired }
   }
 
-  private issuerKeys(inviting = false): string[] {
-    return (this.config.issuers ?? []).filter((issuer) => !inviting || issuer.invites).map((issuer) => issuer.key)
-  }
-
-  private pass(pass: string | undefined, key: string): VerifiedPass | { refusal: BridgeRefusal } {
-    return pass ? verifyPass(pass, key, this.issuerKeys(), this.now()) : { refusal: BRIDGE_CLOSE.passInvalid }
-  }
-
-  private renewed(record: BridgeRecord, verified: VerifiedPass): void {
-    Object.assign(record, { label: verified.name, issuer: verified.issuer, passExp: verified.exp })
-    this.save('computers')
-  }
-
-  passExpired(record: BridgeRecord): boolean {
-    return record.source === 'pass' && (record.passExp ?? 0) <= this.now()
-  }
-
-  // A newer pass sent on a connected computer's control socket; one that is not valid is ignored.
-  renew(id: string, pass: string): boolean {
-    const record = this.records.get(id)
-    if (!record?.key || record.removed || record.source !== 'pass') return false
-    const verified = verifyPass(pass, record.key, this.issuerKeys(), this.now())
-    if ('refusal' in verified) return false
-    this.renewed(record, verified)
-    return true
+  private issuerKeys(): string[] {
+    return (this.config.issuers ?? []).filter((issuer) => issuer.invites).map((issuer) => issuer.key)
   }
 
   issuers(): BridgeIssuer[] {
@@ -260,26 +209,27 @@ export class BridgeAdmission {
   }
 
   // Adding a known key renames it when a name is given, and gives or takes the right to invite when
-  // `invites` is given.
+  // `invites` is given. A new one must be allowed to invite: that is all an issuer is trusted for here.
   addIssuer(key: string, name?: string, invites?: boolean): void {
     if (!isBridgeKey(key) || fromBase64url(key).length !== 32) throw new BridgeAdminError('invalid', 'an issuer is its public key: 43 characters of base64url')
     if (name !== undefined && !validLabel(name)) throw new BridgeAdminError('invalid', 'a name is 1 to 64 characters, without control characters or surrounding spaces')
     const issuers = this.config.issuers ?? []
     const known = issuers.find((issuer) => issuer.key === key)
     if (!known && issuers.length >= MAX_ISSUERS) throw new BridgeAdminError('invalid', `at most ${MAX_ISSUERS} issuers`)
+    if (!known && !invites) throw new BridgeAdminError('invalid', 'this bridge takes only invitations from an issuer: add it with --invites')
     if (known) {
       if (name !== undefined) known.name = name
       if (invites === true) known.invites = true
       else if (invites === false) delete known.invites
     } else {
-      issuers.push({ key, ...(name === undefined ? {} : { name }), ...(invites ? { invites: true } : {}) })
+      issuers.push({ key, ...(name === undefined ? {} : { name }), invites: true })
     }
     this.config.issuers = issuers
     this.save('config')
   }
 
-  // By key or name; returns the key, whose computers the bridge then cuts off.
-  removeIssuer(target: string): string {
+  // By key or name. The computers its invitations let in stay: each is known by its key.
+  removeIssuer(target: string): void {
     const issuers = this.config.issuers ?? []
     const matches = issuers.filter((issuer) => issuer.key === target || issuer.name === target)
     if (matches.length > 1) throw new BridgeAdminError('ambiguous', `more than one issuer is named "${target}"; use its key`)
@@ -289,7 +239,6 @@ export class BridgeAdmission {
     if (left.length) this.config.issuers = left
     else delete this.config.issuers
     this.save('config')
-    return key
   }
 
   // In token and code mode an invitation given must be valid; in open mode one is used when valid and
@@ -298,7 +247,7 @@ export class BridgeAdmission {
   private invitation(token: string | undefined): Pick<BridgeRecord, 'label' | 'source' | 'invite'> | { refusal: BridgeRefusal } {
     const required = this.mode !== 'open'
     if (!token) return required ? { refusal: BRIDGE_CLOSE.tokenRequired } : {}
-    const verified = verifyInvitation(token, this.issuerKeys(true), this.now())
+    const verified = verifyInvitation(token, this.issuerKeys(), this.now())
     if ('refusal' in verified) return required ? verified : {}
     if (this.spent(verified.id)) return required ? { refusal: BRIDGE_CLOSE.tokenInvalid } : {}
     this.invites.set(verified.id, verified.exp)
@@ -408,7 +357,6 @@ export class BridgeAdmission {
       record.removed = this.now()
       this.save('computers')
     }
-    if (this.grants.delete(id)) this.save('grants')
     return { id, label: record.label ?? null }
   }
 
@@ -424,42 +372,6 @@ export class BridgeAdmission {
     return { id, label }
   }
 
-  // A computer not removed, for a grant.
-  private granted(target: string): string {
-    const id = this.find(target)
-    if (this.records.get(id)?.removed) throw new BridgeAdminError('not-found', `no computer "${target}"`)
-    return id
-  }
-
-  setGrant(target: string, grant: { pass: unknown; exp: unknown; nodes: unknown }): { id: string; exp: number } {
-    const id = this.granted(target)
-    const { pass, exp } = grant
-    const nodes = bridgeNodes(grant.nodes)
-    if (typeof pass !== 'string' || !pass || pass.length > BRIDGE_PASS_MAX) throw new BridgeAdminError('invalid', `a pass is 1 to ${BRIDGE_PASS_MAX} characters`)
-    if (typeof exp !== 'number' || !Number.isSafeInteger(exp) || exp <= this.now()) throw new BridgeAdminError('invalid', 'exp is when the grant ends, in ms, later than now')
-    if (!nodes?.length) throw new BridgeAdminError('invalid', 'nodes are 1 to 8 of {address: host:port, name?}')
-    this.grants.set(id, { pass, exp, nodes })
-    this.save('grants')
-    return { id, exp }
-  }
-
-  clearGrant(target: string): { id: string } {
-    const id = this.granted(target)
-    if (this.grants.delete(id)) this.save('grants')
-    return { id }
-  }
-
-  // What to tell the computer of its grant: nothing if it never had one, a withdrawal once it ran out.
-  grantMessage(id: string): BridgeControl | null {
-    const grant = this.grants.get(id)
-    if (!grant) return null
-    return grant.exp > this.now() ? { type: 'grant', ...grant } : { type: 'grant', nodes: [] }
-  }
-
-  grantList(): { id: string; exp: number; nodes: number }[] {
-    return [...this.grants].map(([id, grant]) => ({ id, exp: grant.exp, nodes: grant.nodes.length }))
-  }
-
   private labelFree(label: string): void {
     const taken = [...this.records.values()].some((record) => !record.removed && record.label === label)
     if (taken) throw new BridgeAdminError('label-taken', `the name "${label}" is in use`)
@@ -470,9 +382,7 @@ export class BridgeAdmission {
     return {
       records: Object.fromEntries(this.records), config: this.config, usage: this.usage,
       // A spent id is forgotten once its invitation could no longer be used anyway.
-      invites: Object.fromEntries([...this.invites].filter(([, exp]) => exp > now)),
-      // A grant that ran out is dropped as the file is next written.
-      grants: Object.fromEntries([...this.grants].filter(([, grant]) => grant.exp > now))
+      invites: Object.fromEntries([...this.invites].filter(([, exp]) => exp > now))
     }
   }
 
@@ -496,16 +406,16 @@ function entries(value: unknown): [string, unknown][] {
 // Version 1 wrote `{hash, seenAt}`; later fields are optional, so both read the same way.
 export function readRecord(value: unknown): BridgeRecord | null {
   const fields = Object.fromEntries(entries(value))
-  const { hash, key, label, source, seenAt, addedAt, removed, limit, usage, issuer, passExp, invite } = fields
+  const { hash, key, label, source, seenAt, addedAt, removed, limit, usage, invite } = fields
   if (typeof seenAt !== 'number') return null
   if (typeof hash !== 'string' && typeof key !== 'string') return null
+  // Let in for a while by a pass: not known by its key alone.
+  if (source === 'pass' && typeof removed !== 'number') return null
   const record: BridgeRecord = { seenAt }
   if (typeof hash === 'string') record.hash = hash
   if (typeof key === 'string') record.key = key
   if (validLabel(label)) record.label = label
-  record.source = source === 'open' || source === 'token' || source === 'pass' || source === 'code' ? source : 'legacy'
-  if (isBridgeKey(issuer)) record.issuer = issuer
-  if (typeof passExp === 'number') record.passExp = passExp
+  record.source = source === 'open' || source === 'token' || source === 'code' ? source : 'legacy'
   if (isInvitationId(invite)) record.invite = invite
   if (typeof addedAt === 'number') record.addedAt = addedAt
   if (typeof removed === 'number') record.removed = removed
@@ -532,12 +442,6 @@ function amounts<K extends string>(value: unknown, names: K[]): Partial<Record<K
   return Object.keys(found).length ? found : undefined
 }
 
-function readGrant(value: unknown): BridgeGrant | null {
-  const { pass, exp, nodes } = Object.fromEntries(entries(value))
-  const read = bridgeNodes(nodes)
-  return typeof pass === 'string' && typeof exp === 'number' && read ? { pass, exp, nodes: read } : null
-}
-
 export function readConfig(value: unknown): BridgeConfig {
   const { mode, address, limits, cap, issuers, codeKey } = Object.fromEntries(entries(value))
   const hasCode = typeof codeKey === 'string' && /^[A-Za-z0-9_-]{43}$/.test(codeKey)
@@ -559,32 +463,25 @@ export function readConfig(value: unknown): BridgeConfig {
 }
 
 // What the data directory holds. A computer not seen for half a year is forgotten and taken as new
-// if it comes back, unless the owner named it or removed it: those are kept until the owner acts. A
-// pass computer's name is its issuer's, so it is forgotten like an unnamed one.
+// if it comes back, unless the owner named it or removed it: those are kept until the owner acts.
 export function readBridgeState(dir: string, now = Date.now()): BridgeState {
   const records: Record<string, BridgeRecord> = {}
   for (const [id, value] of entries(readJson(path.join(dir, 'computers.json')))) {
     const record = readRecord(value)
-    const kept = record && (record.removed !== undefined || (record.label !== undefined && record.source !== 'pass') || now - record.seenAt < EXPIRE_MS)
+    const kept = record && (record.removed !== undefined || record.label !== undefined || now - record.seenAt < EXPIRE_MS)
     if (record && kept) records[id] = record
   }
   const invites: Record<string, number> = {}
   for (const [id, exp] of entries(readJson(path.join(dir, 'invites.json')))) {
     if (isInvitationId(id) && typeof exp === 'number' && exp > now) invites[id] = exp
   }
-  const grants: Record<string, BridgeGrant> = {}
-  for (const [id, value] of entries(readJson(path.join(dir, 'grants.json')))) {
-    const grant = readGrant(value)
-    if (grant && records[id] && !records[id].removed) grants[id] = grant
-  }
   const usage = readUsage(readJson(path.join(dir, 'usage.json')))
-  return { records, invites, config: readConfig(readJson(path.join(dir, 'config.json'))), grants, ...(usage ? { usage } : {}) }
+  return { records, invites, config: readConfig(readJson(path.join(dir, 'config.json'))), ...(usage ? { usage } : {}) }
 }
 
 export function writeBridgeFile(dir: string, file: BridgeStateFile, state: BridgeState): void {
   const target = path.join(dir, `${file}.json`)
-  const content = file === 'computers' ? state.records : file === 'invites' ? state.invites : file === 'config' ? state.config
-    : file === 'grants' ? state.grants ?? {} : state.usage ?? null
+  const content = file === 'computers' ? state.records : file === 'invites' ? state.invites : file === 'config' ? state.config : state.usage ?? null
   mkdirSync(dir, { recursive: true })
   writeFileSync(`${target}.partial`, JSON.stringify(content), { mode: 0o600 })
   renameSync(`${target}.partial`, target)

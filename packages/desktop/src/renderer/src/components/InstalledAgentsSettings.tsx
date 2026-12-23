@@ -17,7 +17,7 @@ import { agentReadinessText } from '../agent-readiness-text'
 import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
 import { ClaudeRuntimeFields, claudeRuntimeShown } from './ClaudeRuntimeSettings'
-import { CodexRuntimeFields, promptSuggestionsShown } from './PromptSuggestionsSetting'
+import { CodexRuntimeFields, codexRuntimeShown } from './CodexRuntimeSettings'
 import { useAgentCatalog } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { StatusDot, type RowStatus } from './RowStatus'
@@ -26,7 +26,7 @@ import { StartupTimeoutControl } from './StartupTimeoutSetting'
 // Settings only some agents have, shown in their runtime dialog under the default model.
 const agentRunFields: Partial<Record<AgentKind, { Fields: () => ReactNode; shown: (settings: ChatSettings) => boolean }>> = {
   claude: { Fields: ClaudeRuntimeFields, shown: claudeRuntimeShown },
-  codex: { Fields: CodexRuntimeFields, shown: (settings) => promptSuggestionsShown('codex', settings) }
+  codex: { Fields: CodexRuntimeFields, shown: codexRuntimeShown }
 }
 
 // How an agent runs, behind the gear on its row: which backend (`backend` is the check's runtime,

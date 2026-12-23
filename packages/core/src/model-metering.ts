@@ -62,6 +62,48 @@ export function claudeMetering(frame: unknown, model: string | null, requests: r
   return { models, calls: result.num_turns ?? null, callsEstimated: result.num_turns === undefined, reportedCostUsd: result.total_cost_usd ?? null }
 }
 
+const COUNTERS = ['inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens'] as const
+
+// Claude reports modelUsage and total_cost_usd as running totals of the session, a resumed one's
+// going on from before, while `usage` is the turn's own. This tells the turns apart.
+export class ClaudeTurnMeter {
+  private readonly totals = new Map<string, z.infer<typeof ClaudeModelUsage>>()
+  private cost = 0
+  private started = false
+
+  turn(frame: unknown, model: string | null, requests: readonly { model: string | null; input: number }[] = []): ModelMetering | undefined {
+    const parsed = ClaudeResult.safeParse(frame)
+    if (!parsed.success) return undefined
+    const { modelUsage = {}, total_cost_usd: cost, ...result } = parsed.data
+    const own = Object.entries(modelUsage).flatMap(([name, total]) => {
+      const before = this.totals.get(name)
+      this.totals.set(name, total)
+      // A count that went down started over.
+      if (!before || COUNTERS.some((counter) => total[counter] < before[counter])) return [[name, total] as const]
+      if (COUNTERS.every((counter) => total[counter] === before[counter])) return []
+      return [[name, {
+        inputTokens: total.inputTokens - before.inputTokens, outputTokens: total.outputTokens - before.outputTokens,
+        cacheReadInputTokens: total.cacheReadInputTokens - before.cacheReadInputTokens,
+        cacheCreationInputTokens: total.cacheCreationInputTokens - before.cacheCreationInputTokens,
+        ...(total.costUSD === undefined ? {} : { costUSD: Math.max(0, total.costUSD - (before.costUSD ?? 0)) })
+      }] as const]
+    })
+    const spent = cost === undefined ? undefined : cost < this.cost ? cost : cost - this.cost
+    if (cost !== undefined) this.cost = cost
+    const first = !this.started
+    this.started = true
+    // What a resumed session had used before is unknown at its first turn, so totals beyond the
+    // turn's own usage are left out there.
+    const { usage } = result
+    if (first && usage?.input_tokens !== undefined) {
+      const turn = usage.input_tokens + (usage.output_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+      const total = own.reduce((sum, [, tokens]) => sum + COUNTERS.reduce((all, counter) => all + tokens[counter], 0), 0)
+      if (total > turn) return claudeMetering(result, model, requests)
+    }
+    return claudeMetering({ ...result, modelUsage: Object.fromEntries(own), ...(spent === undefined ? {} : { total_cost_usd: spent }) }, model, requests)
+  }
+}
+
 function json(text: string): unknown {
   try { return JSON.parse(text) } catch { return null }
 }

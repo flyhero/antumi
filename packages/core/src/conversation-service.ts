@@ -311,6 +311,7 @@ export class ConversationService {
   private userBrowser: boolean | undefined
   private userTodos = true
   private claudeAutoCompactWindow: number | null = null
+  private codexContext: { window?: number; compactLimit?: number } = {}
   private isolatedHistory: Record<string, boolean> = {}
   private agentDefaultModels: Partial<Record<AgentKind, AgentDefaultModel>> = {}
   private agentStartTimeoutSeconds: Partial<Record<AgentKind, number>> = {}
@@ -530,6 +531,11 @@ export class ConversationService {
     this.claudeAutoCompactWindow = tokens
   }
 
+  // Read at each start; null leaves Codex's own configuration.
+  setCodexContext(window: number | null, compactLimit: number | null): void {
+    this.codexContext = { ...(window === null ? {} : { window }), ...(compactLimit === null ? {} : { compactLimit }) }
+  }
+
   setIsolatedHistory(enabled: Record<string, boolean>): void {
     for (const agent of Object.keys({ ...this.isolatedHistory, ...enabled })) {
       if (isAgentKind(agent) && Boolean(this.isolatedHistory[agent]) !== Boolean(enabled[agent])) this.invalidateCli(agent)
@@ -703,7 +709,7 @@ export class ConversationService {
           // has already read the key that was just rotated away. The mark below stays either way, for a start
           // after this one.
           const launching = this.launching.get(conversation.id)
-          if (launching && !launching.opening) launching.cancel = new Rejection('provider-route-busy', '服务商的 key 已更换，请重试')
+          if (launching && !launching.opening) launching.cancel = new Rejection('provider-route-busy', '模型服务商的 key 已更换，请重试')
           for (const { agent, stage } of affected) await this.markLaunchHome(agent, conversation.id, stage)
           continue
         }
@@ -734,7 +740,7 @@ export class ConversationService {
     const explicit = this.store.chatOptions(conversation.id).providerExplicit
     const changed = explicit && (previous?.route?.providerId ?? null) !== chosen
     const decision = decideRoute(chosen, agent, rerouted || changed ? null : previous, resolved)
-    return explicit && chosen && decision.kind === 'own' ? { kind: 'unavailable', message: '所选服务商不服务这个 Agent，请选择其他服务商' } : decision
+    return explicit && chosen && decision.kind === 'own' ? { kind: 'unavailable', message: '所选模型服务商不服务这个 Agent，请选择其他模型服务商' } : decision
   }
 
   // The provider whose models an agent picks from here, where it runs on one.
@@ -760,9 +766,9 @@ export class ConversationService {
   // A provider a new conversation is to start on: one that has a key and serves its agent.
   private requireProvider(providerId: string, agent: AgentKind): void {
     const resolved = this.providers?.resolve(providerId)
-    if (!resolved) throw new Rejection('model-provider-unavailable', '服务商不存在或没有 API Key')
+    if (!resolved) throw new Rejection('model-provider-unavailable', '模型服务商不存在或没有 API Key')
     if (!providerEndpoint(resolved.provider, agent)) {
-      throw new Rejection('model-provider-agent-unsupported', `服务商「${resolved.provider.name}」不服务这个 Agent`)
+      throw new Rejection('model-provider-agent-unsupported', `模型服务商「${resolved.provider.name}」不服务这个 Agent`)
     }
   }
 
@@ -931,6 +937,7 @@ export class ConversationService {
     if (!(await lstat(directory)).isDirectory()) throw new Rejection('visualization-path-invalid')
     return directory
   }
+  latestMessages(id: string, limit: number): ConversationMessage[] { this.get(id); return this.store.latestMessages(id, limit) }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
 
   // What the agent answered to the message sent with this ref: its final reply as recorded; failing
@@ -1414,7 +1421,7 @@ export class ConversationService {
     // The provider is settled with the conversation: a later start may only name the same one,
     // unless it hands the task to another agent, who may run on another.
     if (existing && launch.modelProvider !== undefined && launch.modelProvider !== (existing.modelProvider ?? null)) {
-      throw new Rejection('model-provider-fixed', '任务的服务商在第一次启动时已定下')
+      throw new Rejection('model-provider-fixed', '任务的模型服务商在第一次启动时已定下')
     }
     const rerouted = launch.handoffProvider !== undefined
     const provider = rerouted ? launch.handoffProvider ?? null : existing ? undefined : launch.modelProvider ?? null
@@ -2297,7 +2304,7 @@ export class ConversationService {
       const released = launch.providerSwitch === true ? [] : this.stagesToRelease(id, agent, decision.kind === 'provider' ? decision.route : null)
       for (const stage of released) {
         if (!(await this.releaseLaunchHome(stage.agent, id, stage, 'route'))) {
-          throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+          throw new Rejection('provider-route-busy', '上一个模型服务商的网关还没退出，请稍后再试')
         }
       }
       launch.beforeStart?.()
@@ -2610,6 +2617,7 @@ export class ConversationService {
       ...(userMcp.length ? { userMcp } : {}),
       ...(this.userBrowser === undefined ? {} : { userBrowser: this.userBrowser }),
       ...(!current.channel && this.claudeAutoCompactWindow !== null ? { claudeAutoCompactWindow: this.claudeAutoCompactWindow } : {}),
+      ...(current.channel ? {} : { codexContext: this.codexContext }),
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       // Delegated sub-conversations still show their own step progress, while group panelists only chat.
       stepProgress: !current.discussionId,
@@ -2718,7 +2726,7 @@ export class ConversationService {
       }
       if (pending) pending.opening = null
       const retired = this.rememberedOnProvider(this.store.chatOptions(id)[agent], opened.options.providerModels, adapterOf(agent))
-      if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
+      if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `模型服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
       if (retiredMode) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'warning',
         text: '旧的「自动」权限已停用。当前使用 workspace-write，请在权限菜单确认或重新选择。' })
       if (recoveryFailure && recovery) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', text: recovery.notice })
@@ -3358,7 +3366,7 @@ export class ConversationService {
         || this.store.pendingLaunch(id) !== null
         || Boolean(latest.sessionId && !this.chats.idle(id))
     }
-    if (busy()) throw new Rejection('chat-busy', '请在回合、后台任务或启动结束后切换服务商')
+    if (busy()) throw new Rejection('chat-busy', '请在回合、后台任务或启动结束后切换模型服务商')
     this.pickedProvider(current.agent, modelProvider)
     await this.validateStartOptions(current.agent, {}, modelProvider ?? undefined)
     if (busy()) throw new Rejection('chat-busy')
@@ -3372,7 +3380,7 @@ export class ConversationService {
       // environment, so the new route may not start until the old gateway is proved gone.
       const stage = this.store.latestStage(id, current.agent)
       if (!(await this.releaseLaunchHome(current.agent, id, stage, 'route'))) {
-        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+        throw new Rejection('provider-route-busy', '上一个模型服务商的网关还没退出，请稍后再试')
       }
       const previousOptions = this.store.chatOptions(id)
       const previousProvider = current.modelProvider ?? null
@@ -5136,7 +5144,7 @@ function quickProviderOf(decision: RouteDecision): QuickProvider | undefined {
   const { route, apiKey } = decision
   // The user may keep these off a provider whose accounts must not see more than the agent sends.
   if (route.smallJobs === 'account') return undefined
-  if (route.smallJobs === 'off') throw new Rejection('model-provider-small-jobs-off', `服务商「${route.name}」设置了不做标题、翻译这类小任务`)
+  if (route.smallJobs === 'off') throw new Rejection('model-provider-small-jobs-off', `模型服务商「${route.name}」设置了不做标题、翻译这类小任务`)
   return { endpoint: { wire: route.wire, baseUrl: route.baseUrl, anthropic: route.anthropic }, apiKey, model: route.smallModel, routeKey: route.key, headers: route.headers ?? {} }
 }
 

@@ -1,4 +1,4 @@
-import { conversationProject, type Conversation, type Task } from '@antumi/protocol'
+import { conversationProject, type Conversation, type Discussion, type Task } from '@antumi/protocol'
 import { folderName } from './labels'
 
 type TaskProjects = Readonly<Record<string, Pick<Task, 'repos'>>>
@@ -11,12 +11,14 @@ export function conversationListProject(conversation: Conversation, tasks: TaskP
   return conversation.projectGroupPath ?? task?.repos[0]?.path ?? conversationProject(conversation)
 }
 
-// The projects a list can be narrowed to, by folder name, the full path parting the same names.
-export function listedProjects(conversations: readonly Conversation[], tasks: TaskProjects, locale: string): string[] {
+// The projects a list can be narrowed to, by folder name, the full path parting the same names. A
+// group chat is listed under its first one.
+export function listedProjects(conversations: readonly Conversation[], tasks: TaskProjects, locale: string, discussions: readonly Pick<Discussion, 'projectPaths'>[] = []): string[] {
   const paths = new Set<string>()
   for (const conversation of conversations) {
     const path = conversationListProject(conversation, tasks)
     if (path) paths.add(path)
   }
+  for (const { projectPaths: [path] } of discussions) if (path) paths.add(path)
   return [...paths].sort((a, b) => folderName(a).localeCompare(folderName(b), locale) || a.localeCompare(b, locale))
 }

@@ -158,6 +158,7 @@ export const ModelProvider = z.object({
   modelsFromPreset: z.boolean().optional(),
   // Older cores leave these out: no headers, small jobs on the provider.
   headers: ProviderHeaders.optional(),
+  codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional(),
   hasKey: z.boolean(),
   revision: z.number().int().nonnegative(),
@@ -189,6 +190,7 @@ export const ModelProviderInput = z.object({
   apiKey: z.string().trim().min(1).max(4096).nullable(),
   // Left out (an older client), what was saved stays.
   headers: ProviderHeaders.optional(),
+  codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional()
 })
 export type ModelProviderInput = z.infer<typeof ModelProviderInput>
@@ -275,6 +277,7 @@ export const ProviderRoute = z.object({
   smallModel: z.string(),
   // Absent on stages that ran before them: no headers, small jobs on the provider.
   headers: ProviderHeaders.optional(),
+  codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional()
 })
 export type ProviderRoute = z.infer<typeof ProviderRoute>

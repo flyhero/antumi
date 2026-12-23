@@ -1,4 +1,4 @@
-import { ClaudeTokenUsage, claudeMetering, withoutCost } from '../../model-metering'
+import { ClaudeTokenUsage, ClaudeTurnMeter, withoutCost } from '../../model-metering'
 import type { ChatModelRequest, FileRewind, ModelMetering } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordOutput, recordToolOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { randomUUID } from 'node:crypto'
@@ -483,6 +483,7 @@ export class ClaudeStream implements ChatDriver {
   // Output tokens of the running turn's messages so far, for the working line.
   private turnOutput = 0
   private readonly modelRequests = new Map<string, { model: string | null; input: number }>()
+  private readonly meter = new ClaudeTurnMeter()
   private turnMetering: ModelMetering | undefined
   // Subagents settled as finished, whether by their own report or by the CLI's count, and the last
   // thing each said while it worked (its frames come with parent_tool_use_id), which stands as its
@@ -1474,7 +1475,7 @@ export class ClaudeStream implements ChatDriver {
     // notification and ends it at once, the report already taken: no request, nothing said. That
     // one is left out, rather than shown as a turn of its own.
     const empty = state === 'completed' && this.turn?.resumed === true && !this.turn.assistant && result.num_turns === 0
-    const metering = claudeMetering(frame, this.currentModel()?.resolvedModel ?? this.reportedModel, [...this.modelRequests.values()])
+    const metering = this.meter.turn(frame, this.currentModel()?.resolvedModel ?? this.reportedModel, [...this.modelRequests.values()])
     this.turnMetering = metering && this.options.providerModels ? withoutCost(metering) : metering
     this.endTurn(state, error, result.duration_ms ?? null, at, usage, limit, empty)
   }

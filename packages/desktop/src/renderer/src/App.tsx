@@ -16,7 +16,7 @@ import { TaskChat } from './components/TaskChat'
 import { ConversationList } from './components/ConversationList'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
-import { compactTitleBar } from './desktop-bridge'
+import { canShowPet, compactTitleBar } from './desktop-bridge'
 import { COLLAPSED_NAVIGATION_WIDTH } from './sidebar-width'
 import { ConversationView } from './components/ConversationView'
 import { ConversationSplit } from './components/ConversationSplit'
@@ -240,7 +240,7 @@ export function App() {
       <PluginCommandNotice />
       <BackendLocationOverlay />
       <FeatureTour />
-      <AppPet />
+      {canShowPet() && <AppPet />}
       <AppDanmaku />
     </div>
   )

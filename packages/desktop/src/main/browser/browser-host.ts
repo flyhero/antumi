@@ -12,7 +12,7 @@ import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
 import { TabRegistry, type Tab } from './tabs'
 import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, nextSiteUserAgent, siteUserAgent, type SiteUserAgent, type SiteUserAgents } from './user-agent'
-import { applyViewport, deviceOf } from './viewport'
+import { applyViewport, applyViewportScale, deviceOf } from './viewport'
 import type { WindowSlot } from './window-slot'
 import { bindBrowserShortcuts } from './browser-shortcuts'
 import { browserContextMenuTemplate, type BrowserContextMenuLabels } from './browser-context-menu'
@@ -114,6 +114,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const captures = new Map<string, BrowserCapture>()
   const pluginPartitions = new Map<string, string>()
   const pluginRequests = new Map<string, Set<AbortController>>()
+  type ViewportScaleState = { applied: number; desired: number; seq: number; syncing: boolean; changing: boolean }
+  const viewportScales = new Map<string, ViewportScaleState>()
   // Windows the user opened from a page (a sign-in's popup), by the tab that opened them. They are
   // not tabs: the agent's tools never see them, they belong to the tab at the site gate, and they
   // close with it.
@@ -175,9 +177,42 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     pluginPartitions.delete(tab.id)
     awake.delete(tab.id)
     captures.delete(tab.id)
+    viewportScales.delete(tab.id)
     slot.tabClosed(tab.id)
     registry.remove(tab.id)
   }
+
+  // Keeps a held viewport's CDP display scale matched to the panel as it resizes or moves windows,
+  // coalescing rapid resize frames so only the latest scale is sent.
+  const syncViewportScale = (tabId: string, scale: number): void => {
+    const state = viewportScales.get(tabId)
+    if (!state) return
+    const target = scale > 0 && scale < 1 ? scale : 1
+    state.desired = target
+    if (state.syncing || state.changing || Math.abs(state.applied - target) < 1e-4) return
+    state.syncing = true
+    void (async () => {
+      try {
+        while (!state.changing && Math.abs(state.applied - state.desired) >= 1e-4) {
+          const next = state.desired
+          const seq = state.seq
+          const view = views.get(tabId)
+          if (!view || view.webContents.isDestroyed()) break
+          let tab: Tab
+          try { tab = registry.get(tabId) } catch { break }
+          if (!tab.viewport || tab.debugging) break
+          await applyViewportScale(view.webContents, tab.viewport, next)
+          if (state.seq !== seq) break
+          state.applied = next
+        }
+      } catch {
+        // The tab closed or detached its debugger while the panel was resizing.
+      } finally {
+        state.syncing = false
+      }
+    })()
+  }
+  slot.onViewportScale(syncViewportScale)
 
   // The window the user's click (or an agent's action in the tab the user is looking at) asked a
   // page to open for it, on the session of the tab that opened it, and remembered so the site gate
@@ -253,7 +288,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     gate.install(contents.session)
     followSiteUserAgent(contents, () => deviceOf(tabOf(contents.id)?.viewport ?? null) !== 'desktop')
     await contents.loadURL('about:blank')
-    let proxy = await startTabProxy(contents)
+    const scaleState: ViewportScaleState = { applied: 1, desired: 1, seq: 0, syncing: false, changing: false }
+    let proxy = await startTabProxy(contents, () => scaleState.applied)
     let browser = await chromium.connectOverCDP(proxy.endpoint).catch((error: unknown) => {
       proxy.close()
       contents.close()
@@ -266,7 +302,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       contents.close()
       throw new HostError('browser-unavailable', '标签页没有打开')
     }
-    if (viewport) await applyViewport(contents, viewport)
+    if (viewport) await applyViewport(contents, viewport, null, 1)
     let tab: Tab
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
@@ -274,11 +310,25 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (restoring) return restoring
       restoring = (async () => {
         if (!views.has(tab.id) || contents.isDestroyed()) return
-        proxy = await startTabProxy(contents)
+        proxy = await startTabProxy(contents, () => scaleState.applied)
         browser = await chromium.connectOverCDP(proxy.endpoint)
         const resumed = browser.contexts()[0]?.pages()[0]
         if (!resumed) throw new HostError('browser-unavailable', '无法恢复浏览器连接，请重新打开开发者工具后关闭')
         registry.replacePage(tab, resumed)
+        if (tab.viewport) {
+          scaleState.seq += 1
+          scaleState.changing = true
+          try {
+            const scale = slot.viewportScaleOf(tab.id, tab.viewport)
+            await applyViewport(contents, tab.viewport, tab.viewport, scale)
+            const applied = scale > 0 && scale < 1 ? scale : 1
+            scaleState.applied = applied
+            scaleState.desired = applied
+          } finally {
+            scaleState.changing = false
+          }
+          syncViewportScale(tab.id, slot.viewportScaleOf(tab.id, tab.viewport))
+        }
       })().finally(() => { restoring = null })
       return restoring
     }
@@ -307,12 +357,23 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       devtools,
       cancelCapture: () => capture.cancel(),
       setViewport: async (next) => {
-        await applyViewport(contents, next, tab.viewport)
-        registry.setViewport(tab, next)
+        scaleState.seq += 1
+        scaleState.changing = true
+        try {
+          const scale = next ? slot.viewportScaleOf(tab.id, next) : 1
+          await applyViewport(contents, next, tab.viewport, scale)
+          const applied = next && scale > 0 && scale < 1 ? scale : 1
+          scaleState.applied = applied
+          scaleState.desired = applied
+          registry.setViewport(tab, next)
+        } finally {
+          scaleState.changing = false
+        }
         slot.setViewport(tab.id, next)
       }
     }, viewport, userOwned)
     captures.set(tab.id, capture)
+    viewportScales.set(tab.id, scaleState)
     views.set(tab.id, view)
     if (partition !== PARTITION) pluginPartitions.set(tab.id, partition)
     slot.rest(view)
@@ -415,6 +476,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const shutdown = async () => {
     if (closing) return
     closing = true
+    slot.onViewportScale(null)
+    viewportScales.clear()
     for (const requests of pluginRequests.values()) for (const request of requests) request.abort()
     gate.cancelAll()
     tabSession.removeListener('will-download', onDownload)

@@ -12,7 +12,6 @@ import { resolveDoubaoClientVersions, type DoubaoClientVersions } from './doubao
 // signed request and no claim: the user checks in in the Doubao desktop app.
 
 const TIMEZONE = 'Asia/Shanghai'
-const DEFAULT_GROUP = 'pc_incentive_task_mvp_v3'
 const LAUNCH_PATH = '/alice/user/launch'
 const DETAIL_PATH = '/alice/ug/campaign/v3/detail/'
 const REQUEST_TIMEOUT_MS = 15_000
@@ -26,7 +25,7 @@ const Envelope = z.looseObject({
 
 const LaunchData = z.looseObject({
   ug_campaign_info: z.looseObject({
-    campaign_group_code: z.string().optional()
+    campaign_group_code: z.string().nullish()
   }).nullish()
 })
 
@@ -39,7 +38,7 @@ const DetailData = z.looseObject({
   tasks: z.array(z.looseObject({
     campaign_code: z.string().optional(),
     daily_checkin: DailyCheckin.nullish()
-  })).optional()
+  })).nullable()
 })
 
 function normalizeCode(code: number | string | undefined): number | null {
@@ -89,6 +88,13 @@ async function postReadOnly(session: DoubaoCliSession, versions: DoubaoClientVer
   return parsed.data
 }
 
+// An answer without a code is left to its data, which is checked next.
+function requireSuccess(answer: z.infer<typeof Envelope>): void {
+  const code = normalizeCode(answer.code)
+  if (code === null || code === 0) return
+  throw new UsageFetchError('request-failed', `豆包签到状态查询失败（错误码 ${code}）`, { serviceCode: code })
+}
+
 export async function readDoubaoCheckinStatus(deps: DoubaoCheckinDeps = {}): Promise<CheckinReading | 'unsupported-sign-in' | 'device-missing' | null> {
   const session = await (deps.readSession ?? readDoubaoCliSession)()
   if (session === 'unsupported-sign-in') return 'unsupported-sign-in'
@@ -96,15 +102,19 @@ export async function readDoubaoCheckinStatus(deps: DoubaoCheckinDeps = {}): Pro
   const versions = await (deps.resolveVersions ?? resolveDoubaoClientVersions)()
   if (!versions) return 'device-missing'
   const launch = await postReadOnly(session, versions, LAUNCH_PATH, { aid: DOUBAO_AID }, deps)
-  const group = LaunchData.safeParse(launch.data).data?.ug_campaign_info?.campaign_group_code?.trim() || DEFAULT_GROUP
+  requireSuccess(launch)
+  // Only an answer that was understood says there is no campaign: anything else is a failed query, which can be retried.
+  const launched = LaunchData.safeParse(launch.data)
+  if (!launched.success) throw new UsageFetchError('request-failed', '豆包签到活动信息无法识别')
+  const group = launched.data.ug_campaign_info?.campaign_group_code?.trim()
+  if (!group) return { active: false, checkedIn: false, streakDays: null }
   const detail = await postReadOnly(session, versions, DETAIL_PATH, { campaign_group_code: group }, deps)
-  const detailCode = normalizeCode(detail.code)
-  if (detailCode !== 0) {
-    throw new UsageFetchError('request-failed', `豆包签到状态查询失败（错误码 ${detailCode ?? 'unknown'}）`, detailCode !== null ? { serviceCode: detailCode } : undefined)
-  }
-  const tasks = DetailData.safeParse(detail.data).data?.tasks ?? []
-  const task = tasks.find((entry) => entry.campaign_code === 'daily_signin')
-  const checkin = task?.daily_checkin
+  requireSuccess(detail)
+  const detailed = DetailData.safeParse(detail.data)
+  if (!detailed.success) throw new UsageFetchError('request-failed', '豆包活动详情无法识别')
+  const task = detailed.data.tasks?.find((entry) => entry.campaign_code === 'daily_signin')
+  if (!task) return { active: false, checkedIn: false, streakDays: null }
+  const checkin = task.daily_checkin
   if (!checkin || checkin.checked_in_today === undefined) {
     throw new UsageFetchError('request-failed', '豆包活动详情中未找到每日签到任务')
   }

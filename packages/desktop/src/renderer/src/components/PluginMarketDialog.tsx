@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { PLUGIN_MARKET_OFFICIAL_REPOSITORY, PROJECT_GITHUB_URL, type PluginMarket, type PluginMarketEntry } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { t } from '../i18n'
-import { marketRows } from '../plugin-market-view'
+import { marketRows, type MarketSort } from '../plugin-market-view'
 import { ArrowLeftIcon, CloseIcon, RefreshIcon } from './icons'
 import { PluginMarketCard } from './PluginMarketCard'
 import { PluginMarketDetail } from './PluginMarketDetail'
@@ -31,6 +31,7 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
   const titleId = useId()
   const [query, setQuery] = useState('')
   const [installedOnly, setInstalledOnly] = useState(false)
+  const [sort, setSort] = useState<MarketSort>('name')
   const [openId, setOpenId] = useState<string | null>(null)
   // The card whose install was pressed last, which shows it is working while the install runs.
   const [installingId, setInstallingId] = useState<string | null>(null)
@@ -38,8 +39,8 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
   load.current = onLoad
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close() }, [])
   useEffect(() => { load.current(false) }, [])
-  const rows = useMemo(() => marketRows(market?.entries ?? [], installedIds, query, installedOnly), [market, installedIds, query, installedOnly])
-  const open = openId === null ? null : marketRows(market?.entries ?? [], installedIds).find((row) => row.id === openId) ?? null
+  const rows = useMemo(() => marketRows(market?.entries ?? [], installedIds, query, installedOnly, { stats: market?.stats, sort }), [market, installedIds, query, installedOnly, sort])
+  const open = openId === null ? null : marketRows(market?.entries ?? [], installedIds, '', false, { stats: market?.stats }).find((row) => row.id === openId) ?? null
   const filtering = query.trim() !== '' || installedOnly
   const back = () => setOpenId(null)
   return <dialog ref={dialog} className="modal plugin-market-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (open) back(); else onClose() }}>
@@ -52,6 +53,10 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
       </div>
       {!open && <div className="plugin-market-tools">
         <input className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('PluginMarket.search')} aria-label={t('PluginMarket.search')} />
+        <select className="input plugin-market-sort" value={sort} aria-label={t('PluginMarket.sort')} onChange={(event) => setSort(event.target.value === 'updated' ? 'updated' : 'name')}>
+          <option value="name">{t('PluginMarket.sortName')}</option>
+          <option value="updated">{t('PluginMarket.sortUpdated')}</option>
+        </select>
         <label className="plugin-market-only"><input type="checkbox" role="switch" checked={installedOnly} onChange={(event) => setInstalledOnly(event.target.checked)} />{t('PluginMarket.installedOnly')}</label>
         {market !== null && <p className="settings-list-count" role="status">{t('PluginMarket.shown', { count: rows.length })}</p>}
       </div>}

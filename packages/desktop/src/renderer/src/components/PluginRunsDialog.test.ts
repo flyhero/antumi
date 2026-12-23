@@ -14,7 +14,7 @@ vi.hoisted(() => {
 
 const plugin: PluginInfo = {
   id: 'demo.source', version: '1.0.0', sources: [{ id: 'demo', name: 'Demo Tracker', settings: [] }], pages: [], enabled: true, versions: ['1.0.0'], origin: { kind: 'local', path: '/p' }, problem: null,
-  commands: [{ id: 'go', title: 'Go now' }], tools: [{ name: 'find_issue', title: '查询事项', description: '按编号查', translations: { en: { title: 'Find an issue' } } }]
+  commands: [{ id: 'go', title: 'Go now' }], quotas: [{ id: 'plan', title: 'Gateway plan' }], tools: [{ name: 'find_issue', title: '查询事项', description: '按编号查', translations: { en: { title: 'Find an issue' } } }]
 }
 const drawn = (log: PluginRunLog) => renderToStaticMarkup(createElement(PluginRunList, { log, plugin }))
 
@@ -28,6 +28,7 @@ describe('a plugin\'s run record', () => {
     expect(runName({ kind: 'command', name: 'gone' }, plugin)).toBe('gone')
     expect(runName({ kind: 'event', name: 'task.created, later.event' }, plugin)).toContain('later.event')
     expect([runKind({ kind: 'tool' }), runName({ kind: 'tool', name: 'find_issue' }, plugin)]).toEqual(['Tool', 'Find an issue'])
+    expect([runKind({ kind: 'quota' }), runName({ kind: 'quota', name: 'plan' }, plugin)]).toEqual(['Read quota', 'Gateway plan'])
     expect([runKind({ kind: 'from-later' }), runName({ kind: 'from-later', name: 'x' }, plugin), runName({ kind: 'context' }, plugin)]).toEqual(['from-later', 'x', null])
   })
 

@@ -5,7 +5,7 @@ import { parseCursorQuick } from '../../model-metering'
 import { Rejection } from '../../rejection'
 import type { AgentAdapter, AgentLaunch, AgentStage } from '../agent-adapter'
 import { CURSOR_MODES, CursorAcp } from './cursor-acp'
-import { cursorCatalog, cursorInstallation, cursorLoginCommand, detectCursorCli, requireCursorCli } from './cursor-cli'
+import { CURSOR_ACP_ARGS, cursorCatalog, cursorInstallation, cursorLoginCommand, detectCursorCli, requireCursorCli } from './cursor-cli'
 import { cursorConnectionLost } from './cursor-dialect'
 import { cursorMcpReadyFile, cursorMcpServer, prepareCursorMcp, waitForCursorMcp } from './cursor-mcp'
 import { readCursorUsage } from './cursor-usage'
@@ -47,7 +47,7 @@ export const cursor: AgentAdapter = {
       args: [
         ...(flag ? [flag] : []),
         ...[...launch.extraProjects, ...(launch.knowledgeBase?.write ? [launch.knowledgeBase.path] : []), ...(launch.skills ? [launch.skills.dir] : [])].flatMap((dir) => ['--add-dir', dir]),
-        'acp'
+        ...CURSOR_ACP_ARGS
       ]
     }
   },

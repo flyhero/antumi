@@ -401,15 +401,19 @@ export class Gateway {
       core.once('error', reject)
     })
     const hello = await new Promise<{ serverVersion: string; features: string[]; home?: { path: string; windows: boolean } }>((resolve, reject) => {
-      core.once('message', (data) => {
+      // A notification to every connection can come before the answer: another phone going, say.
+      const answer = (data: RawData) => {
         try {
           const frame = JSON.parse(data.toString())
+          if (frame.id !== 0) return
+          core.off('message', answer)
           if (frame.error) reject(new Error(frame.error.message))
           else resolve(frame.result)
         } catch (error) {
           reject(error)
         }
-      })
+      }
+      core.on('message', answer)
       core.send(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'system.hello', params: { protocolVersion: PROTOCOL_VERSION, reads, client: { kind: 'mobile', deviceId: device.id } } }))
     })
     this.options.onSeen?.(device.id)

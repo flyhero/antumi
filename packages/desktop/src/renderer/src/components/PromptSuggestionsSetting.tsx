@@ -26,7 +26,3 @@ export function PromptSuggestionsRow({ agent, startsLater = false }: { agent: Ag
     />
   )
 }
-
-export function CodexRuntimeFields() {
-  return <PromptSuggestionsRow agent="codex" />
-}

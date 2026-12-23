@@ -178,10 +178,11 @@ describe('today’s check-in of an agent whose app claims it', () => {
     await act(async () => { root?.render(createElement(NativeAccountCheckinRow, { agent: 'doubao' })) })
     return { row, asked }
   }
-  afterEach(() => { vi.restoreAllMocks() })
+  afterEach(() => { vi.restoreAllMocks(); Reflect.deleteProperty(window, 'antumi') })
 
   it('reads the day and the balance again when the user comes back from the app', async () => {
     const focus = listen()
+    Object.assign(window, { antumi: { openCheckinApp: vi.fn() } })
     const { row, asked } = await mountNative([read('available'), read('checked-in')])
     expect(row.textContent).toContain('打开豆包')
     await act(async () => { focus() })

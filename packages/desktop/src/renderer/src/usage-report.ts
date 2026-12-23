@@ -3,17 +3,17 @@ import { AGENT_KINDS, type AgentKind, type DashboardStats, type RpcConnection, t
 import { perform, useCore } from './core-store'
 import type { DashboardRange } from './dashboard-model'
 
-export type UsageDrill = Pick<UsageFilter, 'agent' | 'account' | 'identity' | 'model' | 'source'>
+export type UsageDrill = Pick<UsageFilter, 'agent' | 'account' | 'identity' | 'model' | 'source' | 'project'>
 
 export function sameDrill(a: UsageDrill, b: UsageDrill): boolean {
-  return a.agent === b.agent && a.account === b.account && a.identity === b.identity && a.model === b.model && a.source === b.source
+  return a.agent === b.agent && a.account === b.account && a.identity === b.identity && a.model === b.model && a.source === b.source && a.project === b.project
 }
 
 // Merges a table click onto the latest toolbar selection rather than the older rendered snapshot,
 // keeping a concurrent account/model narrowing only when both belong to the same agent.
 export function mergeModelDrill(current: UsageDrill, picked: Pick<UsageDrill, 'agent' | 'model'>): UsageDrill {
   return {
-    ...(current.agent !== undefined && current.agent === picked.agent ? current : { source: current.source }),
+    ...(current.agent !== undefined && current.agent === picked.agent ? current : { source: current.source, project: current.project }),
     agent: picked.agent,
     model: picked.model
   }
@@ -21,7 +21,7 @@ export function mergeModelDrill(current: UsageDrill, picked: Pick<UsageDrill, 'a
 
 export function mergeAccountDrill(current: UsageDrill, picked: Pick<UsageDrill, 'agent' | 'account' | 'identity'>): UsageDrill {
   return {
-    ...(current.agent !== undefined && current.agent === picked.agent ? current : { source: current.source }),
+    ...(current.agent !== undefined && current.agent === picked.agent ? current : { source: current.source, project: current.project }),
     agent: picked.agent,
     account: picked.account,
     identity: picked.identity
@@ -127,7 +127,8 @@ export function createDashboardLoader(deps: DashboardLoaderDeps = {}) {
             timeZone,
             ...(active.features.includes('small-model-stats') ? { includeSmallModels: true, includeTitleCosts: true } : {}),
             ...(active.features.includes('agent-memory-review') ? { includeMemoryCosts: true } : {}),
-            ...(active.features.includes('danmaku') ? { includeDanmakuCosts: true } : {})
+            ...(active.features.includes('danmaku') ? { includeDanmakuCosts: true } : {}),
+            ...(active.features.includes('prompt-enhance') ? { includePromptEnhanceCosts: true } : {})
           })).then((stats) => {
             if (!stats) {
               if (cachedStats?.promise === promise) cachedStats = null
@@ -259,7 +260,7 @@ export function useDashboardReport(range: DashboardRange, drill: UsageDrill) {
   useEffect(() => () => loader.detach(), [loader])
   useEffect(() => {
     loader.sync(rpc, range, drill)
-  }, [loader, rpc, range, drill.agent, drill.account, drill.identity, drill.model, drill.source])
+  }, [loader, rpc, range, drill.agent, drill.account, drill.identity, drill.model, drill.source, drill.project])
 
   const refresh = useCallback(() => loader.refresh(), [loader])
   const sameServer = state.rpc !== null && state.rpc === rpc

@@ -13,7 +13,7 @@ const MIN_SECRET = 4
 const MASK = '•••'
 
 const NAMES: { [M in PluginMethod]: (params: PluginParams<M>) => string | undefined } = {
-  page: (params) => params.method, command: (params) => params.id, view: (params) => params.id, schedule: (params) => params.id,
+  page: (params) => params.method, command: (params) => params.id, view: (params) => params.id, schedule: (params) => params.id, quota: (params) => params.id, checkinInspect: (params) => params.id, checkinClaim: (params) => params.id,
   event: (params) => [...new Set(params.events.map((event) => event.name))].join(', '), mention: (params) => params.source,
   tool: (params) => params.name, beforeTool: (params) => params.tool, context: () => undefined, handshake: () => undefined,
   envCredential: (params) => params.source, normalizeSettings: (params) => params.source, normalizeKey: (params) => params.source, login: (params) => params.source,
@@ -21,12 +21,12 @@ const NAMES: { [M in PluginMethod]: (params: PluginParams<M>) => string | undefi
   transitions: (params) => params.source, transition: (params) => params.source, comment: (params) => params.source
 }
 
-const Carrying = z.object({ credential: PluginCredential.optional(), context: z.object({ secrets: z.record(z.string(), z.string()) }).optional() })
+const Carrying = z.object({ credential: PluginCredential.optional(), expectedSubject: z.string().optional(), context: z.object({ secrets: z.record(z.string(), z.string()) }).optional() })
 
-// The secret values in a call's params, or in what a login answered.
+// The secret values in a call's params, or in what a login answered; a claim's account goes with them.
 export function carriedSecrets(message: unknown): string[] {
   const read = Carrying.safeParse(message)
-  return read.success ? [...Object.values(read.data.credential?.payload ?? {}), ...Object.values(read.data.context?.secrets ?? {})] : []
+  return read.success ? [...Object.values(read.data.credential?.payload ?? {}), ...Object.values(read.data.context?.secrets ?? {}), ...(read.data.expectedSubject ? [read.data.expectedSubject] : [])] : []
 }
 
 // The text without those values: as they are, as JSON or a URL writes them, and line by line where

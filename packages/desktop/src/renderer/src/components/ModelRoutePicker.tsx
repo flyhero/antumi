@@ -12,9 +12,10 @@ export type RouteModel = ModelOption & { tiers?: readonly PickerOption[] }
 // it runs, in a single menu. Providers list in a column on the left (only when there is a choice), the
 // model's own efforts and speeds below its list. The button names them: "DeepSeek · V4 Pro · 高", a
 // tinted bolt after them while a faster tier is on. For settings, dialogs and forms as one field; the
-// composer's toolbar splits it (`split`): the agent's mark opens the whole menu, the model, the effort
-// and the speed beside it each a control of their own. Presentational: the caller resolves catalogs and
-// defaults, as the agent pickers do.
+// composer's toolbar splits it (`split`): the agent's mark opens the whole menu, the model
+// beside it its list with the efforts and speeds below, and the effort and the speed are also controls
+// of their own, for one quick change. Presentational: the caller resolves catalogs and defaults, as the
+// agent pickers do.
 // What the model takes besides its name, one row each below the list: its effort levels as a
 // segmented track, and its speed as a switch when it has one tier besides Standard, else as a track.
 function RouteSettings({ efforts, effort, tiers, tier, disabled, onEffort, onTier }: {
@@ -270,8 +271,6 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
                 resolvedModel={resolvedModel}
                 effort={effort}
                 tier={tier}
-                withEfforts={false}
-                withTiers={false}
                 defaultChoice={defaultChoice}
                 onDefault={onDefault && (() => { close(); onDefault() })}
                 onModel={onModel}
@@ -373,7 +372,7 @@ function SpeedControl({ tiers, tier, disabled, title, align, placement, onTier }
 
 // The models and, below them, what the one picked takes. A model a running agent has yet to confirm
 // shows its efforts and speeds at once, which wait for it; held only while the menu is open.
-function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts = true, withTiers = true, locked = false, defaultChoice, onDefault, onModel, onEffort, onTier, close, onRefresh, refreshing, refreshFailed }: {
+function RouteModels({ models, model, resolvedModel, effort, tier, locked = false, defaultChoice, onDefault, onModel, onEffort, onTier, close, onRefresh, refreshing, refreshFailed }: {
   models: readonly RouteModel[]
   // Shown but not to be picked: ModelRoutePicker's routeLocked.
   locked?: boolean
@@ -381,9 +380,6 @@ function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts =
   resolvedModel?: string | null
   effort: string | null
   tier?: string | null
-  // Off where the effort, or the speed, has a button of its own.
-  withEfforts?: boolean
-  withTiers?: boolean
   defaultChoice: ModelDefaultChoice | null
   onDefault?: () => void
   onModel: (model: string) => void
@@ -397,8 +393,8 @@ function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts =
   const [picked, setPicked] = useState<string | null>(null)
   const switching = picked !== null && picked !== model ? picked : null
   const running = models.find((each) => each.value === (switching ?? resolvedModel ?? model))
-  const efforts = withEfforts ? running?.efforts ?? [] : []
-  const tiers = withTiers ? running?.tiers ?? [] : []
+  const efforts = running?.efforts ?? []
+  const tiers = running?.tiers ?? []
   return (
     <ChatModelMenu
       models={locked ? models.map((each) => ({ ...each, disabled: true })) : models}

@@ -1414,6 +1414,8 @@
   "SourceFix": {
     "autoStart": "Comece a trabalhar automaticamente",
     "autoStartHint": "Depois que os repositórios forem identificados, continue o trabalho na mesma tarefa com permissões de execução agendadas.",
+    "confirmAutoStart": "Iniciar o trabalho nas issues automaticamente? Quando o coordenador decide que o código precisa mudar, o trabalho começa na hora. A menos que vá para um agente ou uma equipe com outro modo de permissão definido por você, tudo é permitido: os agentes não perguntam nada e ignoram a sandbox, então podem executar qualquer comando e alterar arquivos fora do projeto. Eles recebem o texto e os comentários da issue, inclusive os escritos por outras pessoas. Ative apenas se você confia em todos que podem abrir ou comentar essas issues.",
+    "turnOn": "Ativar",
     "enable": "Permitir abertura de tarefas",
     "enableHint": "Quando o coordenador decide que o código precisa ser alterado, ele pode abrir uma tarefa que funciona em seu próprio espaço de trabalho e chega até você para aceitação assim que as verificações forem aprovadas; os repositórios do GitHub recebem uma pull request, e os projetos do GitLab recebem uma merge request. As tarefas são executadas com as permissões de execução agendadas.",
     "coordinatorHint": "Analisa issues e, quando necessário, abre tarefas, escolhendo os agentes e projetos delas.",

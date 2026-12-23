@@ -1414,6 +1414,8 @@
   "SourceFix": {
     "autoStart": "Start work automatically",
     "autoStartHint": "Once the repositories are identified, continue the work in the same task with scheduled run permissions.",
+    "confirmAutoStart": "Start work on issues automatically? When the coordinator decides code needs changing, work starts at once. Unless it goes to an agent or a team you hold to another permission mode, everything is allowed: agents ask nothing and bypass the sandbox, so they can run any command and change files outside the project. They are given the issue's text and comments, including what others wrote. Turn this on only if you trust everyone who can open or comment on these issues.",
+    "turnOn": "Turn on",
     "enable": "Allow opening tasks",
     "enableHint": "When the coordinator decides code needs changing, it can open a task that works in its own workspace and comes to you for acceptance once checks pass; GitHub repositories get a pull request, GitLab projects a merge request. Tasks run with the scheduled run permissions.",
     "coordinatorHint": "Analyzes issues and, where needed, opens tasks, choosing their agent and projects.",

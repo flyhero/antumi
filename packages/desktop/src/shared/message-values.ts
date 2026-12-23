@@ -1349,6 +1349,8 @@ export interface MessageValues {
   "SourceSettingsSection.saveSettings": NoValues
   "SourceFix.autoStart": NoValues
   "SourceFix.autoStartHint": NoValues
+  "SourceFix.confirmAutoStart": NoValues
+  "SourceFix.turnOn": NoValues
   "SourceFix.enable": NoValues
   "SourceFix.enableHint": NoValues
   "SourceFix.coordinatorHint": NoValues

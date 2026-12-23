@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
-import { DSH_CONFIG_ENV, DSH_MODE_ENV, DshRuntimeConfig, DshMode } from '@antumi/protocol'
+import { DSH_CONFIG_ENV, DSH_MODE_ENV, DshRuntimeConfig, DshMode, READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 
 export function runtimeConfig(): DshRuntimeConfig {
@@ -46,8 +46,8 @@ export function operationPolicy(policy: SandboxExecutionPolicy, target: string, 
 }
 
 const READ_TOOLS = new Set(['read', 'read_image', 'grep', 'glob', 'ls', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'get_working_directory', 'set_working_directory', 'job_output', 'job_list'])
-const READ_COMMANDS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'rg', 'grep', 'tree', 'file', 'stat', 'which', 'du', 'df'])
-const GIT_READS = new Set(['log', 'diff', 'show', 'status', 'blame', 'rev-parse', 'ls-files', 'grep'])
+// The commands every agent may run where it only reads: the whitelist Antumi holds them all to.
+const readOnlyCommand = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)() as (command: string) => boolean
 
 export function toolRefusal(mode: DshMode, name: string, args: unknown, config: DshRuntimeConfig): string | undefined {
   const input = typeof args === 'object' && args !== null ? args : {}
@@ -56,9 +56,8 @@ export function toolRefusal(mode: DshMode, name: string, args: unknown, config: 
   if (READ_TOOLS.has(name) || config.readTools.includes(name)) return undefined
   if (name === 'bash' || name === 'pwsh') {
     const command = 'command' in input && typeof input.command === 'string' ? input.command : ''
-    if (/[;&|<>`$\n\\]/.test(command)) return 'Antumi: read-only commands cannot chain, redirect, or substitute commands'
-    const words = command.trim().split(/\s+/)
-    if (words[0] && (READ_COMMANDS.has(words[0]) || (words[0] === 'git' && words[1] && GIT_READS.has(words[1])))) return undefined
+    if (readOnlyCommand(command)) return undefined
+    return 'Antumi: only reading commands (a whitelist of tools and their options) run in this mode'
   }
   return `Antumi: ${name} is unavailable in ${mode} mode`
 }

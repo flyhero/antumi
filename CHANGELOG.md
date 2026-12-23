@@ -43,6 +43,7 @@
 
 - 用 DeepSeek Harness 当开发成员的团队不再无法保存；设为「自动审查」的成员也不再按「完全权限」运行。
 - Windows 上使用多个 Codex 账号时，会话数据库不再被写坏、报「database disk image is malformed」；更新后请重启正在运行的 Codex 会话。
+- 规划、只读模式和事项自动化的分析不再自动放行能写文件或运行程序的命令。（感谢 @lenville 贡献）
 - 用喜鹊、CC Switch 等工具换了 Codex 登录后，已打开的会话不再继续用旧账号报额度用完。
 - 统计里的金额不再漏掉 Claude Fable 5.2、Opus 5.6、GPT-6.2 等新模型，之前的用量也按现价补上。
 - 统计不再把 Claude 后台子任务的用量算两遍，请求数也不再偏少。

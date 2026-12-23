@@ -604,7 +604,17 @@
     "remoteEditDisabledHint": "该智能体配置由 {node} 管理，请到节点 {node} 修改。",
     "remoteMemberTag": "其他电脑",
     "crossHostTag": "跨机团队 · 第 {value1} 版",
-    "leaderRemoteInvalid": "有成员在其他电脑运行时，队长必须留在本机。"
+    "leaderRemoteInvalid": "有成员在其他电脑运行时，队长必须留在本机。",
+    "syncedTeamReadOnly": "只读副本",
+    "syncedTeamBanner": "此团队由节点「{node}」管理，本节点只保存只读副本，不能在此修改团队定义。",
+    "syncedTeamVersion": "第 {value1} 版",
+    "managedByNode": "由节点「{node}」管理",
+    "coordinationMode": "协调方式",
+    "coordinationOnly": "仅协调",
+    "canTakeWork": "可承接委派",
+    "syncedMemberConfig": "成员配置",
+    "originNode": "来源节点",
+    "remoteEditAllowed": "发起方可远程修改配置"
   },
   "TaskExecutorPicker": {
     "unavailable": " · 不能执行任务",

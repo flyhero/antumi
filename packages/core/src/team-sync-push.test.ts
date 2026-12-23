@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SYNC_FIELDS, SyncedTeam, type Squad, type SyncedTeamCopy } from '@antumi/protocol'
+import { AgentProfile, SYNC_FIELDS, SyncedTeam, type Squad, type SyncedTeamCopy } from '@antumi/protocol'
 import { createSyncedTeam, type TeamSyncPusher } from './team-sync-push'
 import { RemoteConfigPermissionStore } from './remote-config-permission-store'
 import { SyncedTeamStore } from './synced-team-store'
@@ -74,6 +74,21 @@ describe('team sync push (FR-09)', () => {
     for (const key of Object.keys(built)) {
       if (!['id', 'name', 'description', 'instructions', 'members', 'leaderId', 'originPeerId', 'version', 'syncedAt'].includes(key)) throw new Error(`team carries ${key}`)
     }
+  })
+
+  it('carries the coordination mode of a member profile (FR-09)', () => {
+    const profile = AgentProfile.parse({ id: id(4), name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, archivedAt: null, createdAt: now, updatedAt: now })
+    const squad = team({ members: [
+      { ...localMember(id(2), 'Lead'), profile },
+      remoteMember(id(3), 'Build', id(9))
+    ] })
+    const built = createSyncedTeam(squad, {
+      originPeerId: id(4), version: 1, now: () => now,
+      allowRemoteEdit: (memberId) => permissions.get(memberId).allowRemoteEdit,
+      coordinator: (memberId) => memberId === id(3) ? true : undefined
+    })
+    expect(built.members[0]?.coordinator).toBe(true)
+    expect(built.members[1]?.coordinator).toBe(true)
   })
 
   it('carries a member switch that was turned off (FR-09, D7)', () => {

@@ -58,7 +58,7 @@ describe('the synced team definition (FR-09)', () => {
 
 describe('the sync field whitelist (FR-09/十一)', () => {
   it('names the fields a member config may take across the wire', () => {
-    expect([...SYNC_FIELDS]).toEqual(['agent', 'model', 'modelProvider', 'effort', 'role', 'capability', 'permissionMode'])
+    expect([...SYNC_FIELDS]).toEqual(['agent', 'model', 'modelProvider', 'effort', 'role', 'capability', 'permissionMode', 'coordinator'])
   })
 
   it('refuses anything else, credentials included', () => {
@@ -71,7 +71,7 @@ describe('the sync field whitelist (FR-09/十一)', () => {
   it('leaves the owner\'s own fields out of what the initiator pushes', () => {
     expect([...OWNER_FIELDS]).toEqual(['role'])
     expect(syncableFields()).not.toContain('role')
-    expect(syncableFields()).toEqual(['agent', 'model', 'modelProvider', 'effort', 'capability', 'permissionMode'])
+    expect(syncableFields()).toEqual(['agent', 'model', 'modelProvider', 'effort', 'capability', 'permissionMode', 'coordinator'])
   })
 })
 

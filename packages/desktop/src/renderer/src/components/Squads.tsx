@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Peer, type RemoteConfigPermission, type Squad, type SyncedTeamCopy } from '@antumi/protocol'
+import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Peer, type RemoteConfigPermission, type Squad, type SyncedMember, type SyncedTeamCopy } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -186,10 +186,20 @@ function rosterText(squad: Squad): string {
 
 type Tab = 'active' | 'archived'
 
-function SquadList() {
+type SquadListItem =
+  | { kind: 'local'; id: string; name: string; description: string; archivedAt: number | null; updatedAt: number; squad: Squad }
+  | { kind: 'synced'; id: string; name: string; description: string; archivedAt: number | null; updatedAt: number; copy: SyncedTeamCopy }
+
+function SquadList({ copies, onOpenSynced }: { copies: readonly SyncedTeamCopy[]; onOpenSynced(id: string): void }) {
   const squads = useCore((state) => state.squads)
-  const all = Object.values(squads).sort((a, b) => b.updatedAt - a.updatedAt)
-  const archived = all.filter((squad) => squad.archivedAt !== null)
+  const localIds = new Set(Object.keys(squads))
+  // FR-09: a node holding a synced copy sees that team in its list even though it cannot edit it.
+  // A team this node owns already has a card; the copy only adds the cross-host mark there.
+  const all: SquadListItem[] = [
+    ...Object.values(squads).map((squad): SquadListItem => ({ kind: 'local', id: squad.id, name: squad.name, description: squad.description, archivedAt: squad.archivedAt, updatedAt: squad.updatedAt, squad })),
+    ...copies.filter((copy) => !localIds.has(copy.team.id)).map((copy): SquadListItem => ({ kind: 'synced', id: copy.team.id, name: copy.team.name, description: copy.team.description, archivedAt: null, updatedAt: copy.receivedAt, copy }))
+  ].sort((a, b) => b.updatedAt - a.updatedAt)
+  const archived = all.filter((item) => item.archivedAt !== null)
   const [tab, setTab] = useState<Tab>('active')
   const tabsId = useId()
   const [query, setQuery] = useState('')
@@ -204,7 +214,9 @@ function SquadList() {
       <ListSearch label={t('Squads.search')} hint={t('ListSearch.byNameOrDescription')} value={query} onChange={setQuery} />
       {searching && shown.length === 0 ? <p className="worktrees-empty muted">{t('Squads.noSearchMatches', { query: query.trim() })}</p> : tab === 'archived' && shown.length === 0 ? <p className="worktrees-empty muted">{t('Squads.noArchivedSquads')}</p> : (
         <ul className="squad-cards squad-org-list">
-          {shown.map((squad) => <SquadCard key={squad.id} squad={squad} />)}
+          {shown.map((item) => item.kind === 'local'
+            ? <SquadCard key={item.id} squad={item.squad} />
+            : <SyncedSquadCard key={item.id} copy={item.copy} onOpen={() => onOpenSynced(item.id)} />)}
           {/* The header's button again, where the eye ends up: with none yet, it is the page. */}
           {tab === 'active' && !searching && (
             <li>
@@ -214,6 +226,114 @@ function SquadList() {
         </ul>
       )}
     </section>
+  )
+}
+
+// A synced team's members use their own synced config, never this node's local profiles; the shape
+// matches SquadMember so the existing org chart and engine line can render them read-only.
+const syncedMemberAsSquad = (member: SyncedMember): SquadMember => SquadMember.parse(member)
+
+export function SyncedSquadCard({ copy, onOpen }: { copy: SyncedTeamCopy; onOpen(): void }) {
+  const peers = usePairedPeers()
+  const { team } = copy
+  const resolved = { ...team, members: team.members.map(syncedMemberAsSquad) }
+  const leader = leaderOf(resolved)
+  const others = resolved.members.filter((member) => member !== leader)
+  const shownOthers = others.length > ORG_SEATS ? others.slice(0, ORG_SEATS - 1) : others
+  const origin = peers.find((peer) => peer.id === team.originPeerId)
+  const originName = origin?.name ?? team.originPeerId
+  return (
+    <li>
+      <button type="button" className="squad-card" onClick={onOpen}>
+        <span className="squad-card-top">
+          <span className="squad-card-name">{team.name}</span>
+          <span className="squad-tag" data-kind="cross-host">{t('Squads.syncedTeamReadOnly')}</span>
+          <span className="squad-tag" data-kind="cross-host">{t('Squads.syncedTeamVersion', { value1: copy.acceptedVersion })}</span>
+        </span>
+        <span className="squad-card-description" data-empty={!team.description || undefined}>{team.description || t('Squads.noDescription')}</span>
+        <span className="squad-org">
+          {leader && <OrgSeat member={leader} lead />}
+          {leader && shownOthers.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
+          <span className="squad-org-row">
+            {shownOthers.map((member) => <OrgSeat key={member.id} member={member} />)}
+            {others.length > shownOthers.length && <span className="squad-org-seat" title={others.slice(shownOthers.length).map((member) => member.name).join(t('labels.listSeparator'))}><span className="squad-org-face squad-org-more">+{others.length - shownOthers.length}</span></span>}
+          </span>
+        </span>
+        <span className="squad-card-foot"><span>{t('Squads.originNode')} · {originName}</span></span>
+      </button>
+    </li>
+  )
+}
+
+// The selected member's whitelisted config on a read-only copy (FR-09): every field the protocol
+// syncs is shown, with its managing node named, and none of it is editable here.
+export function SyncedMemberDetail({ member, leader, peers, originName }: { member: SyncedMember; leader: boolean; peers: readonly Peer[]; originName: string }) {
+  const squadMember = syncedMemberAsSquad(member)
+  const nodeName = member.nodeId ? peers.find((peer) => peer.id === member.nodeId)?.name ?? member.nodeId : originName
+  const managed = t('Squads.managedByNode', { node: nodeName })
+  return (
+    <div className="squad-seat-detail" aria-label={member.name}>
+      <div className="squad-seat-detail-head">
+        <span className="squad-member-icon"><AgentIcon agent={member.agent} /></span>
+        <span className="squad-member-main">
+          <span className="squad-member-title">
+            <strong>{member.name || t('Squads.untitled')}</strong>
+            <span className="squad-tag" data-kind={leader ? 'leader' : member.capability}>{capabilityText(squadMember, leader)}</span>
+            <span className="squad-tag" data-kind="cross-host">{t('Squads.syncedTeamReadOnly')}</span>
+            <span className="muted squad-member-engine">{engineText(squadMember)}</span>
+          </span>
+        </span>
+      </div>
+      <div className="squad-member-options">
+        <div className="squad-field">{t('AgentProfiles.engineRoute')}<span>{engineText(squadMember)}</span></div>
+        <div className="squad-field">{t('Squads.coordinationMode')}<span>{member.coordinator ? t('Squads.coordinationOnly') : t('Squads.canTakeWork')}</span></div>
+        <div className="squad-field">{tr('Squads.capability', { value1: <span>{capabilityText(squadMember, leader)}</span> })}</div>
+        {member.permissionMode && <div className="squad-field">{tr('Squads.permissionMode', { value1: <span>{squadModeLabel(member.permissionMode)}</span> })}</div>}
+        <div className="squad-field">{t('Squads.runNodeLabel')}<span>{nodeName}</span></div>
+        <div className="squad-field">{t('Squads.syncedMemberConfig')}<span>{managed}</span></div>
+        {member.nodeId && member.allowRemoteEdit && <div className="squad-field"><span>{t('Squads.remoteEditAllowed')}</span></div>}
+      </div>
+      <div className="squad-field">{tr('Squads.roleDescription', { value1: <span className="squad-instructions">{member.role || t('Squads.noDescription')}</span> })}</div>
+    </div>
+  )
+}
+
+// FR-09: a participating node opens the synced team as a read-only view — member roster, node
+// bindings and whitelisted config — with no editor, archive or dispatch actions.
+export function SyncedSquadOverview({ copy, peers, onBack }: { copy: SyncedTeamCopy; peers: readonly Peer[]; onBack(): void }) {
+  const { team } = copy
+  const [opened, setOpened] = useState<string | null>(team.leaderId)
+  const origin = peers.find((peer) => peer.id === team.originPeerId)
+  const originName = origin?.name ?? team.originPeerId
+  const leader = team.members.find((member) => member.id === team.leaderId) ?? null
+  const others = team.members.filter((member) => member.id !== team.leaderId)
+  const selected = team.members.find((member) => member.id === opened) ?? leader
+  const seat = (member: SyncedMember, lead?: boolean) => (
+    <ChartSeat key={member.id} member={syncedMemberAsSquad(member)} lead={lead} selected={member.id === selected?.id} flagged={false} onSelect={() => setOpened(member.id)} />
+  )
+  return (
+    <>
+      <PageHeader title={team.name} description={team.description || null} back={{ label: t('Squads.backToSquadList'), onClick: onBack }}
+        actions={<span className="squad-tag" data-kind="cross-host">{t('Squads.syncedTeamVersion', { value1: copy.acceptedVersion })}</span>} />
+      <div className="squad-page-body">
+        <p className="squad-block-hint" role="note">{t('Squads.syncedTeamBanner', { node: originName })}</p>
+        <section className="squad-block" aria-label={t('Squads.teamMembers')}>
+          <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
+          <p className="muted squad-block-hint">{t('Squads.originNode')} · {originName}</p>
+          <div className="squad-org squad-chart">
+            {leader && seat(leader, true)}
+            {leader && others.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
+            <div className="squad-org-row" data-wrap={others.length + 1 > CHART_ROW_SEATS || undefined}>{others.map((member) => seat(member))}</div>
+          </div>
+          {selected && <SyncedMemberDetail member={selected} leader={selected.id === team.leaderId} peers={peers} originName={originName} />}
+        </section>
+        <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>
+          <h3>{t('Squads.instructionsForTheLeader')}</h3>
+          {team.instructions ? <p className="squad-instructions">{team.instructions}</p> : <p className="muted squad-block-hint">{t('Squads.noneTheLeaderAssignsWorkBasedOnThe')}</p>}
+        </section>
+        <p className="muted squad-footnote">{t('Squads.syncedTeamReadOnly')}</p>
+      </div>
+    </>
   )
 }
 
@@ -634,11 +754,16 @@ export function SquadsView() {
   const draft = useCore((state) => state.squadDraft)
   const squads = useCore((state) => state.squads)
   const squad = selected ? squads[selected] ?? null : null
+  const copies = useTeamSyncCopies()
+  const peers = usePairedPeers()
+  const [syncedId, setSyncedId] = useState<string | null>(null)
+  const synced = copies.find((copy) => copy.team.id === syncedId) ?? null
   const [copy, setCopy] = useState<{ sourceId: string; fields: SquadFields } | null>(null)
   const cancelCopy = () => setCopy(null)
   return (
     <section className="worktrees-page agents-page squads-page" aria-label={t('Squads.developmentSquads')}>
-      {copy && squad?.id === copy.sourceId ? (
+      {synced ? <SyncedSquadOverview copy={synced} peers={peers} onBack={() => setSyncedId(null)} />
+        : copy && squad?.id === copy.sourceId ? (
         <>
           <AgentsPageHeader title={t('Squads.newDevelopmentSquad')} back={{ label: t('ChatCommandSettings.cancel'), onClick: cancelCopy }} />
           <SquadEditor key="copy" squad={null} seed={copy.fields} onDone={cancelCopy} />
@@ -654,7 +779,7 @@ export function SquadsView() {
         <>
           <PageHeader title={t('Squads.developmentSquads')} description={t('Squads.aReadOnlyLeaderCoordinatesMembersBreaksDown')} back={false}
             actions={<button type="button" className="button primary" onClick={() => selectSquad(null, true)}>{tr('Squads.newSquad_1931', { value1: <PlusIcon /> })}</button>} />
-          <SquadList />
+          <SquadList copies={copies} onOpenSynced={setSyncedId} />
         </>
       )}
     </section>

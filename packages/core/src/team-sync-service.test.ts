@@ -64,6 +64,12 @@ describe('TeamSyncService', () => {
     expect(dropped.acceptedVersion).toBe(3)
   })
 
+  it('carries the coordination mode inside the whitelist (FR-09)', () => {
+    const base = team()
+    const pushed = service.push({ ...base, members: base.members.map((member, index) => index === 1 ? { ...member, coordinator: true } : member) })
+    expect(pushed.team.members[1]?.coordinator).toBe(true)
+  })
+
   it('refuses a push carrying a field outside the whitelist (FR-09/十一)', () => {
     const base = team()
     const smuggled = { ...base, members: [base.members[0], { ...base.members[1], token: 'sk-secret' }] }

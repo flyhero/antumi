@@ -604,7 +604,17 @@
     "remoteEditDisabledHint": "A configuração deste agente é gerenciada por {node}; edite-a naquele computador.",
     "remoteMemberTag": "Outro computador",
     "crossHostTag": "Equipe entre computadores · versão {value1}",
-    "leaderRemoteInvalid": "O líder da equipe deve ficar neste computador quando um membro executa em outro."
+    "leaderRemoteInvalid": "O líder da equipe deve ficar neste computador quando um membro executa em outro.",
+    "syncedTeamReadOnly": "Cópia somente leitura",
+    "syncedTeamBanner": "Esta equipe é gerenciada pelo nó \"{node}\". Este nó mantém uma cópia somente leitura; a definição da equipe não pode ser editada aqui.",
+    "syncedTeamVersion": "Versão {value1}",
+    "managedByNode": "Gerenciada pelo nó \"{node}\"",
+    "coordinationMode": "Modo de coordenação",
+    "coordinationOnly": "Apenas coordena",
+    "canTakeWork": "Pode receber tarefas delegadas",
+    "syncedMemberConfig": "Configuração do membro",
+    "originNode": "Nó de origem",
+    "remoteEditAllowed": "O iniciador pode editar esta configuração remotamente"
   },
   "TaskExecutorPicker": {
     "unavailable": " · Não é possível realizar tarefas",

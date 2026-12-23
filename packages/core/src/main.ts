@@ -2102,7 +2102,13 @@ pushSquadSync = (squad: Squad): void => {
       version,
       now: Date.now,
       allowRemoteEdit: (memberId) => teamSync.canEditRemote(memberId),
-      baseVersion: (memberId) => remoteConfigVersions.get(memberId)
+      baseVersion: (memberId) => remoteConfigVersions.get(memberId),
+      // FR-09: coordination mode (协调方式) rides in the whitelist as a read-only fact about the
+      // member's agent; the local profile on its own node stays authoritative.
+      coordinator: (memberId) => {
+        const profileId = squad.members.find((member) => member.id === memberId)?.profileId
+        return profileId ? profiles.list().find((item) => item.id === profileId)?.coordinator : undefined
+      }
     })
     // A member's nodeId is the peer record it runs on (as squads.dispatch reads it), so the targets
     // are the peer ids the channel hub dials.

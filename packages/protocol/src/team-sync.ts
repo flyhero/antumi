@@ -9,10 +9,11 @@ import { ModelProviderId } from './model-provider-id'
 export const SYNC_VERSION_MAX = 1_000_000
 
 // The fields a team definition may carry across the wire (FR-09): the agent a member runs, its
-// model and provider, its reasoning level, its role (职责说明), its capability and its permission
-// mode. Credentials, tokens, session history and any local path outside the project never ride
-// along; a sync carrying one is refused by the receiving core.
-export const SYNC_FIELDS = ['agent', 'model', 'modelProvider', 'effort', 'role', 'capability', 'permissionMode'] as const
+// model and provider, its reasoning level, its role (职责说明), its capability, its permission mode
+// and its coordination mode (协调方式: whether the agent only coordinates). Credentials, tokens,
+// session history and any local path outside the project never ride along; a sync carrying one is
+// refused by the receiving core.
+export const SYNC_FIELDS = ['agent', 'model', 'modelProvider', 'effort', 'role', 'capability', 'permissionMode', 'coordinator'] as const
 export type SyncField = (typeof SYNC_FIELDS)[number]
 export const SYNC_FIELD_SET: ReadonlySet<string> = new Set<string>(SYNC_FIELDS)
 
@@ -31,6 +32,10 @@ export const SyncedMember = z.object({
   role: z.string().trim().max(2000).default(''),
   capability: z.enum(['readOnly', 'develop']).default('readOnly'),
   permissionMode: ChatPermissionMode.nullable().catch(null).optional(),
+  // Coordination mode (协调方式, FR-09): true when the agent only coordinates and does not take
+  // delegated work. Displayed in the receiving node's read-only copy; the local profile stays
+  // authoritative and only its owner may change it.
+  coordinator: z.boolean().optional(),
   // Where the member runs: null on the initiator's node, a peer's id elsewhere.
   nodeId: z.string().uuid().nullable().optional(),
   // Whether the initiator may edit this member's agent config on its node (FR-09, D7); true by

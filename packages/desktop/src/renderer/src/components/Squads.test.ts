@@ -1,11 +1,11 @@
-import { createElement } from 'react'
+import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { SyncedTeam, SyncedTeamCopy, Squad, createRpcClient, type RpcConnection } from '@antumi/protocol'
+import { Peer, SyncedTeam, SyncedTeamCopy, Squad, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
-import { SquadCard } from './Squads'
+import { SquadCard, SyncedMemberDetail, SyncedSquadCard, SyncedSquadOverview } from './Squads'
 
 // The card reads its synced team copies through an effect and re-renders on state changes, neither
 // of which happens in a static render. This mirrors SquadWorkPanel.test.ts: a hand-rolled hook
@@ -67,13 +67,14 @@ const copy = (overrides: Partial<SyncedTeamCopy> = {}): SyncedTeamCopy => Synced
 
 // A fake core: teamSync.list answers with what the test set, teamSync.list calls are recorded, and a
 // test can push a teamSync.changed notification in.
-const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
+const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], peers: [] as Peer[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
 
 function connection(features: readonly string[] = ['squads', 'federated-squads']): RpcConnection {
   const client = createRpcClient((frame) => {
     const request = JSON.parse(frame) as { id: number; method: string; params: Record<string, unknown> }
     fake.calls.push({ method: request.method, params: request.params })
     if (request.method === 'teamSync.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.copies }))
+    else if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.peers }))
     else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
   })
   fake.notify = (change) => { client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'teamSync.changed', params: change })) }
@@ -82,14 +83,16 @@ function connection(features: readonly string[] = ['squads', 'federated-squads']
 
 // Render, run the effects the render scheduled, let the load's promise settle, then render again so
 // the state the effect set shows.
-async function renderSettled(team: Squad = squad): Promise<string> {
+async function renderSettled(element: ReactElement): Promise<string> {
   hooks.cursor = 0
-  renderToStaticMarkup(createElement(SquadCard, { squad: team }))
+  renderToStaticMarkup(element)
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
   hooks.cursor = 0
-  return renderToStaticMarkup(createElement(SquadCard, { squad: team }))
+  return renderToStaticMarkup(element)
 }
+
+const renderCard = (team: Squad = squad) => renderSettled(createElement(SquadCard, { squad: team }))
 
 beforeEach(() => {
   for (const effect of hooks.effects.values()) effect.cleanup?.()
@@ -98,6 +101,7 @@ beforeEach(() => {
   hooks.pending.length = 0
   hooks.cursor = 0
   fake.copies = []
+  fake.peers = []
   fake.calls = []
   fake.notify = null
   useCore.setState({ ...useCore.getInitialState(), rpc: connection() }, true)
@@ -107,46 +111,114 @@ beforeEach(() => {
 describe('the team card on other computers (FR-09)', () => {
   it('marks a team this node holds a synced copy of', async () => {
     fake.copies = [copy()]
-    const html = await renderSettled()
+    const html = await renderCard()
     expect(html).toContain('跨机团队')
     expect(html).toContain('第 2 版')
   })
 
   it('marks a team that keeps a member on another computer even without a copy of its own', async () => {
     const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === id(3) ? { ...member, nodeId: id(4) } : member) })
-    const html = await renderSettled(team)
+    const html = await renderCard(team)
     expect(html).toContain('跨机团队')
     expect(html).not.toContain('第 2 版')
   })
 
   it('leaves an ordinary team unmarked', async () => {
-    const html = await renderSettled()
+    const html = await renderCard()
     expect(html).not.toContain('跨机团队')
   })
 
   it('marks nothing on a core without the federated-squads feature', async () => {
     useCore.setState({ rpc: connection(['squads']) })
     fake.copies = [copy()]
-    const html = await renderSettled()
+    const html = await renderCard()
     expect(html).not.toContain('跨机团队')
     expect(fake.calls.filter((call) => call.method === 'teamSync.list')).toHaveLength(0)
   })
 
   it('replaces the card when core reports a newer copy', async () => {
     fake.copies = [copy()]
-    await renderSettled()
-    expect(await renderSettled()).toContain('第 2 版')
+    await renderCard()
+    expect(await renderCard()).toContain('第 2 版')
     // A later frame from core carries the newer version; the next read shows it.
     fake.notify?.({ copy: copy({ acceptedVersion: 3 }) })
     await new Promise((resolve) => setImmediate(resolve))
-    expect(await renderSettled()).toContain('第 3 版')
+    expect(await renderCard()).toContain('第 3 版')
   })
 
   it('drops the cross-host mark when core reports a synced copy was removed (MC-04)', async () => {
     fake.copies = [copy()]
-    expect(await renderSettled()).toContain('跨机团队')
+    expect(await renderCard()).toContain('跨机团队')
     fake.notify?.({ removed: id(1) })
     await new Promise((resolve) => setImmediate(resolve))
-    expect(await renderSettled()).not.toContain('跨机团队')
+    expect(await renderCard()).not.toContain('跨机团队')
+  })
+})
+
+const peer = (n: number, name: string): Peer => Peer.parse({
+  id: id(n), name, target: 'node-host', autoAccept: false, nodeId: id(n),
+  publicKeyFingerprint: null, direction: 'outbound', status: 'paired',
+  createdAt: 0, revokedAt: null, lastContactAt: 0, bridgePath: null
+})
+
+const syncedCopy = (overrides: Partial<SyncedTeamCopy> = {}): SyncedTeamCopy => SyncedTeamCopy.parse({
+  team: SyncedTeam.parse({
+    id: id(6), name: 'Remote Delivery', description: 'Ship from origin', instructions: 'Review first',
+    members: [
+      { id: id(2), name: 'Lead', agent: 'claude', model: 'claude-sonnet-4-5', effort: 'high', role: 'coordinate', capability: 'readOnly', nodeId: null, allowRemoteEdit: true, coordinator: true },
+      { id: id(3), name: 'Build', agent: 'codex', model: 'gpt-5', effort: 'high', role: 'implement', capability: 'develop', permissionMode: 'acceptEdits', nodeId: id(4), allowRemoteEdit: false, coordinator: false }
+    ],
+    leaderId: id(2), originPeerId: id(5), version: 3, syncedAt: 0
+  }),
+  acceptedVersion: 3, receivedAt: 0, ...overrides
+})
+
+const peers = [peer(5, 'Origin Node'), peer(4, 'Builder Node')]
+
+describe('the read-only copy of a team from another node (FR-09)', () => {
+  it('shows a read-only card with the origin node and version', async () => {
+    fake.peers = peers
+    const html = await renderSettled(createElement(SyncedSquadCard, { copy: syncedCopy(), onOpen() {} }))
+    expect(html).toContain('Remote Delivery')
+    expect(html).toContain('只读副本')
+    expect(html).toContain('第 3 版')
+    expect(html).toContain('来源节点 · Origin Node')
+  })
+
+  it('opens the synced team with member config, coordination mode and managing node, without edit actions', async () => {
+    const html = await renderSettled(createElement(SyncedSquadOverview, { copy: syncedCopy(), peers, onBack() {} }))
+    expect(html).toContain('此团队由节点「Origin Node」管理')
+    expect(html).toContain('只读副本')
+    expect(html).toContain('Lead')
+    expect(html).toContain('Build')
+    expect(html).toContain('协调方式')
+    expect(html).toContain('仅协调')
+    expect(html).toContain('claude-sonnet-4-5')
+    expect(html).toContain('coordinate')
+    expect(html).toContain('由节点「Origin Node」管理')
+    expect(html).toContain('Review first')
+    expect(html).not.toContain('配置团队「')
+    expect(html).not.toContain('归档团队')
+    expect(html).not.toContain('新建团队')
+  })
+
+  it('names the managing node and remote-edit state on a remote member', async () => {
+    const copy = syncedCopy()
+    const member = copy.team.members[1]!
+    const html = await renderSettled(createElement(SyncedMemberDetail, { member, leader: false, peers, originName: 'Origin Node' }))
+    expect(html).toContain('由节点「Builder Node」管理')
+    expect(html).toContain('可承接委派')
+    expect(html).toContain('gpt-5')
+    expect(html).toContain('implement')
+    expect(html).toContain('只读副本')
+    expect(html).not.toContain('发起方可远程修改配置')
+  })
+
+  it('shows members that can take delegated work when coordination mode is off', async () => {
+    const copy = syncedCopy()
+    const team = SyncedTeam.parse({ ...copy.team, members: copy.team.members.map((member) => ({ ...member, coordinator: false })) })
+    const html = await renderSettled(createElement(SyncedSquadOverview, { copy: { ...copy, team }, peers, onBack() {} }))
+    expect(html).toContain('可承接委派')
+    expect(html).not.toContain('仅协调')
   })
 })

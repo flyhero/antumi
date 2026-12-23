@@ -604,7 +604,17 @@
     "remoteEditDisabledHint": "This agent's config is managed by {node}; edit it on that computer.",
     "remoteMemberTag": "Other computer",
     "crossHostTag": "Cross-host team · version {value1}",
-    "leaderRemoteInvalid": "The team lead must stay on this computer when a member runs on another."
+    "leaderRemoteInvalid": "The team lead must stay on this computer when a member runs on another.",
+    "syncedTeamReadOnly": "Read-only copy",
+    "syncedTeamBanner": "This team is managed by node \"{node}\". This node keeps a read-only copy; the team definition cannot be edited here.",
+    "syncedTeamVersion": "Version {value1}",
+    "managedByNode": "Managed by node \"{node}\"",
+    "coordinationMode": "Coordination mode",
+    "coordinationOnly": "Coordinates only",
+    "canTakeWork": "Can take delegated work",
+    "syncedMemberConfig": "Member configuration",
+    "originNode": "Origin node",
+    "remoteEditAllowed": "The initiator may edit this config remotely"
   },
   "TaskExecutorPicker": {
     "unavailable": " · Cannot take tasks",

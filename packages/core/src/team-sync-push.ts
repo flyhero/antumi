@@ -10,7 +10,8 @@ import { SyncedTeam, type Squad, type SyncedMember } from '@antumi/protocol'
 function syncedMember(
   member: Squad['members'][number],
   allowRemoteEdit: (memberId: string) => boolean,
-  baseVersion: (memberId: string) => number | undefined
+  baseVersion: (memberId: string) => number | undefined,
+  coordinator: (memberId: string) => boolean | undefined
 ): SyncedMember {
   return {
     id: member.id,
@@ -22,6 +23,7 @@ function syncedMember(
     role: member.role,
     capability: member.capability,
     permissionMode: member.permissionMode ?? null,
+    coordinator: coordinator(member.id) ?? member.profile?.coordinator,
     nodeId: member.nodeId ?? null,
     allowRemoteEdit: allowRemoteEdit(member.id),
     baseVersion: baseVersion(member.id)
@@ -39,15 +41,17 @@ export function createSyncedTeam(
     now: () => number
     allowRemoteEdit: (memberId: string) => boolean
     baseVersion?: (memberId: string) => number | undefined
+    coordinator?: (memberId: string) => boolean | undefined
   }
 ): SyncedTeam {
   const baseVersion = options.baseVersion ?? (() => undefined)
+  const coordinator = options.coordinator ?? (() => undefined)
   return SyncedTeam.parse({
     id: squad.id,
     name: squad.name,
     description: squad.description,
     instructions: squad.instructions,
-    members: squad.members.map((member) => syncedMember(member, options.allowRemoteEdit, baseVersion)),
+    members: squad.members.map((member) => syncedMember(member, options.allowRemoteEdit, baseVersion, coordinator)),
     leaderId: squad.leaderId,
     originPeerId: options.originPeerId,
     version: options.version,

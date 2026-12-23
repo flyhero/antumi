@@ -592,6 +592,16 @@ export interface MessageValues {
   "Squads.remoteMemberTag": NoValues
   "Squads.crossHostTag": { value1: unknown }
   "Squads.leaderRemoteInvalid": NoValues
+  "Squads.syncedTeamReadOnly": NoValues
+  "Squads.syncedTeamBanner": { node: unknown }
+  "Squads.syncedTeamVersion": { value1: unknown }
+  "Squads.managedByNode": { node: unknown }
+  "Squads.coordinationMode": NoValues
+  "Squads.coordinationOnly": NoValues
+  "Squads.canTakeWork": NoValues
+  "Squads.syncedMemberConfig": NoValues
+  "Squads.originNode": NoValues
+  "Squads.remoteEditAllowed": NoValues
   "TaskExecutorPicker.unavailable": NoValues
   "TaskExecutorPicker.chooseLater": NoValues
   "TaskExecutorPicker.recommendedSingleAgent": NoValues

@@ -359,7 +359,9 @@ export const PluginInspection = z.object({
   // The package's hash, from a ZIP (a folder has none), for the install to name in its approval.
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   // What it adds over the version of the same plugin installed now, when one is.
-  added: PluginAccessAdded.optional()
+  added: PluginAccessAdded.optional(),
+  // The MCP servers it brings, as added has them, where it is not installed yet.
+  mcpServers: PluginAccessAdded.shape.mcpServers
 })
 export type PluginInspection = z.infer<typeof PluginInspection>
 // What a client showed before the user agreed to install or switch to a package: core installs that

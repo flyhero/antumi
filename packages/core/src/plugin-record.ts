@@ -45,6 +45,7 @@ export function described(manifest: PluginManifest, image?: PluginIconImage) {
 
 // added: over the version of it installed now (current), which installing or switching would replace.
 export function inspection({ manifest, icon }: { manifest: PluginManifest; icon?: PluginIconImage }, current: Installed | undefined): PluginInspection {
-  const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
-  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(manifest.contributes.fileViewers?.length ? { fileViewers: manifest.contributes.fileViewers } : {}), ...(added ? { added } : {}) }
+  const installed = current && !current.dev ? current.manifest : null
+  const added = pluginAccessAdded(installed ?? { id: manifest.id, contributes: {} }, manifest)
+  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(manifest.contributes.fileViewers?.length ? { fileViewers: manifest.contributes.fileViewers } : {}), ...(added && installed ? { added } : {}), ...(added?.mcpServers && !installed ? { mcpServers: added.mcpServers } : {}) }
 }

@@ -539,7 +539,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   const { shown } = translated
   return (
     <div ref={box} className="chat-assistant" data-message-id={item.id} data-streaming={item.streaming || undefined} data-translated={shown !== text || undefined}>
-      {shown && <ChatMarkdown text={shown} highlight={!item.streaming} runnable={!item.streaming} visualization={visualization} />}
+      {shown && <ChatMarkdown text={shown} highlight={!item.streaming} runnable={!item.streaming} visualization={visualization} conversationId={conversationId} />}
       {failure && <div className="chat-notice" data-level="warning">{failure.detail}</div>}
       {(completedAt !== undefined || ((parentId || background) && !item.streaming)) && text && (
         <div className="chat-message-actions">

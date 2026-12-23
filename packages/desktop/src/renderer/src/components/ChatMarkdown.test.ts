@@ -219,3 +219,34 @@ describe('chat link presentation', () => {
     expect(parseSvgDimensions('<svg></svg>')).toEqual({ width: 800, height: 480 })
   })
 })
+
+describe('skill code blocks', () => {
+  const text = '```skill\n---\nname: notes\ndescription: Takes notes.\n---\nUse it.\n```'
+  const connect = (features: string[]) => {
+    const rpc: RpcConnection = {
+      ...createRpcClient(() => {}),
+      features,
+      close: () => {},
+      closed: new Promise(() => {})
+    }
+    useCore.setState({ rpc })
+  }
+
+  it('turns a settled skill block into a card in a conversation, and leaves it code elsewhere', () => {
+    try {
+      connect(['skills-learned'])
+      const card = renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: true, conversationId: '11111111-1111-4111-8111-111111111111' }))
+      expect(card).toContain('class="chat-skill-card"')
+      expect(card).toContain('>notes</span>')
+      expect(card).toContain('Use it.')
+      expect(card).not.toContain('class="chat-code"')
+
+      expect(renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: false, conversationId: '11111111-1111-4111-8111-111111111111' }))).not.toContain('chat-skill-card')
+      expect(renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: true }))).not.toContain('chat-skill-card')
+      connect([])
+      expect(renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: true, conversationId: '11111111-1111-4111-8111-111111111111' }))).not.toContain('chat-skill-card')
+    } finally {
+      useCore.setState({ rpc: null })
+    }
+  })
+})

@@ -351,6 +351,17 @@ export interface MessageValues {
   "labels.commitNotFoundInRepositoryCheckForUpdates": NoValues
   "labels.twoRepositoriesContainSkillsWithTheSameName": NoValues
   "labels.skillFileIsTooLarge": NoValues
+  "labels.skillNeedsFrontmatter": NoValues
+  "labels.skillFrontmatterInvalid": NoValues
+  "labels.skillNameInvalid": NoValues
+  "labels.skillDescriptionInvalid": NoValues
+  "labels.skillBodyEmpty": NoValues
+  "labels.skillCommandUnsafe": NoValues
+  "labels.skillSecret": NoValues
+  "labels.skillLearnedManaged": NoValues
+  "labels.skillNotLearned": NoValues
+  "labels.skillSummarizeUnavailable": NoValues
+  "labels.skillCorrupt": NoValues
   "labels.thisCoreCannotManageMcpServers": NoValues
   "labels.mcpServerNotFound": NoValues
   "labels.anMcpServerWithThisNameAlreadyExists": NoValues
@@ -2002,6 +2013,13 @@ export interface MessageValues {
   "SkillsSettingsSection.repositoryUrl": NoValues
   "SkillsSettingsSection.onlyHttpsUrlsTheRepositoryMustContainSkills": NoValues
   "SkillsSettingsSection.fromPlugin": { name: unknown }
+  "SkillsSettingsSection.fromConversation": NoValues
+  "SkillsSettingsSection.openOriginal": NoValues
+  "SkillsSettingsSection.originalDeleted": NoValues
+  "SkillsSettingsSection.viewText": NoValues
+  "SkillsSettingsSection.edit": NoValues
+  "SkillsSettingsSection.save": NoValues
+  "SkillsSettingsSection.cancel": NoValues
   "McpSettingsSection.emptyTitle": NoValues
   "McpSettingsSection.emptyHint": NoValues
   "McpSettingsSection.enabled": NoValues
@@ -3794,6 +3812,20 @@ export interface MessageValues {
   "ChatRequestCards.skippedQuestions": { count: number | string }
   "ChatRequestCards.skippedQuestion": NoValues
   "ChatRequestCards.customAnswer": NoValues
+  "ChatSkillCard.title": NoValues
+  "ChatSkillCard.untitled": NoValues
+  "ChatSkillCard.update": NoValues
+  "ChatSkillCard.full": NoValues
+  "ChatSkillCard.diff": NoValues
+  "ChatSkillCard.same": NoValues
+  "ChatSkillCard.outside": NoValues
+  "ChatSkillCard.invalidName": NoValues
+  "ChatSkillCard.edit": NoValues
+  "ChatSkillCard.cancel": NoValues
+  "ChatSkillCard.save": NoValues
+  "ChatSkillCard.saving": NoValues
+  "ChatSkillCard.saved": NoValues
+  "ChatSkillCard.view": NoValues
   "ChatSubagents.stillRunningItsReportWillAppearHereWhen": NoValues
   "ChatSubagents.unfinished": NoValues
   "ChatSubagents.done": NoValues
@@ -3876,6 +3908,7 @@ export interface MessageValues {
   "ConversationActions.copyConversationId": NoValues
   "ConversationActions.newWithSameConfiguration": NoValues
   "ConversationActions.handOff": NoValues
+  "ConversationActions.summarizeToSkill": NoValues
   "ConversationActions.stopConversation": NoValues
   "ConversationActions.restartConversation": NoValues
   "ConversationActions.archive": NoValues

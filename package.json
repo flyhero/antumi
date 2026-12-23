@@ -28,6 +28,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "esbuild": "0.25.12",
+    "happy-dom": "21.0.4",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

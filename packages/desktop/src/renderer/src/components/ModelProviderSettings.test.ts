@@ -447,6 +447,7 @@ describe('ModelProviderSettings rows', () => {
 
 describe('ModelProviderSettings custom icons', () => {
   const ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const NEW_ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>').toString('base64')}`
   const form = (initial: ReturnType<typeof draftOfPreset>) => renderToStaticMarkup(createElement(ProviderForm, { initial, onDone() {} }))
 
   beforeEach(() => connect(['model-providers', 'model-provider-icon']))
@@ -475,17 +476,44 @@ describe('ModelProviderSettings custom icons', () => {
     expect(preset).not.toContain('替换图标')
   })
 
-  it('sends set, remove and keep correctly, and omits the field for presets or an older core', () => {
+  it('sends set, remove and keep correctly, and omits an untouched icon', () => {
     const draft = draftOf(customProvider({ icon: ICON }))
-    expect(inputOf(draft, true, true, true, true, true, true).icon).toBe(ICON)
-    expect(inputOf({ ...draft, icon: null }, true, true, true, true, true, true).icon).toBeNull()
+    // Opened from an existing provider: an edit that never touched the icon leaves it out, so
+    // another client's replace or remove is not written back over.
+    const untouched = inputOf(draft, true, true, true, true, true, true)
+    expect('icon' in untouched).toBe(false)
+    expect(inputOf({ ...draft, icon: NEW_ICON, iconEdited: true }, true, true, true, true, true, true).icon).toBe(NEW_ICON)
+    expect(inputOf({ ...draft, icon: null, iconEdited: true }, true, true, true, true, true, true).icon).toBeNull()
     expect(inputOf(draft, true, true, true, true, true, false).icon).toBeUndefined()
-    expect(inputOf(draftOfPreset('custom'), true, true, true, true, true, true).icon).toBeNull()
-    expect(inputOf(draftOf(presetProvider({ icon: ICON })), true, true, true, true, true, true).icon).toBeUndefined()
+    expect('icon' in inputOf(draftOfPreset('custom'), true, true, true, true, true, true)).toBe(false)
+    expect(inputOf({ ...draftOfPreset('custom'), icon: NEW_ICON, iconEdited: true }, true, true, true, true, true, true).icon).toBe(NEW_ICON)
+    expect('icon' in inputOf(draftOf(presetProvider({ icon: ICON })), true, true, true, true, true, true)).toBe(false)
 
     connect(['model-providers'])
     expect(form(draft)).not.toContain('上传图标')
     expect(form(draft)).not.toContain('替换图标')
+  })
+
+  it('does not write an old icon back when another client uploads, replaces or removes it', () => {
+    // Both clients opened the same provider; its original icon was empty at first.
+    const openedEmpty = draftOf(customProvider({ name: 'Opened' }))
+    const uploadedElsewhere = draftOf(customProvider({ name: 'Opened', icon: ICON }))
+    const renamedEmpty = { ...openedEmpty, name: 'Renamed' }
+    const renamedAfterUpload = { ...openedEmpty, name: 'Renamed' }
+    expect('icon' in inputOf(renamedEmpty, true, true, true, true, true, true)).toBe(false)
+    expect('icon' in inputOf(renamedAfterUpload, true, true, true, true, true, true)).toBe(false)
+    expect(uploadedElsewhere.icon).toBe(ICON)
+
+    // A client that opened the old icon only renames: the replacement stays.
+    const openedOld = draftOf(customProvider({ icon: ICON }))
+    const replacedElsewhere = draftOf(customProvider({ icon: NEW_ICON }))
+    expect('icon' in inputOf({ ...openedOld, name: 'Renamed' }, true, true, true, true, true, true)).toBe(false)
+    expect(inputOf({ ...openedOld, icon: NEW_ICON, iconEdited: true }, true, true, true, true, true, true).icon).toBe(NEW_ICON)
+    expect(replacedElsewhere.icon).toBe(NEW_ICON)
+
+    // An active remove is sent as null; an older edit leaving the field out keeps the removal.
+    expect(inputOf({ ...openedOld, icon: null, iconEdited: true }, true, true, true, true, true, true).icon).toBeNull()
+    expect('icon' in inputOf({ ...draftOf(customProvider()), name: 'Renamed' }, true, true, true, true, true, true)).toBe(false)
   })
 
   it('shows the saved icon on the provider row and keeps built-in preset logos', () => {

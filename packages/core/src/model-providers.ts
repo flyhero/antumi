@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
-  MAX_PROVIDER_ICON_BYTES, NewApiThreshold, ProviderIcon, providerIconProblem, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
-  type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage
+  MAX_PROVIDER_ICON_BYTES, NewApiThreshold, ProviderIcon, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
+  type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage, type ProviderIconProblem
 } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
 import { fetchProviderModels } from './model-provider-models'
 import { probeModelProvider } from './model-provider-probe'
+import { providerIconContentProblem } from './provider-icon-content'
 import type { QuotaAlerts } from './quota-alerts'
 import { readNewApiQuota } from './new-api-quota'
 import type { PlanUsageTarget } from './plan-usage'
@@ -53,10 +54,24 @@ export type ResolvedModelProvider = { provider: ModelProvider; apiKey: string }
 
 export function modelProvidersFor(connection: Pick<Connection, 'mobile'>, providers: ModelProvider[]): ModelProvider[] {
   if (!connection.mobile) return providers
-  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet.
-  return providers.map((provider) => provider.preset === 'deepseek' && provider.planUsage
-    ? { ...provider, planUsage: undefined }
-    : provider)
+  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet. Phones do not draw
+  // provider icons, so leave their bytes out: even valid icons can overflow a phone's 8 MiB frame.
+  return providers.map((provider) => {
+    const { icon: _icon, ...onPhone } = provider
+    return provider.preset === 'deepseek' && onPhone.planUsage
+      ? { ...onPhone, planUsage: undefined }
+      : onPhone
+  })
+}
+
+type ModelProviderListener = {
+  mobile?: Connection['mobile']
+  notify(name: 'modelProviders.changed', params: { providers: ModelProvider[] }): void
+}
+
+// Tells every client about the saved providers, each in the shape its kind of connection reads.
+export function notifyModelProvidersChanged(connections: Iterable<ModelProviderListener>, providers: ModelProvider[]): void {
+  for (const connection of connections) connection.notify('modelProviders.changed', { providers: modelProvidersFor(connection, providers) })
 }
 
 const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
@@ -65,7 +80,7 @@ const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
   query: '地址里不能带 ? 参数或 # 片段'
 }
 
-const ICON_PROBLEM: Record<NonNullable<ReturnType<typeof providerIconProblem>>, string> = {
+const ICON_PROBLEM: Record<ProviderIconProblem, string> = {
   empty: '图标文件是空的',
   'too-large': `图标不能超过 ${MAX_PROVIDER_ICON_BYTES / 1024} KB`,
   'unsupported-format': '图标只支持 PNG 或 SVG 格式',
@@ -246,7 +261,7 @@ export class ModelProviderStore {
       }
       if (input.apiKey === null && !keyKept && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
       if (input.preset === 'custom' && input.icon != null) {
-        const problem = providerIconProblem(input.icon)
+        const problem = await providerIconContentProblem(input.icon)
         if (problem) throw new Rejection('model-provider-icon-invalid', ICON_PROBLEM[problem])
       }
       const now = Date.now()

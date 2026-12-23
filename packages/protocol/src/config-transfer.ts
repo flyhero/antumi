@@ -4,6 +4,7 @@ import { ChatCommandFields } from './chat-commands'
 import { DiscussionPresetFields } from './discussion-preset'
 import { McpServer } from './mcp'
 import { ModelProvider, ModelProviderId, PROVIDER_HEADER_LIMIT } from './model-provider'
+import { MAX_PROVIDER_ICON_DATA_URL_LENGTH } from './provider-icon'
 import { SquadFields } from './squad'
 
 // A file the user carries between two Antumi homes. It carries the settings the user typed, under
@@ -56,9 +57,12 @@ export type ConfigTransferChatCommand = z.infer<typeof ConfigTransferChatCommand
 // A provider as its settings read, with its addresses and model labels. Never its key, and its
 // custom request headers travel by name only: the values are treated as credentials.
 export const ConfigTransferModelProviderFields = ModelProvider.omit({
-  id: true, hasKey: true, revision: true, createdAt: true, updatedAt: true, planUsage: true, newApiQuota: true, headers: true
+  id: true, hasKey: true, revision: true, createdAt: true, updatedAt: true, planUsage: true, newApiQuota: true, headers: true, icon: true
 }).extend({
-  headers: z.array(z.string().trim().min(1).max(100)).max(PROVIDER_HEADER_LIMIT).default([])
+  headers: z.array(z.string().trim().min(1).max(100)).max(PROVIDER_HEADER_LIMIT).default([]),
+  // Checked provider by provider on import so one corrupt icon fails only that entry, leaving the
+  // old icon and the other records alone; the size bound still keeps previews bounded.
+  icon: z.string().max(MAX_PROVIDER_ICON_DATA_URL_LENGTH).optional()
 })
 export type ConfigTransferModelProviderFields = z.infer<typeof ConfigTransferModelProviderFields>
 

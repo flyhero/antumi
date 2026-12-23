@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+// @vitest-environment happy-dom
+import { crc32 } from 'node:zlib'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_PROVIDER_ICON_BYTES, providerIconDataUrl } from '@antumi/protocol'
 import { setLocale } from './i18n'
 import { loadProviderIconFile, providerIconFileHint, providerIconProblemText } from './provider-icon-upload'
@@ -10,10 +12,39 @@ const SVG_ICON = providerIconDataUrl(SVG, 'svg')
 
 const file = (bytes: Uint8Array | string, name: string, type = '') => new File([bytes as BlobPart], name, { type })
 
-beforeEach(() => setLocale('zh-CN'))
+const decoding = { reject: false, width: 1, height: 1 }
+
+class FakeImage {
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  naturalWidth = 0
+  naturalHeight = 0
+  private source = ''
+
+  set src(value: string) {
+    this.source = value
+    this.naturalWidth = decoding.width
+    this.naturalHeight = decoding.height
+  }
+
+  get src(): string { return this.source }
+
+  async decode(): Promise<void> {
+    if (decoding.reject) throw new Error('cannot decode')
+  }
+}
+
+beforeEach(() => {
+  setLocale('zh-CN')
+  decoding.reject = false
+  decoding.width = 1
+  decoding.height = 1
+})
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('provider icon file upload', () => {
-  it('reads PNG and SVG files into the same data URLs core stores', async () => {
+  it('reads PNG and SVG files into the same data URLs core stores after the browser decodes them', async () => {
     await expect(loadProviderIconFile(file(PNG, 'logo.png', 'image/png'))).resolves.toEqual({ ok: true, icon: PNG_ICON })
     await expect(loadProviderIconFile(file(SVG, 'logo.svg', 'image/svg+xml'))).resolves.toEqual({ ok: true, icon: SVG_ICON })
     // Browsers often leave an SVG's MIME type empty; the content and extension still suffice.
@@ -41,8 +72,28 @@ describe('provider icon file upload', () => {
     await expect(loadProviderIconFile(file(SVG, 'fake.png', 'image/png'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
     await expect(loadProviderIconFile(file('<svg><script>alert(1)</script></svg>', 'unsafe.svg', 'image/svg+xml'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
     await expect(loadProviderIconFile(file(PNG.subarray(0, 8), 'cut.png', 'image/png'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
+    await expect(loadProviderIconFile(file('<svg xmlns="http://www.w3.org/2000/svg"><g><path d="M0 0"/>', 'cut.svg', 'image/svg+xml'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
+    await expect(loadProviderIconFile(file('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5000 5000"/>', 'huge.svg', 'image/svg+xml'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
+    const huge = Buffer.from(PNG)
+    huge.writeUInt32BE(5000, 16)
+    huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29)
+    await expect(loadProviderIconFile(file(huge, 'wide.png', 'image/png'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
     const unreadable = { name: 'gone.png', type: 'image/png', size: 10, arrayBuffer: async () => { throw new Error('gone') } }
     await expect(loadProviderIconFile(unreadable)).resolves.toEqual({ ok: false, problem: 'read-failed' })
+  })
+
+  it('refuses a file the browser image decoder cannot display', async () => {
+    vi.stubGlobal('Image', FakeImage)
+    decoding.reject = true
+    const noPixels = Buffer.concat([PNG.subarray(0, 33), PNG.subarray(58)])
+    await expect(loadProviderIconFile(file(noPixels, 'empty-pixels.png', 'image/png'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
+    decoding.reject = false
+    decoding.width = 5000
+    decoding.height = 1
+    await expect(loadProviderIconFile(file(PNG, 'wide.png', 'image/png'))).resolves.toEqual({ ok: false, problem: 'invalid-content' })
+    decoding.width = 1
+    decoding.height = 1
+    await expect(loadProviderIconFile(file(PNG, 'ok.png', 'image/png'))).resolves.toEqual({ ok: true, icon: PNG_ICON })
   })
 
   it('renders each problem as a distinct localized hint', () => {

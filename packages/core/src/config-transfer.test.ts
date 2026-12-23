@@ -29,7 +29,9 @@ const DEV = '55555555-5555-4555-8555-555555555555'
 const API_KEY = 'sk-source-secret-key-1234'
 const MCP_TOKEN = 'ghp_source_mcp_token_1234'
 const HEADER_VALUE = 'source-header-value-1234'
-const PROVIDER_ICON = `data:image/png;base64,${Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64')}`
+const PNG_BYTES = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+const PROVIDER_ICON = `data:image/png;base64,${PNG_BYTES.toString('base64')}`
+const SVG_PROVIDER_ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>').toString('base64')}`
 const model = { id: 'model-one', label: 'Model One', contextWindow: null, maxOutput: null, efforts: [] }
 const models = [model]
 
@@ -254,6 +256,33 @@ describe('portable config transfer', () => {
     expect(target.providers.list()).toHaveLength(1)
     expect(target.providers.list()[0]?.icon).toBe(PROVIDER_ICON)
     expect(target.mcp.list()).toHaveLength(2)
+  })
+
+  it('fails only the provider with a corrupt icon on import, keeping its old icon and importing the rest', async () => {
+    const source = harness()
+    const { provider } = await seedSource(source)
+    const second = await source.providers.save({
+      id: null, name: 'Second Relay', preset: 'custom', apiKey: 'sk-second-key', agents: ['claude'],
+      anthropic: { baseUrl: 'https://second.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one', icon: SVG_PROVIDER_ICON
+    })
+    const target = harness()
+    const local = await target.providers.save({
+      id: null, name: provider.name, preset: 'custom', apiKey: 'sk-local-key', agents: ['claude'],
+      anthropic: provider.anthropic, openai: provider.openai, models, defaultModel: provider.defaultModel, smallModel: provider.smallModel,
+      icon: PROVIDER_ICON
+    }, { id: provider.id })
+    const bundle = source.service.export(['modelProviders'])
+    const incoming = bundle.modelProviders.find((entry) => entry.sourceId === provider.id)
+    if (!incoming) throw new Error('source provider missing')
+    // Valid PNG header and trailer only: no pixels. Import must reject this entry alone.
+    incoming.icon = `data:image/png;base64,${Buffer.concat([PNG_BYTES.subarray(0, 33), PNG_BYTES.subarray(58)]).toString('base64')}`
+    const preview = target.service.preview(JSON.stringify(bundle))
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([{ category: 'modelProviders', sourceId: provider.id, name: provider.name, error: 'model-provider-icon-invalid' }])
+    expect(target.providers.list().find((entry) => entry.id === local.id)).toMatchObject({ name: provider.name, icon: PROVIDER_ICON })
+    expect(target.providers.list().find((entry) => entry.id === second.id)).toMatchObject({ name: 'Second Relay', icon: SVG_PROVIDER_ICON })
+    expect(target.providers.list()).toHaveLength(2)
   })
 
   it('keeps a same-named entry with another id, or overwrites it and remaps the references', async () => {

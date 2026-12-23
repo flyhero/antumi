@@ -26,6 +26,16 @@ describe('ProviderMark icons', () => {
     expect(renderToStaticMarkup(createElement(ProviderMark, { preset: 'custom', icon: null }))).toContain('>+</span>')
   })
 
+  it('falls back to the default + mark for an unsupported or unsafe icon', () => {
+    const gif = 'data:image/gif;base64,R0lGODlh'
+    const script = `data:image/svg+xml;base64,${Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')}`
+    for (const icon of [gif, script, 'https://example.com/icon.png']) {
+      const html = renderToStaticMarkup(createElement(ProviderMark, { preset: 'custom', icon }))
+      expect(html).toBe('<span class="provider-mark" data-vendor="custom" aria-hidden="true">+</span>')
+      expect(html).not.toContain('<img')
+    }
+  })
+
   it('keeps the built-in logo for presets even when an icon is given', () => {
     const html = renderToStaticMarkup(createElement(ProviderMark, { preset: 'zhipu-glm-coding', icon: ICON }))
     expect(html).toContain('data-vendor="zhipu"')

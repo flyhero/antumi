@@ -1,8 +1,9 @@
+import { crc32 } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { ModelProvider, ModelProviderInput } from './model-provider'
 import {
   MAX_PROVIDER_ICON_BYTES, ProviderIcon,
-  providerIconBytesProblem, providerIconDataUrl, providerIconFormatOf, providerIconProblem
+  providerIconBytesProblem, providerIconDataUrl, providerIconFormatOf, providerIconProblem, providerIconSvgDimensionsProblem
 } from './provider-icon'
 
 // A 1×1 PNG and a small brand mark with a BOM, declaration, comment and internal gradient reference.
@@ -24,10 +25,10 @@ describe('provider icon validation', () => {
     expect(providerIconProblem(dataUrl('image/png', Buffer.concat([largest, Buffer.from([0])])))).toBe('too-large')
   })
 
-  it('refuses other formats, malformed base64 and empty files', () => {
+  it('refuses other formats, malformed base64 and empty files in the shared checks', () => {
     for (const icon of ['data:image/gif;base64,R0lGODlh', 'data:text/html;base64,PHNjcmlwdD4=', 'https://example.com/logo.png', 'data:image/png,<svg/>', 'data:image/png;base64,', 'data:image/png;base64,abc', 'data:image/png;base64,!!!!']) {
-      expect(ProviderIcon.safeParse(icon).success).toBe(false)
       expect(providerIconProblem(icon)).not.toBeNull()
+      expect(ProviderIcon.safeParse(icon).success).toBe(false)
     }
     expect(providerIconProblem('data:image/gif;base64,R0lGODlh')).toBe('unsupported-format')
     expect(providerIconProblem('data:image/png;base64,')).toBe('invalid-content')
@@ -35,14 +36,35 @@ describe('provider icon validation', () => {
     expect(providerIconBytesProblem(new Uint8Array(MAX_PROVIDER_ICON_BYTES + 1))).toBe('too-large')
   })
 
-  it('checks the contents, not just the declared type', () => {
+  it('checks the bytes against their declared type and reads the PNG size from the header', () => {
     expect(providerIconProblem(`data:image/png;base64,${SVG.toString('base64')}`)).toBe('invalid-content')
     expect(providerIconProblem(`data:image/svg+xml;base64,${PNG.toString('base64')}`)).toBe('invalid-content')
     expect(providerIconProblem(dataUrl('image/png', Buffer.from('hello')))).toBe('invalid-content')
     expect(providerIconProblem(dataUrl('image/png', PNG.subarray(0, 8)))).toBe('invalid-content')
-    expect(providerIconProblem(dataUrl('image/png', Buffer.concat([PNG.subarray(0, 33), Buffer.from('not a chunk')])))).toBe('invalid-content')
     expect(providerIconProblem(dataUrl('image/svg+xml', Buffer.from('hello')))).toBe('invalid-content')
     expect(providerIconProblem(dataUrl('image/svg+xml', Buffer.from([0x3c, 0x73, 0x76, 0x67, 0xff, 0xfe, 0x3e])))).toBe('invalid-content')
+    // A header over the pixel cap is refused before any decoder allocates the bitmap.
+    const huge = Buffer.from(PNG)
+    huge.writeUInt32BE(5000, 16)
+    huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29)
+    expect(providerIconProblem(dataUrl('image/png', huge))).toBe('invalid-content')
+  })
+
+  it('leaves full XML and pixel decoding to the boundary that writes or draws the icon', () => {
+    // Reading providers must not decode every icon: the shared shape check only bounds and prefixes.
+    const truncatedSvg = dataUrl('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><g><path d="M0 0"/>'))
+    expect(ProviderIcon.safeParse(truncatedSvg).success).toBe(true)
+    expect(providerIconProblem(truncatedSvg)).toBeNull()
+    const noPixels = dataUrl('image/png', Buffer.concat([PNG.subarray(0, 33), PNG.subarray(58)]))
+    expect(ProviderIcon.safeParse(noPixels).success).toBe(true)
+    expect(providerIconProblem(noPixels)).toBeNull()
+  })
+
+  it('bounds the SVG root dimensions once a parser has read them', () => {
+    expect(providerIconSvgDimensionsProblem('5000', '24', null)).toBe(true)
+    expect(providerIconSvgDimensionsProblem('24', '24', '0 0 5000 5000')).toBe(true)
+    expect(providerIconSvgDimensionsProblem('24px', '24px', '0,0,24,24')).toBe(false)
+    expect(providerIconSvgDimensionsProblem(null, null, null)).toBe(false)
   })
 
   it.each([
@@ -56,7 +78,6 @@ describe('provider icon validation', () => {
     ['another root', Buffer.from('<html><svg/></html>')]
   ])('refuses an SVG with %s', (_label, bytes) => {
     expect(providerIconProblem(dataUrl('image/svg+xml', bytes))).toBe('invalid-content')
-    expect(ProviderIcon.safeParse(dataUrl('image/svg+xml', bytes)).success).toBe(false)
   })
 
   it('tells an unsupported image apart from a broken one when hinting from a file', () => {

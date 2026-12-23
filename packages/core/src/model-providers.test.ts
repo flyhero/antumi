@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc, type ProviderPlanUsage } from '@antumi/protocol'
+import { MAX_PROVIDER_ICON_BYTES, MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc, type ProviderPlanUsage, type ModelProvider } from '@antumi/protocol'
+import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import { AttachmentStore } from './attachment-store'
 import { decideRoute, providerLaunch } from './conversation-route'
 import { ConversationService } from './conversation-service'
@@ -13,17 +15,31 @@ import { CredentialStore } from './credential-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { ProjectRegistry } from './project-registry'
 import { QuotaAlerts } from './quota-alerts'
-import { ModelProviderStore, modelProvidersFor } from './model-providers'
+import { ModelProviderStore, modelProvidersFor, notifyModelProvidersChanged } from './model-providers'
 import { createRpcHandlers } from './rpc-handlers'
-import { startRpcServer, type RpcHandlers } from './rpc-server'
+import { startRpcServer, type Connection, type RpcHandlers } from './rpc-server'
 import { SourceService } from './source-service'
 import { TaskService } from './task-service'
 import { TaskStore } from './task-store'
 import { WorktreeService } from './worktree-service'
 
 const KEY = 'sk-ark-secret-key-1234'
-const PNG_ICON = `data:image/png;base64,${Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64')}`
+const PNG_BYTES = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+const PNG_ICON = `data:image/png;base64,${PNG_BYTES.toString('base64')}`
 const SVG_ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>').toString('base64')}`
+const dataUrl = (mime: string, bytes: Uint8Array) => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
+
+// A PNG with the valid signature, IHDR and IEND and an IDAT of our own bytes (with a valid CRC),
+// to exercise the decoder after the structural checks pass.
+function pngWithIdat(compressed: Buffer): Buffer {
+  const chunk = Buffer.alloc(12 + compressed.length)
+  chunk.writeUInt32BE(compressed.length, 0)
+  chunk.write('IDAT', 4, 'latin1')
+  compressed.copy(chunk, 8)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + compressed.length)), 8 + compressed.length)
+  return Buffer.concat([PNG_BYTES.subarray(0, 33), chunk, PNG_BYTES.subarray(58)])
+}
+
 const models = [{ id: 'ark-code-latest', label: null, contextWindow: null, maxOutput: null, efforts: [] }]
 const preset = (changes: Partial<ModelProviderInput> = {}): ModelProviderInput => ({
   id: null, name: '火山', preset: 'volcengine-agent-plan', models, defaultModel: 'ark-code-latest', smallModel: 'ark-code-latest',
@@ -113,6 +129,90 @@ describe('ModelProviderStore', () => {
       expect(planOnPhone?.planUsage).toEqual(codingPlan)
       expect(modelProvidersFor({}, providers)[0]?.planUsage).toEqual(reading)
       expect(store.get(deepSeek.id)?.planUsage).toEqual(reading)
+    }
+  })
+
+  it('omits provider icons for phones in lists and changed notifications, keeping desktop and web icons and DeepSeek rules', async () => {
+    const customSaved = await store.save(custom({ icon: PNG_ICON }))
+    const deepSeek = await store.save(preset({ name: 'DeepSeek', preset: 'deepseek', agents: ['claude'] }))
+    const balanceTarget = store.planUsageTargets().find((target) => target.provider.id === deepSeek.id)
+    const balance: ProviderPlanUsage = { status: 'ok', windows: [], plan: null, error: null, updatedAt: 1, wallet: { balance: '¥1.00', hasCredits: true, unlimited: false } }
+    store.setPlanUsage(deepSeek.id, balanceTarget?.identity ?? '', balance)
+    const providers = store.list()
+    const phone = { mobile: { deviceId: 'phone', access: 'view' as const } }
+    const onPhone = modelProvidersFor(phone, providers)
+    expect(onPhone.every((provider) => !('icon' in provider))).toBe(true)
+    expect(onPhone.find((provider) => provider.id === deepSeek.id)?.planUsage).toBeUndefined()
+    const onDesktop = modelProvidersFor({}, providers)
+    const onWeb = modelProvidersFor({ mobile: undefined }, providers)
+    for (const received of [onDesktop, onWeb]) {
+      expect(received.find((provider) => provider.id === customSaved.id)?.icon).toBe(PNG_ICON)
+      expect(received.find((provider) => provider.id === deepSeek.id)?.planUsage).toEqual(balance)
+    }
+
+    const received: { kind: string; providers: ModelProvider[] }[] = []
+    const connections = (['phone', 'desktop', 'web'] as const).map((kind) => ({
+      mobile: kind === 'phone' ? { deviceId: 'phone', access: 'view' as const } : undefined,
+      web: kind === 'web' ? { deviceId: 'browser' } : undefined,
+      notify: (name: 'modelProviders.changed', params: { providers: ModelProvider[] }) => {
+        if (name === 'modelProviders.changed') received.push({ kind, providers: params.providers })
+      }
+    }))
+    notifyModelProvidersChanged(connections, providers)
+    const notifiedPhone = received.find((entry) => entry.kind === 'phone')?.providers ?? []
+    const notifiedDesktop = received.find((entry) => entry.kind === 'desktop')?.providers ?? []
+    const notifiedWeb = received.find((entry) => entry.kind === 'web')?.providers ?? []
+    expect(notifiedPhone.every((provider) => !('icon' in provider))).toBe(true)
+    expect(notifiedPhone.find((provider) => provider.id === deepSeek.id)?.planUsage).toBeUndefined()
+    expect(notifiedDesktop.find((provider) => provider.id === customSaved.id)?.icon).toBe(PNG_ICON)
+    expect(notifiedWeb.find((provider) => provider.id === customSaved.id)?.icon).toBe(PNG_ICON)
+  })
+
+  it('keeps a phone model provider list with many legal icons inside its frame limit', async () => {
+    const largeIcon = dataUrl('image/png', Buffer.concat([PNG_BYTES, Buffer.alloc(MAX_PROVIDER_ICON_BYTES - PNG_BYTES.length)]))
+    const base = await store.save(custom({ icon: largeIcon }))
+    const many = Array.from({ length: 25 }, (_, index) => ({ ...base, id: `custom-${index}`, name: `Relay ${index}` }))
+    expect(Buffer.byteLength(JSON.stringify(many))).toBeGreaterThan(MAX_FRAME_BYTES)
+    const phone = { mobile: { deviceId: 'phone', access: 'view' as const } }
+    const frame = JSON.stringify({ jsonrpc: '2.0', method: 'modelProviders.changed', params: { providers: modelProvidersFor(phone, many) } })
+    expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(MAX_FRAME_BYTES)
+  })
+
+  it('strips icons from modelProviders.list for a phone connection and keeps them for desktop and web', async () => {
+    const saved = await store.save(custom({ icon: PNG_ICON }))
+    const dbFile = path.join(dir, 'rpc-mobile-icon.db')
+    const tasks = new TaskStore(dbFile)
+    const conversationsStore = new ConversationStore(dbFile)
+    const projects = new ProjectRegistry(dbFile)
+    const attachments = new AttachmentStore(path.join(dir, 'mobile-icon-attachments'))
+    const conversations = new ConversationService(conversationsStore, fakeChatDaemon(), path.join(dir, 'mobile-icon-sessions'), () => {}, projects, attachments)
+    const worktreesRoot = path.join(dir, 'mobile-icon-worktrees')
+    const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, conversations)
+    const worktrees = new WorktreeService(worktreesRoot, taskService, () => {})
+    const sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
+    const handlers: RpcHandlers = createRpcHandlers(
+      taskService, conversations, projects, undefined!, undefined!, undefined!, sources,
+      { store: attachments, uploads: undefined! }, undefined!, worktrees, undefined!, undefined!,
+      undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
+      undefined!, undefined!, undefined!, () => {}, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, store
+    )
+    const phone: Connection = {
+      attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(),
+      notify() {}, onClose: () => () => {}, mobile: { deviceId: 'phone', access: 'view' }
+    }
+    const desktop: Connection = { ...phone, mobile: undefined }
+    const web: Connection = { ...phone, mobile: undefined, web: { deviceId: 'browser' } }
+    try {
+      const listedOnPhone = await handlers['modelProviders.list']({}, phone)
+      expect(listedOnPhone.find((provider) => provider.id === saved.id)).not.toHaveProperty('icon')
+      for (const connection of [desktop, web]) {
+        const listed = await handlers['modelProviders.list']({}, connection)
+        expect(listed.find((provider) => provider.id === saved.id)?.icon).toBe(PNG_ICON)
+      }
+    } finally {
+      tasks.close()
+      conversationsStore.close()
     }
   })
 
@@ -435,6 +535,44 @@ describe('ModelProviderStore', () => {
     // The same rule runs for a new provider: nothing is written.
     await expect(store.save(custom({ name: 'Bad', icon: bad[1] }))).rejects.toMatchObject({ reason: 'model-provider-icon-invalid' })
     expect(store.list().map((provider) => provider.name)).toEqual(['Gateway'])
+  })
+
+  it('refuses corrupt pixel data and truncated SVG, leaving the saved icon and other providers untouched', async () => {
+    const saved = await store.save(custom({ name: 'With Icon', icon: PNG_ICON }))
+    const other = await store.save(custom({ name: 'Other', icon: SVG_ICON }))
+    const bad = [
+      dataUrl('image/png', Buffer.concat([PNG_BYTES.subarray(0, 33), PNG_BYTES.subarray(58)])),
+      dataUrl('image/png', pngWithIdat(deflateSync(Buffer.alloc(1)))),
+      dataUrl('image/png', pngWithIdat(Buffer.from([0x78, 0x9c, 0xff, 0xff, 0xff, 0xff]))),
+      dataUrl('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><g><path d="M0 0"/>'))
+    ]
+    for (const icon of bad) {
+      await expect(store.save(custom({ id: saved.id, apiKey: null, icon }))).rejects.toMatchObject({ reason: 'model-provider-icon-invalid' })
+      expect(store.get(saved.id)?.icon).toBe(PNG_ICON)
+      expect(store.get(other.id)?.icon).toBe(SVG_ICON)
+    }
+    await expect(store.save(custom({ name: 'New Bad', icon: bad[1] }))).rejects.toMatchObject({ reason: 'model-provider-icon-invalid' })
+    expect(store.list().map((provider) => provider.name)).toEqual(['With Icon', 'Other'])
+    expect(JSON.parse(await readFile(file, 'utf8')).providers.map((provider: { icon?: string }) => provider.icon)).toEqual([PNG_ICON, SVG_ICON])
+  })
+
+  it('leaves another client\'s uploaded, replaced or removed icon alone when an edit omits it', async () => {
+    const empty = await store.save(custom({ name: 'Relay' }))
+    expect(empty.icon).toBeUndefined()
+    // This client opened the empty icon; another client uploads one first.
+    const uploaded = await store.save(custom({ id: empty.id, apiKey: null, icon: PNG_ICON }))
+    expect(uploaded.icon).toBe(PNG_ICON)
+    const renamed = await store.save(custom({ id: empty.id, apiKey: null, name: 'Renamed' }))
+    expect(renamed.icon).toBe(PNG_ICON)
+    // Another client replaces it; this client's stale edit leaving the field out keeps the new one.
+    const replaced = await store.save(custom({ id: empty.id, apiKey: null, icon: SVG_ICON }))
+    expect(replaced.icon).toBe(SVG_ICON)
+    const stale = await store.save(custom({ id: empty.id, apiKey: null, name: 'Renamed Twice' }))
+    expect(stale.icon).toBe(SVG_ICON)
+    // Another client removes it; a stale edit does not bring an icon back.
+    await store.save(custom({ id: empty.id, apiKey: null, icon: null }))
+    const afterRemove = await store.save(custom({ id: empty.id, apiKey: null, name: 'Renamed Thrice' }))
+    expect(afterRemove.icon).toBeUndefined()
   })
 
   it('keeps headers and where small jobs go across an edit that leaves them out', async () => {

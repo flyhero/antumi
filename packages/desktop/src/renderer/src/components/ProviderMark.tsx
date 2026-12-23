@@ -1,5 +1,5 @@
-import type { ReactElement } from 'react'
-import type { ModelProviderPreset } from '@antumi/protocol'
+import { useState, type ReactElement } from 'react'
+import { providerIconProblem, type ModelProviderPreset } from '@antumi/protocol'
 import { PRESET_VENDOR, type ProviderLogo } from '../provider-vendors'
 import bailianLogo from '../assets/providers/bailian.svg'
 import deepseekLogo from '../assets/deepseek.svg'
@@ -39,14 +39,34 @@ const LOGOS = {
   deepseek: image(deepseekLogo)
 } satisfies Record<ProviderLogo, () => ReactElement>
 
+const ICON_VALIDITY = new Map<string, boolean>()
+
+function displayableIcon(icon: string): boolean {
+  const cached = ICON_VALIDITY.get(icon)
+  if (cached !== undefined) return cached
+  const valid = providerIconProblem(icon) === null
+  if (ICON_VALIDITY.size >= 64) {
+    const oldest = ICON_VALIDITY.keys().next()
+    if (!oldest.done) ICON_VALIDITY.delete(oldest.value)
+  }
+  ICON_VALIDITY.set(icon, valid)
+  return valid
+}
+
+function CustomMark({ icon }: { icon?: string | null }) {
+  const [failedIcon, setFailedIcon] = useState<string | null>(null)
+  const shown = icon && icon !== failedIcon && displayableIcon(icon) ? icon : null
+  return <span className="provider-mark" data-vendor="custom" aria-hidden="true">
+    {shown
+      ? <img className="provider-logo provider-icon" src={shown} alt="" draggable={false} onError={() => setFailedIcon(shown)} />
+      : '+'}
+  </span>
+}
+
 // A preset's mark is its vendor's logo. A custom provider shows its own icon where it has one, else
 // a +, and a local proxy its initial. Presets always keep their built-in logo.
 export function ProviderMark({ preset, icon }: { preset: ModelProviderPreset | 'local'; icon?: string | null }) {
-  if (preset === 'custom') {
-    return <span className="provider-mark" data-vendor="custom" aria-hidden="true">
-      {icon ? <img className="provider-logo provider-icon" src={icon} alt="" draggable={false} /> : '+'}
-    </span>
-  }
+  if (preset === 'custom') return <CustomMark icon={icon} />
   if (preset === 'local') return <span className="provider-mark" data-vendor="local" aria-hidden="true">C</span>
   const { vendor, logo } = PRESET_VENDOR[preset]
   const Logo = LOGOS[logo]

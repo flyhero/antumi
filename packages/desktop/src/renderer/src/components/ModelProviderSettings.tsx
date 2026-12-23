@@ -2,7 +2,7 @@ import { SupportActions } from './ContactAuthor'
 import { CcSwitchImportSettings } from './CcSwitchImportSettings'
 import { keepProbe, probeProvider, useProviderProbes } from '../provider-probes'
 import { contentText, getLocale, t } from '../i18n'
-import { useLayoutEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   AGENT_KINDS, MAX_PROVIDER_ICON_BYTES, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
   type AgentKind, type GeminiAuth, type GeminiProxy, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ProviderSmallJobs, type ModelProviderPreset, type ModelProviderPresetId, type ModelProviderProbe, type ProviderModel, type ProviderWire
@@ -25,6 +25,9 @@ type Draft = {
   name: string
   // A custom provider's own icon as a data URL; null shows the default mark or removes the icon.
   icon: string | null
+  // Whether the user chose or removed the icon in this form: an untouched icon is left out of an
+  // edit so another client's replace or remove is not written back over.
+  iconEdited: boolean
   preset: ModelProviderPreset
   // The local gateway a custom provider was started from, its addresses filled in; null when none.
   template: ProviderTemplate | null
@@ -69,7 +72,7 @@ const presetName = (id: ModelProviderPresetId) => contentText({ zh: MODEL_PROVID
 const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => contentText(note))
 
 export function draftOfPreset(preset: ModelProviderPreset): Draft {
-  const blank = { id: null, icon: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', codexWebSocket: false, geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
+  const blank = { id: null, icon: null, iconEdited: false, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', codexWebSocket: false, geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
   if (preset === 'custom') return { ...blank, name: '', preset, rows: [blankRow()], defaultModel: '', smallModel: '', agents: [] }
   const entry = MODEL_PROVIDER_PRESETS[preset]
   return {
@@ -94,7 +97,7 @@ const draftOfChoice = (choice: Choice): Draft => (choice === 'cliproxyapi' ? dra
 
 export function draftOf(provider: ModelProvider): Draft {
   return {
-    id: provider.id, icon: provider.icon ?? null, template: null, name: provider.name, preset: provider.preset, apiKey: '', hasKey: provider.hasKey, headers: formatProviderHeaders(provider.headers ?? {}), smallJobs: provider.smallJobs ?? 'provider',
+    id: provider.id, icon: provider.icon ?? null, iconEdited: false, template: null, name: provider.name, preset: provider.preset, apiKey: '', hasKey: provider.hasKey, headers: formatProviderHeaders(provider.headers ?? {}), smallJobs: provider.smallJobs ?? 'provider',
     quotaThreshold: provider.newApiThreshold == null ? null : String(provider.newApiThreshold),
     rows: provider.models.map(rowOf),
     defaultModel: provider.defaultModel, smallModel: provider.smallModel, agents: [...provider.agents],
@@ -137,7 +140,7 @@ export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemin
   const { gemini: _gemini, ...baseEndpoints } = endpoints
   return {
     ...(canWebSocket && { codexWebSocket: draft.codexWebSocket }),
-    ...(canIcon && draft.preset === 'custom' && { icon: draft.icon }),
+    ...(canIcon && draft.preset === 'custom' && draft.iconEdited && { icon: draft.icon }),
     ...(canQuota && draft.preset === 'custom' && { newApiThreshold: draft.quotaThreshold === null ? null : Number(draft.quotaThreshold) }),
     ...(extras ? { headers: parseProviderHeaders(draft.headers).headers, smallJobs: draft.smallJobs } : {}),
     id: draft.id, name: draft.name.trim(), preset: draft.preset, ...(draft.preset === 'custom' ? (canGemini ? endpoints : baseEndpoints) : {}),
@@ -301,7 +304,14 @@ const ROWS_SHOWN_FOLDED = 8
 
 // choosing: the plan is the form's default rather than one the user picked, so the picker starts open.
 export function ProviderForm({ initial, choosing = false, onDone }: { initial: Draft; choosing?: boolean; onDone: (saved: ModelProvider | null, retest?: boolean) => void }) {
-  const [draft, setDraft] = useState(initial)
+  const [draft, setDraftState] = useState(initial)
+  const draftRef = useRef(initial)
+  const updateDraft = (update: Draft | ((current: Draft) => Draft)) => {
+    const next = typeof update === 'function' ? update(draftRef.current) : update
+    draftRef.current = next
+    setDraftState(next)
+  }
+  const setDraft = (update: (current: Draft) => Draft) => updateDraft(update)
   const [saving, setSaving] = useState(false)
   const [listing, setListing] = useState<Listing | 'running' | null>(null)
   const canList = useCore((s) => s.rpc?.features.includes('model-provider-models') ?? false)
@@ -311,9 +321,11 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const canGemini = useCore((s) => s.rpc?.features.includes('model-provider-gemini') ?? false)
   const canIcon = useCore((s) => s.rpc?.features.includes('model-provider-icon') ?? false)
   const [pasting, setPasting] = useState<string | null>(null)
-  const [iconBusy, setIconBusy] = useState(false)
   const [iconError, setIconError] = useState<string | null>(null)
   const iconInput = useRef<HTMLInputElement>(null)
+  const iconOperation = useRef(0)
+  const pendingIcon = useRef<{ operation: number; result: ReturnType<typeof loadProviderIconFile> } | null>(null)
+  const closed = useRef(false)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [picking, setPicking] = useState(choosing && initial.id === null)
   const [allRows, setAllRows] = useState(false)
@@ -330,19 +342,44 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const plansId = useId()
   const form = useRef<HTMLFormElement>(null)
   useLayoutEffect(() => { form.current?.closest('.settings-content')?.scrollTo({ top: 0 }) }, [])
-  const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
+  useEffect(() => {
+    closed.current = false
+    return () => {
+      closed.current = true
+      iconOperation.current += 1
+      pendingIcon.current = null
+    }
+  }, [])
+  const cancelIconRead = () => {
+    iconOperation.current += 1
+    pendingIcon.current = null
+  }
+  const set = (patch: Partial<Draft>) => updateDraft((current) => ({ ...current, ...patch }))
   const pickIcon = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file || iconBusy) return
-    setIconBusy(true)
-    const loaded = await loadProviderIconFile(file)
-    setIconBusy(false)
+    if (!file || saving || closed.current) return
+    const operation = ++iconOperation.current
+    setIconError(null)
+    const result = loadProviderIconFile(file)
+    pendingIcon.current = { operation, result }
+    const loaded = await result
+    if (closed.current || operation !== iconOperation.current) return
+    pendingIcon.current = null
     if (!loaded.ok) { setIconError(providerIconProblemText(loaded.problem)); return }
-    set({ icon: loaded.icon })
+    updateDraft((current) => ({ ...current, icon: loaded.icon, iconEdited: true }))
     setIconError(null)
   }
-  const removeIcon = () => { set({ icon: null }); setIconError(null) }
+  const removeIcon = () => {
+    cancelIconRead()
+    updateDraft((current) => ({ ...current, icon: null, iconEdited: true }))
+    setIconError(null)
+  }
+  const close = () => {
+    closed.current = true
+    cancelIconRead()
+    onDone(null)
+  }
   const endpoints = endpointsOf(draft, canGemini)
   const canWebSocket = useCore((s) => s.rpc?.features.includes('provider-codex-websocket') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const canFast = useCore((s) => s.rpc?.features.includes('provider-codex-fast') ?? false) && Boolean(endpoints.openai?.responsesUrl)
@@ -387,7 +424,13 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   ]
 
   // Picking a preset starts its form over; the key typed so far stays.
-  const pick = (next: Choice) => { setDraft((current) => ({ ...draftOfChoice(next), apiKey: current.apiKey })); setIconError(null); setPicking(false); setAllRows(false) }
+  const pick = (next: Choice) => {
+    cancelIconRead()
+    setDraft((current) => ({ ...draftOfChoice(next), apiKey: current.apiKey }))
+    setIconError(null)
+    setPicking(false)
+    setAllRows(false)
+  }
   const setRows = (update: (rows: readonly ModelRow[]) => readonly ModelRow[]) => setDraft((current) => withRows(current, update(current.rows)))
   const setCell = (key: string, patch: Partial<ModelRow>) => setRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
   const addRow = () => { const row = blankRow(); setFocusKey(row.key); setAllRows(true); setRows((rows) => [...rows, row]) }
@@ -408,14 +451,33 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   }
   const save = async (event?: FormEvent) => {
     event?.preventDefault()
-    if (!ready || saving) return
+    if (!ready || saving || closed.current) return
     setSaving(true)
-    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota, canWebSocket, canIcon)))
+    // A picked icon is still being checked and decoded: save only once it settles so the new icon
+    // is what is sent, or nothing is sent when it is invalid. Anything that replaced or removed it
+    // meanwhile supersedes this read.
+    while (pendingIcon.current) {
+      const pending = pendingIcon.current
+      const loaded = await pending.result
+      if (closed.current) return
+      if (pending.operation !== iconOperation.current) continue
+      pendingIcon.current = null
+      if (!loaded.ok) {
+        setIconError(providerIconProblemText(loaded.problem))
+        setSaving(false)
+        return
+      }
+      updateDraft((current) => ({ ...current, icon: loaded.icon, iconEdited: true }))
+      setIconError(null)
+    }
+    const current = draftRef.current
+    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(current, canExtras, canImages, canGemini, canQuota, canWebSocket, canIcon)))
+    if (closed.current) return
     setSaving(false)
     // Tested again only where a test could answer differently: each test is requests the provider sees.
-    const retest = draft.id === null || Boolean(draft.apiKey.trim()) || addressesOf(draft, canGemini) !== addressesOf(initial, canGemini) || draft.anthropicAuth !== initial.anthropicAuth
-      || draft.geminiAuth !== initial.geminiAuth || draft.geminiProxy !== initial.geminiProxy
-      || draft.defaultModel !== initial.defaultModel || draft.smallModel !== initial.smallModel || draft.headers !== initial.headers || draft.smallJobs !== initial.smallJobs
+    const retest = current.id === null || Boolean(current.apiKey.trim()) || addressesOf(current, canGemini) !== addressesOf(initial, canGemini) || current.anthropicAuth !== initial.anthropicAuth
+      || current.geminiAuth !== initial.geminiAuth || current.geminiProxy !== initial.geminiProxy
+      || current.defaultModel !== initial.defaultModel || current.smallModel !== initial.smallModel || current.headers !== initial.headers || current.smallJobs !== initial.smallJobs
     if (saved) onDone(saved, retest)
   }
 
@@ -469,7 +531,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   return (
     <form ref={form} className="chat-command-form provider-settings-form" onSubmit={(event) => void save(event)}>
       <div className="settings-section-toolbar provider-form-heading">
-        <div><button type="button" className="link-button" onClick={() => onDone(null)}><ArrowLeftIcon />{t('SettingsPage.backToProviders')}</button><h3>{draft.id === null ? t('ModelProviderSettings.add') : draft.name || t('ModelProviderSettings.custom')}</h3></div>
+        <div><button type="button" className="link-button" onClick={close}><ArrowLeftIcon />{t('SettingsPage.backToProviders')}</button><h3>{draft.id === null ? t('ModelProviderSettings.add') : draft.name || t('ModelProviderSettings.custom')}</h3></div>
       </div>
       {/* The plan, one line once chosen; a saved provider keeps its plan, changing it would start another. */}
       <div className="provider-plan">
@@ -499,11 +561,11 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
           <span>{t('ModelProviderSettings.icon')}</span>
           <div className="provider-icon-field">
             <span className="provider-icon-preview"><ProviderMark preset="custom" icon={draft.icon} /></span>
-            <button type="button" className="button" disabled={saving || iconBusy} onClick={() => iconInput.current?.click()}>
+            <button type="button" className="button" disabled={saving} onClick={() => iconInput.current?.click()}>
               {draft.icon ? t('ModelProviderSettings.replaceIcon') : t('ModelProviderSettings.uploadIcon')}
             </button>
-            {draft.icon && <button type="button" className="button ghost" disabled={saving || iconBusy} onClick={removeIcon}>{t('ModelProviderSettings.removeIcon')}</button>}
-            <input ref={iconInput} type="file" accept="image/png,image/svg+xml,.png,.svg" hidden aria-label={draft.icon ? t('ModelProviderSettings.replaceIcon') : t('ModelProviderSettings.uploadIcon')} onChange={(event) => void pickIcon(event)} />
+            {draft.icon && <button type="button" className="button ghost" disabled={saving} onClick={removeIcon}>{t('ModelProviderSettings.removeIcon')}</button>}
+            <input ref={iconInput} type="file" accept="image/png,image/svg+xml,.png,.svg" hidden disabled={saving} aria-label={draft.icon ? t('ModelProviderSettings.replaceIcon') : t('ModelProviderSettings.uploadIcon')} onChange={(event) => void pickIcon(event)} />
           </div>
           {iconError !== null
             ? <span className="chat-command-hint warning" role="alert">{iconError}</span>
@@ -658,7 +720,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
       )}
       {/* Kept in view at the foot of the scrolling page, so saving never needs a scroll down. */}
       <div className="chat-command-actions provider-form-actions">
-        <button type="button" className="button ghost" onClick={() => onDone(null)}>{t('ChatCommandSettings.cancel')}</button>
+        <button type="button" className="button ghost" onClick={close}>{t('ChatCommandSettings.cancel')}</button>
         <button type="submit" className="button primary" disabled={!ready || saving}>{saving ? t('McpSettingsSection.saving') : t('McpSettingsSection.saveAndTest')}</button>
       </div>
     </form>

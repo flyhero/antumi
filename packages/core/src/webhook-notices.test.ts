@@ -26,7 +26,7 @@ const ok = { status: 200, body: '{"code":0}' }
 
 it('defaults to title and omits routine completions, with no phone access', () => {
   expect(input.content).toBe('title')
-  expect(input.kinds).toEqual(['waiting', 'finishedAsking', 'workFailed', 'crashed'])
+  expect(input.kinds).toEqual(['waiting', 'finishedAsking', 'workFailed', 'crashed', 'remoteWork'])
   expect(CORE_FEATURES).toContain('webhook-notices')
   expect(Object.keys(MOBILE_METHODS).some((key) => key.startsWith('webhooks.'))).toBe(false)
   expect(MOBILE_NOTIFICATIONS.has('webhooks.changed')).toBe(false)
@@ -262,5 +262,34 @@ describe('WebhookNotices', () => {
     service.test(id)
     await tick(0)
     expect(first()).toMatchObject({ paused: false, last: { reason: 'sent' } })
+  })
+
+  it('sends cross-host timeout notices over configured channels with a 30-second dedupe (FR-04/FR-06, MC-01)', async () => {
+    await service.save(input)
+    const notice = {
+      event: 'waitExpired' as const, side: 'executor' as const,
+      workId: '22222222-2222-4222-8222-222222222222', peerId: '11111111-1111-4111-8111-111111111111',
+      memberName: 'Builder', peerName: 'Studio', kind: 'approval' as const, waitedMs: 1_800_000, outcome: 'expired' as const
+    }
+    service.remoteNotice(notice)
+    service.remoteNotice(notice)
+    await tick()
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toContain('等待远端主人类处理超时')
+    expect(posts[0]).toContain('Builder')
+    expect(posts[0]).toContain('Studio')
+    expect(posts[0]).toContain('已等待 30 分钟')
+    expect(posts[0]).toContain('节点活动')
+    await vi.advanceTimersByTimeAsync(30_001)
+    service.remoteNotice(notice)
+    await tick()
+    expect(posts).toHaveLength(2)
+  })
+
+  it('keeps remote notices off hooks that opted out of that kind', async () => {
+    await service.save({ ...input, kinds: ['waiting'] })
+    service.remoteNotice({ event: 'queueTimedOut', side: 'initiator', workId: '22222222-2222-4222-8222-222222222222', peerId: null })
+    await tick()
+    expect(posts).toHaveLength(0)
   })
 })

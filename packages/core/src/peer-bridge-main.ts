@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 import { z } from 'zod'
+import { PROTOCOL_VERSION } from '@antumi/protocol'
 import { PeerBridge, type PeerBridgeLink } from './peer-bridge'
 import { Rejection } from './rejection'
 
@@ -84,6 +85,7 @@ function readLocalEndpoint(home: string): Promise<{ port: number; token: string 
 const bridge = new PeerBridge({
   stdin: process.stdin,
   stdout: process.stdout,
+  protocolVersion: PROTOCOL_VERSION,
   connect: (endpoint) => connectLocalCore(endpoint.port, endpoint.token),
   // The owner's decision on an open request: hold it open until core pushes `peers.pairDecided`
   // back (design-T9b §3.3). The endpoint is read from this node's home — the bridge config names

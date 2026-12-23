@@ -67,6 +67,9 @@ import type { ConfigTransferService } from './config-transfer'
 import type { PeerService } from './peer-service'
 import type { PeerConnectionGuard } from './peer-connection-guard'
 import type { RemoteWorkService } from './remote-work-service'
+import type { RemoteWorkSettingsStore } from './remote-work-settings'
+import type { RemoteWorkWaitService } from './remote-work-wait-service'
+import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, type RemoteWaitAnswer, type RemoteWaitUpdate, type RemoteWorkWait } from '@antumi/protocol'
 import type { TeamSyncService } from './team-sync-service'
 import type { TerminalService } from './terminal-service'
 import type { ProjectConfigStore } from './project-config'
@@ -134,6 +137,18 @@ const OK = { ok: true } as const
 // caller (main.ts) dials the peer channel, sends remoteWorks.dispatch and records the RemoteWork;
 // a refusal (channel down, peer unpaired) rejects so the leader sees it instead of a local queue.
 export type RemoteWorkForwarder = (peerId: string, fields: RemoteWorkDispatch) => Promise<RemoteWork>
+
+// The FR-04/FR-06 wiring that main.ts attaches: persisted waits, configurable timeouts, and the
+// channel pushes that carry a wait's state and a forwarded question's answer across a pairing.
+export type CrossHostWaitHooks = {
+  waits?: RemoteWorkWaitService
+  settings?: RemoteWorkSettingsStore
+  waitPusher?: (workId: string, state: RemoteWaitUpdate['state'], wait?: RemoteWorkWait) => Promise<void>
+  questionAnswerPusher?: (peerId: string, answer: RemoteWaitAnswer) => Promise<void>
+  promptAnswer?: (workId: string, answer: { decision: 'allow' | 'deny'; message?: string }) => Promise<void>
+  onWaitUpdate?: (update: RemoteWaitUpdate, connection: Connection) => void | Promise<void>
+  onQuestionAnswer?: (answer: RemoteWaitAnswer, connection: Connection) => void | Promise<void>
+}
 
 // Maps the cross-host record the forwarder produced onto the SquadWork shape squads.dispatch answers
 // with, so the RPC contract (and the leader's agent tool) stays unchanged: the durable record lives in
@@ -245,7 +260,11 @@ export function createRpcHandlers(
   refuseRemoteWork?: (work: RemoteWork, reason: 'refused' | 'cancelled') => Promise<void>,
   // Called on the initiator when a paired executor pushes a settled result back (FR-05/HC-01):
   // triggers the one-shot, read-only git fetch of the work's branch without blocking the result.
-  onRemoteResult?: (work: RemoteWork, result: RemoteWorkResult) => void
+  onRemoteResult?: (work: RemoteWork, result: RemoteWorkResult) => void,
+  // The initiator's cancel reaching the executor's session over the peer channel (FR-06): a local
+  // cancel alone would leave the remote agent running after the leader stopped waiting for it.
+  cancelPusher?: (peerId: string, workId: string) => Promise<void>,
+  waitHooks?: CrossHostWaitHooks
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -912,12 +931,22 @@ export function createRpcHandlers(
         const workId = randomUUID()
         const fields: RemoteWorkDispatch = {
           squadRunId: run.id, memberId, peerId: member.nodeId, workId,
-          ref: `squad:${run.id}:${memberId}:1`, instruction, capability,
+          // One ref per dispatch: a second work for the same member in the same run must open a
+          // fresh session, never reuse the terminal record under a fixed `:1` ref.
+          ref: `squad:${run.id}:${memberId}:${randomUUID().slice(0, 8)}`, instruction, capability,
           agent: member.agent, repoPath: squadService().primaryRepoPath(run.id) ?? undefined
         }
-        // Forward first: a refusal (channel down, peer unpaired) rejects to the leader and leaves no
-        // record behind, as before. Only a dispatched work is recorded locally, under the shared id.
-        await forward(member.nodeId, fields)
+        // Forward first so a validation refusal from the peer rejects to the leader without
+        // leaving a work behind. A channel that is simply down is different (FR-06): the work
+        // stays queued here under the shared id, and the queue sweep fails it after the timeout
+        // so the leader can retry it when the node comes back.
+        try {
+          await forward(member.nodeId, fields)
+        } catch (error) {
+          const transient = !(error instanceof Rejection) || ['offline', 'channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)
+          if (!transient) throw error
+          return remoteWorkAsSquadWork(remoteWorkService().dispatch(fields))
+        }
         const work = remoteWorkService().dispatch(fields)
         // The leader's agent tool sees this node's record; both nodes hold the same id, so the
         // executor's eventual result finds the record above (FR-03/FR-05).
@@ -1114,7 +1143,19 @@ export function createRpcHandlers(
       }
       return retry
     },
-    'remoteWorks.cancel': ({ id }, connection) => { guardPeerCall(connection, 'remoteWorks.cancel'); return remoteWorkService().cancel(id) },
+    'remoteWorks.cancel': async ({ id }, connection) => {
+      guardPeerCall(connection, 'remoteWorks.cancel')
+      if (connection.peer) {
+        // Executor side: interrupt the session this work rides on before settling its local copy
+        // (FR-06), so a late turn cannot keep writing to the remote branch.
+        if (remoteExecutor) await remoteExecutor.stopByWork(id)
+        return remoteWorkService().cancel(id)
+      }
+      // Initiator side: carry the cancel to the executor first, so a failed channel leaves the
+      // local work open and retryable rather than claiming a cancellation that never reached it.
+      if (cancelPusher) await cancelPusher(remoteWorkService().get(id).peerId, id)
+      return remoteWorkService().cancel(id)
+    },
     // The executor's human refusing a dispatch or stopping this node's session (FR-06/HC-04).
     // Local only — a paired node never gets this method on the wire. The settled result rides back
     // to the initiator through refuseRemoteWork, using the same callback channel as a normal result.
@@ -1141,6 +1182,58 @@ export function createRpcHandlers(
       const work = remoteWorkService().deliverResult(result)
       if (connection.peer) onRemoteResult?.(work, result)
       return work
+    },
+    // The executor tells the initiator its member is waiting on its own owner, or that the owner
+    // forwarded a question to the initiator (FR-04/D8①). The initiator answers back over the same
+    // allowlist; approvals are never forwarded or answered from the initiator side.
+    'remoteWorks.waiting': async (update, connection) => {
+      guardPeerCall(connection, 'remoteWorks.waiting')
+      await waitHooks?.onWaitUpdate?.(update, connection)
+      return OK
+    },
+    'remoteWorks.answerQuestion': async (answer, connection) => {
+      guardPeerCall(connection, 'remoteWorks.answerQuestion')
+      await waitHooks?.onQuestionAnswer?.(answer, connection)
+      return OK
+    },
+    'remoteWorks.stopWaiting': ({ id }) => remoteWorkService().stopWaiting(id),
+    'remoteWaits.list': () => waitHooks?.waits?.list() ?? [],
+    'remoteWaits.seen': ({ workId }) => {
+      if (!waitHooks?.waits) throw new Rejection('remote-waits-unavailable')
+      return waitHooks.waits.seen(workId)
+    },
+    'remoteWaits.handle': async ({ workId, decision, message }) => {
+      if (!waitHooks?.waits) throw new Rejection('remote-waits-unavailable')
+      const wait = waitHooks.waits.waiting(workId)
+      if (!wait) throw new Rejection('not-waiting', '这项工作没有在等待')
+      if (wait.side === 'initiator') throw new Rejection('not-allowed', '转交发起方的提问应由发起方回答')
+      if (wait.kind === 'question' && !message?.trim()) throw new Rejection('answer-required', '请填写回答')
+      if (waitHooks.promptAnswer) {
+        await waitHooks.promptAnswer(workId, {
+          decision: wait.kind === 'approval' ? (decision ?? 'deny') : 'allow',
+          ...(message !== undefined ? { message } : {})
+        })
+      }
+      return waitHooks.waits.handle(workId)
+    },
+    'remoteWaits.forward': ({ workId }) => {
+      if (!waitHooks?.waits) throw new Rejection('remote-waits-unavailable')
+      return waitHooks.waits.forward(workId)
+    },
+    'remoteWaits.answer': async ({ workId, text }) => {
+      if (!waitHooks?.waits) throw new Rejection('remote-waits-unavailable')
+      const wait = waitHooks.waits.waiting(workId)
+      if (!wait || wait.side !== 'initiator') throw new Rejection('not-forwarded', '这项提问没有转交到发起方')
+      const work = remoteWorkService().get(workId)
+      if (waitHooks.questionAnswerPusher) {
+        await waitHooks.questionAnswerPusher(work.peerId, { workId, ...(wait.requestId ? { requestId: wait.requestId } : {}), text })
+      }
+      return waitHooks.waits.answer(workId)
+    },
+    'remoteSettings.get': () => waitHooks?.settings?.get() ?? { waitMode: 'wait', approvalWaitTimeoutMs: DEFAULT_APPROVAL_WAIT_MS, queueTimeoutMs: DEFAULT_QUEUE_TIMEOUT_MS, unreachableToleranceMs: DEFAULT_UNREACHABLE_TOLERANCE_MS },
+    'remoteSettings.save': (patch) => {
+      if (!waitHooks?.settings) throw new Rejection('remote-settings-unavailable')
+      return waitHooks.settings.save(patch)
     },
     // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
     // nodes that hold its members; each keeps a read-only copy at the latest version. The push is

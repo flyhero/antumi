@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
-  MAX_WEBHOOKS, Webhook, conversationAlert, conversationWaiting,
-  type Conversation, type WebhookKind, type WebhookResult, type WebhookSave, type WorkFailureNotice
+  MAX_WEBHOOKS, REMOTE_NOTICE_GAP_MS, Webhook, WebhookKind, conversationAlert, conversationWaiting,
+  type Conversation, type ConversationAlert, type RemoteNotice, type WebhookResult, type WebhookSave, type WorkFailureNotice
 } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
-import { alertText, harmonyBody, noticeTitle, pushText, type TurnReply } from './notice-text'
+import { alertText, harmonyBody, noticeTitle, pushText, remoteNoticeText, type TurnReply } from './notice-text'
 import { publicPost } from './public-post'
 import { Rejection } from './rejection'
 import { webhookGap, webhookRequest, webhookResult, webhookUrl } from './webhook-platforms'
@@ -68,7 +68,12 @@ export class WebhookNotices {
   async load(): Promise<void> {
     const raw = await readJsonIfExists(this.file)
     if (raw === undefined) return
-    for (const settings of File.parse(raw).hooks) this.hooks.set(settings.id, new Destination(settings))
+    for (const settings of File.parse(raw).hooks) {
+      // Hooks saved before cross-host notices existed already opted into every alert except
+      // `finished`; carry that choice forward so a configured channel receives remote timeouts.
+      const kinds: WebhookKind[] = settings.kinds.includes('remoteWork') ? settings.kinds : [...settings.kinds, 'remoteWork']
+      this.hooks.set(settings.id, new Destination({ ...settings, kinds }))
+    }
     this.enabled = [...this.hooks.values()].some((hook) => hook.active)
   }
 
@@ -207,7 +212,20 @@ export class WebhookNotices {
     if (this.enabled) this.notify('workFailed', this.seen.get(notice.conversationId), notice)
   }
 
-  private notify(kind: WebhookKind, conversation?: Conversation, failure?: WorkFailureNotice): void {
+  // A cross-host timeout notice (FR-04/FR-06, MC-01): deduplicated per hook for 30 seconds by
+  // event and work, carrying only the event, work id, member, wait time and peer name.
+  remoteNotice(notice: RemoteNotice): void {
+    if (!this.enabled) return
+    const key = `remote:${notice.event}:${notice.workId}:${notice.side}`
+    for (const hook of this.hooks.values()) {
+      const { kinds, content } = hook.settings
+      if (!hook.active || !kinds.includes('remoteWork')) continue
+      if (!hook.remember(key, REMOTE_NOTICE_GAP_MS)) continue
+      this.enqueue(hook, { kind: 'remoteWork', message: remoteNoticeText(notice, content !== 'minimal') })
+    }
+  }
+
+  private notify(kind: ConversationAlert | 'workFailed', conversation?: Conversation, failure?: WorkFailureNotice): void {
     const turn = kind === 'finished' || kind === 'finishedAsking' ? conversation?.lastTurn : null
     const requestId = conversation?.chat?.request?.requestId
     const key = failure ? `failure:${failure.id}` : turn ? `${conversation?.id}:turn:${turn.stageId}:${turn.id}`
@@ -283,7 +301,7 @@ export class WebhookNotices {
     let response = null
     try {
       if (payload?.url && webhookUrl(platform, payload.url)) {
-        const message = item.message + '\n在 Antumi 手机 App 或电脑上处理'
+        const message = item.message + (item.kind === 'remoteWork' ? '' : '\n在 Antumi 手机 App 或电脑上处理')
         const { url, body } = webhookRequest(platform, payload.url, payload.secret, message, Date.now())
         response = await (this.options.post ?? publicPost)(url, Buffer.from(JSON.stringify(body)), {
           headers: { 'Content-Type': 'application/json' }, readBody: true, stopped

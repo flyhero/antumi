@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import path from 'node:path'
-import type { Conversation, ConversationAlert } from '@antumi/protocol'
+import type { Conversation, ConversationAlert, RemoteNotice } from '@antumi/protocol'
 import { redact, withoutMachinePaths } from './channel-output'
 import { noticeExcerpt } from './notice-excerpt'
 
@@ -11,10 +11,32 @@ export const alertText = {
   finished: '本轮结束了',
   finishedAsking: '本轮结束，并留了一个问题',
   crashed: 'Agent 意外退出了',
-  workFailed: '工作失败了'
+  workFailed: '工作失败了',
+  remoteWork: '跨机工作提醒'
 }
 
-export const pushText = (alert: keyof typeof alertText) => (alert === 'crashed' ? '有会话的 ' : '有会话') + alertText[alert]
+export const pushText = (alert: Exclude<keyof typeof alertText, 'remoteWork'>) => (alert === 'crashed' ? '有会话的 ' : '有会话') + alertText[alert]
+
+const REMOTE_EVENT_TEXT: Record<RemoteNotice['event'], string> = {
+  waitExpired: '等待远端主人类处理超时',
+  autoConfirmed: '等待超时，已按预设自动确认',
+  queueTimedOut: '远端离线，排队超时',
+  unreachable: '远端工作失联'
+}
+
+// A remote timeout notice (FR-04/FR-06, MC-01): event, work, member, waited time, peer and the
+// place to handle it. Instructions and project paths never leave this node.
+export function remoteNoticeText(notice: RemoteNotice, detailed: boolean): string {
+  const heading = `Antumi：${REMOTE_EVENT_TEXT[notice.event]}`
+  if (!detailed) return heading
+  const lines = [heading]
+  const subject = [notice.memberName, notice.peerName].filter(Boolean).join(' · ')
+  if (subject) lines.push(redact(subject).text)
+  lines.push(`工作 ${notice.workId.slice(0, 8)}`)
+  if (notice.waitedMs !== undefined) lines.push(`已等待 ${Math.max(1, Math.round(notice.waitedMs / 60_000))} 分钟`)
+  lines.push('在 Antumi 电脑的「节点活动」页处理')
+  return lines.join('\n')
+}
 
 export function noticeTitle(conversation: Conversation, sanitize = false): string {
   return sanitize ? quoted(conversation, conversation.title) : conversation.title.slice(0, 200)

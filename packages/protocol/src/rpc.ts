@@ -67,6 +67,7 @@ import { SquadCall, SquadCallTarget } from './squad-call'
 import { TaskCall, TaskCallBrief, TaskCallMessageText, TaskCallTitle } from './task-call'
 import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, Peers, PeerStatus } from './peer'
 import { RemoteWork, RemoteWorkDispatch, RemoteWorkResult } from './remote-work'
+import { RemoteWaitAnswer, RemoteWaitUpdate, RemoteWorkSettings, RemoteWorkSettingsInput, RemoteWorkWait } from './remote-work-wait'
 import { SyncedTeam, SyncedTeamCopy } from './team-sync'
 import { Squad, SquadFields, SquadRun, SquadWork, SquadPlanRef } from './squad'
 import { KnowledgeFolder, KnowledgeVault } from './knowledge'
@@ -603,6 +604,22 @@ export const rpcMethods = {
   'remoteWorks.sendBack': { params: z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(4000) }), result: RemoteWork },
   // The executor delivering a settled work's result back (FR-05), with its git facts.
   'remoteWorks.deliverResult': { params: RemoteWorkResult, result: RemoteWork },
+  // FR-04/FR-06: the executor pushes a wait's state (and a question forwarded by its owner) to the
+  // initiator, which answers a forwarded question back over the paired channel. Neither side may
+  // approve the other's requests: approvals stay local to the executor's owner.
+  'remoteWorks.waiting': { params: RemoteWaitUpdate, result: Ok },
+  'remoteWorks.answerQuestion': { params: RemoteWaitAnswer, result: Ok },
+  // The human stops waiting on an unreachable work within the tolerance (FR-06).
+  'remoteWorks.stopWaiting': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
+  // This node's wait cards, owned decisions and configurable timeouts (FR-04/D8②/FR-06).
+  // Local only — never in PEER_METHODS or MOBILE_METHODS.
+  'remoteWaits.list': { params: z.object({}), result: z.array(RemoteWorkWait) },
+  'remoteWaits.seen': { params: z.object({ workId: z.string().uuid() }), result: RemoteWorkWait },
+  'remoteWaits.handle': { params: z.object({ workId: z.string().uuid(), decision: z.enum(['allow', 'deny']).optional(), message: z.string().max(4000).optional() }), result: RemoteWorkWait },
+  'remoteWaits.forward': { params: z.object({ workId: z.string().uuid() }), result: RemoteWorkWait },
+  'remoteWaits.answer': { params: z.object({ workId: z.string().uuid(), text: z.string().trim().min(1).max(4000) }), result: RemoteWorkWait },
+  'remoteSettings.get': { params: z.object({}), result: RemoteWorkSettings },
+  'remoteSettings.save': { params: RemoteWorkSettingsInput, result: RemoteWorkSettings },
   // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
   // nodes that hold its members; each keeps a read-only copy at the latest version.
   'teamSync.push': { params: SyncedTeam, result: SyncedTeamCopy },
@@ -1844,6 +1861,7 @@ export const rpcNotifications = {
   'peers.pairDecided': z.object({ requestId: z.string().min(1).max(200), kind: z.enum(['confirm', 'refuse']) }),
   // A cross-host work changed: dispatched, accepted, settled, delivered or lost (FR-03/FR-05/FR-06).
   'remoteWorks.changed': z.object({ work: RemoteWork }),
+  'remoteWaits.changed': z.object({ wait: RemoteWorkWait }),
   // A team's synced copy changed on this node: a newer version arrived, or one was dropped (FR-09).
   'teamSync.changed': z.object({ copy: SyncedTeamCopy }),
   'squads.changed': z.object({ squad: Squad }),

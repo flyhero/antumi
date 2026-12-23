@@ -19,7 +19,7 @@ describe('squad remote member validation (FR-02)', () => {
 
   // The check a test stands in: which node ids are paired.
   const deps = (paired: string[]) => ({
-    peerByNodeId: (nodeId: string) => (paired.includes(nodeId) ? { id: id(9), nodeId } : null)
+    peerById: (peerId: string) => (paired.includes(peerId) ? { id: peerId, nodeId: `node-${peerId}` } : null)
   })
 
   it('passes a team with no remote member without any check (FR-02)', () => {

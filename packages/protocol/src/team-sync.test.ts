@@ -36,6 +36,20 @@ describe('the synced team definition (FR-09)', () => {
     expect(SyncedTeam.safeParse({ ...team(), members: [member({ id: id(1) })] }).success).toBe(false)
   })
 
+  it('never lets a remote member lead a synced team (FR-02/D8④)', () => {
+    const teamWithRemoteLeader = {
+      ...team(),
+      leaderId: id(3),
+      members: [member({ id: id(1) }), member({ id: id(3), name: 'Remote', nodeId: id(9) })]
+    }
+    const parsed = SyncedTeam.safeParse(teamWithRemoteLeader)
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      expect(issue && 'params' in issue ? issue.params : undefined).toMatchObject({ reason: 'squad-leader-remote' })
+    }
+  })
+
   it('bounds the version', () => {
     expect(SyncedTeam.safeParse({ ...team(), version: 0 }).success).toBe(false)
     expect(SyncedTeam.safeParse({ ...team(), version: SYNC_VERSION_MAX + 1 }).success).toBe(false)

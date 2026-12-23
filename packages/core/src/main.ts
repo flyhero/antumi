@@ -24,9 +24,9 @@ import { investigationRef, SourceInvestigationService } from './source-investiga
 import { hubAgent, proposalExecutor, sourceExecutorStart, sourceHubLaunch } from './source-hub'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { Rejection } from './rejection'
-import type { RemoteWork, RemoteWorkDispatch, RemoteWorkError, RemoteWorkResult, SyncedMember } from '@antumi/protocol'
+import type { Conversation, RemoteNotice, RemoteWaitAnswer, RemoteWaitUpdate, RemoteWork, RemoteWorkDispatch, RemoteWorkError, RemoteWorkResult, RemoteWorkWait, SyncedMember } from '@antumi/protocol'
 import type { Squad } from '@antumi/protocol'
-import type { RemoteWorkForwarder } from './rpc-handlers'
+import type { CrossHostWaitHooks, RemoteWorkForwarder } from './rpc-handlers'
 import { fetchRemoteWorkBranch, resolveLocalRepo } from './remote-work-branch-fetch'
 import { isRemoteWorkBranch } from './remote-work-branch'
 import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
@@ -47,7 +47,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -158,6 +158,8 @@ import { PeerConnectionGuard } from './peer-connection-guard'
 import { RemoteWorkStore } from './remote-work-store'
 import { RemoteWorkService } from './remote-work-service'
 import { RemoteWorkWaitService } from './remote-work-wait-service'
+import { RemoteWorkWaitStore } from './remote-work-wait-store'
+import { RemoteWorkSettingsStore } from './remote-work-settings'
 import { RemoteSessionStore } from './remote-session-store'
 import { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { RemoteConfigPermissionStore } from './remote-config-permission-store'
@@ -314,6 +316,7 @@ const conversations = new ConversationService(
       }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       webhooks.conversationChanged(conversation, () => Boolean(task?.squadId))
+      observeRemoteWorkWait(conversation)
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
@@ -1682,12 +1685,16 @@ const peerStore = new PeerStore(paths.database)
 // revoked, or the save is refused with the reason. The check reads the peer store live, so a node
 // revoked after a team was saved is caught at the next save of that team.
 squads.setRemoteMemberCheck((squad) => checkRemoteMembers(squad, {
-  peerByNodeId: (nodeId) => {
-    const peer = peerStore.findByNodeId(nodeId)
-    return peer && peer.status !== 'revoked' ? { id: peer.id, nodeId: peer.nodeId ?? nodeId } : null
+  // member.nodeId is the pairing record's id (the desktop picker writes peer.id and dispatch
+  // forwards to that id), not the far node's own nodeId identity.
+  peerById: (id) => {
+    const peer = peerStore.find(id)
+    return peer && peer.status !== 'revoked' && peer.nodeId ? { id: peer.id, nodeId: peer.nodeId } : null
   }
 }))
 const remoteWorkStore = new RemoteWorkStore(paths.database)
+const remoteWorkWaitStore = new RemoteWorkWaitStore(paths.database)
+const remoteWorkSettings = new RemoteWorkSettingsStore(paths.database)
 const syncedTeamStore = new SyncedTeamStore(paths.database)
 const remotePermissionStore = new RemoteConfigPermissionStore(paths.database)
 const peerAudit = new PeerAuditStore(paths.database, undefined, Date.now, (event) => server?.broadcast('peers.auditAppended', { event }))
@@ -1699,6 +1706,10 @@ const peers = new PeerService(
   (target) => void peerChannels.invalidate(target)
 )
 const remoteWorks = new RemoteWorkService(remoteWorkStore, peerStore, peerAudit, {
+  timeouts: () => {
+    const settings = remoteWorkSettings.get()
+    return { queueTimeoutMs: settings.queueTimeoutMs, unreachableToleranceMs: settings.unreachableToleranceMs }
+  },
   onChanged: (work) => { server?.broadcast('remoteWorks.changed', { work }); delegationDelivery?.tick() },
   // Where a settled result rides: the leader conversation its run holds (FR-05). The squads store
   // is the one this file built (line 856), shared so the run reads stay on one database.
@@ -1727,7 +1738,8 @@ const remoteExecutor = new RemoteWorkExecutorService(
       const conversation = conversations.get(conversationId)
       return { chat: conversation.chat ?? null, items: conversations.chatPage(conversationId).items }
     },
-    stop: async (conversationId) => { await conversations.stop(conversationId) }
+    stop: async (conversationId) => { await conversations.stop(conversationId) },
+    respond: async (conversationId, requestId, answer) => { await conversations.respond(conversationId, requestId, answer) }
   },
   {
     // The ref→session mapping the executor keeps on this node only.
@@ -1783,15 +1795,96 @@ const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, pee
 // and every refusal rides into the audit trail. Built here so the running app enforces it; the
 // handler layer reads it from the parameter createRpcHandlers takes.
 const peerGuard = new PeerConnectionGuard(peerStore, peerAudit)
+// A cross-host member's session stopped on an approval or a question (FR-04): open a wait on this
+// node so its owner sees the card, tell the initiator, and close it when the request goes away.
+function observeRemoteWorkWait(conversation: Conversation): void {
+  if (!remoteExecutor) return
+  const workId = remoteExecutor.workIdForConversation(conversation.id)
+  if (!workId) return
+  const request = conversation.chat?.request
+  const waitingNow = conversation.sessionId !== null && conversation.chat?.turn === 'awaiting' && Boolean(request)
+  const held = remoteWaits.waiting(workId)
+  if (waitingNow) {
+    void remoteExecutor.pendingRequest(conversation.id).then((prompt) => {
+      if (!prompt) return
+      const current = remoteWaits.waiting(workId)
+      if (current?.requestId === prompt.requestId) return
+      if (current) { try { remoteWaits.handle(workId) } catch { /* request changed */ } }
+      try {
+        remoteWaits.enter(workId, prompt.kind, remoteWorkSettings.get().waitMode, prompt)
+      } catch (error) {
+        console.error('[antumi-core] opening remote wait failed:', error instanceof Error ? error.message : String(error))
+      }
+    }).catch((error) => console.error('[antumi-core] reading remote request failed:', error instanceof Error ? error.message : String(error)))
+  } else if (held && held.side === 'executor') {
+    try { remoteWaits.handle(workId) } catch { /* already settled */ }
+  }
+}
+
+// Cross-host timeout notices go to the configured webhooks and push address (FR-04/FR-06, MC-01).
+// D8②/MC-01 splits ownership: waits are the executor's human's, queue and unreachable events are
+// the initiator's. No address, instruction or project path ever leaves this node.
+function notifyRemote(notice: RemoteNotice): void {
+  webhooks.remoteNotice(notice)
+  mobile.pushRemoteNotice(notice)
+}
+
+function remoteNoticeMeta(workId: string, peerId: string | null): { memberName?: string; peerName?: string } {
+  let memberName: string | undefined
+  try {
+    const work = remoteWorkStore.get(workId)
+    memberName = squadStore.run(work.squadRunId).squad.members.find((member) => member.id === work.memberId)?.name
+  } catch { /* run already gone: the notice still carries the work id */ }
+  const peer = peerId ? peerStore.find(peerId) : null
+  return { ...(memberName ? { memberName } : {}), ...(peer ? { peerName: peer.name } : {}) }
+}
+
+// Tells the initiator that its member's work is waiting on the executor's owner, that a question
+// was forwarded, or that the wait ended (FR-04/D8①). A failed push is audited and never blocks the
+// local wait transition: the executor's own core keeps running independently (FR-06).
+async function pushWaitUpdate(workId: string, state: RemoteWaitUpdate['state'], wait?: RemoteWorkWait): Promise<void> {
+  let work: RemoteWork
+  try { work = remoteWorkStore.get(workId) } catch { return }
+  const update: RemoteWaitUpdate = {
+    workId, state,
+    ...(wait?.kind ? { kind: wait.kind } : {}),
+    ...(wait?.requestId ? { requestId: wait.requestId } : {}),
+    ...(wait?.title !== undefined ? { title: wait.title } : {}),
+    ...(wait?.detail !== undefined ? { detail: wait.detail } : {})
+  }
+  try {
+    const transport = await peerChannels.channel(work.peerId)
+    await transport.connect(work.peerId)
+    await transport.call('remoteWorks.waiting', update)
+  } catch (error) {
+    peerAudit.record({ kind: 'remote_work_failed', peerId: work.peerId, data: { workId, reason: 'offline', detail: '等待状态未能送达发起方' } })
+    console.error(`[antumi-core] could not push wait ${state} for work ${workId}:`, error instanceof Error ? error.message : String(error))
+  }
+}
+
 // The wait a remote work holds while its member sits on an approval or a question the remote human
-// must answer (feature federated-squads, FR-04, D8②). The waiting mode expires the work when the
-// remote human never does; the auto-confirm mode settles it by a preset once the extreme timeout
-// passes. The sweep below runs it on the same minute-scale schedule as the work sweep.
+// must answer (feature federated-squads, FR-04, D8②). Persisted in `remote_work_waits`, so a wait
+// opened before a restart still expires or auto-confirms on the next sweep.
 const remoteWaits = new RemoteWorkWaitService(remoteWorkStore, peerAudit, {
+  store: remoteWorkWaitStore,
+  waitLimit: () => remoteWorkSettings.get().approvalWaitTimeoutMs,
+  onChanged: (wait) => {
+    server?.broadcast('remoteWaits.changed', { wait })
+    if (wait.side === 'executor') {
+      const state: RemoteWaitUpdate['state'] = wait.state === 'waiting' ? 'awaiting'
+        : (wait.state === 'handled' && wait.forwardedAt != null ? 'forwarded' : 'running')
+      void pushWaitUpdate(wait.workId, state, wait)
+    }
+  },
   onNotify: (notice) => {
-    // The timeout goes where the node's settings name; nothing when it names none (FR-04, D8②).
-    // Until the settings surface lands, the notice rides the audit trail and the work's own state.
-    console.log(`[antumi-core] remote wait ${notice.outcome} for work ${notice.workId} (${notice.kind}, waited ${Math.round(notice.waitedMs / 1000)}s)`)
+    const peerId = (() => { try { return remoteWorkStore.get(notice.workId).peerId } catch { return null } })()
+    notifyRemote({
+      event: notice.outcome === 'autoConfirmed' ? 'autoConfirmed' : 'waitExpired',
+      side: 'executor', workId: notice.workId, peerId,
+      ...remoteNoticeMeta(notice.workId, peerId),
+      ...(notice.kind ? { kind: notice.kind } : {}),
+      waitedMs: notice.waitedMs, outcome: notice.outcome
+    })
   }
 })
 // The outbound channel hub (design-T9b §5/§7): one transport per paired peer, its bridge path
@@ -1803,7 +1896,31 @@ const peerChannels = new PeerChannelHub({
   home: paths.home,
   manualBridgePath: (target) => peers.list().find((p) => p.target === target)?.bridgePath ?? null,
   // The owner's pairing decision wait (PRD FR-01/MC-03): 60 seconds by default, overridable.
-  handshakeTimeoutMs: handshakeTimeoutFromEnv()
+  handshakeTimeoutMs: handshakeTimeoutFromEnv(),
+  // FR-06: only works this node dispatched (no local executor session for the ref) are marked
+  // unreachable when a channel drops; the executor's core keeps running on its own.
+  onDisconnected: (peerId) => {
+    for (const work of remoteWorkStore.open()) {
+      if (work.peerId !== peerId || (work.state !== 'running' && work.state !== 'awaiting')) continue
+      if (remoteSessions.forRef(work.squadRunId, work.ref)) continue
+      try {
+        remoteWorks.markUnreachable(work.id)
+        peerAudit.record({ kind: 'remote_unreachable', peerId, data: { workId: work.id } })
+        notifyRemote({ event: 'unreachable', side: 'initiator', workId: work.id, peerId, ...remoteNoticeMeta(work.id, peerId) })
+      } catch { /* terminal or changed while disconnecting */ }
+    }
+  },
+  onConnected: (peerId) => {
+    for (const work of remoteWorkStore.open()) {
+      if (work.peerId !== peerId || work.state !== 'unreachable') continue
+      if (remoteSessions.forRef(work.squadRunId, work.ref)) continue
+      try {
+        remoteWorks.reconnect(work.id)
+        peerAudit.record({ kind: 'remote_reconnected', peerId, data: { workId: work.id } })
+      } catch { /* already changed */ }
+    }
+    delegationDelivery?.tick()
+  }
 })
 
 // Sends a settled work back to the node that dispatched it (FR-05/FR-06/HC-04). The pair is
@@ -1875,7 +1992,10 @@ const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWork
     if (held) return held
     return await transport.call('remoteWorks.dispatch', fields) as RemoteWork
   } catch (error) {
-    if (error instanceof Rejection) throw error
+    if (error instanceof Rejection && !['channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)) throw error
+    // FR-06: a channel that cannot be opened leaves the peer offline, so the leader's dispatch is
+    // held in `queued` and the queue sweep fails it after the configured timeout.
+    remoteWorks.setReachable(peerId, false)
     throw new Rejection('offline', '节点通道不可用，工作已排队', undefined, error instanceof Error ? error.message : String(error))
   }
 }
@@ -1943,6 +2063,61 @@ const sendBackWork: (peerId: string, workId: string, text: string) => Promise<vo
   }
 }
 
+// The leader's cancel reaching the executor's session (FR-06): the executor stops its session
+// before settling its own copy, so the remote agent does not keep working after the cancel.
+const cancelWork: (peerId: string, workId: string) => Promise<void> = async (peerId, workId) => {
+  const transport = await peerChannels.channel(peerId)
+  try {
+    await transport.connect(peerId)
+    await transport.call('remoteWorks.cancel', { id: workId })
+  } catch (error) {
+    if (error instanceof Rejection) throw error
+    throw new Rejection('offline', '节点通道不可用，无法取消远端工作', undefined, error instanceof Error ? error.message : String(error))
+  }
+}
+
+// FR-04/FR-06 wiring: wait state across the pairing, local owner decisions, and configurable
+// timeouts. `onWaitUpdate` runs on the initiator; `onQuestionAnswer` runs on the executor.
+const waitHooks: CrossHostWaitHooks = {
+  waits: remoteWaits,
+  settings: remoteWorkSettings,
+  waitPusher: pushWaitUpdate,
+  questionAnswerPusher: async (peerId, answer) => {
+    const transport = await peerChannels.channel(peerId)
+    await transport.connect(peerId)
+    await transport.call('remoteWorks.answerQuestion', answer)
+  },
+  promptAnswer: async (workId, answer) => {
+    if (!remoteExecutor) throw new Rejection('session-gone', '远端会话不可用')
+    await remoteExecutor.respondRequest(workId, answer)
+  },
+  onWaitUpdate: async (update) => {
+    try {
+      if (update.state === 'awaiting') {
+        remoteWorks.markAwaiting(update.workId)
+      } else if (update.state === 'forwarded') {
+        if (update.kind !== 'question') return
+        remoteWorks.markRunning(update.workId)
+        remoteWaits.receiveForward(update.workId, update)
+        peerAudit.record({ kind: 'question_forwarded', peerId: remoteWorkStore.get(update.workId).peerId, data: { workId: update.workId, requestId: update.requestId ?? null } })
+      } else {
+        remoteWorks.markRunning(update.workId)
+        const held = remoteWaits.waiting(update.workId)
+        if (held?.side === 'initiator') remoteWaits.answer(update.workId)
+      }
+    } catch (error) {
+      console.error('[antumi-core] applying a remote wait update failed:', error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  },
+  onQuestionAnswer: async (answer) => {
+    if (!remoteExecutor) throw new Rejection('session-gone', '远端会话不可用')
+    await remoteExecutor.respondRequest(answer.workId, { decision: 'allow', message: answer.text })
+    try { remoteWaits.handle(answer.workId) } catch { /* the wait closed when it was forwarded */ }
+    await pushWaitUpdate(answer.workId, 'running')
+  }
+}
+
 // The owner's decision on an open pairing request (design-T9b §3.3): core pushes this to the
 // bridge on this node's machine over the loopback link, once the owner has confirmed or refused.
 // The bridge holds the request open until then; without the push the other side times out.
@@ -1970,7 +2145,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -2032,6 +2207,14 @@ setInterval(() => {
   try {
     const failed = remoteWorks.sweep()
     if (failed.length > 0) console.log(`[antumi-core] remote work sweep settled ${failed.length} work(s)`)
+    // FR-06/MC-01: queue timeouts and lost works are the initiator's human's notices.
+    for (const work of failed) {
+      notifyRemote({
+        event: work.error?.reason === 'offline' ? 'unreachable' : 'queueTimedOut',
+        side: 'initiator', workId: work.id, peerId: work.peerId,
+        ...remoteNoticeMeta(work.id, work.peerId)
+      })
+    }
   } catch (error: unknown) {
     console.error('[antumi-core] remote work sweep failed', error)
   }
@@ -2043,6 +2226,38 @@ setInterval(() => {
   try {
     const settled = remoteWaits.sweep()
     if (settled.length > 0) console.log(`[antumi-core] remote wait sweep settled ${settled.length} wait(s)`)
+    for (const wait of settled) {
+      if (wait.side === 'initiator') {
+        // A question forwarded to the initiator that it never answered: tell its human, but do
+        // not rewrite the remote work — the executor's core keeps running independently (FR-06).
+        let peerId: string | null = null
+        try { peerId = remoteWorkStore.get(wait.workId).peerId } catch { /* work gone */ }
+        notifyRemote({ event: 'waitExpired', side: 'initiator', workId: wait.workId, peerId,
+          ...remoteNoticeMeta(wait.workId, peerId), ...(wait.kind ? { kind: wait.kind } : {}),
+          waitedMs: Math.max(0, (wait.endedAt ?? Date.now()) - wait.startedAt), outcome: 'expired' })
+        continue
+      }
+      const work = remoteWorkStore.get(wait.workId)
+      const meta = remoteNoticeMeta(wait.workId, work.peerId)
+      void (async () => {
+        const git = await remoteExecutor?.stopByWork(wait.workId)
+        const reason = autoConfirmReason(wait.kind)
+        const result: RemoteWorkResult = wait.state === 'autoConfirmed'
+          ? { workId: wait.workId, state: 'autoConfirmed', result: reason, error: { reason: 'timeout', detail: reason }, git }
+          : { workId: wait.workId, state: 'failed', result: null, error: { reason: 'timeout', detail: '等待远端主人类处理超时' }, git }
+        await pushRemoteWorkResult(work, result)
+        // The executor's human was notified by the wait service; auto-confirm also tells the
+        // initiator's human (FR-04, D8②), while a plain expiry only carries the failed result.
+        if (wait.state === 'autoConfirmed') {
+          notifyRemote({ event: 'autoConfirmed', side: 'initiator', workId: wait.workId, peerId: work.peerId,
+            ...meta, ...(wait.kind ? { kind: wait.kind } : {}),
+            waitedMs: Math.max(0, (wait.endedAt ?? Date.now()) - wait.startedAt), outcome: 'autoConfirmed' })
+        }
+      })().catch((error) => {
+        peerAudit.record({ kind: 'remote_work_failed', peerId: work.peerId, data: { workId: wait.workId, reason: 'offline', detail: '超时结果未能送达发起方' } })
+        console.error(`[antumi-core] wait ${wait.state} for ${wait.workId} could not be delivered:`, error instanceof Error ? error.message : String(error))
+      })
+    }
   } catch (error: unknown) {
     console.error('[antumi-core] remote wait sweep failed', error)
   }

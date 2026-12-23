@@ -16,11 +16,13 @@ describe('the peer allowlist (FR-07)', () => {
       'peers.confirm',
       'peers.refuse',
       'projects.list',
+      'remoteWorks.answerQuestion',
       'remoteWorks.cancel',
       'remoteWorks.deliverResult',
       'remoteWorks.dispatch',
       'remoteWorks.query',
       'remoteWorks.sendBack',
+      'remoteWorks.waiting',
       'teamSync.push'
     ])
   })
@@ -35,11 +37,14 @@ describe('the peer allowlist (FR-07)', () => {
   it('lets each side call only its own methods', () => {
     // The paired node acting as the executor calls back into the initiator: it delivers results.
     expect(peerMayCall('remoteWorks.deliverResult', 'executor')).toBe(true)
+    expect(peerMayCall('remoteWorks.waiting', 'executor')).toBe(true)
     // The paired node acting as the initiator pushes work into the executor.
-    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'teamSync.push', 'peers.confirm', 'peers.refuse', 'projects.list'] as const) {
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'peers.confirm', 'peers.refuse', 'projects.list'] as const) {
       expect(peerMayCall(method, 'initiator'), method).toBe(true)
     }
     expect(peerMayCall('remoteWorks.dispatch', 'executor'), 'remoteWorks.dispatch').toBe(false)
+    expect(peerMayCall('remoteWorks.waiting', 'initiator'), 'remoteWorks.waiting').toBe(false)
+    expect(peerMayCall('remoteWorks.answerQuestion', 'executor'), 'remoteWorks.answerQuestion').toBe(false)
     expect(peerMayCall('peers.confirm', 'executor'), 'peers.confirm').toBe(false)
     expect(peerMayCall('remoteWorks.deliverResult', 'initiator'), 'remoteWorks.deliverResult').toBe(false)
   })

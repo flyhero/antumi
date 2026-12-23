@@ -1539,6 +1539,20 @@ export function setRoutinesOpen(open: boolean, tab?: RoutinesTab): void {
 export function setNodeActivityOpen(open: boolean): void {
   if (!open) return openOverview()
   useCore.setState({ nodeActivityOpen: true, worktreesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false, routinesOpen: false })
+  const rpc = useCore.getState().rpc
+  if (!rpc?.features.includes('federated-squads')) return
+  // Changes that arrived while the page was closed were not kept in the store; reload both lists
+  // on open so the page never shows an empty trail after core started or a peer worked offline.
+  void perform<RemoteWork[]>((r) => r.call('remoteWorks.list', {})).then((works) => {
+    if (works && useCore.getState().rpc === rpc && useCore.getState().nodeActivityOpen) {
+      useCore.setState({ nodeActivityWorks: works.sort((a, b) => b.updatedAt - a.updatedAt) })
+    }
+  })
+  void perform<PeerAuditEvent[]>((r) => r.call('peers.audit', {})).then((audit) => {
+    if (audit && useCore.getState().rpc === rpc && useCore.getState().nodeActivityOpen) {
+      useCore.setState({ nodeActivityAudit: audit })
+    }
+  })
 }
 
 export function setNodeActivityPeerFilter(peerId: string | null): void {

@@ -24,6 +24,10 @@ export type PeerTransportOptions = {
   // Configurable per PRD FR-01 (MC-03): the owner may take a while to confirm, so the default is
   // 60 seconds, not the 15 seconds the channel originally used.
   handshakeTimeoutMs?: number
+  // Notifies the hub when a pairing channel comes up or drops, so the initiator can mark its
+  // in-flight works unreachable and reconnect them on recovery (FR-06).
+  onConnected?: (peerId: string) => void
+  onDisconnected?: (peerId: string) => void
 }
 
 // The handshake wait for the owner's pairing decision (PRD FR-01): 60 seconds by default,
@@ -95,6 +99,7 @@ export class PeerTransport {
         else {
           // The pair is written: from here on the channel carries rpc frames, not pairing control.
           this.startRouting()
+          if (this.peerId) this.options.onConnected?.(this.peerId)
           resolve()
         }
       }
@@ -196,6 +201,7 @@ export class PeerTransport {
       }
     }
     this.failAll(new Rejection('channel-lost', '节点通道已断开'))
+    if (peerId) this.options.onDisconnected?.(peerId)
     this.closedNow()
   }
 

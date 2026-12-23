@@ -20,6 +20,9 @@ export type PeerChannelHubOptions = {
   // The handshake wait for the owner's pairing decision (PRD FR-01/MC-03); undefined falls back to
   // the transport's configured default (60 seconds).
   handshakeTimeoutMs?: number
+  // Called when a channel comes up or drops (FR-06).
+  onConnected?: (peerId: string) => void
+  onDisconnected?: (peerId: string) => void
   host?: PeerSshHost
 }
 
@@ -43,14 +46,24 @@ export class PeerChannelHub {
     const config = JSON.stringify({
       identity: this.options.identity(),
       pairing: { requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept },
-      peer: { id: peer.id, name: peer.name, autoAccept: peer.autoAccept },
-      home: this.options.home
+      peer: {
+        id: peer.id, name: peer.name, autoAccept: peer.autoAccept,
+        ...(peer.nodeId && peer.publicKeyFingerprint
+          ? { identity: { nodeId: peer.nodeId, publicKeyFingerprint: peer.publicKeyFingerprint } }
+          : {})
+      },
+      home: this.options.home,
+      // This node's record direction derives the caller's side: inbound means the far node
+      // initiated the pairing and is the initiator of this channel; outbound means it is the executor.
+      direction: peer.direction === 'inbound' ? 'initiator' : 'executor'
     })
     const transport = new PeerTransport(this.options.peers, {
       identity: this.options.identity,
       // The owner's pairing decision can take a while (PRD FR-01/MC-03): the handshake waits the
       // configured 60 seconds by default, not the 15 the channel originally used.
       handshakeTimeoutMs: this.options.handshakeTimeoutMs,
+      onConnected: this.options.onConnected,
+      onDisconnected: this.options.onDisconnected,
       spawn: (target) => {
         const child = spawnPeerBridge(this.host, target, command, config)
         return { stdin: child.stdin as Writable, stdout: child.stdout as Readable, stderr: child.stderr as Readable | null }

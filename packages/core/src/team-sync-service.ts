@@ -137,7 +137,7 @@ export class TeamSyncService {
     if (!parsed.success) {
       const issue = parsed.error.issues[0]
       const reason = issue && 'params' in issue ? (issue.params as { reason?: string }).reason : undefined
-      throw new Rejection(reason === 'squad-leader-missing' ? 'squad-leader-missing' : 'invalid-team', '团队定义不完整')
+      throw new Rejection(reason === 'squad-leader-missing' || reason === 'squad-leader-remote' ? reason : 'invalid-team', '团队定义不完整')
     }
     for (const key of Object.keys(team)) {
       if (!TEAM_KEYS.has(key)) throw new Rejection('field-not-allowed', `字段 ${key} 不在同步白名单内`)

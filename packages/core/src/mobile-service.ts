@@ -25,6 +25,7 @@ import {
   type MobileComputerPush,
   type MobileOfflinePreferences,
   type MobileFailurePush,
+  type RemoteNotice,
   type WorkFailureNotice,
   type TaskReviewNotice,
   quotaAlertText, quotaTarget, type QuotaAlert, type MobileQuotaPush,
@@ -45,7 +46,7 @@ import { projectLocation } from './conversation-files'
 import { Rejection } from './rejection'
 import { encryptWebPush, generateVapidKey, vapidAuthorization, vapidKeyFromJwk, type VapidKey } from './web-push'
 import { harmonyNotifyId, type HarmonyNotice, type HarmonyPushSender } from './harmony-push'
-import { harmonyBody, noticeTitle, pushText, type TurnReply } from './notice-text'
+import { harmonyBody, noticeTitle, pushText, remoteNoticeText, type TurnReply } from './notice-text'
 import type { Connection } from './rpc-server'
 
 // The phone link's control side (docs/MOBILE.md): settings, the computer's key, pairing, paired
@@ -462,6 +463,20 @@ export class MobileService {
 
   conversationDeleted(id: string): void {
     this.seen.delete(id)
+  }
+
+  // A cross-host timeout notice over the configured push address (FR-04/FR-06, MC-01): deduped
+  // for 30 seconds by event and work, with no instruction or project path in the payload.
+  pushRemoteNotice(notice: RemoteNotice): void {
+    const url = this.settings.pushUrl
+    if (!url) return
+    const key = `remote:${notice.event}:${notice.workId}:${notice.side}`
+    const last = this.pushed.get(key)
+    if (last !== undefined && this.now() - last < PUSH_GAP_MS) return
+    this.pushed.set(key, this.now())
+    if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!)
+    const post = this.options.post ?? defaultPost
+    void post(url, remoteNoticeText(notice, true), null, 'high').catch((error: unknown) => console.error('[antumi-core] phone push failed:', error instanceof Error ? error.message : error))
   }
 
   pushWorkFailure(notice: WorkFailureNotice): void {

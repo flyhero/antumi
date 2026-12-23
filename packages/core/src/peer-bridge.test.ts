@@ -416,3 +416,71 @@ describe('PeerBridge rpc relay', () => {
     await expect(bridge.stopped).resolves.toBeNull()
   })
 })
+
+describe('PeerBridge link claim (FR-07/FR-10)', () => {
+  const linkAnswering = (status: string, sent: string[]) => {
+    let receive: ((frame: string) => void) | null = null
+    const { link } = fakeLink()
+    return {
+      closed: link.closed,
+      receive: (frame: string) => receive?.(frame),
+      link: {
+        send: (frame: string) => {
+          sent.push(frame)
+          let call: { method?: string; id?: number } | null = null
+          try { call = JSON.parse(frame) } catch { return }
+          if (call?.method !== 'peers.answer' || typeof call.id !== 'number') return
+          setTimeout(() => receive?.(JSON.stringify({
+            jsonrpc: '2.0', id: call.id,
+            result: { id: 'req-1', name: 'Studio', target: 'dev@my-box', autoAccept: false, nodeId: status === 'paired' ? 'node-a' : null, publicKeyFingerprint: status === 'paired' ? 'fp-a' : null, direction: 'inbound', status, revokedAt: null, lastContactAt: null, createdAt: 0, bridgePath: null }
+          })), 5)
+        },
+        close: () => {},
+        closed: link.closed,
+        onMessage: (handler: (frame: string) => void) => { receive = handler }
+      }
+    }
+  }
+
+  it('claims the loopback link as the far node before sending PAIR_CONFIRM', async () => {
+    seedHome()
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const seen = collect(stdout)
+    const sent: string[] = []
+    const local = linkAnswering('disconnected', sent)
+    const bridge = new PeerBridge({
+      stdin, stdout, protocolVersion: 20,
+      connect: async () => local.link,
+      decide: async () => ({ kind: 'confirm' })
+    })
+    writeConfig(stdin, configText({ direction: 'initiator' }), { type: PEER_WIRE_HELLO, payload: { hello: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a', pairing } } })
+    await vi.waitFor(() => expect(seen.some((frame) => frame.type === PEER_WIRE_PAIR_CONFIRM)).toBe(true))
+    const hello = sent.map((frame) => JSON.parse(frame)).find((frame) => frame.method === 'system.hello')
+    expect(hello?.params).toMatchObject({ protocolVersion: 20, client: { kind: 'peer', peerId: 'peer-1', nodeId: 'node-a', direction: 'initiator' } })
+    expect(hello?.id).toBeLessThan(0)
+    // The bridge stays alive for the channel's rpc frames after a manual confirm.
+    expect(bridge.stopped).not.toBeNull()
+    await bridge.stop()
+  })
+
+  it('reconnects a paired record without waiting for a new owner decision', async () => {
+    seedHome()
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const seen = collect(stdout)
+    const sent: string[] = []
+    const local = linkAnswering('paired', sent)
+    const decide = vi.fn(async () => ({ kind: 'confirm' as const }))
+    const bridge = new PeerBridge({ stdin, stdout, protocolVersion: 20, connect: async () => local.link, decide })
+    writeConfig(stdin, configText({ direction: 'executor' }), { type: PEER_WIRE_HELLO, payload: { hello: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a', pairing } } })
+    await vi.waitFor(() => expect(seen.some((frame) => frame.type === PEER_WIRE_PAIR_CONFIRM)).toBe(true))
+    expect(decide).not.toHaveBeenCalled()
+    const hello = sent.map((frame) => JSON.parse(frame)).find((frame) => frame.method === 'system.hello')
+    expect(hello?.params?.client).toMatchObject({ peerId: 'peer-1', nodeId: 'node-a', direction: 'executor' })
+    // The channel still relays rpc frames to the local core.
+    stdin.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id: 1, method: 'remoteWorks.dispatch', params: {} } } }))
+    await vi.waitFor(() => expect(sent.some((frame) => frame.includes('remoteWorks.dispatch'))).toBe(true))
+    await bridge.stop()
+  })
+})

@@ -133,9 +133,10 @@ describe('cross-host calls through PeerConnectionGuard', () => {
     notify() {}, onClose: () => () => {}
   }) as never
 
-  // A dispatch call from the paired peer's side (initiator pushing work in).
-  const dispatch = async (h: RpcHandlers) => h['remoteWorks.dispatch'](
-    { squadRunId: id(1), memberId: id(2), peerId, ref: 'r-1', instruction: 'go', capability: 'develop' },
+  // A dispatch call from the paired peer's side (initiator pushing work in). Refs are distinct so
+  // the replay guard and the rate ceiling are tested separately.
+  const dispatch = async (h: RpcHandlers, ref = 'r-1') => h['remoteWorks.dispatch'](
+    { squadRunId: id(1), memberId: id(2), peerId, ref, instruction: 'go', capability: 'develop' },
     claimedConnection()
   )
 
@@ -151,18 +152,18 @@ describe('cross-host calls through PeerConnectionGuard', () => {
   it('refuses a call past the per-minute ceiling and records it (FR-10)', async () => {
     const h = handlers(true)
     // The ceiling is 2 per minute: two calls pass, the third is refused.
-    await expect(dispatch(h)).resolves.toMatchObject({ state: 'running' })
-    await expect(dispatch(h)).resolves.toMatchObject({ state: 'running' })
-    await expect(dispatch(h)).rejects.toMatchObject({ reason: 'rate-limited' })
+    await expect(dispatch(h, 'r-1')).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch(h, 'r-2')).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch(h, 'r-3')).rejects.toMatchObject({ reason: 'rate-limited' })
     expect(auditStore.list({ kind: 'rate_limited', peerId })).toHaveLength(1)
   })
 
   it('lets a call through when no guard is wired, as before the mount', async () => {
     const h = handlers(false)
     // Without a guard the call path never touches the ceiling: three calls pass.
-    await expect(dispatch(h)).resolves.toMatchObject({ state: 'running' })
-    await expect(dispatch(h)).resolves.toMatchObject({ state: 'running' })
-    await expect(dispatch(h)).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch(h, 'r-1')).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch(h, 'r-2')).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch(h, 'r-3')).resolves.toMatchObject({ state: 'running' })
     expect(auditStore.list({ peerId, kind: 'rate_limited' })).toHaveLength(0)
     expect(auditStore.list({ peerId, kind: 'replay_refused' })).toHaveLength(0)
   })

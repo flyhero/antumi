@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough, type Readable, type Writable } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC } from '@antumi/protocol/node'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerService } from './peer-service'
@@ -157,6 +157,20 @@ describe('PeerTransport', () => {
     await expect(t.connect(second.id)).rejects.toThrow(/peer-node-taken|节点身份/)
     expect(store.get(second.id).status).toBe('disconnected')
     await t.close()
+  })
+
+  it('notifies the hub when a channel comes up and when it drops (FR-06)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const connected = vi.fn()
+    const disconnected = vi.fn()
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } })
+    const t = transport({ onConnected: connected, onDisconnected: disconnected })
+    await t.connect(peer.id)
+    expect(connected).toHaveBeenCalledWith(peer.id)
+    expect(disconnected).not.toHaveBeenCalled()
+    fromNode.end()
+    await t.closed
+    expect(disconnected).toHaveBeenCalledWith(peer.id)
   })
 
   it('does not dial a peer that is revoked', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_KINDS, remoteWorkOpen, type Peer, type PeerAuditEvent, type PeerAuditKind, type RemoteWork } from '@antumi/protocol'
+import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_KINDS, remoteWorkOpen, type Peer, type PeerAuditEvent, type PeerAuditKind, type RemoteWaitMode, type RemoteWork, type RemoteWorkSettings, type RemoteWorkWait } from '@antumi/protocol'
 import { localized, t } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
 import { perform, setNodeActivityKindFilter, setNodeActivityPeerFilter, useCore } from '../core-store'
@@ -23,6 +23,7 @@ const AUDIT_KIND: Record<PeerAuditKind, string> = localized(() => ({
   remote_work_failed: t('NodeActivity.kindFailed'), remote_config_edit: t('NodeActivity.kindConfigEdit'), remote_config_synced: t('NodeActivity.kindConfigSynced'),
   config_conflict: t('NodeActivity.kindConfigConflict'), permission_widened: t('NodeActivity.kindPermissionWidened'),
   question_forwarded: t('NodeActivity.kindQuestionForwarded'), approval_handled: t('NodeActivity.kindApprovalHandled'), auto_confirmed: t('NodeActivity.kindAutoConfirmed'),
+  remote_unreachable: t('NodeActivity.kindRemoteUnreachable'), remote_reconnected: t('NodeActivity.kindRemoteReconnected'),
   branch_fetch_failed: t('NodeActivity.kindBranchFetchFailed'), rate_limited: t('NodeActivity.kindRateLimited'),
   node_id_mismatch: t('NodeActivity.kindNodeIdMismatch'), replay_refused: t('NodeActivity.kindReplayRefused')
 }))
@@ -38,16 +39,32 @@ export function NodeActivityView() {
   const kindFilter = useCore((s) => s.nodeActivityKind)
   const [peers, setPeers] = useState<Peer[]>([])
   const [squadNames, setSquadNames] = useState<Record<string, string>>({})
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({})
+  const [waits, setWaits] = useState<RemoteWorkWait[]>([])
+  const [settings, setSettings] = useState<RemoteWorkSettings | null>(null)
+  const loadWaits = () => {
+    void perform<RemoteWorkWait[]>((rpc) => rpc.call('remoteWaits.list', {})).then((next) => { if (next) setWaits(next) })
+  }
   useEffect(() => {
     if (!rpc) return
     let live = true
     void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next) })
-    void perform<{ id: string; name: string }[]>((rpc) => rpc.call('squads.list', {})).then((next) => { if (live && next) setSquadNames(Object.fromEntries(next.map((squad) => [squad.id, squad.name]))) })
-    return () => { live = false }
+    // A work's squadRunId is a run id, not a squad id: read the run snapshot for its team name and
+    // member names (FR-11).
+    void perform<{ id: string; squad: { name: string; members: { id: string; name: string }[] } }[]>((rpc) => rpc.call('squads.activeRuns', {})).then((runs) => {
+      if (!live || !runs) return
+      setSquadNames(Object.fromEntries(runs.map((run) => [run.id, run.squad.name])))
+      setMemberNames(Object.fromEntries(runs.flatMap((run) => run.squad.members.map((member) => [member.id, member.name]))))
+    })
+    void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.get', {})).then((next) => { if (live && next) setSettings(next) })
+    loadWaits()
+    const off = rpc.on('remoteWaits.changed', () => loadWaits())
+    return () => { live = false; off() }
   }, [rpc])
   const peerName = (id: string | null) => peers.find((peer) => peer.id === id)?.name ?? t('NodeActivity.unknownPeer')
   const shownWorks = works.filter((work) => !peerFilter || work.peerId === peerFilter)
   const shownAudit = audit.filter((event) => (!peerFilter || event.peerId === peerFilter) && (!kindFilter || event.kind === kindFilter))
+  const shownWaits = waits.filter((wait) => !peerFilter || works.find((work) => work.id === wait.workId)?.peerId === peerFilter)
   const settled = shownWorks.filter((work) => !remoteWorkOpen(work) && work.result !== null)
   const running = shownWorks.filter((work) => remoteWorkOpen(work))
   return (
@@ -68,33 +85,152 @@ export function NodeActivityView() {
           </select>
         </div>
       </header>
-      <WorkSection works={shownWorks} running={running} settled={settled} peerName={peerName} squadNames={squadNames} />
+      <WaitSection waits={shownWaits} works={shownWorks} peerName={peerName} onRefresh={loadWaits} />
+      <WorkSection works={shownWorks} running={running} settled={settled} peerName={peerName} squadNames={squadNames} memberNames={memberNames} onRefresh={loadWaits} />
+      {settings && <SettingsSection settings={settings} onChange={setSettings} />}
       <AuditSection events={shownAudit} peerName={peerName} />
+    </section>
+  )
+}
+
+// The approvals and questions this node owns (FR-04): the executor's human answers or forwards
+// questions to the initiator; the initiator only answers forwarded questions and never approves.
+function WaitSection({ waits, works, peerName, onRefresh }: {
+  waits: readonly RemoteWorkWait[]
+  works: readonly RemoteWork[]
+  peerName(id: string | null): string
+  onRefresh(): void
+}) {
+  const open = waits.filter((wait) => wait.state === 'waiting')
+  return (
+    <>
+      <h3 className="node-activity-heading">{t('NodeActivityView.waits')}</h3>
+      {open.length === 0 && <p className="worktrees-empty muted">{t('NodeActivityView.noWaits')}</p>}
+      <ul className="squad-remote-works">
+        {open.map((wait) => {
+          const work = works.find((entry) => entry.id === wait.workId)
+          return <WaitCard key={wait.id} wait={wait} work={work ?? null} peerName={peerName(work?.peerId ?? null)} onRefresh={onRefresh} />
+        })}
+      </ul>
+    </>
+  )
+}
+
+function WaitCard({ wait, work, peerName, onRefresh }: {
+  wait: RemoteWorkWait
+  work: RemoteWork | null
+  peerName: string
+  onRefresh(): void
+}) {
+  const [answer, setAnswer] = useState('')
+  const [busy, setBusy] = useState(false)
+  const forwarded = wait.side === 'initiator'
+  useEffect(() => {
+    if (!forwarded && wait.seenAt == null) {
+      void perform((rpc) => rpc.call('remoteWaits.seen', { workId: wait.workId })).catch(() => {})
+    }
+  }, [forwarded, wait.seenAt, wait.workId])
+  const act = async (run: () => Promise<unknown>) => {
+    setBusy(true)
+    try {
+      await run()
+      setAnswer('')
+      onRefresh()
+    } finally { setBusy(false) }
+  }
+  const isApproval = wait.kind === 'approval'
+  return (
+    <li className="squad-remote-work" data-state="awaiting">
+      <div className="squad-work-row">
+        <span className="squad-work-text">
+          <span className="muted">{peerName} · {isApproval ? t('NodeActivityView.waitApproval') : t('NodeActivityView.waitQuestion')}</span>
+          {work ? workHeadline(work.instruction) : wait.title}
+          {wait.title && <p>{wait.title}</p>}
+          {wait.detail && <p className="muted">{wait.detail}</p>}
+          {forwarded && <p className="muted">{t('NodeActivityView.waitForwardedHint')}</p>}
+        </span>
+        <span className="squad-work-actions">
+          {forwarded ? (
+            <>
+              <input className="input" value={answer} maxLength={4000} placeholder={t('NodeActivityView.waitAnswerPlaceholder')} onChange={(event) => setAnswer(event.target.value)} />
+              <button type="button" className="button" disabled={busy || !answer.trim()} onClick={() => void act(() => perform((rpc) => rpc.call('remoteWaits.answer', { workId: wait.workId, text: answer.trim() })))}>{t('NodeActivityView.waitAnswer')}</button>
+            </>
+          ) : isApproval ? (
+            <>
+              <button type="button" className="button" disabled={busy} onClick={() => void act(() => perform((rpc) => rpc.call('remoteWaits.handle', { workId: wait.workId, decision: 'allow' })))}>{t('NodeActivityView.waitApprove')}</button>
+              <button type="button" className="button ghost" disabled={busy} onClick={() => void act(() => perform((rpc) => rpc.call('remoteWaits.handle', { workId: wait.workId, decision: 'deny' })))}>{t('NodeActivityView.waitDeny')}</button>
+            </>
+          ) : (
+            <>
+              <input className="input" value={answer} maxLength={4000} placeholder={t('NodeActivityView.waitAnswerPlaceholder')} onChange={(event) => setAnswer(event.target.value)} />
+              <button type="button" className="button" disabled={busy || !answer.trim()} onClick={() => void act(() => perform((rpc) => rpc.call('remoteWaits.handle', { workId: wait.workId, message: answer.trim() })))}>{t('NodeActivityView.waitAnswer')}</button>
+              <button type="button" className="button ghost" disabled={busy} onClick={() => void act(() => perform((rpc) => rpc.call('remoteWaits.forward', { workId: wait.workId })))}>{t('NodeActivityView.waitForward')}</button>
+            </>
+          )}
+        </span>
+      </div>
+    </li>
+  )
+}
+
+// The node's wait mode and timeouts (D8②/FR-06), saved in its own database.
+function SettingsSection({ settings, onChange }: { settings: RemoteWorkSettings; onChange(next: RemoteWorkSettings): void }) {
+  const [draft, setDraft] = useState(settings)
+  useEffect(() => setDraft(settings), [settings])
+  const save = () => void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.save', {
+    waitMode: draft.waitMode,
+    approvalWaitTimeoutMs: draft.approvalWaitTimeoutMs,
+    queueTimeoutMs: draft.queueTimeoutMs,
+    unreachableToleranceMs: draft.unreachableToleranceMs
+  })).then((next) => { if (next) onChange(next) })
+  return (
+    <section className="node-activity-settings">
+      <h3 className="node-activity-heading">{t('NodeActivityView.settingsTitle')}</h3>
+      <div className="mobile-inline-form">
+        <label className="modal-field">{t('NodeActivityView.waitMode')}
+          <select className="input" value={draft.waitMode} onChange={(event) => setDraft({ ...draft, waitMode: event.target.value as RemoteWaitMode })}>
+            <option value="wait">{t('NodeActivityView.waitMode.wait')}</option>
+            <option value="autoConfirm">{t('NodeActivityView.waitMode.autoConfirm')}</option>
+          </select>
+        </label>
+        <label className="modal-field">{t('NodeActivityView.approvalTimeout')}
+          <input className="input" type="number" min={1} max={10080} value={Math.round(draft.approvalWaitTimeoutMs / 60_000)} onChange={(event) => setDraft({ ...draft, approvalWaitTimeoutMs: Number(event.target.value) * 60_000 })} />
+        </label>
+        <label className="modal-field">{t('NodeActivityView.queueTimeout')}
+          <input className="input" type="number" min={1} max={1440} value={Math.round(draft.queueTimeoutMs / 60_000)} onChange={(event) => setDraft({ ...draft, queueTimeoutMs: Number(event.target.value) * 60_000 })} />
+        </label>
+        <label className="modal-field">{t('NodeActivityView.unreachableTolerance')}
+          <input className="input" type="number" min={1} max={720} value={Math.round(draft.unreachableToleranceMs / 3_600_000)} onChange={(event) => setDraft({ ...draft, unreachableToleranceMs: Number(event.target.value) * 3_600_000 })} />
+        </label>
+        <button type="button" className="button" onClick={save}>{t('NodeActivityView.saveSettings')}</button>
+      </div>
     </section>
   )
 }
 
 // What this node ran for another node (FR-06): open works carry the executor's hand — refuse this
 // dispatch or stop this node's session; settled ones show what git says of where they ended.
-function WorkSection({ works, running, settled, peerName, squadNames }: {
+function WorkSection({ works, running, settled, peerName, squadNames, memberNames, onRefresh }: {
   works: readonly RemoteWork[]
   running: readonly RemoteWork[]
   settled: readonly RemoteWork[]
   peerName(id: string | null): string
   squadNames: Record<string, string>
+  memberNames: Record<string, string>
+  onRefresh(): void
 }) {
   return (
     <>
       <h3 className="node-activity-heading">{t('NodeActivityView.work')}</h3>
       {running.length === 0 && settled.length === 0 && <p className="worktrees-empty muted">{t('NodeActivityView.noWorks')}</p>}
       <ul className="squad-remote-works">
-        {running.map((work) => <WorkRow key={work.id} work={work} peerName={peerName(work.peerId)} />)}
+        {running.map((work) => <WorkRow key={work.id} work={work} peerName={peerName(work.peerId)} onRefresh={onRefresh} />)}
       </ul>
       {settled.length > 0 && (
         <>
           <h3 className="node-activity-heading">{t('NodeActivityView.results')}</h3>
           <ul className="squad-remote-works">
-            {settled.map((work) => <ResultCard key={work.id} work={work} peerName={peerName(work.peerId)} squadNames={squadNames} />)}
+            {settled.map((work) => <ResultCard key={work.id} work={work} peerName={peerName(work.peerId)} squadNames={squadNames} memberNames={memberNames} />)}
           </ul>
         </>
       )}
@@ -102,12 +238,18 @@ function WorkSection({ works, running, settled, peerName, squadNames }: {
   )
 }
 
-function WorkRow({ work, peerName }: { work: RemoteWork; peerName: string }) {
+function WorkRow({ work, peerName, onRefresh }: { work: RemoteWork; peerName: string; onRefresh(): void }) {
   const open = remoteWorkOpen(work)
   const exhausted = work.attempts >= MAX_REMOTE_WORK_RETRIES + 1
   const refuse = async (reason: 'refused' | 'cancelled', message: string, confirm: string) => {
     if (!await askConfirm({ message, confirm, danger: true })) return
     await perform((rpc) => rpc.call('remoteWorks.refuse', { id: work.id, reason }))
+    onRefresh()
+  }
+  const stopWaiting = async () => {
+    if (!await askConfirm({ message: t('NodeActivityView.stopWaitingConfirm'), confirm: t('NodeActivityView.stopWaiting'), danger: true })) return
+    await perform((rpc) => rpc.call('remoteWorks.stopWaiting', { id: work.id }))
+    onRefresh()
   }
   return (
     <li className="squad-remote-work" data-state={work.state}>
@@ -115,18 +257,23 @@ function WorkRow({ work, peerName }: { work: RemoteWork; peerName: string }) {
         <span className="squad-work-text">
           <span className="muted">{peerName}</span>
           {workHeadline(work.instruction)}
+          {work.state === 'awaiting' && <p className="muted">{t('NodeActivityView.waitAwaitingHint')}</p>}
         </span>
         <span className="squad-work-status">
           <span className="squad-state" data-state={open ? 'running' : 'done'}>{REMOTE_STATE[work.state]}</span>
           <span className="squad-clock">{t('NodeActivity.attempts', { value1: work.attempts, value2: MAX_REMOTE_WORK_RETRIES + 1 })}</span>
           {exhausted && <span className="muted">{t('NodeActivity.retryExhausted')}</span>}
         </span>
-        {open && (
+        {work.state === 'unreachable' ? (
+          <span className="squad-work-actions">
+            <button type="button" className="button ghost" onClick={() => void stopWaiting()}>{t('NodeActivityView.stopWaiting')}</button>
+          </span>
+        ) : open ? (
           <span className="squad-work-actions">
             <button type="button" className="button ghost" onClick={() => void refuse('refused', t('NodeActivityView.refuseConfirm'), t('NodeActivityView.refuse'))}>{t('NodeActivityView.refuse')}</button>
             <button type="button" className="button ghost" onClick={() => void refuse('cancelled', t('NodeActivityView.stopConfirm'), t('NodeActivityView.stop'))}>{t('NodeActivityView.stop')}</button>
           </span>
-        )}
+        ) : null}
       </div>
       {work.error && <p className="modal-error">{work.error.detail}</p>}
     </li>
@@ -135,13 +282,14 @@ function WorkRow({ work, peerName }: { work: RemoteWork; peerName: string }) {
 
 // A settled work's result, read-only (FR-11): the leader owns the acceptance (FR-05/D3); the
 // executor's owner sees what came back and what git says of it, and nothing else.
-function ResultCard({ work, peerName, squadNames }: { work: RemoteWork; peerName: string; squadNames: Record<string, string> }) {
+function ResultCard({ work, peerName, squadNames, memberNames }: { work: RemoteWork; peerName: string; squadNames: Record<string, string>; memberNames: Record<string, string> }) {
   const squad = squadNames[work.squadRunId] ?? t('NodeActivity.unknownSquad')
+  const member = memberNames[work.memberId]
   return (
     <li className="squad-remote-work node-activity-result" data-state={work.state}>
       <div className="squad-work-row">
         <span className="squad-work-text">
-          <span className="muted">{peerName} · {squad}</span>
+          <span className="muted">{peerName} · {squad}{member ? ` · ${member}` : ''}</span>
           {workHeadline(work.instruction)}
         </span>
         <span className="squad-work-status">

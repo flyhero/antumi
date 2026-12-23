@@ -26,9 +26,12 @@ export type RemoteSessionDeps = {
   // The session as it stands when the work's turn ends: its chat state and its chat items, so the
   // result can be read back from what the member actually said. Absent, a settled work carries no
   // result text and no turn failure, only its git facts.
-  get?: (conversationId: string) => Promise<{ chat: { turn: string; request?: { async?: boolean } | null } | null; items: ChatItem[] }>
+  get?: (conversationId: string) => Promise<{ chat: { turn: string; request?: { async?: boolean; requestId?: string; kind?: 'approval' | 'question'; title?: string } | null } | null; items: ChatItem[] }>
   // Stops the session on this node, used when the owner stops a cross-host work (FR-06/HC-04).
   stop?: (conversationId: string) => Promise<unknown>
+  // Answers the member's approval or question in its own session (FR-04): only this node's owner
+  // may approve an approval; an initiator only answers a question that was forwarded to it.
+  respond?: (conversationId: string, requestId: string, answer: { decision: 'allow' | 'deny'; message?: string }) => Promise<void>
 }
 
 export type RemoteWorkSessionDeps = {
@@ -223,6 +226,50 @@ export class RemoteWorkExecutorService {
       return
     }
     throw new Rejection('session-gone', '远端会话已结束，无法继续')
+  }
+
+  // The work a session on this node belongs to, and the session a work rides on (FR-04/FR-06).
+  workIdForConversation(conversationId: string): string | null {
+    return this.workForConversation(conversationId)?.workId ?? null
+  }
+
+  conversationForWork(workId: string): string | null {
+    for (const work of this.works.values()) {
+      if (work.workId !== workId) continue
+      const session = this.sessionsStore.forRef(work.squadRunId, work.ref)
+      if (session) return session.conversationId
+    }
+    return null
+  }
+
+  // The approval or question the member's session is stopped on, as the owner's card shows it
+  // (FR-04). `chat.request` names the oldest open request; the chat item carries its wording.
+  async pendingRequest(conversationId: string): Promise<{ requestId: string; kind: 'approval' | 'question'; title: string; detail: string | null } | null> {
+    if (!this.chats.get) return null
+    let page: Awaited<ReturnType<NonNullable<RemoteSessionDeps['get']>>>
+    try { page = await this.chats.get(conversationId) } catch { return null }
+    const request = page.chat?.request
+    if (!request || page.chat?.turn !== 'awaiting') return null
+    const item = page.items.find((entry) => (entry.kind === 'approval' || entry.kind === 'question') && entry.requestId === request.requestId)
+    const detail = item?.kind === 'approval'
+      ? item.detail
+      : item?.kind === 'question'
+        ? item.questions.map((question) => question.question).filter(Boolean).join('\n') || null
+        : null
+    if (!item || (item.kind !== 'approval' && item.kind !== 'question')) return null
+    return { requestId: item.requestId, kind: item.kind, title: request.title ?? '', detail }
+  }
+
+  // Answers the request in the work's session, on behalf of this node's owner (for an approval)
+  // or with the initiator's answer to a forwarded question (FR-04, D8①).
+  async respondRequest(workId: string, answer: { decision: 'allow' | 'deny'; message?: string }): Promise<{ requestId: string; kind: 'approval' | 'question' }> {
+    if (!this.chats.respond) throw new Rejection('session-gone', '远端会话已结束，无法处理请求')
+    const conversationId = this.conversationForWork(workId)
+    if (!conversationId) throw new Rejection('session-gone', '远端会话已结束，无法处理请求')
+    const pending = await this.pendingRequest(conversationId)
+    if (!pending) throw new Rejection('chat-request-gone', '这项工作的请求已经处理完毕')
+    await this.chats.respond(conversationId, pending.requestId, answer)
+    return { requestId: pending.requestId, kind: pending.kind }
   }
 
   // The owner stopped this node's session (FR-06/HC-04): read what git holds so the initiator can

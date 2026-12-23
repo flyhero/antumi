@@ -63,6 +63,8 @@ export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'remoteWorks.query',
   'remoteWorks.sendBack',
   'remoteWorks.deliverResult',
+  'remoteWorks.waiting',
+  'remoteWorks.answerQuestion',
   'teamSync.push',
   'peers.confirm',
   'peers.refuse',
@@ -77,12 +79,13 @@ export function isPeerMethod(method: string): method is RpcMethod {
 // executor calls back into the initiator with nothing but the work's result; a paired node that acts
 // as the initiator pushes work in, answers a pairing request, and lists the projects it holds.
 // Every other method is refused either way.
-export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult']
+export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult', 'remoteWorks.waiting']
 export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
   'remoteWorks.dispatch',
   'remoteWorks.cancel',
   'remoteWorks.query',
   'remoteWorks.sendBack',
+  'remoteWorks.answerQuestion',
   'teamSync.push',
   'peers.confirm',
   'peers.refuse',
@@ -132,6 +135,7 @@ export const PEER_AUDIT_KINDS = [
   'remote_work_dispatched', 'remote_work_accepted', 'remote_work_refused', 'remote_work_failed',
   'remote_config_edit', 'remote_config_synced', 'config_conflict', 'permission_widened',
   'question_forwarded', 'approval_handled', 'auto_confirmed',
+  'remote_unreachable', 'remote_reconnected',
   'branch_fetch_failed', 'rate_limited', 'node_id_mismatch', 'replay_refused'
 ] as const
 export type PeerAuditKind = (typeof PEER_AUDIT_KINDS)[number]

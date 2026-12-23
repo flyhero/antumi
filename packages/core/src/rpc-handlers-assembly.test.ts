@@ -147,7 +147,8 @@ describe('cross-host assembly in createRpcHandlers', () => {
   const handlers = (
     withExecutor = true,
     withPusher?: (peerId: string, workId: string, text: string) => Promise<void>,
-    withPairPusher?: (requestId: string, kind: 'confirm' | 'refuse') => void
+    withPairPusher?: (requestId: string, kind: 'confirm' | 'refuse') => void,
+    withGuard = true
   ): RpcHandlers => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
@@ -158,7 +159,7 @@ describe('cross-host assembly in createRpcHandlers', () => {
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined,
     peers, remoteWorks, undefined, undefined, undefined, undefined,
-    guard, withExecutor ? executor : undefined,
+    withGuard ? guard : undefined, withExecutor ? executor : undefined,
     withPusher,
     withPairPusher
   )
@@ -182,18 +183,19 @@ describe('cross-host assembly in createRpcHandlers', () => {
     // No executor is wired in this test (the guard is what it is about): a bare dispatch passes the
     // guard, records the work and stops there, so the ceiling bites on the wire alone.
     const h = handlers(false)
-    const dispatch = () => h['remoteWorks.dispatch'](
-      { squadRunId: id(1), memberId: id(2), peerId, ref: 'r-1', instruction: 'go', capability: 'develop' },
+    const dispatch = (ref: string) => h['remoteWorks.dispatch'](
+      { squadRunId: id(1), memberId: id(2), peerId, ref, instruction: 'go', capability: 'develop' },
       claimedConnection()
     )
-    await expect(dispatch()).resolves.toMatchObject({ state: 'running' })
-    await expect(dispatch()).resolves.toMatchObject({ state: 'running' })
-    await expect(dispatch()).rejects.toThrow(/调用过于频繁|rate-limited/)
+    await expect(dispatch('r-1a')).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch('r-1b')).resolves.toMatchObject({ state: 'running' })
+    await expect(dispatch('r-1c')).rejects.toThrow(/调用过于频繁|rate-limited/)
     expect(auditStore.list({ kind: 'rate_limited', peerId })).toHaveLength(1)
   })
 
   it('mounts the executor: a dispatched work builds its session of its own here (FR-03)', async () => {
-    const h = handlers()
+    // The ref's idempotence is the work service's, apart from the guard's replay check.
+    const h = handlers(true, undefined, undefined, false)
     const dispatch = () => h['remoteWorks.dispatch'](
       { squadRunId: id(1), memberId: id(2), peerId, ref: 'r-2', instruction: 'build the page', capability: 'develop', agent: 'codex' },
       claimedConnection()

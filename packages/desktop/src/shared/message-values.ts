@@ -2818,6 +2818,27 @@ export interface MessageValues {
   "NodeActivityView.stopConfirm": NoValues
   "NodeActivityView.gitError": { error: unknown }
   "NodeActivityView.gitSummary": { commits: unknown; changes: unknown; branch: unknown }
+  "NodeActivityView.waits": NoValues
+  "NodeActivityView.noWaits": NoValues
+  "NodeActivityView.waitApproval": NoValues
+  "NodeActivityView.waitQuestion": NoValues
+  "NodeActivityView.waitApprove": NoValues
+  "NodeActivityView.waitDeny": NoValues
+  "NodeActivityView.waitAnswer": NoValues
+  "NodeActivityView.waitForward": NoValues
+  "NodeActivityView.waitForwardedHint": NoValues
+  "NodeActivityView.waitAnswerPlaceholder": NoValues
+  "NodeActivityView.waitAwaitingHint": NoValues
+  "NodeActivityView.stopWaiting": NoValues
+  "NodeActivityView.stopWaitingConfirm": NoValues
+  "NodeActivityView.settingsTitle": NoValues
+  "NodeActivityView.waitMode": NoValues
+  "NodeActivityView.waitMode.wait": NoValues
+  "NodeActivityView.waitMode.autoConfirm": NoValues
+  "NodeActivityView.approvalTimeout": NoValues
+  "NodeActivityView.queueTimeout": NoValues
+  "NodeActivityView.unreachableTolerance": NoValues
+  "NodeActivityView.saveSettings": NoValues
   "NodeActivity.stateQueued": NoValues
   "NodeActivity.stateRunning": NoValues
   "NodeActivity.stateAwaiting": NoValues
@@ -2846,6 +2867,8 @@ export interface MessageValues {
   "NodeActivity.kindQuestionForwarded": NoValues
   "NodeActivity.kindApprovalHandled": NoValues
   "NodeActivity.kindAutoConfirmed": NoValues
+  "NodeActivity.kindRemoteUnreachable": NoValues
+  "NodeActivity.kindRemoteReconnected": NoValues
   "NodeActivity.kindBranchFetchFailed": NoValues
   "NodeActivity.kindRateLimited": NoValues
   "NodeActivity.kindNodeIdMismatch": NoValues
@@ -7885,6 +7908,7 @@ export interface MessageValues {
   "Webhook.kind.finished": NoValues
   "Webhook.kind.workFailed": NoValues
   "Webhook.kind.crashed": NoValues
+  "Webhook.kind.remoteWork": NoValues
   "Webhook.content": NoValues
   "Webhook.content.minimal": NoValues
   "Webhook.content.title": NoValues

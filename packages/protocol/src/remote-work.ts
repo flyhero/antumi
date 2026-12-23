@@ -90,7 +90,7 @@ export type RemoteWorkDispatch = z.infer<typeof RemoteWorkDispatch>
 // What the executor hands back when the work settles (FR-05).
 export const RemoteWorkResult = z.object({
   workId: z.string().uuid(),
-  state: z.enum(['completed', 'failed', 'cancelled']),
+  state: z.enum(['completed', 'failed', 'cancelled', 'autoConfirmed']),
   result: z.string().nullable(),
   error: RemoteWorkError.nullable(),
   git: GitFacts.nullable()

@@ -61,6 +61,10 @@ export const SyncedTeam = z.object({
   syncedAt: z.number()
 }).superRefine((team, ctx) => {
   if (!team.members.some((member) => member.id === team.leaderId)) ctx.addIssue({ code: 'custom', message: '队长必须是团队成员', params: { reason: 'squad-leader-missing' }, path: ['leaderId'] })
+  // FR-02/D8④: the leader runs on the originating node; a remote member may never lead, even
+  // when a peer pushes a team definition straight over the wire.
+  const leader = team.members.find((member) => member.id === team.leaderId)
+  if (leader?.nodeId) ctx.addIssue({ code: 'custom', message: '队长不能是远程成员', params: { reason: 'squad-leader-remote' }, path: ['leaderId'] })
 })
 export type SyncedTeam = z.infer<typeof SyncedTeam>
 

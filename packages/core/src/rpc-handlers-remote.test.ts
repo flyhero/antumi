@@ -14,9 +14,13 @@ import { PeerService } from './peer-service'
 import { PeerStore } from './peer-store'
 import { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import type { Connection } from './rpc-server'
 import { RemoteWorkService } from './remote-work-service'
 import { RemoteWorkStore } from './remote-work-store'
-import { createRpcHandlers, type RemoteWorkForwarder } from './rpc-handlers'
+import { createRpcHandlers, type CrossHostWaitHooks, type RemoteWorkForwarder } from './rpc-handlers'
+import { RemoteWorkSettingsStore } from './remote-work-settings'
+import { RemoteWorkWaitStore } from './remote-work-wait-store'
+import { RemoteWorkWaitService } from './remote-work-wait-service'
 import { SourceService } from './source-service'
 import { SquadService } from './squad-service'
 import { SquadStore } from './squad-store'
@@ -141,7 +145,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean, withGuard = false) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -152,7 +156,9 @@ describe('squads.dispatch cross-host reroute', () => {
     undefined, undefined, undefined, peerService,
     remoteWorks, undefined, undefined, undefined,
     withForwarder ? forward : undefined,
-    withGuard ? peerGuard : undefined
+    withGuard ? peerGuard : undefined,
+    undefined, undefined, undefined, undefined, undefined, cancelPusher,
+    waitHooks
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -169,7 +175,7 @@ describe('squads.dispatch cross-host reroute', () => {
     expect(fields).toMatchObject({
       squadRunId: run.id,
       memberId: id(2),
-      ref: `squad:${run.id}:${id(2)}:1`,
+      ref: expect.stringMatching(new RegExp(`^squad:${run.id}:${id(2)}:[0-9a-f]{8}$`)),
       instruction: 'Do this part and report validation',
       capability: 'develop'
     })
@@ -259,6 +265,28 @@ describe('squads.dispatch cross-host reroute', () => {
     expect(worksStore.list(run.id)).toHaveLength(0)
   })
 
+  it('gives each dispatch to the same remote member its own ref and work (FR-03)', async () => {
+    const first = await dispatch(id(2))
+    const second = await dispatch(id(2))
+    expect(second.id).not.toBe(first.id)
+    const [firstPeer, firstFields] = forward.mock.calls[0]!
+    const [secondPeer, secondFields] = forward.mock.calls[1]!
+    expect(firstPeer).toBe(secondPeer)
+    expect(secondFields.ref).not.toBe(firstFields.ref)
+    expect(worksStore.list()).toHaveLength(2)
+  })
+
+  it('carries an initiator cancel to the executor before settling locally (FR-06)', async () => {
+    const dispatched = await dispatch(id(2))
+    const cancelPusher = vi.fn(async () => {})
+    const cancelled = await handlers(true, false, cancelPusher)['remoteWorks.cancel'](
+      { id: dispatched.id },
+      { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} }
+    )
+    expect(cancelPusher).toHaveBeenCalledWith(worksStore.get(dispatched.id).peerId, dispatched.id)
+    expect(cancelled.state).toBe('cancelled')
+  })
+
   it('stays on the local path when no forwarder is wired, even for a remote member', async () => {
     // A node without a channel hub (feature off, or hub not assembled) must not lose the dispatch:
     // the local queue takes it, as before the reroute existed.
@@ -272,5 +300,69 @@ describe('squads.dispatch cross-host reroute', () => {
     expect(localDispatch).toHaveBeenCalledTimes(1)
     expect(squads.runs(taskId)[0]!.works).toHaveLength(before + 1)
     expect(work).toMatchObject({ memberId: id(2), state: 'queued' })
+  })
+
+  it('queues an offline dispatch instead of rejecting it (FR-06)', async () => {
+    const peer = peerService.list()[0]!
+    peerStore.update(peer.id, { nodeId: 'node-b', publicKeyFingerprint: 'fp' })
+    remoteWorks.setReachable(peer.id, false)
+    forward.mockRejectedValueOnce(new Rejection('offline', '节点通道不可用，工作已排队'))
+    const work = await dispatch(id(2))
+    expect(work.state).toBe('queued')
+    expect(worksStore.get(work.id).state).toBe('queued')
+  })
+
+  it('handles approvals, forwarded questions and settings through the local RPCs (FR-04/D8②/FR-06)', async () => {
+    const peer = peerService.list()[0]!
+    peerStore.update(peer.id, { nodeId: 'node-b', publicKeyFingerprint: 'fp' })
+    const waitStore = new RemoteWorkWaitStore(db)
+    const settingsStore = new RemoteWorkSettingsStore(db)
+    const promptAnswer = vi.fn(async () => {})
+    const waitPusher = vi.fn(async (_workId: string, _state: string, _wait?: unknown) => {})
+    const questionAnswerPusher = vi.fn(async () => {})
+    const waits = new RemoteWorkWaitService(worksStore, auditStore, {
+      now: () => now, store: waitStore, waitLimit: () => settingsStore.get().approvalWaitTimeoutMs,
+      onChanged: (wait) => {
+        if (wait.side === 'executor') {
+          const state = wait.state === 'waiting' ? 'awaiting' : (wait.state === 'handled' && wait.forwardedAt != null ? 'forwarded' : 'running')
+          void waitPusher(wait.workId, state, wait)
+        }
+      }
+    })
+    const onWaitUpdate = vi.fn(async (update: Parameters<NonNullable<CrossHostWaitHooks['onWaitUpdate']>>[0]) => {
+      if (update.state === 'forwarded') waits.receiveForward(update.workId, update)
+    })
+    const hooks: CrossHostWaitHooks = { waits, settings: settingsStore, promptAnswer, waitPusher, questionAnswerPusher, onWaitUpdate }
+    const h = handlers(true, false, undefined, hooks)
+    const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    const peerConnection: Connection = { ...local, peer: { peerId: peer.id, direction: 'executor', nodeId: 'node-b' } }
+    const work = remoteWorks.dispatch({ squadRunId: id(9), memberId: id(2), peerId: peer.id, ref: 'r-wait', instruction: 'do it', capability: 'develop' })
+
+    try {
+      waits.enter(work.id, 'question', 'wait', { requestId: 'ask-1', title: 'Which branch?', detail: 'main?' })
+      expect(await h['remoteWaits.list']({}, local)).toHaveLength(1)
+      expect(waitPusher).toHaveBeenCalledWith(work.id, 'awaiting', expect.objectContaining({ requestId: 'ask-1' }))
+      await h['remoteWaits.handle']({ workId: work.id, message: 'main' }, local)
+      expect(promptAnswer).toHaveBeenCalledWith(work.id, { decision: 'allow', message: 'main' })
+      expect(worksStore.get(work.id).state).toBe('running')
+
+      waits.enter(work.id, 'question', 'wait', { requestId: 'ask-2', title: 'Which env?', detail: 'prod?' })
+      await h['remoteWaits.forward']({ workId: work.id }, local)
+      expect(waitPusher).toHaveBeenCalledWith(work.id, 'forwarded', expect.objectContaining({ forwardedAt: now }))
+      const update = { workId: work.id, state: 'forwarded' as const, kind: 'question' as const, requestId: 'ask-2', title: 'Which env?' }
+      await h['remoteWorks.waiting'](update, peerConnection)
+      expect(onWaitUpdate).toHaveBeenCalledWith(update, peerConnection)
+      await h['remoteWaits.answer']({ workId: work.id, text: 'staging' }, local)
+      expect(questionAnswerPusher).toHaveBeenCalledWith(peer.id, { workId: work.id, requestId: 'ask-2', text: 'staging' })
+
+      expect((await h['remoteSettings.save']({ waitMode: 'autoConfirm' }, local)).waitMode).toBe('autoConfirm')
+      expect((await h['remoteSettings.get']({}, local)).waitMode).toBe('autoConfirm')
+      remoteWorks.markUnreachable(work.id)
+      const stopped = await h['remoteWorks.stopWaiting']({ id: work.id }, local)
+      expect(stopped.state).toBe('failed')
+    } finally {
+      waitStore.close()
+      settingsStore.close()
+    }
   })
 })

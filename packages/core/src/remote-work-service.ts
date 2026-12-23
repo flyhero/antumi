@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS,
   MAX_REMOTE_WORK_RETRIES, remoteWorkActive, remoteWorkOpen, remoteWorkRetryOf, remoteWorkStateAllows,
   type GitFacts, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult
 } from '@antumi/protocol'
@@ -9,15 +10,12 @@ import { PeerStore } from './peer-store'
 import { RemoteWorkStore } from './remote-work-store'
 import { Rejection } from './rejection'
 
-// The defaults the PRD fixes (FR-06): a dispatch queues for five minutes before it fails, and a work
-// left unreachable for a day is marked lost for the human to stop or wait on.
-const DEFAULT_QUEUE_TIMEOUT_MS = 5 * 60_000
-const DEFAULT_UNREACHABLE_TOLERANCE_MS = 24 * 60 * 60 * 1000
-
 export type RemoteWorkServiceOptions = {
   now?: () => number
   queueTimeoutMs?: number
   unreachableToleranceMs?: number
+  // Live configurable timeouts (D8②/FR-06); when set, they win over the fixed options.
+  timeouts?: () => { queueTimeoutMs: number; unreachableToleranceMs: number }
   // Told after every work change, so the node's clients re-read the list (FR-03/FR-05/FR-06).
   onChanged?: (work: RemoteWork) => void
   // Where a work's team run keeps its leader's conversation, so a settled result can ride the
@@ -32,6 +30,7 @@ export class RemoteWorkService {
   private readonly now: () => number
   private readonly queueTimeoutMs: number
   private readonly unreachableToleranceMs: number
+  private readonly timeouts?: () => { queueTimeoutMs: number; unreachableToleranceMs: number }
   private readonly onChanged: (work: RemoteWork) => void
   private readonly leaderOf: (squadRunId: string) => string | null
 
@@ -44,6 +43,7 @@ export class RemoteWorkService {
     this.now = options.now ?? Date.now
     this.queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS
     this.unreachableToleranceMs = options.unreachableToleranceMs ?? DEFAULT_UNREACHABLE_TOLERANCE_MS
+    this.timeouts = options.timeouts
     this.onChanged = options.onChanged ?? (() => {})
     this.leaderOf = options.leaderOf ?? (() => null)
   }
@@ -207,9 +207,40 @@ export class RemoteWorkService {
     return resumed
   }
 
+  // The executor tells the initiator its member stopped on an approval or a question (FR-04):
+  // the initiator shows `awaiting` and has no button to answer the executor's owner.
+  markAwaiting(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state === 'awaiting') return work
+    if (!remoteWorkStateAllows(work.state, 'awaiting')) throw new Rejection('invalid-transition', '工作状态不允许进入等待')
+    const awaiting = this.works.patch(id, { state: 'awaiting' })
+    this.onChanged(awaiting)
+    return awaiting
+  }
+
+  // The wait ended on the executor and the member is working again (FR-04).
+  markRunning(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state === 'running') return work
+    if (!remoteWorkStateAllows(work.state, 'running')) throw new Rejection('invalid-transition', '工作状态不允许恢复运行')
+    const resumed = this.works.patch(id, { state: 'running' })
+    this.onChanged(resumed)
+    return resumed
+  }
+
   // Marks a peer's connection down or up, so its dispatches queue or start (FR-06).
   setReachable(peerId: string, reachable: boolean): void {
     this.peers.setStatus(peerId, reachable ? 'paired' : 'disconnected')
+  }
+
+  // Within the tolerance, the human may explicitly stop waiting on a lost work (FR-06).
+  stopWaiting(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state !== 'unreachable') throw new Rejection('not-unreachable', '这项工作未失联')
+    const stopped = this.works.patch(id, { state: 'failed', error: { reason: 'offline', detail: '人类停止等待' } })
+    this.trail('remote_work_failed', work.peerId, { workId: id, reason: 'stop-waiting' })
+    this.onChanged(stopped)
+    return stopped
   }
 
   // The scheduler pass (FR-06): a queued work whose peer stayed offline past the queue timeout fails
@@ -217,14 +248,17 @@ export class RemoteWorkService {
   // or wait on. Everything else is left to the leader and the executor.
   sweep(): RemoteWork[] {
     const failed: RemoteWork[] = []
+    const { queueTimeoutMs, unreachableToleranceMs } = this.timeouts?.() ?? {
+      queueTimeoutMs: this.queueTimeoutMs, unreachableToleranceMs: this.unreachableToleranceMs
+    }
     for (const work of this.works.open()) {
-      if (work.state === 'queued' && this.peers.get(work.peerId).status !== 'paired' && this.now() - work.createdAt >= this.queueTimeoutMs) {
+      if (work.state === 'queued' && this.peers.get(work.peerId).status !== 'paired' && this.now() - work.createdAt >= queueTimeoutMs) {
         const timedOut = this.works.patch(work.id, { state: 'failed', error: { reason: 'timeout', detail: '远端离线，排队超时' } })
         failed.push(timedOut)
         this.onChanged(timedOut)
         continue
       }
-      if (work.state === 'unreachable' && this.now() - work.updatedAt >= this.unreachableToleranceMs) {
+      if (work.state === 'unreachable' && this.now() - work.updatedAt >= unreachableToleranceMs) {
         const lost = this.works.patch(work.id, { state: 'failed', error: { reason: 'offline', detail: '失联超过容忍期' } })
         failed.push(lost)
         this.onChanged(lost)

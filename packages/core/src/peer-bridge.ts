@@ -28,6 +28,10 @@ export type PeerBridgeConfig = {
   peer: { id: string; name: string; autoAccept: boolean; identity?: NodeIdentity }
   // This node's home folder, where core.json and node.json live.
   home: string
+  // Which side of the pairing the caller (the node that started the ssh channel) is, as this
+  // node's own record sees it. Core derives the side from its record on claim, so this is only
+  // echoed back to keep the hello honest.
+  direction?: 'initiator' | 'executor'
 }
 
 export const PeerBridgeConfigSchema = z.object({
@@ -40,7 +44,8 @@ export const PeerBridgeConfigSchema = z.object({
     id: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(80), autoAccept: z.boolean(),
     identity: z.object({ nodeId: z.string().trim().min(1).max(200), publicKeyFingerprint: z.string().trim().min(1).max(500) }).optional()
   }),
-  home: z.string().trim().min(1)
+  home: z.string().trim().min(1),
+  direction: z.enum(['initiator', 'executor']).optional()
 })
 
 export function parsePeerBridgeConfig(text: string): PeerBridgeConfig {
@@ -114,6 +119,9 @@ export type PeerBridgeOptions = {
   // (peer-transport.ts, 60 seconds by default per PRD FR-01/MC-03), which drops the channel when
   // it expires — this option is kept for a bridge-side override if one is ever needed.
   handshakeTimeoutMs?: number
+  // Protocol version the local core expects in system.hello. Supplied by the bridge program;
+  // when absent (unit tests with stub links), the bridge does not claim the loopback link.
+  protocolVersion?: number
 }
 
 export class PeerBridge {
@@ -236,25 +244,50 @@ export class PeerBridge {
     // bridge tells the core first (design-T9b §3.3), then answers on the channel. The hello's
     // identity goes along even when the owner decides manually — confirm reads it from the record.
     const answer = config.pairing
+    let answerResult: { status?: string } | null = null
     try {
-      await this.call('peers.answer', {
+      answerResult = await this.call('peers.answer', {
         requestId: answer.requestId, name: answer.name, target: answer.target, autoAccept: answer.autoAccept,
         identity: { nodeId: said.nodeId, publicKeyFingerprint: said.publicKeyFingerprint }
-      })
+      }) as { status?: string } | null
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))
       return
     }
-    if (config.peer.autoAccept) {
+    // A reconnect on an already-paired record needs no second decision: `peers.answer` finds the
+    // held record and returns it paired. Holding it open again would wait for a pairDecided push
+    // that never comes (FR-10 node-id check still ran above the hello).
+    if (config.peer.autoAccept || answerResult?.status === 'paired') {
+      this.claimLink(config, said.nodeId)
       this.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: confirm }))
       return
     }
     // Hold the request open for the owner; the answer follows their decision.
     if (!this.options.decide) return
     const decision = await this.options.decide({ requestId: config.pairing.requestId, home: config.home })
-    if (decision.kind === 'confirm') this.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: confirm }))
-    else this.write(encodeFrame({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: config.pairing.requestId } satisfies PeerPairRefuse }))
+    if (decision.kind === 'confirm') {
+      // The owner's peers.confirm has paired the record by now: claim this loopback link as the
+      // paired node's before the channel can carry any rpc, so core's whitelist, direction check,
+      // rate limit and replay guard all bite (FR-07/FR-10).
+      this.claimLink(config, said.nodeId)
+      this.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: confirm }))
+      // Keep the bridge alive: the channel now carries the work's rpc frames.
+      return
+    }
+    this.write(encodeFrame({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: config.pairing.requestId } satisfies PeerPairRefuse }))
     this.finish(null)
+  }
+
+  // Claims this loopback WebSocket as the far node's paired connection (design-T9b §6.2): core
+  // checks the peer id and node id against the pairing record and holds every later frame to
+  // PEER_METHODS for that side. Sent before CONFIRM so the link is claimed before the initiator
+  // sends its first rpc; ordered ahead of relayed frames on the same socket.
+  private claimLink(config: PeerBridgeConfig, nodeId: string): void {
+    if (this.options.protocolVersion === undefined) return
+    void this.call('system.hello', {
+      protocolVersion: this.options.protocolVersion,
+      client: { kind: 'peer', peerId: config.peer.id, nodeId, direction: config.direction ?? 'initiator' }
+    }).catch((error: unknown) => this.fail(error instanceof Error ? error : new Error(String(error))))
   }
 
   // An rpc frame from the channel: forward it to the local core, and answer the channel with what
@@ -296,10 +329,11 @@ export class PeerBridge {
   }
 
   // A call the bridge makes to the local core on the channel's behalf (the owner's decision, for
-  // instance): send it, and settle when the core answers or the link drops.
+  // instance): send it, and settle when the core answers or the link drops. Bridge-local calls use
+  // negative ids so they can never collide with the channel's own positive rpc ids on one socket.
   call(method: string, params: unknown): Promise<unknown> {
     if (!this.link) return Promise.reject(new Rejection('no-link', '与本地 core 的连接未建立'))
-    const id = this.nextId++
+    const id = -this.nextId++
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
       this.link?.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))

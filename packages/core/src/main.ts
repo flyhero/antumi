@@ -1777,11 +1777,11 @@ const remoteExecutor = new RemoteWorkExecutorService(
   {
     // Builds the work's session here, deferred-free, read-only when the work only reads. The
     // member's permission mode rides from the dispatch (FR-07); its LLM fields come from this
-    // node's local profile when one matches the member's agent+name (FR-09: LLM follows the
-    // remote node), falling back to the snapshot the initiator sent only when none matches.
+    // node's local profile — resolved by the member's stable synced id first, the agent+name
+    // pair second (FR-09: LLM follows the remote node) — falling back to the snapshot the
+    // initiator sent only when no local profile matches.
     create: async (agent, projects, allowBypass, start) => {
-      const matches = start.memberName ? localProfileMatches({ agent, name: start.memberName }) : []
-      const profile = matches.length === 1 ? matches[0] : undefined
+      const profile = profileForMember(agent, start.memberId, start.memberName)
       const conversation = await conversations.create(agent, projects, allowBypass, {
         ...start,
         ...(profile ? {
@@ -1821,10 +1821,10 @@ const remoteExecutor = new RemoteWorkExecutorService(
       return Boolean(check && check.status === 'ok' && !check.problem && !chatSettings.current().disabledAgents?.includes(agent))
     },
     // FR-07/FR-09/HC-05: a dispatched work's permission mode is narrowed to what this node's agent
-    // offers and its local profile caps, never widened past the owner's setting.
-    narrowPermissionMode: (agent, wanted, memberName) => {
-      const matches = memberName ? localProfileMatches({ agent, name: memberName }) : []
-      const profile = matches.length === 1 ? matches[0] : undefined
+    // offers and its local profile caps, never widened past the owner's setting. The member is
+    // resolved by its stable synced id first, so a renamed member keeps its own ceiling (FR-09).
+    narrowPermissionMode: (agent, wanted, memberName, memberId) => {
+      const profile = profileForMember(agent, memberId, memberName)
       const ceiling = ChatPermissionMode.safeParse(profile ? agentMode(profile) : null)
       const narrowed = narrowPermissionMode(wanted, startModes(agent, undefined), ceiling.success ? ceiling.data : null)
       return narrowed.widened ? null : narrowed.mode
@@ -1870,6 +1870,24 @@ delivery.register(remoteWorkDelivery)
 // config edits, so two same-name same-engine profiles never cross-contaminate.
 const localProfileMatches = (member: Pick<SyncedMember, 'agent' | 'name'>) =>
   profiles.list().filter((item) => item.agent === member.agent && item.name === member.name)
+// The local agent profile each synced member's stable id maps to (FR-09). Seeded whenever a team
+// sync uniquely matches the member's agent+name to one local profile, and persisted with the team
+// copies: a member renamed on the initiator keeps resolving to the same profile here, because the
+// dispatch carries the member's id, which never changes — the display name is not the foreign key.
+const memberProfiles = new Map<string, string>(Object.entries(syncedTeamStore.getState<Record<string, string>>('memberProfiles', {})))
+const persistMemberProfiles = (): void => syncedTeamStore.setStates({ memberProfiles: Object.fromEntries(memberProfiles) })
+// The local profile a dispatched work's member runs with (FR-09): the stable member id wins when
+// it is known and its profile still exists; the agent+name match is the fallback for records from
+// before the mapping existed. Undefined means no unique local profile — the caller falls back.
+const profileForMember = (agent: AgentKind, memberId?: string, memberName?: string) => {
+  const mapped = memberId ? memberProfiles.get(memberId) : undefined
+  if (mapped) {
+    const profile = profiles.list().find((item) => item.id === mapped && item.agent === agent)
+    if (profile) return profile
+  }
+  const matches = memberName ? localProfileMatches({ agent, name: memberName }) : []
+  return matches.length === 1 ? matches[0] : undefined
+}
 const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, peerAudit, {
   onChanged: (copy) => server?.broadcast('teamSync.changed', { copy }),
   onRemoved: (squadId) => server?.broadcast('teamSync.changed', { removed: squadId }),
@@ -1882,6 +1900,16 @@ const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, pee
       return { offered: [], ceiling: null, conflict: '本机存在多个同名同引擎智能体配置，请在本机区分后再同步' }
     }
     const profile = matches[0]
+    // Seed the member id → profile mapping while the agent+name match is unambiguous, so later
+    // dispatches resolve this member's profile by its stable id even after a rename (FR-09).
+    if (profile) {
+      if (memberProfiles.get(member.id) !== profile.id) {
+        memberProfiles.set(member.id, profile.id)
+        persistMemberProfiles()
+      }
+    } else if (memberProfiles.delete(member.id)) {
+      persistMemberProfiles()
+    }
     const parsed = ChatPermissionMode.safeParse(profile ? agentMode(profile) : null)
     return {
       externalVersion: profile?.updatedAt,
@@ -2211,6 +2239,24 @@ const peerConnect = async (peerId: string): Promise<void> => {
   await transport.connect(peerId)
 }
 
+// A dispatch answered by an already settled record: the executor ran the work while this node
+// still held it queued or running (the answer was lost with the channel), and M1's recovery path
+// replays the dispatch on reconnect. The settled outcome is the forward move — adopt it onto this
+// node's record so the work never hangs in running; a later replayed result frame stays idempotent
+// (FR-05/FR-06).
+const adoptRemoteOutcome = (workId: string | undefined, remote: RemoteWork): RemoteWork => {
+  if (!workId || remote.id !== workId) return remote
+  const settled: RemoteWorkResult['state'][] = ['completed', 'failed', 'cancelled', 'autoConfirmed']
+  if (!settled.includes(remote.state as RemoteWorkResult['state'])) return remote
+  try {
+    remoteWorks.deliverResult({
+      workId, state: remote.state as RemoteWorkResult['state'],
+      result: remote.result, error: remote.error, git: remote.git
+    })
+  } catch { /* settled meanwhile: nothing to adopt */ }
+  return remote
+}
+
 const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields): Promise<RemoteWork> => {
   try {
     const transport = await peerChannels.channel(peerId)
@@ -2225,11 +2271,13 @@ const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields): Promise<R
     }
     if (held) {
       remoteWorks.setReachable(peerId, true)
-      return held
+      return adoptRemoteOutcome(fields.workId, held)
     }
-    const dispatched = await transport.call('remoteWorks.dispatch', fields) as RemoteWork
+    // The dispatch may legally wait in the executor's capacity queue (D8③): its timeout covers
+    // the queue's own, so a busy node is not mistaken for a hung channel (FR-06).
+    const dispatched = await transport.call('remoteWorks.dispatch', fields, remoteWorkSettings.get().queueTimeoutMs + 30_000) as RemoteWork
     remoteWorks.setReachable(peerId, true)
-    return dispatched
+    return adoptRemoteOutcome(fields.workId, dispatched)
   } catch (error) {
     // A refusal or a setup problem (missing bridge, ssh auth, missing agent) is the leader's to
     // see; a node merely out of reach leaves the work queued for the sweep (FR-06).

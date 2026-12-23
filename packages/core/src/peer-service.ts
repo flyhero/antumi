@@ -13,6 +13,13 @@ import type { Connection } from './rpc-server'
 // The exchange travels over the SSH channel (the transport is T4+); here it is the service's job to
 // hold the records, enforce what may change when, and leave the trail (FR-10).
 export class PeerService {
+  // The connections each pairing's channels hold, so the record goes disconnected only when its
+  // LAST connection closes (FR-06): a paired peer is bidirectional — the initiator's outbound
+  // transport and the executor's callback channel are independent lives over one record, and the
+  // callback channel closing must not disconnect a work channel that is still up. The outbound
+  // ssh channel counts as one connection too, held through holdChannel/releaseChannel.
+  private readonly live = new Map<string, Set<object>>()
+
   constructor(
     private readonly peers: PeerStore,
     private readonly audit: PeerAuditStore,
@@ -72,6 +79,11 @@ export class PeerService {
       // that matches the record's own — the node id and the key fingerprint both — may re-pair
       // without the owner; a record missing either field, or a bare node id, never does (FR-10). A
       // record that never paired (lastContactAt null) stays an open request for the owner to answer.
+      // Trust note (FR-10): the identity values are public (see NodeIdentity), so this auto-restore
+      // authenticates nothing by itself — it only re-binds a record to a caller that already
+      // authenticated against this host's sshd and named the same node id. Where ssh access is
+      // broader than the paired peer's owner, disable the auto-restore by revoking (remove) rather
+      // than leaving the record disconnected.
       if (held.status === 'disconnected' && held.lastContactAt !== null && held.nodeId !== null) {
         const identity = request.identity
         if (!identity?.nodeId || !identity.publicKeyFingerprint) throw new Rejection('invalid-identity', '对端节点身份不完整')
@@ -199,6 +211,28 @@ export class PeerService {
     return updated
   }
 
+  // The outbound channel hub holds one transport per paired peer; its ssh channel's life counts
+  // as one connection of the pairing, released through releaseChannel (FR-06).
+  holdChannel(peerId: string, token: object): void {
+    const conns = this.live.get(peerId) ?? new Set<object>()
+    conns.add(token)
+    this.live.set(peerId, conns)
+  }
+
+  releaseChannel(peerId: string, token: object): void {
+    this.release(peerId, token)
+  }
+
+  // One connection fewer: the record goes disconnected only when this was the last one (FR-06).
+  private release(peerId: string, token: object): void {
+    const held = this.live.get(peerId)
+    if (!held?.delete(token)) return
+    if (held.size === 0) {
+      this.live.delete(peerId)
+      try { this.markDisconnected(peerId) } catch { /* already revoked or gone: nothing to mark */ }
+    }
+  }
+
   // A contact went through: the last-contact time moves for a paired peer alone.
   touch(id: string): Peer {
     const peer = this.peers.get(id)
@@ -221,9 +255,14 @@ export class PeerService {
     // in) → it is the initiator; outbound (this node dialed out) → it is the executor.
     const direction = peer.direction === 'inbound' ? 'initiator' : 'executor'
     connection.peer = { peerId: peer.id, direction, nodeId: peer.nodeId }
+    const conns = this.live.get(peer.id) ?? new Set<object>()
+    conns.add(connection)
+    this.live.set(peer.id, conns)
     connection.onClose(() => {
-      // FR-06: the channel dropped; the record goes back to disconnected so a later dispatch queues.
-      try { this.markDisconnected(peer.id) } catch { /* already revoked or gone: nothing to mark */ }
+      // FR-06: the channel dropped. The record goes back to disconnected only when no connection
+      // of this pairing is left — one channel closing (a callback bridge, an old transport) never
+      // disconnects the others.
+      this.release(peer.id, connection)
     })
     return { peerId: peer.id, direction, nodeId: peer.nodeId }
   }

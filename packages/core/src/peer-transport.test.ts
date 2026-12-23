@@ -147,11 +147,43 @@ describe('PeerTransport', () => {
 
   it('drops the request when the other node refuses', async () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
-    const t = transport()
+    const connected = vi.fn()
+    const t = transport({ onConnected: connected })
     node({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: peer.id } })
     await t.connect(peer.id)
     expect(store.find(peer.id)).toBeNull()
     expect(audit.list({ kind: 'peer_pair_refused', peerId: peer.id })).toHaveLength(1)
+    // A refused pairing is no channel: no hub notice, and a call finds no stream to write.
+    expect(connected).not.toHaveBeenCalled()
+    await expect(t.call('remoteWorks.query', {})).rejects.toMatchObject({ reason: 'channel-lost' })
+    await t.close()
+  })
+
+  it('leaves no half-open channel behind when the handshake fails (FR-01)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    const t = transport()
+    // A confirm whose identity mismatches the record fails the handshake; the transport must not
+    // keep the streams, so a later connect dials again instead of reusing a dead one.
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-x', publicKeyFingerprint: 'fp-x' } })
+    await expect(t.connect(peer.id)).rejects.toMatchObject({ reason: 'node-id-mismatch' })
+    await expect(t.call('remoteWorks.query', {})).rejects.toMatchObject({ reason: 'channel-lost' })
+    const dialCount = spawnCalls.length
+    fromNode.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } }))
+    await t.connect(peer.id)
+    expect(spawnCalls.length).toBe(dialCount + 1)
+    expect(store.get(peer.id).status).toBe('paired')
+    await t.close()
+  })
+
+  it('fails a call that waits past its timeout as channel-timeout (design-T9b §4)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    const t = transport()
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } })
+    await t.connect(peer.id)
+    // The peer never answers: the call converges on its own instead of hanging the caller.
+    await expect(t.call('remoteWorks.query', {}, 20)).rejects.toMatchObject({ reason: 'channel-timeout' })
     await t.close()
   })
 

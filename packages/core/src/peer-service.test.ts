@@ -452,4 +452,20 @@ describe('PeerService.claim', () => {
     for (const listener of closed) listener()
     expect(store.get(peer.id).status).toBe('disconnected')
   })
+
+  it('keeps the pairing connected while another connection of the pairing is live (FR-06)', () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    // The outbound work channel is live; the callback bridge claims a second connection.
+    const channel = { id: 'outbound-channel' }
+    service.holdChannel(peer.id, channel)
+    const connection = fakeConnection()
+    service.claim(connection as never, { peerId: peer.id, nodeId: 'node-b', direction: 'initiator' })
+    // The callback channel closes: the work channel is still up, so the record stays paired.
+    for (const listener of closed) listener()
+    expect(store.get(peer.id).status).toBe('paired')
+    // Only when the last connection drops does the record go disconnected.
+    service.releaseChannel(peer.id, channel)
+    expect(store.get(peer.id).status).toBe('disconnected')
+  })
 })

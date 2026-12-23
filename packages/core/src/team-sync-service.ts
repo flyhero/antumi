@@ -147,13 +147,25 @@ export class TeamSyncService {
           if (this.externalSeen.has(member.id)) version += 1
           this.externalSeen.set(member.id, policy.externalVersion)
         }
-        if (!ownerOnly && member.baseVersion !== undefined && member.baseVersion !== version) {
-          // Publish the latest version so a refresh followed by a push on that version succeeds;
-          // the refusal carries it in the payload for the initiator to reload (HC-05).
-          this.versions.set(member.id, version)
-          this.persistVersions()
-          this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, baseVersion: member.baseVersion, currentVersion: version } })
-          throw new Rejection('config-conflict', '远端配置已更新，请刷新后重新编辑', undefined, { memberId: member.id, currentVersion: version })
+        if (!ownerOnly) {
+          // An edit of a member this node already holds a version for must carry that baseline
+          // (FR-09/HC-05): a missing baseVersion is an unknown baseline, refused rather than
+          // silently overwriting what the owner last saved. The version is published with the
+          // refusal so a refresh followed by a push on it succeeds.
+          if (previous !== undefined && member.baseVersion === undefined) {
+            this.versions.set(member.id, version)
+            this.persistVersions()
+            this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, reason: 'base-version-missing', currentVersion: version } })
+            throw new Rejection('config-conflict', '缺少配置基准版本，请刷新后重新编辑', undefined, { memberId: member.id, currentVersion: version })
+          }
+          if (member.baseVersion !== undefined && member.baseVersion !== version) {
+            // Publish the latest version so a refresh followed by a push on that version succeeds;
+            // the refusal carries it in the payload for the initiator to reload (HC-05).
+            this.versions.set(member.id, version)
+            this.persistVersions()
+            this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, baseVersion: member.baseVersion, currentVersion: version } })
+            throw new Rejection('config-conflict', '远端配置已更新，请刷新后重新编辑', undefined, { memberId: member.id, currentVersion: version })
+          }
         }
         let permissionMode = member.permissionMode
         if (!ownerOnly && permissionMode) {
@@ -164,8 +176,14 @@ export class TeamSyncService {
           }
           permissionMode = narrowed.mode
         }
-        nextVersions.set(member.id, version + 1)
-        return { ...member, permissionMode, configVersion: version + 1 }
+        // The version advances only when a gated field actually changed: a push that carries what
+        // this node already holds would otherwise climb the version and turn the next real edit
+        // into a false config-conflict (FR-09/HC-05).
+        const changed = previous === undefined || REMOTE_GATED_FIELDS.some((field) =>
+          JSON.stringify((previous as Record<string, unknown>)[field]) !== JSON.stringify((member as Record<string, unknown>)[field]))
+        const nextVersion = changed ? version + 1 : version
+        nextVersions.set(member.id, nextVersion)
+        return { ...member, permissionMode, configVersion: nextVersion }
       })
       checked = { ...team, members }
     }

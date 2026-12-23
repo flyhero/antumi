@@ -203,9 +203,32 @@ describe('TeamSyncService config authority (HC-05)', () => {
     expect(() => service.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/config-conflict|刷新/)
     expect(audit.list({ kind: 'config_conflict' })).toHaveLength(1)
     expect(service.get(id(1))?.team.version).toBe(1)
-    // A fresh baseVersion builds on the latest version; no field-level merge happens.
+    // A fresh baseVersion builds on the latest version; no field-level merge happens. The owner's
+    // external edit already advanced the version to 2, and this push changes no gated field, so
+    // the version it carries back stays 2 — a no-change push never climbs it further (HC-05).
     const second = service.push(team({ version: 2 }, { baseVersion: 2 }))
-    expect(second.team.members[1]?.configVersion).toBe(3)
+    expect(second.team.members[1]?.configVersion).toBe(2)
+  })
+
+  it('refuses an edit without a baseVersion once the member already holds a version (HC-05)', () => {
+    service.push(team({}, { baseVersion: 0 }))
+    // The first copy may omit the baseline; a later edit of a held member may not — an unknown
+    // baseline would silently overwrite what the owner last saved.
+    expect(() => service.push(team({ version: 2 }, {}))).toThrow(/config-conflict|基准版本/)
+    expect(service.get(id(1))?.team.version).toBe(1)
+    // The refusal publishes the current version, so a refreshed push on it succeeds.
+    const second = service.push(team({ version: 2 }, { baseVersion: 1 }))
+    expect(second.team.members[1]?.configVersion).toBe(1)
+  })
+
+  it('does not advance the config version when a push changes no gated field (HC-05)', () => {
+    const first = service.push(team({}, { baseVersion: 0 }))
+    expect(first.team.members[1]?.configVersion).toBe(1)
+    const second = service.push(team({ version: 2 }, { baseVersion: 1 }))
+    expect(second.team.members[1]?.configVersion).toBe(1)
+    // A real edit advances it exactly once.
+    const third = service.push(team({ version: 3 }, { baseVersion: 1, model: 'gpt-5.2' }))
+    expect(third.team.members[1]?.configVersion).toBe(2)
   })
 
   it('accepts an owner-only role change despite a stale baseVersion (FR-09)', () => {

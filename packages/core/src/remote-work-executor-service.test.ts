@@ -24,14 +24,14 @@ describe('remote work executor service (FR-03)', () => {
   // The session a test stands in for the conversation service: which conversation was made, with
   // what, and what the first message said.
   const session = (opts: { capacity?: boolean } = {}) => {
-    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }[] = []
+    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string; memberId?: string }[] = []
     const sent: { id: string; text: string; ref: string }[] = []
     let next = 0
     return {
       made, sent,
-      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }) => {
+      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string; memberId?: string }) => {
         if (!opts.capacity && made.length === 0 && opts.capacity === false) throw new Rejection('agent-capacity', 'no capacity')
-        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly), permissionMode: start.permissionMode, model: start.model, modelProvider: start.modelProvider, effort: start.effort, memberName: start.memberName })
+        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly), permissionMode: start.permissionMode, model: start.model, modelProvider: start.modelProvider, effort: start.effort, memberName: start.memberName, memberId: start.memberId })
         return { id: id(++next) } as never
       },
       send: async (conversationId: string, text: string, _images: readonly string[], _queue: boolean, _steer: boolean, ref?: string) => {
@@ -139,14 +139,23 @@ describe('remote work executor service (FR-03)', () => {
     const narrowed: string[] = []
     const executor = new RemoteWorkExecutorService(chats as never, store as never, {
       now: () => 1_000,
-      narrowPermissionMode: (_agent, wanted, memberName) => {
-        narrowed.push(`${wanted}:${memberName ?? ''}`)
+      narrowPermissionMode: (_agent, wanted, memberName, memberId) => {
+        narrowed.push(`${wanted}:${memberName ?? ''}:${memberId ?? ''}`)
         return 'acceptEdits'
       }
     })
     await executor.take(dispatch({ permissionMode: 'bypass', memberName: 'Build' }))
-    expect(narrowed).toEqual(['bypass:Build'])
+    expect(narrowed).toEqual([`bypass:Build:${id(3)}`])
     expect(chats.made[0]).toMatchObject({ permissionMode: 'acceptEdits' })
+  })
+
+  it('carries the dispatch\'s stable member id into the session it builds (FR-09)', async () => {
+    const chats = session()
+    const store = works()
+    await service(chats, store).take(dispatch({ memberName: 'Build' }))
+    // The member id is the stable reference the session resolves this node's local profile with;
+    // the display name alone would break when the initiator renames the member (FR-09).
+    expect(chats.made[0]).toMatchObject({ memberName: 'Build', memberId: id(3) })
   })
 
   it('refuses a dispatch whose permission this node cannot allow (FR-09/HC-05)', async () => {
@@ -226,14 +235,14 @@ describe('remote work executor service (FR-05 completion)', () => {
     chat?: { turn: 'idle' | 'running' | 'awaiting'; request?: { async?: boolean } | null } | null
     items?: ChatItem[]
   } = {}) => {
-    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }[] = []
+    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string; memberId?: string }[] = []
     const sent: { id: string; text: string; ref: string }[] = []
     const chats: { id: string; chat: typeof opts.chat; items: ChatItem[] }[] = []
     let next = 0
     return {
       made, sent, chats,
-      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }) => {
-        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly), permissionMode: start.permissionMode, model: start.model, modelProvider: start.modelProvider, effort: start.effort, memberName: start.memberName })
+      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string; memberId?: string }) => {
+        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly), permissionMode: start.permissionMode, model: start.model, modelProvider: start.modelProvider, effort: start.effort, memberName: start.memberName, memberId: start.memberId })
         const madeId = id(++next)
         chats.push({ id: madeId, chat: opts.chat ?? null, items: opts.items ?? [] })
         return { id: madeId }

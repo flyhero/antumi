@@ -39,6 +39,11 @@ export type PeerTransportOptions = {
 // The handshake wait for the owner's pairing decision (PRD FR-01): 60 seconds by default,
 // overridable through ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS for a site that wants a different wait.
 export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000
+// How long a call may wait for the peer's answer before it fails as channel-timeout (design-T9b
+// §4): a hung bridge or a stalled ssh must not hold the caller forever. `remoteWorks.dispatch`
+// may legally wait in the executor's capacity queue, so its callers pass a longer timeout that
+// covers it.
+export const PEER_CALL_TIMEOUT_MS = 120_000
 // One epoch per channel instance: a re-dial counts its sequence from 1 again under a new epoch,
 // so the far side accepts the reset instead of mistaking the lower sequence for a replay, while
 // frames from an older channel (or an older process) are refused by their older timestamp (FR-10).
@@ -87,6 +92,9 @@ export class PeerTransport {
   // with a useful hint instead of a bare channel timeout (FR-01).
   private stderrText = ''
   private abortHandshake: ((error: Error) => void) | null = null
+  // Whether the pairing record currently counts this channel as one of its live connections
+  // (FR-06): the record goes disconnected only when its last connection closes.
+  private channelHeld = false
 
   constructor(private readonly service: PeerService, private readonly options: PeerTransportOptions) {}
 
@@ -147,13 +155,22 @@ export class PeerTransport {
         this.abortHandshake = null
         this.stdout?.off('data', onData)
         clearTimeout(timer)
-        if (error) reject(error)
-        else {
-          // The pair is written: from here on the channel carries rpc frames, not pairing control.
-          this.startRouting()
-          if (this.peerId) this.options.onConnected?.(this.peerId)
-          resolve()
+        if (error) {
+          // A failed handshake never leaves a half-open channel behind: the streams are torn down,
+          // so a later connect() dials again instead of reusing a transport nobody reads answers
+          // on (FR-01). The pairing record keeps its own state.
+          this.drop()
+          reject(error)
+          return
         }
+        // The pair is written: from here on the channel carries rpc frames, not pairing control.
+        this.startRouting()
+        if (this.peerId) {
+          this.service.holdChannel(this.peerId, this)
+          this.channelHeld = true
+          this.options.onConnected?.(this.peerId)
+        }
+        resolve()
       }
       this.abortHandshake = (error: Error) => {
         this.drop()
@@ -196,6 +213,10 @@ export class PeerTransport {
             }
             try {
               this.service.refuse({ requestId: refusal.data.requestId })
+              // A refused pairing is no channel: tear the streams down first, so neither
+              // startRouting nor onConnected fires — the request is gone, there is nothing to
+              // route and no work to resume (FR-01).
+              this.drop()
               finish()
             } catch (error) { finish(error instanceof Error ? error : new Error(String(error))) }
             return
@@ -248,8 +269,9 @@ export class PeerTransport {
   }
 
   // A call over the established channel: the peer's answer resolves it, a dropped channel fails it
-  // with `channel-lost` (design-T9b §4). Refused once the channel is down or never opened.
-  call(method: string, params: unknown): Promise<unknown> {
+  // with `channel-lost`, an answer that never comes fails it as `channel-timeout` after
+  // `timeoutMs` (design-T9b §4). Refused once the channel is down or never opened.
+  call(method: string, params: unknown, timeoutMs: number = PEER_CALL_TIMEOUT_MS): Promise<unknown> {
     if (!this.stdin || this.down) return Promise.reject(new Rejection('channel-lost', '节点通道已断开'))
     const id = this.nextId++
     const sentAt = this.options.now?.() ?? Date.now()
@@ -260,7 +282,18 @@ export class PeerTransport {
       ? { ...params, epoch: this.epoch, seq, sentAt }
       : params
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method })
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(id)) return
+        reject(new Rejection('channel-timeout', `对端调用 ${method} 超时`))
+      }, timeoutMs)
+      timer.unref()
+      // The timer is disarmed on either settlement; a channel that drops first fails the call
+      // through failAll, and the armed timer then finds nothing to reject.
+      const settle = {
+        resolve: (value: unknown) => { clearTimeout(timer); resolve(value) },
+        reject: (error: Error) => { clearTimeout(timer); reject(error) }
+      }
+      this.pending.set(id, { resolve: settle.resolve, reject: settle.reject, method })
       this.stdin?.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id, method, params: wireParams } } }))
     })
   }
@@ -271,16 +304,9 @@ export class PeerTransport {
     if (this.closedSettled) return
     this.closedSettled = true
     this.down = true
-    const peerId = this.peerId
-    if (peerId) {
-      try {
-        if (this.service.get(peerId).status === 'paired') this.service.markDisconnected(peerId)
-      } catch {
-        // The record may be gone with the pairing; nothing to mark.
-      }
-    }
+    this.releaseHeldChannel()
     this.failAll(new Rejection('channel-lost', '节点通道已断开'))
-    if (peerId) this.options.onDisconnected?.(peerId)
+    if (this.peerId) this.options.onDisconnected?.(this.peerId)
     this.closedNow()
   }
 
@@ -290,6 +316,7 @@ export class PeerTransport {
   }
 
   private drop(): void {
+    this.releaseHeldChannel()
     this.stdin?.end()
     this.stdin = null
     if (this.stdout) {
@@ -303,6 +330,14 @@ export class PeerTransport {
     this.peerId = null
     this.routing = null
     this.failAll(new Rejection('channel-lost', '节点通道已断开'))
+  }
+
+  // The pairing record stops counting this channel, disconnecting the record only when its last
+  // connection is gone (FR-06). Idempotent; safe before the record or the pairing is gone.
+  private releaseHeldChannel(): void {
+    if (!this.channelHeld || !this.peerId) return
+    this.channelHeld = false
+    try { this.service.releaseChannel(this.peerId, this) } catch { /* record gone: nothing to mark */ }
   }
 
   // Tears the channel down for good.

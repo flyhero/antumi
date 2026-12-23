@@ -364,11 +364,48 @@ describe('RemoteWorkService', () => {
     service.fail(first.id, { reason: 'refused', detail: '拒绝' })
     const second = service.retry(first.id)
     expect(second.ref).not.toBe(first.ref)
-    expect(second.ref).toMatch(/#r1$/)
+    expect(second.ref).toMatch(/^r-1#r[0-9a-f]{8}$/)
     expect(second.retryOf).toBe(first.id)
     expect(works.forRef(first.squadRunId, second.ref)?.id).toBe(second.id)
-    // The settled ref no longer resolves to an open work, so a replay cannot take it again.
-    expect(works.forRef(first.squadRunId, first.ref)).toBeNull()
+    // The settled ref still resolves to its own record, so a replay returns it, never a new work.
+    expect(works.forRef(first.squadRunId, first.ref)?.id).toBe(first.id)
+  })
+
+  it('never resurrects a settled work through a replayed dispatch (防重放, FR-10)', () => {
+    const first = dispatch({ workId: id(42) })
+    service.deliverResult({ workId: first.id, state: 'completed', result: 'done', error: null, git: null })
+    // The same ref and id come back as the settled record they made, state untouched.
+    const replayed = dispatch({ workId: id(42) })
+    expect(replayed.id).toBe(first.id)
+    expect(replayed.state).toBe('completed')
+    expect(replayed.result).toBe('done')
+    expect(works.list()).toHaveLength(1)
+    // A settled id under a different ref is a forged replay, refused.
+    expect(() => dispatch({ workId: id(42), ref: 'r-2' })).toThrow(/replay-refused|不匹配/)
+    // A settled ref under a different id is refused too.
+    expect(() => dispatch({ workId: id(43), ref: 'r-1' })).toThrow(/replay-refused|不匹配/)
+  })
+
+  it('takes a settled result for a queued work whose dispatch answer was lost (FR-06)', () => {
+    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    peerService.confirm({ requestId: offline.id, nodeId: 'node-lab', publicKeyFingerprint: 'fp-lab' })
+    service.setReachable(offline.id, false)
+    const queued = dispatch({ peerId: offline.id, workId: id(42) })
+    expect(queued.state).toBe('queued')
+    // The executor ran the work before the answer reached this node: its result settles the
+    // queued record instead of leaving it hanging in the queue (FR-06).
+    const settled = service.deliverResult({ workId: id(42), state: 'completed', result: 'done', error: null, git: null })
+    expect(settled.state).toBe('completed')
+    expect(settled.result).toBe('done')
+  })
+
+  it('refuses a second retry of a work that already has one (FR-06)', () => {
+    const first = dispatch()
+    service.fail(first.id, { reason: 'refused', detail: '拒绝' })
+    service.retry(first.id)
+    // Retrying the same settled node again would fork the chain, duplicate the ref and reset the
+    // attempt count — the retry continues from the chain's newest work only.
+    expect(() => service.retry(first.id)).toThrow(/retry-exists|已重试过/)
   })
 
   it('exposes the retry ceiling it holds (FR-06)', () => {

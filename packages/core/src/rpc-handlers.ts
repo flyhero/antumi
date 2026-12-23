@@ -20,7 +20,7 @@ import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { codexSpritesheetFile, mobileAccounts, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type GitFacts, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
+import { codexSpritesheetFile, mobileAccounts, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type GitFacts, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkOpen, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -1173,6 +1173,18 @@ export function createRpcHandlers(
     'remoteWorks.dispatch': async (fields, connection) => {
       guardPeerCall(connection, 'remoteWorks.dispatch', fields)
       if (connection.peer && fields.peerId !== connection.peer.peerId) throw new Rejection('not-allowed', '该工作不属于此节点')
+      // A replay whose ref (or id) already settled is answered from that record, before any
+      // executor check: idempotence never depends on the repository's current state, and the
+      // settled record is returned instead of being overwritten by a new running one (FR-10).
+      // An open record still falls through to the checks and take below, whose idempotent
+      // redispatch is also how a work recorded before a crash regains its session.
+      const replayed = (fields.workId ? remoteWorkService().find(fields.workId) : null)
+        ?? remoteWorkService().forRef(fields.squadRunId, fields.ref)
+      if (replayed && !remoteWorkOpen(replayed)) {
+        if (fields.workId && replayed.id !== fields.workId) throw new Rejection('replay-refused', '工作 id 与 ref 不匹配')
+        if (replayed.peerId !== fields.peerId) throw new Rejection('not-allowed', '该工作不属于此节点')
+        return replayed
+      }
       // The executor's own checks before it takes the work (FR-03/HC-02). A refusal settles the work
       // with the protocol's reason; the initiator marks it failed and the leader may reassign. The
       // projects this node declares via projects.list are the only paths it accepts (HC-02).

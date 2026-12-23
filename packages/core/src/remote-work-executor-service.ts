@@ -17,10 +17,12 @@ import { Rejection } from './rejection'
 // result to the caller so the channel can carry it to the initiator. A leader's word sent back goes
 // into the session the work rides on, and the session goes on from there.
 export type RemoteSessionDeps = {
-  // Builds a session of its own on this node, deferred or not, read-only or not.
+  // Builds a session of its own on this node, deferred or not, read-only or not. `memberId` names
+  // the synced member the dispatch came from, so the session resolves this node's local profile
+  // for that member by a stable id rather than its display name (FR-09).
   create: (agent: AgentKind, projects: readonly string[], allowBypass: boolean | undefined, start: {
     deferStart?: boolean; readOnly?: boolean; title?: string
-    permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string
+    permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string; memberId?: string
   }) => Promise<{ id: string }>
   // Puts the work's first message into the session it built.
   send: (conversationId: string, text: string, ref: string) => Promise<void>
@@ -63,7 +65,9 @@ export type RemoteWorkExecutorOptions = {
   queueTimeoutMs?: number
   // FR-07/FR-09/HC-05: the permission mode this node accepts for the dispatch's agent, narrowed to
   // what the agent offers and its local profile's ceiling. Null refuses the dispatch as widened.
-  narrowPermissionMode?: (agent: AgentKind, wanted: ChatPermissionMode, memberName?: string) => ChatPermissionMode | null
+  // The member is named by its display name and, when known, its stable synced member id, so the
+  // ceiling follows the member's own profile across renames (FR-09).
+  narrowPermissionMode?: (agent: AgentKind, wanted: ChatPermissionMode, memberName?: string, memberId?: string) => ChatPermissionMode | null
 }
 
 // The first message a remote work's session opens with (FR-03/HC-01): the work's instruction, the
@@ -244,7 +248,7 @@ export class RemoteWorkExecutorService {
     // what this node's agent profile allows. No narrower mode means the work cannot start here.
     let permissionMode = dispatch.permissionMode ?? undefined
     if (permissionMode && this.options.narrowPermissionMode) {
-      const narrowed = this.options.narrowPermissionMode(agent, permissionMode, dispatch.memberName)
+      const narrowed = this.options.narrowPermissionMode(agent, permissionMode, dispatch.memberName, dispatch.memberId)
       if (!narrowed) throw new Rejection('permission-widened', '这项工作要求的权限超过本机智能体的权限上限')
       permissionMode = narrowed
     }
@@ -259,6 +263,7 @@ export class RemoteWorkExecutorService {
     const projects = dispatch.repoPath ? [dispatch.repoPath] : []
     const conversation = await this.chats.create(agent, projects, undefined, {
       readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}`,
+      memberId: dispatch.memberId,
       ...(permissionMode ? { permissionMode } : {}),
       ...(dispatch.model ? { model: dispatch.model } : {}),
       ...(dispatch.modelProvider ? { modelProvider: dispatch.modelProvider } : {}),

@@ -68,8 +68,20 @@ export class RemoteWorkService {
     const peer = this.peers.get(fields.peerId)
     if (peer.status === 'revoked') throw new Rejection('not-paired', '该节点已撤销互信，不能派发工作')
     if (peer.nodeId === null && peer.lastContactAt === null) throw new Rejection('not-paired', '该节点未配对，不能派发工作')
+    // Idempotent under both keys, settled works included (防重放, FR-10): the record the id or the
+    // ref already made comes back as it is — a settled one too, never a second work whose save
+    // would overwrite the settled record and resurrect it as running. A mismatch between the two
+    // keys is a forged replay, refused.
+    const byId = fields.workId ? this.works.find(fields.workId) : null
+    if (byId) {
+      if (byId.squadRunId !== fields.squadRunId || byId.ref !== fields.ref) throw new Rejection('replay-refused', '工作 id 与 ref 不匹配')
+      return byId
+    }
     const held = this.works.forRef(fields.squadRunId, fields.ref)
-    if (held) return held
+    if (held) {
+      if (fields.workId && held.id !== fields.workId) throw new Rejection('replay-refused', '工作 id 与 ref 不匹配')
+      return held
+    }
     const at = this.now()
     const work: RemoteWork = {
       // When the initiator named the id, keep it: both sides then record the work under one id and
@@ -91,6 +103,7 @@ export class RemoteWorkService {
 
   list(squadRunId?: string): RemoteWork[] { return this.works.list(squadRunId) }
   get(id: string): RemoteWork { return this.works.get(id) }
+  find(id: string): RemoteWork | null { return this.works.find(id) }
   forRef(squadRunId: string, ref: string): RemoteWork | null { return this.works.forRef(squadRunId, ref) }
 
   // The executor resolves `repoPath` against its own declared projects (FR-03/HC-02). Keep that
@@ -104,19 +117,24 @@ export class RemoteWorkService {
     return updated
   }
 
-  // A retry replaces a settled work under the same ref, pointing at the one it replaces (FR-06). At
-  // most three retries: the first attempt and three more, never a fourth retry.
+  // One successor per work (FR-06): retrying an older node again would fork the chain — two
+  // retries under one ref shape, the attempt count reset each time so the ceiling is never
+  // reached. The retry always continues from the chain's newest work.
   retry(id: string): RemoteWork {
     const previous = this.works.get(id)
     if (remoteWorkOpen(previous)) throw new Rejection('not-settled', '这项工作尚未结束，不能重试')
     const exhausted = remoteWorkRetryOf(previous)
     if (exhausted) throw new Rejection(exhausted, '重试次数已用尽，请改派其他成员或终止')
+    const continued = this.works.list(previous.squadRunId)
+      .some((work) => work.retryOf === previous.id || work.ref.startsWith(`${previous.ref}#`))
+    if (continued) throw new Rejection('retry-exists', '这项工作已重试过，请重试最新一次工作')
     const peer = this.peers.get(previous.peerId)
     const at = this.now()
     // The executor takes a work once per ref. A retry runs in a fresh session, so it must carry a
     // new ref: forwarding the old one would hit the executor's settled record and take nothing.
-    // Truncate the base so the suffix cannot push the ref past the protocol's 200-char limit.
-    const suffix = `#r${previous.attempts}`
+    // The suffix is random, not the attempt count — a count-derived ref repeats when an older node
+    // is retried. Truncate the base so the suffix cannot push the ref past the protocol's limit.
+    const suffix = `#r${randomUUID().slice(0, 8)}`
     const ref = `${previous.ref.slice(0, 200 - suffix.length)}${suffix}`
     // A cancelled work does not consume the three explicit retries (PRD 九, HC-03): retrying it
     // starts a fresh chain at its first attempt, while a failed or timed-out work keeps its count.
@@ -145,10 +163,12 @@ export class RemoteWorkService {
   }
 
   // The executor settles a work and delivers its result with the git facts (FR-05). A work already
-  // settled is refused — the states move forward only.
+  // settled is refused — the states move forward only. A queued work takes a result too: the
+  // executor can run the work before its dispatch answer reaches this node (the channel dropped in
+  // between), and that result is the forward move, never a reason to hang in the queue (FR-06).
   deliverResult(result: RemoteWorkResult): RemoteWork {
     const work = this.works.get(result.workId)
-    if (!remoteWorkOpen(work) || work.state === 'queued') {
+    if (!remoteWorkOpen(work)) {
       throw new Rejection('not-running', '这项工作不在运行，不能回传结果')
     }
     if (!remoteWorkStateAllows(work.state, result.state)) {

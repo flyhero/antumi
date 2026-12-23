@@ -18,15 +18,20 @@ export class RemoteWorkStore {
     return rows.map((row) => RemoteWork.parse(JSON.parse(String(row.data))))
   }
   get(id: string): RemoteWork {
-    const row = this.db.prepare('SELECT data FROM remote_works WHERE id = ?').get(id)
-    if (!row) throw new Rejection('remote-work-not-found', '远端工作不存在')
-    return RemoteWork.parse(JSON.parse(String(row.data)))
+    const work = this.find(id)
+    if (!work) throw new Rejection('remote-work-not-found', '远端工作不存在')
+    return work
   }
-  // The work a run holds under one ref while it is open, for the idempotent dispatch and the
-  // retry's state query. Settled rows are the work's history and never come back.
+  // Non-throwing read, for the idempotent dispatch's id check.
+  find(id: string): RemoteWork | null {
+    const row = this.db.prepare('SELECT data FROM remote_works WHERE id = ?').get(id)
+    return row ? RemoteWork.parse(JSON.parse(String(row.data))) : null
+  }
+  // The work a run holds under one ref, whatever state it is in: the idempotent dispatch returns
+  // the ref's record again — a settled one included, so a replayed dispatch returns it instead of
+  // opening a second work whose save would overwrite the settled one (防重放, FR-10).
   forRef(squadRunId: string, ref: string): RemoteWork | null {
-    const row = this.db.prepare(`SELECT data FROM remote_works WHERE squad_run_id = ? AND ref = ?
-      AND state NOT IN ('completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed')`).get(squadRunId, ref)
+    const row = this.db.prepare('SELECT data FROM remote_works WHERE squad_run_id = ? AND ref = ? ORDER BY rowid DESC LIMIT 1').get(squadRunId, ref)
     return row ? RemoteWork.parse(JSON.parse(String(row.data))) : null
   }
   save(work: RemoteWork): RemoteWork {

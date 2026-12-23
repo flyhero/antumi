@@ -128,7 +128,10 @@ export function remoteWorkActive(work: Pick<RemoteWork, 'state'>): boolean {
 // recovery `delivered→running` are the controlled forward moves the PRD names; `completed→running`
 // is the executor's local record resuming on a send-back.
 const MOVES: Record<RemoteWorkState, readonly RemoteWorkState[]> = {
-  queued: ['running', 'failed', 'cancelled'],
+  // A queued work may take a settled result directly: the executor can run the work before its
+  // answer reaches the initiator (a channel drop in between), and the result is then the forward
+  // move — refusing it would leave the work running forever on a replayed answer (FR-05/FR-06).
+  queued: ['running', 'completed', 'failed', 'cancelled', 'autoConfirmed'],
   running: ['awaiting', 'completed', 'failed', 'cancelled', 'unreachable'],
   awaiting: ['running', 'failed', 'cancelled', 'autoConfirmed'],
   // A result that arrives after the channel comes back settles an unreachable work too (FR-06).

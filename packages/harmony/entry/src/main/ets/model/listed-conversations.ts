@@ -1,5 +1,6 @@
 import { conversationAsking, conversationWaiting } from './conversation'
 import type { Conversation } from './conversation'
+import type { Discussion, DiscussionMember } from './discussion'
 import type { Task } from './task'
 
 // Which conversations the list shows at all, as the Android app's listed-conversations.ts. Live
@@ -32,13 +33,19 @@ export function listedConversations(conversations: Iterable<Conversation>, tasks
   return shown
 }
 
+// A member of a group chat put away, or one that has left its group, waits on nobody.
+export function outOfGroup(conversation: Conversation, groups: Map<string, Discussion>): boolean {
+  const group = conversation.discussionId !== null ? groups.get(conversation.discussionId) : undefined
+  return group !== undefined && (group.archivedAt !== null || !group.members.some((member: DiscussionMember) => member.conversationId === conversation.id))
+}
+
 // What the app's icon counts: the listed conversations waiting on the user, the list's first
 // section. The computer's pushes count the same while the app is closed (protocol's waitingCount,
 // which knows no tasks: the two differ only for a finished task's chat still waiting).
-export function waitingCount(conversations: Iterable<Conversation>, tasks: Map<string, Task>): number {
+export function waitingCount(conversations: Iterable<Conversation>, tasks: Map<string, Task>, groups: Map<string, Discussion>): number {
   let count = 0
   for (const conversation of listedConversations(conversations, tasks)) {
-    if (conversationWaiting(conversation) || conversationAsking(conversation)) count += 1
+    if ((conversationWaiting(conversation) || conversationAsking(conversation)) && !outOfGroup(conversation, groups)) count += 1
   }
   return count
 }

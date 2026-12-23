@@ -41,6 +41,20 @@ function fontScale(context: UIContext): number {
   return host.config.fontSizeScale ?? 1;
 }
 
+@Builder
+function WhoAsks(who: string, color: string) {
+  if (who.length > 0) {
+    Text(who)
+      .fontSize(Type.sectionLabel.size)
+      .lineHeight(Type.sectionLabel.line)
+      .fontWeight(Type.sectionLabel.weight)
+      .fontColor(color)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .layoutWeight(1)
+  }
+}
+
 @Component
 export struct ApprovalCard {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
@@ -51,6 +65,8 @@ export struct ApprovalCard {
   @Prop command: string = '';
   @Prop roots: string[] = [];
   @Prop agent: string = '';
+  // Whose request it is, named where the page is not its own chat; '' for none.
+  @Prop who: string = '';
   @Prop operate: boolean = false;
   @Prop viewOnly: boolean = false;
   conversationId: string = '';
@@ -149,12 +165,14 @@ export struct ApprovalCard {
         .lineHeight(Type.sectionLabel.line)
         .fontWeight(Type.sectionLabel.weight)
         .fontColor(this.colors.waiting)
+      WhoAsks(this.who, this.colors.text)
     }
+    .width('100%')
   }
 
   build() {
     if (this.folded) {
-      FoldedCard({ approval: true, summary: this.title(), onOpen: () => this.onUnfold() })
+      FoldedCard({ approval: true, who: this.who, summary: this.title(), onOpen: () => this.onUnfold() })
     } else {
       // A Flex, not a Column: only a Flex passes a squeeze on to the body, which then scrolls and
       // folds the card, where a Column cut the answers off its bottom.
@@ -306,6 +324,7 @@ export struct QuestionCard {
   @Prop item: ChatItem;
   @Prop operate: boolean = false;
   @Prop viewOnly: boolean = false;
+  @Prop who: string = '';
   conversationId: string = '';
   onUnfold: () => void = () => {};
   @State picked: Map<string, string[]> = new Map<string, string[]>();
@@ -386,7 +405,7 @@ export struct QuestionCard {
 
   build() {
     if (this.folded) {
-      FoldedCard({ approval: false, summary: this.questions().length > 0 ? this.questions()[0].question : '', onOpen: () => this.onUnfold() })
+      FoldedCard({ approval: false, who: this.who, summary: this.questions().length > 0 ? this.questions()[0].question : '', onOpen: () => this.onUnfold() })
     } else {
       Flex({ direction: FlexDirection.Column, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(10) } }) {
         Row({ space: 6 }) {
@@ -396,6 +415,7 @@ export struct QuestionCard {
             .lineHeight(Type.sectionLabel.line)
             .fontWeight(Type.sectionLabel.weight)
             .fontColor(this.colors.waiting)
+          WhoAsks(this.who, this.colors.text)
         }
         .width('100%')
         .flexShrink(0)
@@ -510,6 +530,7 @@ export struct QuestionCard {
 struct FoldedCard {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @Prop approval: boolean = true;
+  @Prop who: string = '';
   @Prop summary: string = '';
   onOpen: () => void = () => {};
 
@@ -526,7 +547,7 @@ struct FoldedCard {
         .fontSize(Type.sectionLabel.size)
         .fontWeight(Type.sectionLabel.weight)
         .fontColor(this.colors.waiting)
-      Text(this.summary)
+      Text(this.who.length > 0 ? say('group_member_said', this.who, this.summary) : this.summary)
         .fontSize(Type.rowSub.size + 1)
         .fontColor(this.colors.text)
         .maxLines(1)

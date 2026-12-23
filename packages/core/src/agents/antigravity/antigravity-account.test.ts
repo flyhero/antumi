@@ -215,6 +215,52 @@ it('requires a file token after agy login and clears both formats and metadata o
   await clearAntigravityCredentials()
 })
 
+const ownStore = (deps: Partial<AccountDeps> = {}) => new AgentAccountStore(path.join(root, 'accounts.json'), path.join(root, 'accounts'), {
+  signIn: async () => { throw new Error('no sign-in') }, waitForExit: async () => 0, accountChanged: () => {}, changed: () => {}, ...deps
+})
+
+it('signs the user’s own account out, leaving its conversations and settings', async () => {
+  await writePrivateJson(antigravityTokenFile(), credential)
+  await syncAfterAntigravityLogin(undefined, 'managed-acp')
+  await ensureOAuthSettings('managed-acp')
+  const conversation = path.join(own, 'antigravity-acp', 'conversations', 'kept.db')
+  await mkdir(path.dirname(conversation), { recursive: true })
+  await writeFile(conversation, 'history')
+  const accountChanged = vi.fn()
+  const releaseIdle = vi.fn(async () => {})
+  const accounts = ownStore({ accountChanged, releaseIdle })
+  await accounts.load()
+  await accounts.refreshIdentity('antigravity', 'default')
+  expect(accounts.list().accounts).toContainEqual(expect.objectContaining({ agent: 'antigravity', signedIn: true, email: 'work@example.com' }))
+  expect(await accounts.signOut('antigravity', 'default')).toMatchObject({ id: 'default', signedIn: false, authState: 'signed-out', email: null })
+  for (const file of [antigravityTokenFile(), agyCliTokenFile(), antigravityMetaFile()]) await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(conversation, 'utf8')).toBe('history')
+  await expect(readFile(antigravitySettingsFile('managed-acp'), 'utf8')).resolves.toBeTruthy()
+  expect(releaseIdle).toHaveBeenCalledWith('antigravity', 'default')
+  expect(accountChanged).toHaveBeenLastCalledWith('antigravity', 'default', false)
+})
+
+it('says the own account is still signed in where agy’s own sign-in remains, and leaves that alone', async () => {
+  setAntigravityRuntimeMode('agy-cli')
+  const standalone = standaloneAgyCliTokenFiles()[0]!
+  await writePrivateJson(standalone, agyCredential('agy-own'))
+  await writePrivateJson(agyCliTokenFile(), agyCredential('antumi'))
+  const accounts = ownStore()
+  await accounts.load()
+  expect(await accounts.signOut('antigravity', 'default')).toMatchObject({ signedIn: true })
+  await expect(readFile(agyCliTokenFile())).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(JSON.parse(await readFile(standalone, 'utf8'))).toMatchObject({ token: { refresh_token: 'agy-own' } })
+})
+
+it('refuses to sign out an account in use, and an agent whose sign-in is shared with its CLI', async () => {
+  await writePrivateJson(antigravityTokenFile(), credential)
+  const accounts = ownStore({ inUse: () => true })
+  await accounts.load()
+  await expect(accounts.signOut('antigravity', 'default')).rejects.toMatchObject({ reason: 'account-in-use' })
+  expect((await readManagedCredential())?.refresh_token).toBe('refresh')
+  await expect(accounts.signOut('claude', 'default')).rejects.toMatchObject({ reason: 'account-sign-out-unsupported' })
+})
+
 it('keeps quota reads in memory, discovers projects and never syncs credentials', async () => {
   setAntigravityRuntimeMode('agy-cli')
   await writePrivateJson(agyCliTokenFile(), agyCredential('quota-only'))

@@ -88,6 +88,23 @@ describe('account settings availability', () => {
     }
   })
 
+  it('hides the accounts of agents turned off, saying so, and shows them again once on', () => {
+    const cursor = { ...check('cursor', 'ok'), nativeAccountLogin: true as const }
+    useCore.setState({ environment: { ...environment, checks: [...environment.checks, cursor] } })
+    usePreferences.setState({ disabledAgents: ['codex', 'cursor'] })
+    try {
+      const html = render()
+      expect(html).toContain('aria-label="Claude Code"')
+      expect(html).not.toContain('aria-label="Codex"')
+      expect(html).not.toContain('aria-label="Cursor"')
+      expect(html).toContain('Codex和Cursor 已停用')
+    } finally {
+      usePreferences.setState({ disabledAgents: [] })
+    }
+    expect(render()).toContain('aria-label="Codex"')
+    expect(render()).not.toContain('已停用')
+  })
+
   it('offers sign-in for a detected Cursor CLI even with no managed accounts', () => {
     const cursor = { ...check('cursor', 'ok'), nativeAccountLogin: true as const }
     useCore.setState({ environment: { ...environment, checks: [{ ...cursor, signedIn: false }] } })

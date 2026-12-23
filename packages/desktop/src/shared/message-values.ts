@@ -2127,6 +2127,7 @@ export interface MessageValues {
   "SettingsPage.accountEmptyHint": NoValues
   "SettingsPage.noAccountAgents": NoValues
   "SettingsPage.noAccountAgentsHint": NoValues
+  "SettingsPage.disabledAccountsHidden": { agents: unknown }
   "SettingsPage.viewAgents": NoValues
   "SettingsPage.accountSwitchingHelp": NoValues
   "SettingsPage.backToProviders": NoValues
@@ -2695,7 +2696,21 @@ export interface MessageValues {
   "MobileSettings.relayChangeServer": NoValues
   "MobileSettings.relayRemove": NoValues
   "MobileSettings.relayRemoveConfirm": NoValues
-  "MobileSettings.bridge": NoValues
+  "MobileSettings.bridgeInstall": NoValues
+  "MobileSettings.bridgeLead": NoValues
+  "MobileSettings.bridgeOfficial": NoValues
+  "MobileSettings.bridgeRecommended": NoValues
+  "MobileSettings.bridgeOfficialDescription": NoValues
+  "MobileSettings.bridgeOfficialUpkeep": NoValues
+  "MobileSettings.bridgeOfficialCost": NoValues
+  "MobileSettings.bridgeOfficialLimit": NoValues
+  "MobileSettings.bridgeSelf": NoValues
+  "MobileSettings.bridgeSelfDescription": NoValues
+  "MobileSettings.bridgeInvitation": NoValues
+  "MobileSettings.bridgeInvitationDescription": NoValues
+  "MobileSettings.bridgeInvitationMissing": NoValues
+  "MobileSettings.bridgeStep1": NoValues
+  "MobileSettings.bridgeSelfAddress": NoValues
   "MobileSettings.bridgeAuthor": NoValues
   "MobileSettings.bridgeAuthorDescription": { wechat: unknown; note: unknown }
   "MobileSettings.bridgeCopyWechat": NoValues
@@ -6171,6 +6186,10 @@ export interface MessageValues {
   "AgentAccounts.addAndSignIn": NoValues
   "AgentAccounts.signInHint": NoValues
   "AgentAccounts.rename": NoValues
+  "AgentAccounts.signOut": NoValues
+  "AgentAccounts.signOutWarning": NoValues
+  "AgentAccounts.signOutConfirm": NoValues
+  "AgentAccounts.signOutOtherSignIn": { cli: unknown }
   "AgentAccounts.removeWarning": NoValues
   "AgentAccounts.autoSwitch": NoValues
   "AgentAccounts.autoSwitchDescription": NoValues

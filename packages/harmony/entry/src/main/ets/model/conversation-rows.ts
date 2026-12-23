@@ -1,7 +1,8 @@
 import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, folderName, isCommandRequest, relativePath, where } from './conversation'
 import type { Conversation, ConversationRequest } from './conversation'
 import { conversationListProject } from './conversation-projects'
-import { listedConversations } from './listed-conversations'
+import type { Discussion } from './discussion'
+import { listedConversations, outOfGroup } from './listed-conversations'
 import type { Task } from './task'
 import { say } from './words'
 
@@ -78,8 +79,10 @@ export function conversationSections(conversations: Conversation[]): Conversatio
 
 // Listed conversations waiting on the user, latest first: the list's first section, the tab's
 // count, the needs-you bar and the app's icon.
-export function waitingConversations(conversations: Iterable<Conversation>, tasks: Map<string, Task>): Conversation[] {
-  return conversationSections(listedConversations(conversations, tasks).filter((conversation: Conversation) => waitsOnUser(conversation))).waiting
+export function waitingConversations(conversations: Iterable<Conversation>, tasks: Map<string, Task>, groups: Map<string, Discussion>): Conversation[] {
+  return conversationSections(listedConversations(conversations, tasks).filter((conversation: Conversation) => (
+    waitsOnUser(conversation) && !outOfGroup(conversation, groups)
+  ))).waiting
 }
 
 // Narrowed to one project (null for all), and to what a search matches by title, project or chat

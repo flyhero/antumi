@@ -1,19 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { generateKeyPair } from '@antumi/protocol/mobile'
-import { BridgeAdmission } from './bridge-admission'
 import type { BridgeGrant, BridgeNodeState } from './bridge-nodes'
 import { usableNodes } from './bridge-nodes'
-import { signPass } from './bridge-pass'
-import { base64url, bridgeKeyId, bridgePhoneUrl, bridgesForPhones } from './bridge-protocol'
-import { BridgeServer } from './bridge-server'
-import { bridgeIdentity } from './fake-bridge-computer'
+import { BRIDGE_CLOSE, bridgeKeyId, bridgePhoneUrl, bridgesForPhones } from './bridge-protocol'
+import { FakeBridge } from './fake-bridge'
 import { until } from './fake-connection'
 import { Gateway } from './gateway'
 import { bridgePublicKey, newBridgeKey } from './mobile-bridge'
 
-// A gateway's links to the nodes its home bridge grants, against real bridges.
-
-const issuer = bridgeIdentity()
+// A gateway's links to the nodes its home bridge grants.
 
 describe('the nodes a bridge grants', () => {
   const stops: (() => unknown)[] = []
@@ -21,13 +16,10 @@ describe('the nodes a bridge grants', () => {
     for (const stop of stops.splice(0).reverse()) await stop()
   })
 
-  async function bridge(issuers = true) {
-    const admission = new BridgeAdmission({ config: { mode: issuers ? 'token' : 'open', ...(issuers ? { issuers: [{ key: issuer.key }] } : {}) } })
-    const server = new BridgeServer({ port: 0, host: '127.0.0.1', admission })
-    const port = await server.start()
-    let stopped = false
-    stops.push(() => (stopped ? undefined : server.stop()))
-    return { address: `127.0.0.1:${port}`, admission, server, stop: () => { stopped = true; return server.stop() } }
+  async function bridge(refuse?: Parameters<typeof FakeBridge.start>[0]) {
+    const fake = await FakeBridge.start(refuse)
+    stops.push(() => fake.stop())
+    return fake
   }
 
   function computer() {
@@ -40,10 +32,7 @@ describe('the nodes a bridge grants', () => {
       onPairing: () => {}, onGrant: (grant) => grants.push(grant), onNodes: (nodes) => states.push(nodes)
     })
     stops.push(() => gateway.stop())
-    const pass = (hours = 48) => signPass({
-      key: base64url(bridgePublicKey(key)), name: 'u-abcdef', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + hours * 3600
-    }, issuer.privateKey)
-    return { config, gateway, states, grants, pass }
+    return { config, gateway, states, grants }
   }
 
   const nodeStates = (states: BridgeNodeState[][]) => states.at(-1) ?? []
@@ -51,13 +40,13 @@ describe('the nodes a bridge grants', () => {
     until(() => (nodeStates(states).length === count && nodeStates(states).every((node) => node.state === 'connected') ? true : undefined))
 
   it('joins each node with its pass, renews in place, and follows a changed set', async () => {
-    const home = await bridge(false)
+    const home = await bridge()
     const [a, b, c] = [await bridge(), await bridge(), await bridge()]
-    const { config, gateway, states, grants, pass } = computer()
+    const { config, gateway, states, grants } = computer()
     gateway.setBridge({ address: home.address, ...config })
-    await until(() => (home.server.online(config.id) ? true : undefined))
+    await until(() => (home.online(config.id) ? true : undefined))
     const exp = Date.now() + 3_600_000
-    home.server.grant(config.id, { pass: pass(1), exp, nodes: [{ address: a!.address, name: 'A' }, { address: b!.address }] })
+    home.send(config.id, { type: 'grant', pass: 'first.pass', exp, nodes: [{ address: a!.address, name: 'A' }, { address: b!.address }] })
     await allConnected(states, 2)
     expect(nodeStates(states)).toEqual([
       { address: a!.address, name: 'A', state: 'connected', error: null },
@@ -66,66 +55,66 @@ describe('the nodes a bridge grants', () => {
     expect(grants.at(-1)).toMatchObject({ exp, nodes: [{ address: a!.address, name: 'A' }, { address: b!.address }] })
     // The same nodes: the pass is renewed on the open sockets, nothing reconnects.
     const reports = states.length
-    const before = a!.admission.state().records[config.id]?.passExp ?? 0
-    home.server.grant(config.id, { pass: pass(3), exp: exp + 1, nodes: [{ address: a!.address, name: 'A' }, { address: b!.address }] })
-    await until(() => ((a!.admission.state().records[config.id]?.passExp ?? 0) > before ? true : undefined))
+    home.send(config.id, { type: 'grant', pass: 'second.pass', exp: exp + 1, nodes: [{ address: a!.address, name: 'A' }, { address: b!.address }] })
+    await until(() => a!.passes[1])
+    expect(a!.passes).toEqual(['first.pass', 'second.pass'])
     expect(states.length).toBe(reports)
     // B dropped, C added.
-    home.server.grant(config.id, { pass: pass(3), exp: exp + 2, nodes: [{ address: a!.address, name: 'A' }, { address: c!.address }] })
-    await until(() => (c!.server.online(config.id) && !b!.server.online(config.id) ? true : undefined))
-    expect(a!.server.online(config.id)).toBe(true)
+    home.send(config.id, { type: 'grant', pass: 'second.pass', exp: exp + 2, nodes: [{ address: a!.address, name: 'A' }, { address: c!.address }] })
+    await until(() => (c!.online(config.id) && !b!.online(config.id) ? true : undefined))
+    expect(a!.online(config.id)).toBe(true)
     await allConnected(states, 2)
     expect(nodeStates(states).map((node) => node.address)).toEqual([a!.address, c!.address])
     // Withdrawn: every node link stops.
-    home.server.clearGrant(config.id)
-    await until(() => (nodeStates(states).length === 0 && !a!.server.online(config.id) ? true : undefined))
+    home.send(config.id, { type: 'grant', nodes: [] })
+    await until(() => (nodeStates(states).length === 0 && !a!.online(config.id) ? true : undefined))
     expect(grants.at(-1)).toBeNull()
   })
 
   it('drops the nodes when the grant runs out, with no word from the bridge', async () => {
-    const home = await bridge(false)
+    const home = await bridge()
     const node = await bridge()
-    const { config, gateway, states, pass } = computer()
+    const { config, gateway, states } = computer()
     gateway.setBridge({ address: home.address, ...config })
-    gateway.setGrant({ pass: pass(), exp: Date.now() + 1_000, nodes: [{ address: node.address }] })
+    gateway.setGrant({ pass: 'a.pass', exp: Date.now() + 1_000, nodes: [{ address: node.address }] })
     await allConnected(states, 1)
     await until(() => (nodeStates(states).length === 0 ? true : undefined), 3_000)
-    await until(() => (node.server.online(config.id) ? undefined : true))
+    await until(() => (node.online(config.id) ? undefined : true))
   })
 
   it('uses no node while switched off, or without a home bridge', async () => {
-    const home = await bridge(false)
+    const home = await bridge()
     const node = await bridge()
-    const { config, gateway, states, pass } = computer()
+    const { config, gateway, states } = computer()
     gateway.setNodesEnabled(false)
     gateway.setBridge({ address: home.address, ...config })
-    gateway.setGrant({ pass: pass(), exp: Date.now() + 3_600_000, nodes: [{ address: node.address }] })
+    gateway.setGrant({ pass: 'a.pass', exp: Date.now() + 3_600_000, nodes: [{ address: node.address }] })
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(node.server.online(config.id)).toBe(false)
+    expect(node.online(config.id)).toBe(false)
     expect(states).toEqual([])
     gateway.setNodesEnabled(true)
     await allConnected(states, 1)
     gateway.setNodesEnabled(false)
-    await until(() => (nodeStates(states).length === 0 && !node.server.online(config.id) ? true : undefined))
+    await until(() => (nodeStates(states).length === 0 && !node.online(config.id) ? true : undefined))
     gateway.setNodesEnabled(true)
     await allConnected(states, 1)
     gateway.setBridge(null)
-    await until(() => (nodeStates(states).length === 0 && !node.server.online(config.id) ? true : undefined))
+    await until(() => (nodeStates(states).length === 0 && !node.online(config.id) ? true : undefined))
   })
 
   it('keeps a node while the home bridge is down, and restarts one that wanted a new pass', async () => {
-    const home = await bridge(false)
-    const node = await bridge()
-    const { config, gateway, states, pass } = computer()
+    const home = await bridge()
+    const node = await bridge((pass) => (pass === 'garbled.pass' ? BRIDGE_CLOSE.passInvalid : undefined))
+    const { config, gateway, states } = computer()
     gateway.setBridge({ address: home.address, ...config })
-    await until(() => (home.server.online(config.id) ? true : undefined))
-    home.server.grant(config.id, { pass: 'garbled.pass', exp: Date.now() + 3_600_000, nodes: [{ address: node.address }] })
+    await until(() => (home.online(config.id) ? true : undefined))
+    home.send(config.id, { type: 'grant', pass: 'garbled.pass', exp: Date.now() + 3_600_000, nodes: [{ address: node.address }] })
     expect(await until(() => nodeStates(states).find((each) => each.state === 'failed'))).toMatchObject({ error: 'pass-invalid' })
-    home.server.grant(config.id, { pass: pass(), exp: Date.now() + 3_600_000, nodes: [{ address: node.address }] })
+    home.send(config.id, { type: 'grant', pass: 'a.pass', exp: Date.now() + 3_600_000, nodes: [{ address: node.address }] })
     await allConnected(states, 1)
     await home.stop()
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(node.server.online(config.id)).toBe(true)
+    expect(node.online(config.id)).toBe(true)
     expect(nodeStates(states)).toMatchObject([{ state: 'connected' }])
   })
 

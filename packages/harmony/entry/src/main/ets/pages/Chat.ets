@@ -79,7 +79,7 @@ struct ChatPage {
   @State ready: boolean = false;
   private readyTimer: number = -1;
   // The rows the list builds lazily, only those on screen and a few around them.
-  private source: RowSource = new RowSource();
+  private source: RowSource<ChatRow> = new RowSource<ChatRow>();
   private inputController: TextAreaController = new TextAreaController();
   @State open: string = '';
   // The background list the working line opens.

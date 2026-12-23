@@ -45,6 +45,17 @@ beforeEach(() => {
 })
 
 describe('status bar usage visibility', () => {
+  it('leaves out an agent turned off, in the bar and in settings', () => {
+    useCore.setState({ connection: 'connected', usage: { claude: reading('claude'), codex: reading('codex') } })
+    usePreferences.setState({ ...DEFAULT_PREFERENCES, disabledAgents: ['codex'] })
+    expect(render().match(/class="usage-segment"/g)).toHaveLength(1)
+    const settings = renderToStaticMarkup(createElement(UsageSettings))
+    expect(settings).toContain('Claude Code')
+    expect(settings).not.toContain('Codex')
+    usePreferences.setState({ ...DEFAULT_PREFERENCES, disabledAgents: ['claude', 'codex'] })
+    expect(render()).toBe('')
+  })
+
   it('shows every reported Agent by default and hides only the selected one', () => {
     expect(render()).toContain('aria-label="Claude Code"')
     expect(render()).toContain('aria-label="Codex"')

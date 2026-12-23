@@ -8,16 +8,15 @@ import { connectMobile, generateKeyPair, keyPairFromPrivate, MAX_FRAME_BYTES, Mo
 import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
 import { BridgeAdmission } from './bridge-admission'
-import { signPass } from './bridge-pass'
-import { base64url, bridgePhoneUrl } from './bridge-protocol'
+import { bridgePhoneUrl } from './bridge-protocol'
 import { BridgeServer } from './bridge-server'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { DiscussionService } from './discussion-service'
+import { FakeBridge } from './fake-bridge'
 import { bridgeIdentity, bridgeInvitation } from './fake-bridge-computer'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
-import { bridgePublicKey } from './mobile-bridge'
 import { Gateway, isPrivateAddress } from './gateway'
 import type { GatewayLauncher } from './mobile-service'
 import { MobileService } from './mobile-service'
@@ -445,19 +444,18 @@ describe('the phone link', () => {
   })
 
   it('serves a phone through a node its bridge grants, while the bridge itself is down', async () => {
-    const issuer = bridgeIdentity()
-    const home = new BridgeServer({ port: 0, host: '127.0.0.1' })
-    const node = new BridgeServer({ port: 0, host: '127.0.0.1', admission: new BridgeAdmission({ config: { mode: 'token', issuers: [{ key: issuer.key }] } }) })
-    const homeAddress = `127.0.0.1:${await home.start()}`
+    const home = await FakeBridge.start()
+    // Open, it lets the computer in whatever its pass.
+    const node = new BridgeServer({ port: 0, host: '127.0.0.1' })
+    const homeAddress = home.address
     const nodeAddress = `127.0.0.1:${await node.start()}`
     try {
       await mobile.setBridge(homeAddress)
       await until(() => (mobile.status().bridge?.state === 'connected' ? true : undefined))
       const file = path.join(dir, 'mobile', 'bridge.json')
-      const { id, key } = JSON.parse(readFileSync(file, 'utf8'))
-      const at = Math.floor(Date.now() / 1000)
-      const pass = signPass({ key: base64url(bridgePublicKey(key)), name: 'u-abcdef', iat: at, exp: at + 3600 }, issuer.privateKey)
-      home.grant(id, { pass, exp: Date.now() + 3_600_000, nodes: [{ address: nodeAddress, name: 'Tokyo' }] })
+      const { id } = JSON.parse(readFileSync(file, 'utf8'))
+      const pass = 'a.pass'
+      home.send(id, { type: 'grant', pass, exp: Date.now() + 3_600_000, nodes: [{ address: nodeAddress, name: 'Tokyo' }] })
       expect(await until(() => (mobile.status().bridge?.nodes?.[0]?.state === 'connected' ? mobile.status().bridge : undefined)))
         .toMatchObject({ nodesEnabled: true, nodes: [{ address: nodeAddress, name: 'Tokyo', state: 'connected' }] })
       await until(() => {
@@ -469,7 +467,7 @@ describe('the phone link', () => {
       const urls = [bridgePhoneUrl(nodeAddress, id), bridgePhoneUrl(homeAddress, id)]
       const { connection, computerKey } = await pair(phone, 'operate', (code) => {
         expect(code.bridges).toEqual(urls)
-        return code.bridges?.slice(1) ?? []
+        return code.bridges?.slice(0, 1) ?? []
       })
       expect(connection.welcome.bridges).toEqual(urls)
       connection.close()

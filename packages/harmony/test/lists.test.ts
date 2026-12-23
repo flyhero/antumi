@@ -56,7 +56,7 @@ describe('the HarmonyOS conversation list', () => {
     expect(sections.waiting.map((each) => each.id)).toEqual(['wait'])
     expect(sections.running.map((each) => each.id)).toEqual(['run'])
     expect(sections.recent.map((each) => each.id)).toEqual(['new', 'old'])
-    expect(waitingConversations(list, new Map()).map((each) => each.id)).toEqual(['wait'])
+    expect(waitingConversations(list, new Map(), new Map()).map((each) => each.id)).toEqual(['wait'])
   })
 
   it('answers a plain approval in place only when the whole command shows, and never for a plan or a phone that views', () => {

@@ -480,18 +480,36 @@ Off your Wi‑Fi, the phone reaches the computer through [Tailscale](https://tai
 
 If it cannot connect, check that Tailscale and Antumi are both running on the computer, that MagicDNS is on (the default), and, if you changed Tailscale's access controls, that the phone may reach the computer's port 7820 (or the port you set in **Settings → Phone**). Android runs one VPN at a time: another VPN turns Tailscale off.
 
-### Away from home: an Antumi bridge on your own server
+### Away from home: an Antumi bridge
 
-With a Linux server that has a public IP, you can install an Antumi bridge on it: the computer stays connected to it, and the phone reaches the computer through it when you are out. Nothing else to install on the phone; it runs over plain TCP and leaves the phone's VPN free. Everything stays encrypted end to end, so the bridge only passes on data it cannot read.
+The computer stays connected to a bridge, and the phone reaches the computer through it when you are out. Nothing else to install on the phone; it runs over plain TCP and leaves the phone's VPN free. The **Antumi bridge** tab in **Settings → Phone → How phones connect** offers two, of which you use one:
 
-1. In **Settings → Phone → How phones connect**, open the **Antumi bridge** tab and, in step 1, click **Copy install script**.
+| | Official Antumi bridge | Your own server |
+|---|---|---|
+| What you need | An invitation | A Linux server with a public IP |
+| Speed | Limited per computer, on shared bandwidth | No limit by default; depends on your server |
+| Upkeep | Run by the author; may not always be up | You install and upgrade it |
+| Cost | Free | The bridge is free; bring your own server |
+| Where data passes | The author's bridge, and possibly others it recommends | Only your own machine |
+
+Both are encrypted end to end, and the app does the same with either. A bridge cannot read your conversations; its owner can see the IP addresses of the computer and phone, when they connect and how much traffic they use.
+
+**With the official bridge**
+
+1. Add the author on WeChat, `Wang_hero2014` (mention Antumi), for an invitation. Each one works once, for one computer.
+2. Paste the whole `address#invitation` into **Enter the invitation** on the **Official Antumi bridge** card and save. It works once it says “Connected to the bridge”.
+
+**With your own server**
+
+1. Open **Use your own server** and click **Copy install script**.
 2. Paste it into a root shell on the server (Debian, Ubuntu, CentOS, Alibaba Cloud Linux and the like). It uses the server's Node.js if it is 14 or later and installs one if there is none; the bridge then starts at boot. Allow TCP 7830 in your cloud provider's firewall or security group.
-3. Back in Settings, step 2 is **Enter an invitation or bridge address**: enter the server's public IP or host name (as `address#invitation` in one piece when you have an invitation) and save. Step 3, **Connection status**, says “Connected to the bridge” once it works.
-4. Phones paired from now on use the bridge from their QR code; one paired before picks it up the next time it connects at home.
+3. Back there, enter the server's public IP or host name under **Enter the server address** and save. For a bridge someone else runs, enter the whole string with a “#” they gave you here. **Connection status** says “Connected to the bridge” once it works.
+
+To upgrade later, open **Install or upgrade your own bridge** on the same page, copy the script and run it on the server again; the computers it knows are not affected.
+
+With either one, phones paired from now on use the bridge from their QR code; one paired before picks it up the next time it connects at home.
 
 On a 3 Mbps cloud server, a 2 MB picture takes about 5 to 7 seconds through the bridge.
-
-No server? Add the author on WeChat, `Wang_hero2014` (mention Antumi), to use the author's bridge: once you have an invitation, skip the install in step 1 and paste the whole `address#invitation` into step 2. It is shared by everyone who uses it, has limited bandwidth, and may not always be up.
 
 ### Away from home: your own server (WireGuard)
 

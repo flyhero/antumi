@@ -74,7 +74,8 @@ export function UsageSettings() {
   const automation = useCore((s) => s.rpc?.features.includes('usage-analytics') ?? false)
   const [refreshing, setRefreshing] = useState(false)
   const refresh = async () => { setRefreshing(true); try { await refreshUsage() } finally { setRefreshing(false) } }
-  const agents = AGENT_KINDS.filter((agent) => usage?.[agent] !== undefined)
+  const disabled = usePreferences((s) => s.disabledAgents)
+  const agents = AGENT_KINDS.filter((agent) => usage?.[agent] !== undefined && !disabled.includes(agent))
   const providers = useCore((s) => s.modelProviders)
   const plans = providers.flatMap((provider) => (provider.planUsage ? [{ provider, plan: provider.planUsage }] : []))
   const readings = usePluginQuotas((s) => s.quotas)

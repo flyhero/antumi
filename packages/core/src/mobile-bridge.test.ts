@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync }
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { signInvitation } from './bridge-pass'
+import { signInvitation } from './bridge-invitation'
 import { bridgeIdentity } from './fake-bridge-computer'
 import { bridgeKeyId } from './bridge-protocol'
 import { bridgePublicKey, legacyBridgeId, MobileBridgeSettings } from './mobile-bridge'

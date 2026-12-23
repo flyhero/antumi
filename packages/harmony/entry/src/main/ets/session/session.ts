@@ -47,6 +47,11 @@ import type { BackdropSettings } from '../model/backdrops'
 import { markdownPacksJson, markdownPacksOf, markdownThemeOf } from '../model/markdown-themes'
 import type { MarkdownThemePack } from '../model/markdown-themes'
 import type { TranslationState } from '../model/translation'
+import { parseDiscussions } from '../model/discussion'
+import type { Discussion } from '../model/discussion'
+import { waitingConversations } from '../model/conversation-rows'
+import { groupOfMember } from '../model/discussion-rows'
+import { Discussions } from './discussions'
 import { computersJson, parseComputers } from './computers'
 import type { Computer } from './computers'
 
@@ -128,6 +133,19 @@ export function failureText(error: Error, resumingTask: boolean = false): string
   if (error instanceof RpcError && error.reason === 'chat-request-gone') return say('request_gone')
   if (error instanceof RpcError && error.reason === 'mobile-not-allowed') return say('view_only')
   if (error instanceof RpcError && error.reason === 'web-scan-unknown') return say('web_sign_in_unknown')
+  if (error instanceof RpcError) {
+    switch (error.reason) {
+      case 'discussion-not-found': return say('discussion_gone')
+      case 'discussion-archived': return say('discussion_archived')
+      case 'discussion-busy':
+      case 'discussion-member-busy': return say('discussion_busy_reason')
+      case 'discussion-member-not-found': return say('discussion_member_gone')
+      case 'discussion-not-running':
+      case 'discussion-not-paused':
+      case 'discussion-summing-up':
+      case 'discussion-done': return say('discussion_state_changed')
+    }
+  }
   if (resumingTask && error instanceof RpcError) {
     switch (error.reason) {
       case 'abandoned': return say('task_status_abandoned')
@@ -209,6 +227,9 @@ export class Session {
   private callLists: Map<string, LiveList<AgentCall>> = new Map<string, LiveList<AgentCall>>()
   private taskLists: Map<string, LiveList<TaskCall>> = new Map<string, LiveList<TaskCall>>()
 
+  // The computer's group chats, their posts and what the user says in them.
+  readonly discussions: Discussions
+
   private readonly platform: SessionPlatform
   private key: NoiseKeyPair | null = null
   private rpc: RpcClient | null = null
@@ -239,6 +260,14 @@ export class Session {
 
   constructor(platform: SessionPlatform) {
     this.platform = platform
+    this.discussions = new Discussions({
+      link: (): RpcClient | null => this.discussionsSupported() ? this.rpc : null,
+      operates: (): boolean => this.canOperate(),
+      newRef: (): string => uuidV4(platform.random),
+      failure: (error: Error): string => failureText(error),
+      tell: (text: string): void => this.tell(text),
+      changed: (): void => this.changed()
+    })
   }
 
   subscribe(listener: () => void): () => void {
@@ -400,6 +429,7 @@ export class Session {
     this.agentCallsFailed = new Map<string, string>()
     this.callLists = new Map<string, LiveList<AgentCall>>()
     this.taskLists = new Map<string, LiveList<TaskCall>>()
+    this.discussions.clear()
   }
 
   async connect(computerKey: string): Promise<void> {
@@ -595,6 +625,9 @@ export class Session {
         this.changed()
       })
     }
+    // A computer without group chats for phones has none to show, whatever was cached.
+    if (this.discussionsSupported()) this.discussions.listen(on)
+    else this.discussions.clear()
     // Subscribed before any list is read: a change told while one is on its way wins over it.
     if (features.indexOf('mobile-agent-calls') >= 0) {
       on('agentCalls.changed', (params: JsonValue) => {
@@ -682,6 +715,8 @@ export class Session {
   async refresh(): Promise<void> {
     const rpc = this.rpc
     if (rpc === null) return
+    // Beside the conversations: a member's request shows as its group's once that is known.
+    const groups = this.discussions.refresh()
     try {
       if (this.welcome !== null && this.welcome.features.indexOf('provider-selection-v2') >= 0) {
         const providers = await rpc.call('modelProviders.list', {})
@@ -732,7 +767,7 @@ export class Session {
     } catch (error) {
       if (this.rpc === rpc) this.tell(failureText(asError(error)))
     }
-    await Promise.all([this.loadUsage(rpc), this.loadAccounts(rpc), this.loadRoutines(rpc), this.loadChatDefaults(rpc)])
+    await Promise.all([groups, this.loadUsage(rpc), this.loadAccounts(rpc), this.loadRoutines(rpc), this.loadChatDefaults(rpc)])
     // Apart from the rest too: the list of conversations does not wait on the agents.
     await this.loadAgents(rpc)
   }
@@ -802,6 +837,22 @@ export class Session {
       this.defaultPermissionMode = textOrNull(defaults['defaultPermissionMode'])
       this.defaultModeKnown = true
     }
+  }
+
+  // Whether the computer lets a phone read group chats and take part in them.
+  discussionsSupported(): boolean {
+    return this.hasFeature('mobile-discussions')
+  }
+
+  // The conversations waiting on the user, latest first; each waiting member of a group chat
+  // counts, though the group's one row stands for them.
+  waiting(): Conversation[] {
+    return waitingConversations(this.conversations.values(), this.tasks, this.discussions.groups)
+  }
+
+  // The group chat whose page shows a member's conversation; null for any other conversation.
+  groupOf(conversationId: string): Discussion | null {
+    return groupOfMember(this.discussions.groups.values(), conversationId)
   }
 
   // Whether the computer shows a phone its saved agents (agent-mobile).
@@ -1089,7 +1140,7 @@ export class Session {
       if (chat !== undefined) chats.push({ id: id, items: chat.items.slice(-CACHED_ITEMS) })
     }
     try {
-      this.platform.store.writeFile(cacheName(current), JSON.stringify({ v: 1, conversations: conversations, chats: chats }))
+      this.platform.store.writeFile(cacheName(current), JSON.stringify({ v: 1, conversations: conversations, chats: chats, discussions: Array.from(this.discussions.groups.values()) }))
     } catch (error) {
       console.error(`[antumi] cache not saved: ${String(error)}`)
     }
@@ -1101,6 +1152,7 @@ export class Session {
     const cache = readCache(saved)
     if (cache === null || this.current !== computerKey) return
     for (const conversation of cache.conversations) this.conversations.set(conversation.id, conversation)
+    this.discussions.showCached(cache.discussions)
     for (const chat of cache.chats) {
       this.chats.set(chat.id, { items: chat.items, before: null, truncated: true })
       if (this.opened.indexOf(chat.id) < 0) this.opened.push(chat.id)
@@ -2079,6 +2131,8 @@ export interface CachedChat {
 export interface Cache {
   conversations: Conversation[]
   chats: CachedChat[]
+  // None from an older build.
+  discussions: Discussion[]
 }
 
 // The key's own characters are base64url, safe in a file name.
@@ -2117,7 +2171,7 @@ export function readCache(saved: string): Cache | null {
   }
   const chats: CachedChat[] = []
   byChat.forEach((chat: CachedChat) => chats.push(chat))
-  return { conversations: conversations, chats: chats }
+  return { conversations: conversations, chats: chats, discussions: parseDiscussions(parsed['discussions']) }
 }
 
 // An image from core's attachment store: its bytes and what they are. Kept while the app runs.

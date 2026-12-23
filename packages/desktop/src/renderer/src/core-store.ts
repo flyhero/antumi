@@ -2,7 +2,7 @@ import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, Workbud
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLanguage, t } from './i18n'
-import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccount, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -1825,6 +1825,15 @@ export async function renameAccount(agent: AgentKind, id: string, label: string 
 
 export async function removeAccount(agent: AgentKind, id: string): Promise<void> {
   await perform((rpc) => rpc.call('accounts.remove', { agent, id }))
+}
+
+// The account as it stands after: still signed in where the agent found another sign-in to run on.
+export async function signOutAccount(agent: AgentKind, id: string): Promise<AgentAccount | null> {
+  return await perform((rpc) => rpc.call('accounts.signOut', { agent, id }))
+}
+
+export function useAccountSignOutSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-sign-out') ?? false)
 }
 
 export async function activateAccount(agent: AgentKind, id: string): Promise<void> {

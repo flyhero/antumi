@@ -155,7 +155,7 @@ describe('pairing codes', () => {
     for (const address of ['ws://8.8.8.8', '8.8.8.8:99999', 'fd00::2', 'host:', '']) expect(MobileBridgeAddress.safeParse(address).success, address).toBe(false)
   })
 
-  // Signed as core's bridge-pass.ts signs one.
+  // Signed as core's bridge-invitation.ts signs one.
   function invitation(name = 'studio'): string {
     const b64u = (bytes: Buffer) => bytes.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     const iat = Math.floor(Date.now() / 1000)

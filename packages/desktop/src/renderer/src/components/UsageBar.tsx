@@ -716,6 +716,7 @@ export function UsageBar() {
   const providers = useCore((s) => s.modelProviders)
   const visible = usePreferences((s) => s.showUsage)
   const hidden = usePreferences((s) => s.hiddenUsageAgents)
+  const disabled = usePreferences((s) => s.disabledAgents)
   const hiddenProviders = usePreferences((s) => s.hiddenUsageProviders)
   const readings = usePluginQuotas((s) => s.quotas)
   const plugins = useCore((s) => s.plugins)
@@ -733,7 +734,7 @@ export function UsageBar() {
   const quotas = shownPluginQuotas(readings, plugins).filter(({ key }) => !hiddenQuotas.includes(key))
   // An older core has no usage methods: no agent segment rather than a dead one.
   const known = usage === null ? [] : AGENT_KINDS.map((agent) => usage[agent]).filter((entry) => entry !== undefined)
-  const selected = known.filter((entry) => !hidden.includes(entry.agent))
+  const selected = known.filter((entry) => !hidden.includes(entry.agent) && !disabled.includes(entry.agent))
   // Only a reading with something to show gets a segment; an empty one (an older CLI, no answer) is
   // not a sign-in failure, so it is not named in the hint either. A failed read keeps its segment
   // even with nothing read yet: its warning is what tells the user to sign in again.

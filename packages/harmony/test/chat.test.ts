@@ -195,11 +195,11 @@ describe('the HarmonyOS chat model', () => {
       { ...base, id: `c${id(1).slice(1)}`, channel: { channelId: id(2), platform: 'slack', asker: 'U1', place: 'C1', open: true }, chat: { turn: 'awaiting', request: question('j') } }
     ]
     const phone = all.map((each) => parseConversation(each)!)
-    expect(waitingCount(phone, new Map())).toBe(6)
-    expect(waitingCount(phone, new Map())).toBe(protocolWaitingCount(all.map((each) => ProtocolConversation.parse(each))))
+    expect(waitingCount(phone, new Map(), new Map())).toBe(6)
+    expect(waitingCount(phone, new Map(), new Map())).toBe(protocolWaitingCount(all.map((each) => ProtocolConversation.parse(each))))
     // Through the offline cache, the same.
     const cached = phone.map((each) => parseCachedConversation(JSON.parse(JSON.stringify(each)))!)
-    expect(waitingCount(cached, new Map())).toBe(6)
+    expect(waitingCount(cached, new Map(), new Map())).toBe(6)
   })
 
   it('shows the options a stopped agent starts with next, as the desktop does', () => {

@@ -145,6 +145,8 @@ export type AccountSupport = {
   authCommand?(action: 'login' | 'logout', home?: string): Promise<AccountAuthCommand>
   // Synchronizes credentials after a login terminal exits successfully.
   afterLogin?(home: string | undefined, backend?: string): Promise<void>
+  // For an agent whose descriptor has accountSignOut: takes the user's own sign-in away, leaving everything else in their folder.
+  signOutOwn?(): Promise<void>
   // Preserves account data before its private folder is deleted.
   beforeRemove?(home: string): Promise<void>
   // Its sign-in is an interactive session that asks to trust the folder it starts in, warning of

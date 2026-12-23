@@ -1126,6 +1126,36 @@ export class AgentAccountStore {
     })
   }
 
+  // Refuses while the account signs in or a conversation works on it, and stops those idle on it.
+  private async release(agent: AgentKind, id: string, action: string): Promise<void> {
+    const refuseInUse = () => {
+      if (this.deps.inUse?.(agent, id)) throw new Rejection('account-in-use', `该账号仍有正在执行中的会话，请先停止相关会话后再${action}`)
+    }
+    if (this.activeLogins.has(key(agent, id))) throw new Rejection('account-login-running', `该账号正在登录中，请先关闭登录终端后再${action}`)
+    refuseInUse()
+    await this.deps.releaseIdle?.(agent, id)
+    refuseInUse()
+  }
+
+  // Signs the user's own account out, its folder kept. The answer is read again rather than assumed: the agent may
+  // still find another sign-in of the user's to run on.
+  async signOut(agent: AgentKind, id: string): Promise<AgentAccount> {
+    const { signOutOwn } = support(agent)
+    if (id !== DEFAULT_ACCOUNT || !signOutOwn) throw new Rejection('account-sign-out-unsupported', '这个账号不能在 Antumi 里退出登录')
+    await this.serially(async () => {
+      await this.release(agent, id, '退出登录')
+      // Whatever a check read before the sign-out is no longer this slot's to write.
+      this.checkTokens.delete(key(agent, id))
+      this.initialInFlight.delete(key(agent, id))
+      await agentCliAccess.use(agent, signOutOwn)
+      const saved = this.saved.find((each) => each.agent === agent && each.id === id)
+      if (saved) await this.write(this.upsert({ ...saved, email: null, plan: null }))
+    })
+    await this.check(agent, id)
+    this.deps.accountChanged(agent, id, false)
+    return this.require(agent, id)
+  }
+
   // Signs it out, so its keychain item goes too, then drops its folder: its links first, which
   // lead into the user's own folder.
   async remove(agent: AgentKind, id: string): Promise<void> {
@@ -1133,10 +1163,7 @@ export class AgentAccountStore {
     if (id === DEFAULT_ACCOUNT) throw new Rejection('account-default', '本机账号不能删除')
     return this.serially(async () => {
       this.require(agent, id)
-      if (this.activeLogins.has(key(agent, id))) throw new Rejection('account-login-running', '该账号正在登录中，请先关闭登录终端后再删除账号')
-      if (this.deps.inUse?.(agent, id)) throw new Rejection('account-in-use', '该账号仍有正在执行中的会话，请先停止相关会话后再删除账号')
-      await this.deps.releaseIdle?.(agent, id)
-      if (this.deps.inUse?.(agent, id)) throw new Rejection('account-in-use', '该账号仍有正在执行中的会话，请先停止相关会话后再删除账号')
+      await this.release(agent, id, '删除账号')
       // Whatever a check read before the removal is no longer this slot's to write.
       this.checkTokens.delete(key(agent, id))
       this.initialInFlight.delete(key(agent, id))

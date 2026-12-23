@@ -1054,6 +1054,7 @@ export function createRpcHandlers(
     },
     'accounts.rename': ({ agent, id, label }) => accountStore().rename(agent, id, label),
     'accounts.remove': async ({ agent, id }) => { await accountStore().remove(agent, id); return OK },
+    'accounts.signOut': ({ agent, id }) => accountStore().signOut(agent, id),
     'accounts.activate': async ({ agent, id }) => {
       const accounts = await accountStore().activate(agent, id)
       conversations.invalidateCli(agent)

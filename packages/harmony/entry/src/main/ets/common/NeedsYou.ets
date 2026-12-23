@@ -1,10 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { Session } from '../session/session';
 import { Conversation } from '../model/conversation';
-import { opensToAnswer, quickAnswer, requestIsCommand, requestText, waitingContext, waitingConversations } from '../model/conversation-rows';
+import { opensToAnswer, quickAnswer, requestIsCommand, requestText, waitingContext } from '../model/conversation-rows';
 import { AgentProfile, conversationProfile } from '../model/agents';
+import { DiscussionMember } from '../model/discussion';
 import { say } from '../model/words';
-import { sessionFor } from './SessionPage';
+import { openConversation, sessionFor } from './SessionPage';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from './Theme';
 import { PaletteColors } from '../model/palettes';
 import { LOCKED_KEY } from '../platform/AppLock';
@@ -57,15 +58,34 @@ export struct NeedsYouBar {
   }
 
   private waiting(): Conversation[] {
-    return waitingConversations(this.live().conversations.values(), this.live().tasks);
+    return this.live().waiting();
+  }
+
+  // A group chat's member is told by the group's title and its own name, and opens the group.
+  private memberOf(conversation: Conversation): string {
+    const group = this.live().groupOf(conversation.id);
+    const member = group !== null ? group.members.find((each: DiscussionMember) => each.conversationId === conversation.id) : undefined;
+    return member !== undefined ? member.name : '';
   }
 
   private titleOf(conversation: Conversation): string {
+    const group = this.live().groupOf(conversation.id);
+    if (group !== null) return group.title.length > 0 ? group.title : say('untitled');
     return conversation.title.length > 0 ? conversation.title : say('untitled');
   }
 
   private context(conversation: Conversation): string {
-    return waitingContext(conversation, conversation.parentId !== null ? this.live().conversations.get(conversation.parentId) : undefined);
+    const context = waitingContext(conversation, conversation.parentId !== null ? this.live().conversations.get(conversation.parentId) : undefined);
+    const member = this.memberOf(conversation);
+    return member.length > 0 ? `${member} · ${context}` : context;
+  }
+
+  // The first one's title and what it asks, after the count.
+  private first(): string {
+    const conversation = this.waiting()[0];
+    const member = this.memberOf(conversation);
+    const asks = requestText(conversation);
+    return `${this.titleOf(conversation)} · ${member.length > 0 ? say('group_member_said', member, asks) : asks}`;
   }
 
   private profile(conversation: Conversation): AgentProfile | null {
@@ -78,7 +98,7 @@ export struct NeedsYouBar {
 
   private openChat(conversation: Conversation): void {
     this.open = false;
-    this.pathStack.pushPathByName('chat', conversation.id);
+    openConversation(this.pathStack, this.live(), conversation.id);
   }
 
   private async answer(conversation: Conversation, decision: string): Promise<void> {
@@ -168,7 +188,7 @@ export struct NeedsYouBar {
         ActionButton({ label: say('view_request'), kind: 'primary', onTap: () => this.openChat(conversation) })
       }
       if (quickAnswer(conversation.request, this.live().canOperate()) || !this.live().canOperate()) {
-        Text($r('app.string.open_conversation'))
+        Text(this.live().groupOf(conversation.id) !== null ? say('open_group_chat') : say('open_conversation'))
           .fontSize(Type.rowSub.size)
           .fontWeight(600)
           .fontColor(this.colors.accent)
@@ -192,7 +212,7 @@ export struct NeedsYouBar {
       ForEach(this.waiting(), (conversation: Conversation) => {
         this.Card(conversation)
       }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${conversation.request !== null ? conversation.request.requestId : ''}:` +
-        `${this.busy}:${this.live().canOperate()}:${faceIdOf(this.profile(conversation))}`)
+        `${this.busy}:${this.live().canOperate()}:${faceIdOf(this.profile(conversation))}:${this.titleOf(conversation)}`)
     }
   }
 
@@ -205,7 +225,7 @@ export struct NeedsYouBar {
           .fontWeight(600)
           .fontColor(this.colors.text)
           .maxLines(1)
-        Text(`${this.titleOf(this.waiting()[0])} · ${requestText(this.waiting()[0])}`)
+        Text(this.first())
           .fontSize(Type.rowSub.size)
           .fontColor(this.colors.textMuted)
           .maxLines(1)

@@ -143,6 +143,9 @@ export type AgentDescriptor = {
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.
   mcpStepChecklist?: true
+  // The user's own account can be signed out (accounts.signOut): what it signs in with is kept for Antumi alone, so no other
+  // program of theirs is signed out with it.
+  accountSignOut?: true
   // Has plugin marketplaces of its own, browsed and installed from its tab in Settings → Skills.
   accountPlugins?: true
   // Its file tools reach only the primary project: it gets at the others, a task's reference

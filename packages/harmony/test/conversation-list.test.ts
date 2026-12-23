@@ -71,7 +71,7 @@ describe('which conversations the list shows', () => {
     const member = chat({ updatedAt: 3, squadRunId: 'r', chat: askingChat })
     const finished = chat({ updatedAt: 4, taskId: 't', chat: waitingChat })
     const locked = chat({ updatedAt: 5, channel: { channelId: 'x', platform: 'slack', asker: 'U1', place: 'C1' }, chat: waitingChat })
-    expect(waitingConversations([own, member, finished, locked], tasks([['t', { status: 'done' }]]))).toEqual([member, own])
+    expect(waitingConversations([own, member, finished, locked], tasks([['t', { status: 'done' }]]), new Map())).toEqual([member, own])
   })
 })
 
@@ -90,7 +90,7 @@ describe('phone list projects', () => {
     const task = chat({ taskId: 'linked', projectPaths: ['/worktrees/linked/app'], projectGroupPath: '/private/tmp/app' })
     const plain = chat({ projectPaths: ['/tmp/app'], projectGroupPath: '/private/tmp/app' })
     expect(conversationListProject(task, held)).toBe('/private/tmp/app')
-    expect(listedProjects([task, plain], held)).toEqual(['/private/tmp/app'])
+    expect(listedProjects([task, plain], held, [])).toEqual(['/private/tmp/app'])
   })
 
   it('offers each project once, by folder name, with the same names kept apart by path', () => {
@@ -101,7 +101,7 @@ describe('phone list projects', () => {
       chat({ projectPaths: ['/work/alpha'] }),
       chat()
     ]
-    const projects = listedProjects(conversations, new Map())
+    const projects = listedProjects(conversations, new Map(), [])
     expect(projects).toEqual(['/work/alpha', '/else/app', '/work/app'])
     expect(projects.map((path) => projectDetail(path, projects))).toEqual(['', '/else/app', '/work/app'])
   })

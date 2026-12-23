@@ -16,6 +16,11 @@
       "buildFunction": "ChatBuilder"
     },
     {
+      "name": "discussion",
+      "pageSourceFile": "src/main/ets/pages/Discussion.ets",
+      "buildFunction": "DiscussionBuilder"
+    },
+    {
       "name": "new",
       "pageSourceFile": "src/main/ets/pages/New.ets",
       "buildFunction": "NewConversationBuilder"

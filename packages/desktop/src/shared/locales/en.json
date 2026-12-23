@@ -3018,6 +3018,8 @@
     "revoke": "Revoke",
     "refuseConfirm": "Refuse the pairing request from “{name}”? It stays unpaired.",
     "revokeConfirm": "Revoke “{name}”? Its agents stop joining your teams until it pairs again.",
+    "cancelRequest": "Cancel request",
+    "cancelConfirm": "Cancel the pairing request to “{name}”? It never confirmed, so the request is withdrawn here and nothing has paired.",
     "statusPaired": "paired",
     "statusOffline": "paired · offline",
     "statusInbound": "waiting for your answer",

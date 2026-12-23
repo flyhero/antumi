@@ -2873,6 +2873,8 @@ export interface MessageValues {
   "PeerSettings.revoke": NoValues
   "PeerSettings.refuseConfirm": { name: unknown }
   "PeerSettings.revokeConfirm": { name: unknown }
+  "PeerSettings.cancelRequest": NoValues
+  "PeerSettings.cancelConfirm": { name: unknown }
   "PeerSettings.statusPaired": NoValues
   "PeerSettings.statusOffline": NoValues
   "PeerSettings.statusInbound": NoValues

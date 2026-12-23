@@ -129,10 +129,12 @@ describe('the nodes settings page', () => {
     expect(html).toContain('等你确认')
     expect(html).toContain('等对方确认')
     expect(html).toContain('已配对节点')
-    // The inbound row offers accept and refuse; the outbound row offers nothing; the paired row revokes.
+    // The inbound row offers accept and refuse; the outbound row can withdraw its unanswered
+    // request; the paired row revokes.
     expect(html).toContain('接受')
     expect(html).toContain('拒绝')
     expect(html).toContain('撤销')
+    expect(html).toContain('撤销请求')
     expect(html).toContain('dev@10.0.0.2')
     // The paired row reads its last contact, the inbound one that it has never been contacted.
     expect(html).toContain('最近联系')

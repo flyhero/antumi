@@ -224,9 +224,19 @@ describe('PeerService', () => {
     expect(paired.status).toBe('paired')
   })
 
-  it('refuses to remove a peer that is still pending', () => {
+  it('lets the initiator cancel its own request that the far node never answered', () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
-    expect(() => service.remove(peer.id)).toThrow(/not-paired|尚未配对/)
+    service.remove(peer.id)
+    // Nothing has paired, so the record goes entirely: no half-held request lingers to trap the user.
+    expect(store.find(peer.id)).toBeNull()
+    expect(audit.list({ kind: 'peer_pair_removed', peerId: peer.id })).toHaveLength(1)
+    // The same target can be added again afterwards.
+    expect(service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false }).status).toBe('disconnected')
+  })
+
+  it('still refuses to remove an inbound request before its owner settles it', () => {
+    const peer = inbound()
+    expect(() => service.remove(peer.id)).toThrow(/not-paired|尚未处理/)
   })
 
   it('keeps a refused peer gone for good', () => {

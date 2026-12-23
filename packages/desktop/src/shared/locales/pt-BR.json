@@ -3018,6 +3018,8 @@
     "revoke": "Revogar",
     "refuseConfirm": "Recusar o pedido de emparelhamento de “{name}”? Ele continuará sem par.",
     "revokeConfirm": "Revogar “{name}”? Os agentes dele param de entrar nas suas equipes até emparelhar de novo.",
+    "cancelRequest": "Cancelar solicitação",
+    "cancelConfirm": "Cancelar a solicitação de pareamento com “{name}”? Ele nunca confirmou, então a solicitação é retirada aqui e nada ficou emparelhado.",
     "statusPaired": "emparelhado",
     "statusOffline": "emparelhado · offline",
     "statusInbound": "esperando sua resposta",

@@ -66,6 +66,13 @@ export function PeerSettings() {
     if (confirmed) await perform((rpc) => rpc.call('peers.remove', { id: peer.id }))
   }
 
+  // A request the far node never answered can be withdrawn: nothing has paired, so removing the
+  // record ends it (the far side's own open request finds no counterpart when its owner answers).
+  const cancelRequest = async (peer: Peer) => {
+    const confirmed = await askConfirm({ message: t('PeerSettings.cancelConfirm', { name: peer.name }), confirm: t('PeerSettings.cancelRequest'), danger: true })
+    if (confirmed) await perform((rpc) => rpc.call('peers.remove', { id: peer.id }))
+  }
+
   // A revoked record only keeps the history: pairing the same target again starts a fresh request
   // (FR-01), which the other node's owner confirms once more.
   const readd = async (peer: Peer) => {
@@ -127,6 +134,7 @@ export function PeerSettings() {
               peer={peer}
               onConnect={() => void connect(peer)}
               connecting={connecting === peer.id}
+              onCancelRequest={() => void cancelRequest(peer)}
             />
           ))}
         </SettingsGroup>
@@ -235,13 +243,14 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
   )
 }
 
-function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onReadd, onBridgePathSave }: {
+function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onCancelRequest, onReadd, onBridgePathSave }: {
   peer: Peer
   onConfirm?: () => void
   onRefuse?: () => void
   onConnect?: () => void
   connecting?: boolean
   onRevoke?: () => void
+  onCancelRequest?: () => void
   onReadd?: () => void
   onBridgePathSave?: (path: string | null) => void
 }) {
@@ -275,6 +284,9 @@ function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, o
             )}
             {onRevoke && (
               <button type="button" className="button small" onClick={onRevoke}>{t('PeerSettings.revoke')}</button>
+            )}
+            {onCancelRequest && (
+              <button type="button" className="button small" onClick={onCancelRequest}>{t('PeerSettings.cancelRequest')}</button>
             )}
             {onReadd && (
               <button type="button" className="button small" onClick={onReadd}>{t('PeerSettings.readd')}</button>

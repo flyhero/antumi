@@ -3018,6 +3018,8 @@
     "revoke": "撤销",
     "refuseConfirm": "拒绝「{name}」的配对请求？它不会被配对。",
     "revokeConfirm": "撤销「{name}」？它的智能体将不能再加入你的团队，除非重新配对。",
+    "cancelRequest": "撤销请求",
+    "cancelConfirm": "撤销添加「{name}」的配对请求？对方还没有确认，这里会直接删掉这条记录。",
     "statusPaired": "已配对",
     "statusOffline": "已配对 · 离线",
     "statusInbound": "等你确认",

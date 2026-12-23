@@ -165,8 +165,11 @@ export class PeerService {
   }
 
   // Revoking is what a paired peer's deletion does (FR-01): the pair breaks at once, the record stays
-  // for the trail, and in-flight cross-host work follows the offline handling (T4+). A request that
-  // never paired leaves no trace to keep — refuse it instead, or it would vanish without a word.
+  // for the trail, and in-flight cross-host work follows the offline handling (T4+). A request this
+  // node itself sent goes too: nothing is paired yet, and waiting for a far node that never answers
+  // must not trap the record — cancelling it is the operator's own call. A request the far node sent
+  // is different: only this node's owner may settle it, by confirming or refusing (FR-01 双向确认),
+  // so removal refuses rather than let it vanish without a word.
   remove(id: string): Peer {
     const peer = this.peers.get(id)
     if (peer.status === 'paired') {
@@ -175,7 +178,13 @@ export class PeerService {
       this.onChanged()
       return revoked
     }
-    if (peer.status === 'disconnected') throw new Rejection('not-paired', '该节点尚未配对，请先确认或拒绝请求')
+    if (peer.status === 'disconnected' && peer.direction === 'outbound') {
+      this.peers.remove(id)
+      this.trail('peer_pair_removed', id, { direction: peer.direction })
+      this.onChanged()
+      return peer
+    }
+    if (peer.status === 'disconnected') throw new Rejection('not-paired', '该请求尚未处理，请先接受或拒绝')
     return peer
   }
 

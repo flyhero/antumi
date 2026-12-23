@@ -124,11 +124,22 @@ export async function installPeerKey(destination: string, password: string, host
     })
     const { code, stderr } = await exitOf(child, 30_000)
     if (code === 0) return { publicKeyFile: key.file, publicKey: key.line }
-    const said = stderr.toLowerCase()
-    if (said.includes('permission denied') || said.includes('no supported authentication methods')) {
+    const said = stderr.trim()
+    const low = said.toLowerCase()
+    if (low.includes('permission denied') || low.includes('no supported authentication methods')) {
       throw new Rejection('ssh-password-wrong', '密码被对方拒绝，请确认对方 SSH 账号的密码后重试')
     }
-    throw sshFailureFrom(stderr) ?? new Rejection('peer-key-install', '公钥安装失败，请在终端手动执行 ssh 登录一次后重试', stderr.trim().slice(0, 300))
+    // The real reason rides in the message: the toast shows the message only, so what the far node
+    // or ssh said has to be in it for a failed install to be diagnosable without the logs.
+    const why = said.slice(0, 200)
+    throw sshFailureFrom(stderr) ?? new Rejection(
+      'peer-key-install',
+      why.length > 0
+        ? `公钥安装失败：${why}`
+        : code === null
+          ? '本机 ssh 未能启动，公钥安装没有执行'
+          : '公钥安装失败且对方没有回传原因，请在终端手动执行 ssh 登录一次后重试'
+    )
   } finally {
     host.removeFile(askpass)
   }

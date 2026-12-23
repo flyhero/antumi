@@ -99,6 +99,14 @@ describe('installPeerKey', () => {
     await expect(installPeerKey('dev@10.0.0.2', 'pw', host)).rejects.toMatchObject({ reason: 'ssh-unreachable' })
   })
 
+  it('says what the far node answered when its side of the install failed', async () => {
+    const host = fakeHost({ spawnStderr: 'mkdir: cannot create directory ‘/home/bs0/.ssh’: Read-only file system' })
+    await expect(installPeerKey('bs0@10.0.0.2', 'pw', host)).rejects.toMatchObject({
+      reason: 'peer-key-install',
+      message: expect.stringContaining('Read-only file system')
+    })
+  })
+
   it('refuses an invalid destination before anything is spawned', async () => {
     const host = fakeHost()
     await expect(installPeerKey('-oProxyCommand=evil', 'pw', host)).rejects.toMatchObject({ reason: 'ssh-bad-destination' })

@@ -5,6 +5,8 @@ import { z } from 'zod'
 import {
   isPluginToolsServer,
   AgentProfileFields,
+  MAX_PROVIDER_ICON_BYTES,
+  providerIconDataUrlTooLarge,
   ChatCommandFields,
   ConfigTransferBundle,
   CONFIG_TRANSFER_KIND,
@@ -412,6 +414,9 @@ export class ConfigTransferService {
         continue
       }
       try {
+        if (provider.icon !== undefined && providerIconDataUrlTooLarge(provider.icon)) {
+          throw new Rejection('model-provider-icon-invalid', `图标不能超过 ${MAX_PROVIDER_ICON_BYTES / 1024} KB`)
+        }
         const previous = match.target
         const sameAddress = previous !== null && addressesOf(previous) === addressesOf(provider)
         const saved = await this.deps.providers.save(providerInput(provider, previous?.id ?? null, sameAddress ? previous : null), { allowMissingKey: true, id: provider.sourceId })

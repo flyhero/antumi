@@ -4,7 +4,6 @@ import { ChatCommandFields } from './chat-commands'
 import { DiscussionPresetFields } from './discussion-preset'
 import { McpServer } from './mcp'
 import { ModelProvider, ModelProviderId, PROVIDER_HEADER_LIMIT } from './model-provider'
-import { MAX_PROVIDER_ICON_DATA_URL_LENGTH } from './provider-icon'
 import { SquadFields } from './squad'
 
 // A file the user carries between two Antumi homes. It carries the settings the user typed, under
@@ -60,9 +59,11 @@ export const ConfigTransferModelProviderFields = ModelProvider.omit({
   id: true, hasKey: true, revision: true, createdAt: true, updatedAt: true, planUsage: true, newApiQuota: true, headers: true, icon: true
 }).extend({
   headers: z.array(z.string().trim().min(1).max(100)).max(PROVIDER_HEADER_LIMIT).default([]),
-  // Checked provider by provider on import so one corrupt icon fails only that entry, leaving the
-  // old icon and the other records alone; the size bound still keeps previews bounded.
-  icon: z.string().max(MAX_PROVIDER_ICON_DATA_URL_LENGTH).optional()
+  // Checked provider by provider on import so one corrupt or oversized icon fails only that entry,
+  // leaving the old icon and the other records alone. Size is judged at that entry before decoding,
+  // not by this schema: an oversized icon still inside the transfer budget must not reject the
+  // whole bundle.
+  icon: z.string().optional()
 })
 export type ConfigTransferModelProviderFields = z.infer<typeof ConfigTransferModelProviderFields>
 

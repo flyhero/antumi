@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentProfileFields,
   ConfigTransferBundle,
+  MAX_PROVIDER_ICON_BYTES,
   DiscussionPreset,
   DiscussionPresetFields,
   PLUGIN_TOOLS_TRANSPORT,
@@ -283,6 +284,60 @@ describe('portable config transfer', () => {
     expect(target.providers.list().find((entry) => entry.id === local.id)).toMatchObject({ name: provider.name, icon: PROVIDER_ICON })
     expect(target.providers.list().find((entry) => entry.id === second.id)).toMatchObject({ name: 'Second Relay', icon: SVG_PROVIDER_ICON })
     expect(target.providers.list()).toHaveLength(2)
+  })
+
+  it('fails only providers with an oversized or recoverable-syntax SVG icon, importing the rest and keeping old icons', async () => {
+    const source = harness()
+    const { provider } = await seedSource(source)
+    const model = { id: 'model-one', label: 'Model One', contextWindow: null, maxOutput: null, efforts: [] }
+    const second = await source.providers.save({
+      id: null, name: 'Second Relay', preset: 'custom', apiKey: 'sk-second-key', agents: ['claude'],
+      anthropic: { baseUrl: 'https://second.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+      models: [model], defaultModel: 'model-one', smallModel: 'model-one', icon: SVG_PROVIDER_ICON
+    })
+    const third = await source.providers.save({
+      id: null, name: 'Third Relay', preset: 'custom', apiKey: 'sk-third-key', agents: ['claude'],
+      anthropic: { baseUrl: 'https://third.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+      models: [model], defaultModel: 'model-one', smallModel: 'model-one', icon: SVG_PROVIDER_ICON
+    })
+    const target = harness()
+    for (const [id, name, url] of [
+      [provider.id, provider.name, 'https://gateway.example.com/anthropic'],
+      [second.id, second.name, 'https://second.example.com/anthropic'],
+      [third.id, third.name, 'https://third.example.com/anthropic']
+    ] as const) {
+      await target.providers.save({
+        id: null, name, preset: 'custom', apiKey: 'sk-local-key', agents: ['claude'],
+        anthropic: { baseUrl: url, auth: 'api_key', env: {} }, openai: null,
+        models: [model], defaultModel: 'model-one', smallModel: 'model-one', icon: SVG_PROVIDER_ICON
+      }, { id })
+    }
+    const bundle = source.service.export(['modelProviders'])
+    const oversized = `data:image/png;base64,${Buffer.alloc(MAX_PROVIDER_ICON_BYTES + 16).toString('base64')}`
+    const warnSvg = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width=24 height=24><path d="M0 0"/></svg>').toString('base64')}`
+    const incomingSecond = bundle.modelProviders.find((entry) => entry.sourceId === second.id)
+    const incomingThird = bundle.modelProviders.find((entry) => entry.sourceId === third.id)
+    if (!incomingSecond || !incomingThird) throw new Error('source providers missing')
+    incomingSecond.icon = oversized
+    incomingThird.icon = warnSvg
+    const atob = vi.spyOn(globalThis, 'atob')
+    try {
+      // The whole bundle is still valid though one icon is over the per-icon length.
+      const preview = target.service.preview(JSON.stringify(bundle))
+      const result = await target.service.import({ token: preview.token })
+      expect(result.failed).toEqual([
+        { category: 'modelProviders', sourceId: second.id, name: 'Second Relay', error: 'model-provider-icon-invalid' },
+        { category: 'modelProviders', sourceId: third.id, name: 'Third Relay', error: 'model-provider-icon-invalid' }
+      ])
+      expect(result.imported.map((entry) => entry.sourceId)).toEqual([provider.id])
+      expect(target.providers.list().find((entry) => entry.id === provider.id)).toMatchObject({ icon: PROVIDER_ICON })
+      expect(target.providers.list().find((entry) => entry.id === second.id)).toMatchObject({ name: 'Second Relay', icon: SVG_PROVIDER_ICON })
+      expect(target.providers.list().find((entry) => entry.id === third.id)).toMatchObject({ name: 'Third Relay', icon: SVG_PROVIDER_ICON })
+      // Valid icons decode; the oversized one is refused by size before any bytes are decoded.
+      expect(atob.mock.calls.every(([value]) => typeof value === 'string' && value.length < 1024)).toBe(true)
+    } finally {
+      atob.mockRestore()
+    }
   })
 
   it('keeps a same-named entry with another id, or overwrites it and remaps the references', async () => {

@@ -120,8 +120,10 @@ export function providerIconDecode(icon: string): ProviderIconData | ProviderIco
   const format = mime === PROVIDER_ICON_MIME.png ? 'png' : mime === PROVIDER_ICON_MIME.svg ? 'svg' : null
   if (!format) return 'unsupported-format'
   const body = comma < 0 ? '' : icon.slice(comma + 1)
-  if (!body || body.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return 'invalid-content'
+  if (!body) return 'invalid-content'
+  // Judge the size before scanning the base64 body, so an oversized icon is refused undecoded.
   if (BASE64_SIZE(body) > MAX_PROVIDER_ICON_BYTES) return 'too-large'
+  if (body.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return 'invalid-content'
   const bytes = decodeBase64(body)
   if (!bytes) return 'invalid-content'
   const problem = providerIconBytesProblem(bytes, format)
@@ -133,6 +135,16 @@ export function providerIconDecode(icon: string): ProviderIconData | ProviderIco
 export function providerIconProblem(icon: string): ProviderIconProblem | null {
   const decoded = providerIconDecode(icon)
   return typeof decoded === 'string' ? decoded : null
+}
+
+// Over the icon budget, read from the data URL's length before any base64 decoding. A caller that
+// must fail one oversized icon on its own checks this first instead of decoding it.
+export function providerIconDataUrlTooLarge(icon: string): boolean {
+  if (icon.length > MAX_DATA_URL_LENGTH) return true
+  const comma = icon.indexOf(',')
+  if (comma < 0) return false
+  const body = icon.slice(comma + 1)
+  return body.length > 0 && BASE64_SIZE(body) > MAX_PROVIDER_ICON_BYTES
 }
 
 // Deliberately cheap: providers are parsed on every list read and broadcast, so the shared schema

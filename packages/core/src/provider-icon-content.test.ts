@@ -58,7 +58,10 @@ describe('provider icon content validation', () => {
       '<svg xmlns="http://www.w3.org/2000/svg"></svg>junk',
       '<svg xmlns="http://www.w3.org/2000/svg" width="5000" height="24"/>',
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5000 5000"/>',
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 24"/>'
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 24"/>',
+      '<svg xmlns="http://www.w3.org/2000/svg" width=24 height=24><path d="M0 0"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect x=1/></svg>',
+      '<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 24 24"/>'
     ]
     for (const text of bad) {
       await expect(providerIconContentProblem(icon('image/svg+xml', Buffer.from(text)))).resolves.toBe('invalid-content')

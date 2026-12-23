@@ -131,16 +131,18 @@ async function pngContentProblem(bytes: Uint8Array): Promise<boolean> {
   return offset !== inflated.length
 }
 
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
+
 function svgContentProblem(bytes: Uint8Array): boolean {
   let text: string
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return true }
-  const errors: string[] = []
   try {
-    const parser = new DOMParser({ onError: (level, message) => { if (level !== 'warning') errors.push(String(message)) } })
+    // xmldom recovers from malformed markup reported as warnings; browsers refuse it, so every
+    // report fails the icon.
+    const parser = new DOMParser({ onError: () => { throw new Error('invalid SVG XML') } })
     const document = parser.parseFromString(text, 'image/svg+xml')
-    if (errors.length > 0) return true
     const root = document.documentElement
-    if (root === null || root === undefined || root.nodeName !== 'svg') return true
+    if (root === null || root === undefined || root.nodeName !== 'svg' || root.namespaceURI !== SVG_NAMESPACE) return true
     return providerIconSvgDimensionsProblem(root.getAttribute('width'), root.getAttribute('height'), root.getAttribute('viewBox'))
   } catch {
     return true

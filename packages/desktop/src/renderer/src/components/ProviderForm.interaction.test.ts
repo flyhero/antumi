@@ -394,6 +394,77 @@ describe('ProviderForm icon interactions', () => {
     expect(savedProvider.icon).toBe(NEW_SVG_ICON)
     expect(host.querySelector('img.provider-icon')?.getAttribute('src')).toBe(NEW_SVG_ICON)
   })
+
+  it('cancels a submit waiting on an icon read when switching plans, so the key is not sent to the new target', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    const placeholderKey = 'sk-placeholder-test-key'
+    const current = provider()
+    useCore.setState({
+      rpc: makeRpc((frame, client) => {
+        calls.push({ method: frame.method, params: frame.params })
+        if (frame.method === 'modelProviders.save') reply(client, frame.id, savedFrom(current, ModelProviderInput.parse(frame.params)))
+      })
+    })
+    const onDone = vi.fn()
+    const initial = { ...draftOf(current), id: null, apiKey: placeholderKey }
+    const host = mount(createElement(ProviderForm, { initial, onDone }))
+    const pending = pendingFileOf(NEW_PNG_BYTES)
+    await chooseFile(host, pending.file)
+    await click(buttonByText(host, '保存并测试'))
+    expect(calls).toEqual([])
+
+    await click(buttonByText(host, '更换'))
+    await click(buttonByText(host, '智谱'))
+    await act(async () => { pending.resolve() })
+    await settle()
+    expect(calls).toEqual([])
+    expect(onDone).not.toHaveBeenCalled()
+
+    // A new explicit submit sends the key only where that submit chose.
+    await click(buttonByText(host, '保存并测试'))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe('modelProviders.save')
+    expect(calls[0]?.params).toMatchObject({ preset: 'zhipu-glm-coding', apiKey: placeholderKey })
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not save after changing the target address while an icon read is pending', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    const placeholderKey = 'sk-placeholder-test-key'
+    const current = provider()
+    useCore.setState({
+      rpc: makeRpc((frame, client) => {
+        calls.push({ method: frame.method, params: frame.params })
+        if (frame.method === 'modelProviders.save') reply(client, frame.id, savedFrom(current, ModelProviderInput.parse(frame.params)))
+      })
+    })
+    const onDone = vi.fn()
+    const initial = { ...draftOf(current), id: null, apiKey: placeholderKey }
+    const host = mount(createElement(ProviderForm, { initial, onDone }))
+    const pending = pendingFileOf(NEW_PNG_BYTES)
+    await chooseFile(host, pending.file)
+    await click(buttonByText(host, '保存并测试'))
+    expect(calls).toEqual([])
+
+    const urlInput = [...host.querySelectorAll('input')].find((each) => each instanceof HTMLInputElement && each.type !== 'file' && each.value === 'https://relay.example.com/anthropic')
+    if (!(urlInput instanceof HTMLInputElement)) throw new Error('anthropic url input missing')
+    await setInputValue(urlInput, 'https://other.example.com/anthropic')
+    expect(calls).toEqual([])
+    await act(async () => { pending.resolve() })
+    await settle()
+    expect(calls).toEqual([])
+    expect(onDone).not.toHaveBeenCalled()
+
+    await click(buttonByText(host, '保存并测试'))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe('modelProviders.save')
+    expect(calls[0]?.params).toMatchObject({
+      apiKey: placeholderKey,
+      anthropic: { baseUrl: 'https://other.example.com/anthropic', auth: 'auth_token', env: {} },
+      icon: NEW_PNG_ICON
+    })
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('ProviderMark bad image fallback', () => {

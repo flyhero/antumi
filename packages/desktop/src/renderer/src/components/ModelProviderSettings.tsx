@@ -325,6 +325,8 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const iconInput = useRef<HTMLInputElement>(null)
   const iconOperation = useRef(0)
   const pendingIcon = useRef<{ operation: number; result: ReturnType<typeof loadProviderIconFile> } | null>(null)
+  const submitOperation = useRef(0)
+  const waitingForIcon = useRef(false)
   const closed = useRef(false)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [picking, setPicking] = useState(choosing && initial.id === null)
@@ -354,6 +356,14 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     iconOperation.current += 1
     pendingIcon.current = null
   }
+  // A submit waiting on an icon read has not been sent yet: changing where the key would go cancels
+  // it, so the key only goes where an explicit submit confirmed it.
+  const cancelWaitingSubmit = () => {
+    if (!waitingForIcon.current) return
+    waitingForIcon.current = false
+    submitOperation.current += 1
+    setSaving(false)
+  }
   const set = (patch: Partial<Draft>) => updateDraft((current) => ({ ...current, ...patch }))
   const pickIcon = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -377,6 +387,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   }
   const close = () => {
     closed.current = true
+    waitingForIcon.current = false
     cancelIconRead()
     onDone(null)
   }
@@ -425,11 +436,16 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
 
   // Picking a preset starts its form over; the key typed so far stays.
   const pick = (next: Choice) => {
+    cancelWaitingSubmit()
     cancelIconRead()
     setDraft((current) => ({ ...draftOfChoice(next), apiKey: current.apiKey }))
     setIconError(null)
     setPicking(false)
     setAllRows(false)
+  }
+  const setTarget = (patch: Partial<Draft>) => {
+    cancelWaitingSubmit()
+    set(patch)
   }
   const setRows = (update: (rows: readonly ModelRow[]) => readonly ModelRow[]) => setDraft((current) => withRows(current, update(current.rows)))
   const setCell = (key: string, patch: Partial<ModelRow>) => setRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
@@ -453,24 +469,33 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     event?.preventDefault()
     if (!ready || saving || closed.current) return
     setSaving(true)
-    // A picked icon is still being checked and decoded: save only once it settles so the new icon
-    // is what is sent, or nothing is sent when it is invalid. Anything that replaced or removed it
-    // meanwhile supersedes this read.
-    while (pendingIcon.current) {
-      const pending = pendingIcon.current
-      const loaded = await pending.result
-      if (closed.current) return
-      if (pending.operation !== iconOperation.current) continue
-      pendingIcon.current = null
-      if (!loaded.ok) {
-        setIconError(providerIconProblemText(loaded.problem))
-        setSaving(false)
-        return
+    const operation = ++submitOperation.current
+    // What was confirmed at submit time, never a draft changed while the icon read was pending.
+    let current = draftRef.current
+    waitingForIcon.current = true
+    try {
+      // A picked icon is still being checked and decoded: save only once it settles so the new icon
+      // is what is sent, or nothing is sent when it is invalid. Anything that replaced or removed it
+      // meanwhile supersedes this read.
+      while (pendingIcon.current) {
+        const pending = pendingIcon.current
+        const loaded = await pending.result
+        if (closed.current || operation !== submitOperation.current) return
+        if (pending.operation !== iconOperation.current) continue
+        pendingIcon.current = null
+        if (!loaded.ok) {
+          setIconError(providerIconProblemText(loaded.problem))
+          setSaving(false)
+          return
+        }
+        current = { ...current, icon: loaded.icon, iconEdited: true }
+        updateDraft((draft) => ({ ...draft, icon: loaded.icon, iconEdited: true }))
+        setIconError(null)
       }
-      updateDraft((current) => ({ ...current, icon: loaded.icon, iconEdited: true }))
-      setIconError(null)
+    } finally {
+      if (operation === submitOperation.current) waitingForIcon.current = false
     }
-    const current = draftRef.current
+    if (closed.current || operation !== submitOperation.current) return
     const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(current, canExtras, canImages, canGemini, canQuota, canWebSocket, canIcon)))
     if (closed.current) return
     setSaving(false)
@@ -485,31 +510,31 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     <>
       <label className="chat-command-field">
         <span>{t('ModelProviderSettings.anthropicUrl')}</span>
-        <input className="input mono" value={draft.anthropicUrl} onChange={(event) => set({ anthropicUrl: event.target.value })} placeholder="https://api.example.com/anthropic" spellCheck={false} />
+        <input className="input mono" value={draft.anthropicUrl} onChange={(event) => setTarget({ anthropicUrl: event.target.value })} placeholder="https://api.example.com/anthropic" spellCheck={false} />
         <span className="chat-command-hint">{t('ModelProviderSettings.anthropicUrlHint')}</span>
       </label>
       {draft.anthropicUrl.trim() && (
         <div className="chat-command-field">
           <span id={authId}>{t('ModelProviderSettings.keyHeader')}</span>
-          <Segmented labelId={authId} value={draft.anthropicAuth} options={[{ value: 'auth_token', label: 'Authorization: Bearer' }, { value: 'api_key', label: 'x-api-key' }]} onChange={(anthropicAuth) => set({ anthropicAuth })} />
+          <Segmented labelId={authId} value={draft.anthropicAuth} options={[{ value: 'auth_token', label: 'Authorization: Bearer' }, { value: 'api_key', label: 'x-api-key' }]} onChange={(anthropicAuth) => setTarget({ anthropicAuth })} />
         </div>
       )}
       {canGemini && (
         <>
           <label className="chat-command-field">
             <span>{t('ModelProviderSettings.geminiUrl')}</span>
-            <input className="input mono" value={draft.geminiUrl} onChange={(event) => set({ geminiUrl: event.target.value })} placeholder="https://generativelanguage.googleapis.com" spellCheck={false} />
+            <input className="input mono" value={draft.geminiUrl} onChange={(event) => setTarget({ geminiUrl: event.target.value })} placeholder="https://generativelanguage.googleapis.com" spellCheck={false} />
             <span className="chat-command-hint">{t('ModelProviderSettings.geminiUrlHint')}</span>
           </label>
           {draft.geminiUrl.trim() && (
             <>
               <div className="chat-command-field">
                 <span id={geminiAuthId}>{t('ModelProviderSettings.keyHeader')}</span>
-                <Segmented labelId={geminiAuthId} value={draft.geminiAuth} options={[{ value: 'api_key', label: 'x-goog-api-key' }, { value: 'auth_token', label: 'Authorization: Bearer' }]} onChange={(geminiAuth) => set({ geminiAuth })} />
+                <Segmented labelId={geminiAuthId} value={draft.geminiAuth} options={[{ value: 'api_key', label: 'x-goog-api-key' }, { value: 'auth_token', label: 'Authorization: Bearer' }]} onChange={(geminiAuth) => setTarget({ geminiAuth })} />
               </div>
               <div className="chat-command-field">
                 <span id={geminiProxyId}>{t('ModelProviderSettings.geminiProxy')}</span>
-                <Segmented labelId={geminiProxyId} value={draft.geminiProxy} options={[{ value: 'follow', label: t('ModelProviderSettings.geminiProxyFollow') }, { value: 'direct', label: t('ModelProviderSettings.geminiProxyDirect') }]} onChange={(geminiProxy) => set({ geminiProxy })} />
+                <Segmented labelId={geminiProxyId} value={draft.geminiProxy} options={[{ value: 'follow', label: t('ModelProviderSettings.geminiProxyFollow') }, { value: 'direct', label: t('ModelProviderSettings.geminiProxyDirect') }]} onChange={(geminiProxy) => setTarget({ geminiProxy })} />
                 <span className="chat-command-hint">{t('ModelProviderSettings.geminiProxyHint')}</span>
               </div>
             </>
@@ -518,11 +543,11 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
       )}
       <label className="chat-command-field">
         <span>{t('ModelProviderSettings.responsesUrl')}</span>
-        <input className="input mono" value={draft.responsesUrl} onChange={(event) => set({ responsesUrl: event.target.value })} placeholder="https://api.example.com/v1" spellCheck={false} />
+        <input className="input mono" value={draft.responsesUrl} onChange={(event) => setTarget({ responsesUrl: event.target.value })} placeholder="https://api.example.com/v1" spellCheck={false} />
       </label>
       <label className="chat-command-field">
         <span>{t('ModelProviderSettings.chatUrl')}</span>
-        <input className="input mono" value={draft.chatUrl} onChange={(event) => set({ chatUrl: event.target.value })} placeholder="https://api.example.com/v1" spellCheck={false} />
+        <input className="input mono" value={draft.chatUrl} onChange={(event) => setTarget({ chatUrl: event.target.value })} placeholder="https://api.example.com/v1" spellCheck={false} />
         <span className="chat-command-hint">{badUrls.length ? t('ModelProviderSettings.badUrl') : t('ModelProviderSettings.openaiUrlHint')}</span>
       </label>
     </>

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ModelProvider, ModelProviderInput } from './model-provider'
 import {
   MAX_PROVIDER_ICON_BYTES, ProviderIcon,
-  providerIconBytesProblem, providerIconDataUrl, providerIconFormatOf, providerIconProblem, providerIconSvgDimensionsProblem
+  providerIconBytesProblem, providerIconDataUrl, providerIconDataUrlTooLarge, providerIconFormatOf, providerIconProblem, providerIconSvgDimensionsProblem
 } from './provider-icon'
 
 // A 1×1 PNG and a small brand mark with a BOM, declaration, comment and internal gradient reference.
@@ -23,6 +23,17 @@ describe('provider icon validation', () => {
     const largest = Buffer.concat([PNG, Buffer.alloc(MAX_PROVIDER_ICON_BYTES - PNG.length)])
     expect(providerIconProblem(dataUrl('image/png', largest))).toBeNull()
     expect(providerIconProblem(dataUrl('image/png', Buffer.concat([largest, Buffer.from([0])])))).toBe('too-large')
+  })
+
+  it('judges the data URL size before decoding, using both its length and the base64 byte count', () => {
+    const largest = Buffer.concat([PNG, Buffer.alloc(MAX_PROVIDER_ICON_BYTES - PNG.length)])
+    expect(providerIconDataUrlTooLarge(dataUrl('image/png', largest))).toBe(false)
+    expect(providerIconDataUrlTooLarge(dataUrl('image/png', Buffer.concat([largest, Buffer.from([0])])))).toBe(true)
+    // This PNG's URL is shorter than an SVG's maximum length but its bytes still exceed the limit.
+    const overBytes = dataUrl('image/png', Buffer.concat([PNG, Buffer.alloc(MAX_PROVIDER_ICON_BYTES - PNG.length + 1)]))
+    expect(overBytes.length).toBeLessThan('data:image/svg+xml;base64,'.length + Math.ceil(MAX_PROVIDER_ICON_BYTES / 3) * 4)
+    expect(providerIconDataUrlTooLarge(overBytes)).toBe(true)
+    expect(providerIconDataUrlTooLarge(pngIcon)).toBe(false)
   })
 
   it('refuses other formats, malformed base64 and empty files in the shared checks', () => {

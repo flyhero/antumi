@@ -192,7 +192,7 @@ function GeneralSettings() {
 
 // The model one agent does small jobs with: its cheapest by default, which the first option names, or
 // one the user picked from its catalog.
-function QuickModelPicker({ agent }: { agent: AgentKind }) {
+export function QuickModelPicker({ agent }: { agent: AgentKind }) {
   const [providerId, setProviderId] = useState<string | null>(null)
   const providers = servingProviders(useCore((state) => state.modelProviders), agent)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === providerId))
@@ -215,7 +215,10 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
   const hasProviders = agentDescriptor(agent).capabilities.modelProviders.length > 0
   const pick = (value: string) => {
     if (provider) {
-      void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
+      // Leave icon out: only the small model is changed here, so another client's newer or removed
+      // icon stays instead of this snapshot's copy being written back.
+      const { icon: _icon, ...settings } = provider
+      void perform((rpc) => rpc.call('modelProviders.save', { ...settings, apiKey: null, smallModel: value }))
       return
     }
     const { [agent]: _gone, ...rest } = usePreferences.getState().quickModels

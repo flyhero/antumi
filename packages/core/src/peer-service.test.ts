@@ -157,6 +157,27 @@ describe('PeerService', () => {
     expect(store.list().filter((peer) => peer.target === 'me@laptop')).toHaveLength(1)
   })
 
+  it('brings a dropped pairing back on reconnect without asking the owner again (FR-06)', () => {
+    const requestId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const first = inbound({ requestId })
+    service.confirm({ requestId: first.id, nodeId: 'node-a', publicKeyFingerprint: 'fp-a' })
+    service.markDisconnected(first.id)
+    now += 5_000
+    // The far node reconnects: the same identity gets the pair back at once, never a new request.
+    const back = inbound({ requestId })
+    expect(back.status).toBe('paired')
+    expect(store.get(first.id).lastContactAt).toBe(now)
+  })
+
+  it('keeps an unconfirmed inbound request waiting for the owner on a second dial', () => {
+    const requestId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const first = inbound({ requestId })
+    expect(first.status).toBe('disconnected')
+    const again = inbound({ requestId })
+    expect(again.status).toBe('disconnected')
+    expect(store.get(first.id).lastContactAt).toBeNull()
+  })
+
   it('refuses a reconnect whose hello identity differs from the held record (FR-10)', () => {
     inbound({ requestId: '99999999-9999-4999-9999-999999999999' })
     expect(() => inbound({ requestId: '99999999-9999-4999-9999-999999999999', identity: { nodeId: 'node-other', publicKeyFingerprint: 'fp-other' } })).toThrow(/node-id-mismatch|身份/)

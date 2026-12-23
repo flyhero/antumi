@@ -2958,6 +2958,7 @@
     "refuseConfirm": "Refuse the pairing request from “{name}”? It stays unpaired.",
     "revokeConfirm": "Revoke “{name}”? Its agents stop joining your teams until it pairs again.",
     "statusPaired": "paired",
+    "statusOffline": "paired · offline",
     "statusInbound": "waiting for your answer",
     "statusOutbound": "waiting on the other computer",
     "statusRevoked": "revoked",

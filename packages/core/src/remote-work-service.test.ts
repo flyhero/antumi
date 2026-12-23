@@ -124,6 +124,32 @@ describe('RemoteWorkService', () => {
     expect(swept[0]?.error?.reason).toBe('timeout')
   })
 
+  it('starts a queued work when its channel comes back, and only from the queue (FR-06)', () => {
+    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    peerService.confirm({ requestId: offline.id, nodeId: 'node-lab', publicKeyFingerprint: 'fp-lab' })
+    service.setReachable(offline.id, false)
+    const queued = dispatch({ peerId: offline.id })
+    expect(queued.state).toBe('queued')
+    const started = service.start(queued.id)
+    expect(started.state).toBe('running')
+    expect(() => service.start(queued.id)).toThrow(/排队|not-queued/)
+  })
+
+  it('times out a queued work even when its peer shows paired again without a forward', () => {
+    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    peerService.confirm({ requestId: offline.id, nodeId: 'node-lab', publicKeyFingerprint: 'fp-lab' })
+    service.setReachable(offline.id, false)
+    const queued = dispatch({ peerId: offline.id })
+    // The channel came back (paired) but the work was never forwarded: it still may not sit in the
+    // queue forever past its timeout (FR-06).
+    service.setReachable(offline.id, true)
+    now = 1_000 + 5 * 60_000
+    const swept = service.sweep()
+    expect(swept.map((work) => work.id)).toEqual([queued.id])
+    expect(swept[0]?.state).toBe('failed')
+    expect(swept[0]?.error?.reason).toBe('timeout')
+  })
+
   it('takes the queue timeout from the options', () => {
     const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
     peerService.confirm({ requestId: offline.id, nodeId: 'node-lab', publicKeyFingerprint: 'fp-lab' })
@@ -179,6 +205,25 @@ describe('RemoteWorkService', () => {
     expect(delivered.git?.commits).toBe(2)
     expect(delivered.result).toBe('done')
     expect(audit.list({ kind: 'remote_work_dispatched', peerId })).toHaveLength(1)
+  })
+
+  it('turns a completed work delivered once its result reaches the leader, so a send-back can reopen it (FR-05)', () => {
+    const work = dispatch()
+    service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
+    const source = service.deliverySource()
+    source.acknowledge(source.pending(id(3)))
+    expect(works.get(work.id)).toMatchObject({ state: 'delivered', delivered: true })
+    // Only a delivered work accepts the leader's word back (HC-03).
+    expect(service.sendBack(work.id, '再改一下').state).toBe('running')
+  })
+
+  it('keeps a failed result terminal when it is acknowledged, only marking it delivered', () => {
+    const work = dispatch()
+    service.fail(work.id, { reason: 'refused', detail: '拒绝' })
+    const source = service.deliverySource()
+    source.acknowledge(source.pending(id(3)))
+    expect(works.get(work.id)).toMatchObject({ state: 'failed', delivered: true })
+    expect(() => service.sendBack(work.id, '继续')).toThrow(/待验收/)
   })
 
   it('settles a delivered work as completed and marks it delivered when the leader accepts', () => {

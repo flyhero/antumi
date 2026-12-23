@@ -240,8 +240,8 @@ export function SyncedSquadCard({ copy, onOpen }: { copy: SyncedTeamCopy; onOpen
   const leader = leaderOf(resolved)
   const others = resolved.members.filter((member) => member !== leader)
   const shownOthers = others.length > ORG_SEATS ? others.slice(0, ORG_SEATS - 1) : others
-  const origin = peers.find((peer) => peer.id === team.originPeerId)
-  const originName = origin?.name ?? team.originPeerId
+  const origin = peers.find((peer) => peer.nodeId === team.originPeerId)
+  const originName = origin?.name ?? team.originPeerId.slice(0, 8)
   return (
     <li>
       <button type="button" className="squad-card" onClick={onOpen}>
@@ -303,8 +303,8 @@ export function SyncedMemberDetail({ member, leader, peers, originName }: { memb
 export function SyncedSquadOverview({ copy, peers, onBack }: { copy: SyncedTeamCopy; peers: readonly Peer[]; onBack(): void }) {
   const { team } = copy
   const [opened, setOpened] = useState<string | null>(team.leaderId)
-  const origin = peers.find((peer) => peer.id === team.originPeerId)
-  const originName = origin?.name ?? team.originPeerId
+  const origin = peers.find((peer) => peer.nodeId === team.originPeerId)
+  const originName = origin?.name ?? team.originPeerId.slice(0, 8)
   const leader = team.members.find((member) => member.id === team.leaderId) ?? null
   const others = team.members.filter((member) => member.id !== team.leaderId)
   const selected = team.members.find((member) => member.id === opened) ?? leader

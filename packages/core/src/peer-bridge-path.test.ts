@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareBridgeFolders, newestBridgeFolder, resolveBridgeCommand } from './peer-bridge-path'
+import { bridgeScriptFromProbe, compareBridgeFolders, newestBridgeFolder, resolveBridgeCommand } from './peer-bridge-path'
 
 // The newest folder is picked locally, not with the target's `sort -V`: a macOS peer has BSD sort,
 // which has no `-V` (M-3). These two pure functions carry that logic so it can be tested on any host.
@@ -16,6 +16,26 @@ describe('newestBridgeFolder', () => {
 
   it('ignores blank lines and surrounding whitespace', () => {
     expect(newestBridgeFolder('  1.0.0-a  \n\n  1.2.0-b\n')).toBe('1.2.0-b')
+  })
+})
+
+// The probe's answer: the target's own home (an absolute path), then its archive folders. The
+// parsed script must be absolute — a `~` would be single-quoted into a literal path by ssh (FR-01).
+describe('bridgeScriptFromProbe', () => {
+  it('joins the target home with its newest archive folder as an absolute path', () => {
+    const answer = 'ANTUMI_HOME=/home/dev\n0.9.0-def\n0.10.0-abc\n'
+    expect(bridgeScriptFromProbe(answer)).toBe('/home/dev/.antumi/backend/0.10.0-abc/peer-bridge.mjs')
+  })
+
+  it('ignores a login banner before the marked home line', () => {
+    const answer = 'Welcome to Ubuntu\nLast login: yesterday\nANTUMI_HOME=/Users/dev/\n1.2.0-a\n'
+    expect(bridgeScriptFromProbe(answer)).toBe('/Users/dev/.antumi/backend/1.2.0-a/peer-bridge.mjs')
+  })
+
+  it('returns null when the target holds no archive or the home is not absolute', () => {
+    expect(bridgeScriptFromProbe('ANTUMI_HOME=/home/dev\n')).toBeNull()
+    expect(bridgeScriptFromProbe('ANTUMI_HOME=relative\n1.2.0-a\n')).toBeNull()
+    expect(bridgeScriptFromProbe('')).toBeNull()
   })
 })
 

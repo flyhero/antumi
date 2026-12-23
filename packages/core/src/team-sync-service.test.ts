@@ -64,6 +64,28 @@ describe('TeamSyncService', () => {
     expect(dropped.acceptedVersion).toBe(3)
   })
 
+  it('drops an older push before touching the local agent config or versions (RK-08/HC-05)', () => {
+    const applied: { memberId: string; version: number }[] = []
+    const configured = new TeamSyncService(teams, permissions, audit, {
+      now: () => now,
+      agentConfig: () => ({ externalVersion: 1, offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' }),
+      applyAgentConfig: (member, version) => applied.push({ memberId: member.id, version })
+    })
+    const v3 = team({ version: 3 })
+    configured.push(v3)
+    expect(applied).toHaveLength(1)
+    // A late push of an older version carries a different (stale) agent config; it must not be
+    // applied to the profile nor advance anything, the newer copy stays.
+    const stale = configured.push({
+      ...v3, version: 2,
+      members: v3.members.map((member) => member.id === id(3) ? { ...member, model: 'gpt-old' } : member)
+    })
+    expect(stale.acceptedVersion).toBe(3)
+    expect(applied).toHaveLength(1)
+    expect(configured.get(id(1))?.team.version).toBe(3)
+    expect(audit.list({ kind: 'remote_config_synced' })).toHaveLength(1)
+  })
+
   it('carries the coordination mode inside the whitelist (FR-09)', () => {
     const base = team()
     const pushed = service.push({ ...base, members: base.members.map((member, index) => index === 1 ? { ...member, coordinator: true } : member) })
@@ -213,7 +235,7 @@ describe('TeamSyncService config authority (HC-05)', () => {
       members: [
         base.members[0]!,
         base.members[1]!,
-        { id: id(5), name: 'Other', agent: 'codex', model: null, effort: null, capability: 'develop', nodeId: id(10), allowRemoteEdit: true }
+        { id: id(5), name: 'Other', agent: 'codex', role: '', model: null, effort: null, capability: 'develop', nodeId: id(10), allowRemoteEdit: true }
       ]
     }, { localPeerId: id(9) })
     expect(pushed.team.members).toHaveLength(3)

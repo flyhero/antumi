@@ -207,10 +207,12 @@ function RemoteWorkRow({ run, work, peers }: { run: SquadRun; work: RemoteWork; 
       {settled && (
         <div className="squad-work-detail">
           {work.result && <div className="squad-work-result"><ChatMarkdown text={work.result} /></div>}
-          <div className="squad-work-detail-actions">
-            <input className="input" value={text} maxLength={4000} placeholder={t('SquadWorkPanel.sendBackPlaceholder')} onChange={(event) => setText(event.target.value)} />
-            <button type="button" className="button ghost" disabled={!text.trim()} onClick={() => { const sent = text.trim(); setText(''); void perform((rpc) => rpc.call('remoteWorks.sendBack', { id: work.id, text: sent })) }}>{t('SquadWorkPanel.sendBack')}</button>
-          </div>
+          {work.state === 'delivered' && (
+            <div className="squad-work-detail-actions">
+              <input className="input" value={text} maxLength={4000} placeholder={t('SquadWorkPanel.sendBackPlaceholder')} onChange={(event) => setText(event.target.value)} />
+              <button type="button" className="button ghost" disabled={!text.trim()} onClick={() => { const sent = text.trim(); setText(''); void perform((rpc) => rpc.call('remoteWorks.sendBack', { id: work.id, text: sent })) }}>{t('SquadWorkPanel.sendBack')}</button>
+            </div>
+          )}
         </div>
       )}
     </li>

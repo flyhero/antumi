@@ -50,6 +50,17 @@ describe('PeerChannelHub', () => {
     expect(spawned).toHaveLength(0)
   })
 
+  it('hands concurrent channel() callers one transport instead of opening two channels', async () => {
+    const { host } = fakeHost()
+    const peers = {
+      get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
+    } as unknown as PeerService
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+    const [first, second] = await Promise.all([hub.channel('peer-1'), hub.channel('peer-1')])
+    expect(first).toBe(second)
+    await hub.close()
+  })
+
   it('writes the config as the first line of stdin when it spawns', async () => {
     const { host, spawned, written } = fakeHost()
     const peers = {

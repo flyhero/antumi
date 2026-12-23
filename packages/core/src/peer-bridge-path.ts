@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process'
-import { nodePeerSshHost, remoteCommand, sshArgs, validSshDestination } from './peer-ssh'
+import type { ChildProcess } from 'node:child_process'
+import { nodePeerSshHost, remoteCommand, sshArgs, sshExecutable, validSshDestination } from './peer-ssh'
 
 // Where the peer bridge lives on the target machine (design-T9b §5.2): the backend archive the
 // target already holds, `~/.antumi/backend/<version>-<sha>/peer-bridge.mjs`. The initiator does not
@@ -7,10 +7,14 @@ import { nodePeerSshHost, remoteCommand, sshArgs, validSshDestination } from './
 // target without one has no Antumi backend, and the pairing reports that with a pointer to the
 // manual path in the settings page.
 
-// The probe: only list the archive folders. The newest is picked here, locally — `sort -V` is a GNU
-// extension that BSD sort (macOS) lacks, so putting the version sort on the target would break a
-// macOS peer that has no GNU coreutils (PRD §八 requires both Linux and macOS targets).
-const PROBE_COMMAND = 'ls -1 ~/.antumi/backend 2>/dev/null'
+// The probe: the target's home, then its archive folders. The path must be absolute: every argv
+// word the bridge is started with is single-quoted (peer-ssh remoteCommand), so neither `~` nor
+// `$HOME` reaches the program as the target's home. The home line is marked so a login banner or
+// MOTD on stdout is never mistaken for it. The newest folder is picked here, locally — `sort -V`
+// is a GNU extension that BSD sort (macOS) lacks, so putting the version sort on the target would
+// break a macOS peer that has no GNU coreutils (PRD §八 requires both Linux and macOS targets).
+const PROBE_COMMAND = 'printf "ANTUMI_HOME=%s\\n" "$HOME"; ls -1 "$HOME/.antumi/backend" 2>/dev/null'
+const PROBE_HOME_MARKER = 'ANTUMI_HOME='
 
 // Compares version-like folder names (`<version>-<sha>`) the way version sort does: digit runs read
 // as numbers, so 0.10.x follows 0.9.x, while a plain lexical sort would put it before. Non-digit
@@ -32,23 +36,43 @@ export function compareBridgeFolders(a: string, b: string): number {
   return 0
 }
 
-// The newest folder the probe listed, or null when there were none.
+// The newest archive folder the probe listed, or null when there were none.
 export function newestBridgeFolder(listing: string): string | null {
   const folders = listing.split('\n').map((line) => line.trim()).filter((line) => line.length > 0)
   if (folders.length === 0) return null
   return folders.sort(compareBridgeFolders).at(-1) ?? null
 }
 
-// The newest archive folder under ~/.antumi/backend, or null when the target holds none. The probe
+// The absolute bridge script path in the probe's answer: the marked home line, then the archive
+// folder names listed after it. Null when the home or the folders are missing.
+export function bridgeScriptFromProbe(answer: string): string | null {
+  const lines = answer.split('\n').map((line) => line.trim()).filter((line) => line.length > 0)
+  const marker = lines.findIndex((line) => line.startsWith(PROBE_HOME_MARKER))
+  if (marker === -1) return null
+  const markerLine = lines[marker]
+  if (!markerLine) return null
+  const home = markerLine.slice(PROBE_HOME_MARKER.length)
+  if (!home.startsWith('/')) return null
+  const folder = newestBridgeFolder(lines.slice(marker + 1).join('\n'))
+  return folder ? `${home.replace(/\/+$/, '')}/.antumi/backend/${folder}/peer-bridge.mjs` : null
+}
+
+// The newest bridge script under ~/.antumi/backend, or null when the target holds none. The probe
 // runs over the system ssh with the peer channel's own arguments, so a target that refuses a
 // connection fails the probe rather than hanging.
-export async function probeBridgeFolder(destination: string): Promise<string | null> {
+export async function probeBridgeScript(destination: string): Promise<string | null> {
   if (!validSshDestination(destination)) throw new Error('ssh-bad-destination')
   const host = nodePeerSshHost()
-  const file = host.platform === 'win32' ? null : '/usr/bin/ssh'
-  if (!file || !host.isFile(file)) throw new Error('ssh-not-found')
+  const file = sshExecutable(host)
+  if (!file) throw new Error('ssh-not-found')
   return new Promise((resolve, reject) => {
-    const child = spawn(file, sshArgs(destination, remoteCommand(['/bin/sh', '-c', PROBE_COMMAND])), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let child: ChildProcess
+    try {
+      child = host.spawn(file, sshArgs(destination, remoteCommand(['/bin/sh', '-c', PROBE_COMMAND])), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    } catch (error) {
+      reject(error)
+      return
+    }
     let out = ''
     let err = ''
     child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
@@ -57,7 +81,7 @@ export async function probeBridgeFolder(destination: string): Promise<string | n
     child.on('exit', (code) => {
       // ssh's own failures exit 255; an empty answer means the target holds no archive.
       if (code !== 0 && code !== null) { reject(new Error(`peer-bridge-probe: ${err.trim() || `ssh exited ${code}`}`)); return }
-      resolve(newestBridgeFolder(out))
+      resolve(bridgeScriptFromProbe(out))
     })
   })
 }
@@ -67,7 +91,7 @@ export async function probeBridgeFolder(destination: string): Promise<string | n
 // and the settings page carries one (design-T9b §5.2, the fallback the PRD asks for).
 export async function resolveBridgeCommand(destination: string, manual?: string | null): Promise<string[]> {
   if (manual && manual.trim().length > 0) return ['/usr/bin/env', 'node', manual.trim()]
-  const folder = await probeBridgeFolder(destination)
-  if (!folder) throw new Error('peer-bridge-missing')
-  return ['/usr/bin/env', 'node', `~/.antumi/backend/${folder}/peer-bridge.mjs`]
+  const script = await probeBridgeScript(destination)
+  if (!script) throw new Error('peer-bridge-missing')
+  return ['/usr/bin/env', 'node', script]
 }

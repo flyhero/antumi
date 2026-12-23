@@ -162,16 +162,13 @@ export function startRpcServer(options: {
     if (connection.peer?.revoked) {
       return errorFrame(id, RPC_ERROR.rejected, 'This node is no longer paired', 'peer-revoked')
     }
-    // Before any handler: a paired node's request that its side of the pairing may not make never
-    // reaches one (FR-07).
-    if (connection.peer && !peerMayCall(method, connection.peer.direction)) {
-      return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to this node`, 'peer-not-allowed')
-    }
     if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')
     }
     try {
-      // The replay gate reads the envelope from the raw params before zod strips it (FR-10).
+      // The replay gate reads the envelope from the raw params before zod strips it (FR-10). It
+      // runs before the side/whitelist refusal so a call the peer may not make still advances its
+      // sequence here; otherwise a burst of refused calls would open a gap the sender never sees.
       if (connection.peer && options.peerGuard && params !== null && typeof params === 'object' && !Array.isArray(params)) {
         options.peerGuard.checkSequence(
           connection.peer.peerId, method,
@@ -179,6 +176,11 @@ export function startRpcServer(options: {
           'seq' in params ? params.seq : undefined,
           'sentAt' in params ? params.sentAt : undefined
         )
+      }
+      // Before any handler: a paired node's request that its side of the pairing may not make never
+      // reaches one (FR-07).
+      if (connection.peer && !peerMayCall(method, connection.peer.direction)) {
+        return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to this node`, 'peer-not-allowed')
       }
       const result = await dispatch(method, params, connection)
       const frame = JSON.stringify({ jsonrpc: '2.0', id, result })

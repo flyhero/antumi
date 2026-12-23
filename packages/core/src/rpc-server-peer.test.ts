@@ -169,4 +169,24 @@ describe('replay gate on peer connections (FR-10)', () => {
       await client.closed
     }
   })
+
+  it('advances the peer sequence for a call its side may not make, so a later allowed call is not a gap', async () => {
+    const client = await connectRpc(coreUrl({ port: server.port, token: 'test-token' }))
+    onHello = (connection) => { connection.peer = { peerId, direction: 'initiator', nodeId: 'node-b' } }
+    try {
+      await client.call('system.hello', { protocolVersion: PROTOCOL_VERSION })
+      const fields = { squadRunId: id(2), memberId: id(3), peerId, ref: 'x-1', instruction: 'go', capability: 'develop' as const }
+      const at = Date.now()
+      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 1, sentAt: at })).resolves.toMatchObject({ id: id(1) })
+      // Refused methods still consumed the sender's sequence: 100 of them must not open a gap the
+      // replay gate later reads as a stale sequence (FR-10).
+      for (let seq = 2; seq <= 101; seq++) {
+        await expect(client.call('tasks.list', { epoch: 'boot-a', seq, sentAt: at + seq } as never)).rejects.toMatchObject({ reason: 'peer-not-allowed' })
+      }
+      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 102, sentAt: at + 102 })).resolves.toMatchObject({ id: id(1) })
+    } finally {
+      client.close()
+      await client.closed
+    }
+  })
 })

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import {
-  DEFAULT_APPROVAL_WAIT_MS, autoConfirmReason, checkWaitTransition,
+  DEFAULT_APPROVAL_WAIT_MS, autoConfirmReason, checkWaitTransition, remoteWorkOpen, remoteWorkStateAllows,
   type RemoteWaitKind, type RemoteWaitMode, type RemoteWaitState, type RemoteWaitUpdate,
-  type RemoteWorkWait
+  type RemoteWork, type RemoteWorkWait, type RemoteWorkState
 } from '@antumi/protocol'
 import { PeerAuditStore } from './peer-audit-store'
 import { RemoteWorkStore } from './remote-work-store'
@@ -116,7 +116,9 @@ export class RemoteWorkWaitService {
   handle(workId: string): RemoteWorkWait {
     const wait = this.open(workId)
     const settled = this.settle(wait, 'handled')
-    this.works.patch(workId, { state: 'running' })
+    // A late answer never reopens a work that already ended (FR-09 state machine): the wait still
+    // closes, the terminal work keeps its state.
+    this.moveWork(workId, 'running')
     this.trail(wait, wait.kind === 'approval' ? 'approval_handled' : 'question_answered', 'handled', 'executor')
     return settled
   }
@@ -127,9 +129,21 @@ export class RemoteWorkWaitService {
     const wait = this.open(workId)
     if (wait.kind !== 'question') throw new Rejection('not-question', '只有提问可以转交发起方，审批必须由远端主人类处理')
     const settled = this.save({ ...this.settle(wait, 'handled'), forwardedAt: this.now() })
-    this.works.patch(workId, { state: 'running' })
+    this.moveWork(workId, 'running')
     this.trail(wait, 'question_forwarded', 'forwarded', 'executor')
     return settled
+  }
+
+  // The work ended elsewhere (cancelled, settled, refused): its open wait closes quietly, with no
+  // work change and no timeout notice, so a later sweep cannot act on a finished work.
+  close(workId: string): RemoteWorkWait | null {
+    const wait = this.store.waiting(workId)
+    if (!wait) return null
+    try {
+      return this.settle(wait, 'handled')
+    } catch {
+      return null
+    }
   }
 
   // A question forwarded by the remote owner shows up as a card on the initiator (FR-04, D8①):
@@ -164,9 +178,12 @@ export class RemoteWorkWaitService {
     const wait = this.open(workId)
     if (wait.mode !== 'wait') throw new Rejection('not-waiting', '自动确认模式不等待超时')
     const settled = this.settle(wait, 'expired')
-    this.works.patch(workId, { state: 'failed', error: { reason: 'timeout', detail: '等待远端主人类处理超时' } })
-    this.trail(wait, 'remote_work_failed', 'expired', 'system')
-    this.notify(wait, 'expired')
+    // A work that already ended (cancelled by the leader, settled elsewhere) keeps its terminal
+    // state; the wait closes without rewriting it or sending a timeout notice.
+    if (this.moveWork(workId, 'failed', { error: { reason: 'timeout', detail: '等待远端主人类处理超时' } })) {
+      this.trail(wait, 'remote_work_failed', 'expired', 'system')
+      this.notify(wait, 'expired')
+    }
     return settled
   }
 
@@ -178,13 +195,14 @@ export class RemoteWorkWaitService {
     const settled = this.settle(wait, 'autoConfirmed', this.now())
     // `autoConfirmed` is terminal: the preset result is delivered to the leader through the work's
     // result source, so the leader sees why the work ended instead of an empty hang (PRD 九/HC-03).
-    this.works.patch(workId, {
-      state: 'autoConfirmed',
+    // A work already terminal keeps its own state.
+    if (this.moveWork(workId, 'autoConfirmed', {
       result: autoConfirmReason(wait.kind),
       error: { reason: 'timeout', detail: autoConfirmReason(wait.kind) }
-    })
-    this.trail(wait, 'auto_confirmed', 'autoConfirmed', 'system')
-    this.notify(wait, 'autoConfirmed')
+    })) {
+      this.trail(wait, 'auto_confirmed', 'autoConfirmed', 'system')
+      this.notify(wait, 'autoConfirmed')
+    }
     return settled
   }
 
@@ -233,6 +251,15 @@ export class RemoteWorkWaitService {
     const blocked = checkWaitTransition(wait.state, state)
     if (blocked) throw new Rejection(blocked, '等待状态不允许该动作')
     return this.save({ ...wait, state, endedAt: at, autoConfirmedAt: state === 'autoConfirmed' ? at : null })
+  }
+
+  // Moves the work only along a legal forward edge from an open state (FR-09 state machine): a
+  // wait outcome that arrives after the work already ended never rewrites its terminal state.
+  private moveWork(workId: string, to: RemoteWorkState, fields: Partial<RemoteWork> = {}): RemoteWork | null {
+    const work = this.works.get(workId)
+    if (!remoteWorkOpen(work)) return null
+    if (work.state !== to && !remoteWorkStateAllows(work.state, to)) return null
+    return this.works.patch(workId, { ...fields, state: to })
   }
 
   // FR-10: every approval/question action records who handled it and the enumerated outcome —

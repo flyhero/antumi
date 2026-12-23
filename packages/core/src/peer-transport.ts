@@ -38,9 +38,9 @@ export type PeerTransportOptions = {
 // The handshake wait for the owner's pairing decision (PRD FR-01): 60 seconds by default,
 // overridable through ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS for a site that wants a different wait.
 export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000
-// One epoch per core process: a restart starts a new one, so its sequence resets to 0 without
-// looking like a replay, while frames from the old process are refused (FR-10).
-const SENDER_EPOCH = randomUUID()
+// One epoch per channel instance: a re-dial counts its sequence from 1 again under a new epoch,
+// so the far side accepts the reset instead of mistaking the lower sequence for a replay, while
+// frames from an older channel (or an older process) are refused by their older timestamp (FR-10).
 
 export function handshakeTimeoutFromEnv(): number {
   const raw = Number(process.env.ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS)
@@ -79,6 +79,7 @@ export class PeerTransport {
   // Monotonic sequence per channel for the peer's replay check (FR-10). Memory only: a restart
   // starts at 1 again, and pre-restart frames are rejected by their timestamp on the far side.
   private nextSeq = 1
+  private readonly epoch = randomUUID()
   // The route that reads rpc frames off the channel once the handshake is done.
   private routing: ((chunk: Buffer) => void) | null = null
   // The tail of ssh's stderr, so a refused login or unconfirmed host key is reported at once
@@ -266,7 +267,7 @@ export class PeerTransport {
     // Every dispatch, config sync and result carries its epoch, sequence and timestamp (FR-10).
     // The server's replay gate reads them before zod strips them from the handler's params.
     const wireParams = params !== null && typeof params === 'object' && !Array.isArray(params)
-      ? { ...params, epoch: SENDER_EPOCH, seq, sentAt }
+      ? { ...params, epoch: this.epoch, seq, sentAt }
       : params
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, method })

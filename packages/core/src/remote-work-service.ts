@@ -222,6 +222,16 @@ export class RemoteWorkService {
     return resumed
   }
 
+  // A queued work reached its peer once the channel came back (FR-06): it starts now, never to a
+  // settled state, and only from the queue.
+  start(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.state !== 'queued') throw new Rejection('not-queued', '这项工作未在排队')
+    const started = this.works.patch(id, { state: 'running' })
+    this.onChanged(started)
+    return started
+  }
+
   // The executor tells the initiator its member stopped on an approval or a question (FR-04):
   // the initiator shows `awaiting` and has no button to answer the executor's owner.
   markAwaiting(id: string): RemoteWork {
@@ -258,16 +268,18 @@ export class RemoteWorkService {
     return stopped
   }
 
-  // The scheduler pass (FR-06): a queued work whose peer stayed offline past the queue timeout fails
-  // for the leader to retry; a work left unreachable past the tolerance fails for the human to stop
-  // or wait on. Everything else is left to the leader and the executor.
+  // The scheduler pass (FR-06): a queued work that sat past the queue timeout fails for the
+  // leader to retry — whether or not the peer's status says it is back, since only a forward that
+  // actually started it takes it out of the queue; a work left unreachable past the tolerance
+  // fails for the human to stop or wait on. Everything else is left to the leader and the
+  // executor.
   sweep(): RemoteWork[] {
     const failed: RemoteWork[] = []
     const { queueTimeoutMs, unreachableToleranceMs } = this.timeouts?.() ?? {
       queueTimeoutMs: this.queueTimeoutMs, unreachableToleranceMs: this.unreachableToleranceMs
     }
     for (const work of this.works.open()) {
-      if (work.state === 'queued' && this.peers.get(work.peerId).status !== 'paired' && this.now() - work.createdAt >= queueTimeoutMs) {
+      if (work.state === 'queued' && this.now() - work.createdAt >= queueTimeoutMs) {
         const timedOut = this.works.patch(work.id, { state: 'failed', error: { reason: 'timeout', detail: '远端离线，排队超时' } })
         failed.push(timedOut)
         this.onChanged(timedOut)
@@ -297,7 +309,19 @@ export class RemoteWorkService {
           source: 'remote-work', key: work.id, version: 1,
           body: { kind: 'remote-work', workId: work.id, squadRunId: work.squadRunId, memberId: work.memberId, peerId: work.peerId, ref: work.ref, state: work.state, result: work.result, error: work.error, git: work.git }
         })),
-      acknowledge: (entries) => { for (const entry of entries) { const work = this.works.get(entry.key); if (!work.delivered) this.onChanged(this.works.patch(work.id, { delivered: true })) } },
+      acknowledge: (entries) => {
+        for (const entry of entries) {
+          const work = this.works.get(entry.key)
+          if (work.delivered) continue
+          // The result reached the leader conversation: a completed work becomes delivered (FR-05),
+          // the only state from which a send-back can reopen it. Other settled states keep their
+          // terminal state and only note the delivery.
+          const next = work.state === 'completed'
+            ? this.works.patch(work.id, { state: 'delivered', delivered: true })
+            : this.works.patch(work.id, { delivered: true })
+          this.onChanged(next)
+        }
+      },
       active: (id) => this.works.list().some((work) => parentOf(work) === id && remoteWorkActive(work)),
       writing: () => false
     }

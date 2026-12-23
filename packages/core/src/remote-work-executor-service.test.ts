@@ -120,6 +120,46 @@ describe('remote work executor service (FR-03)', () => {
     expect(chats.made[0]).toMatchObject({ readOnly: true })
   })
 
+  it('a read-only work neither creates nor switches to a work branch (FR-03/FR-05)', async () => {
+    const repo = gitRepo()
+    const chats = session()
+    const store = works()
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000 })
+    const taken = await executor.take(dispatch({ repoPath: repo, capability: 'readOnly' }), id(5))
+    expect(taken.branch).toBe('main')
+    const branch = execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+    expect(branch).toBe('main')
+    expect(chats.sent[0]!.text).toContain('只读工作')
+    expect(chats.sent[0]!.text).not.toContain('git commit')
+  })
+
+  it('narrows the dispatched permission mode to what this node allows (FR-07/FR-09/HC-05)', async () => {
+    const chats = session()
+    const store = works()
+    const narrowed: string[] = []
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, {
+      now: () => 1_000,
+      narrowPermissionMode: (_agent, wanted, memberName) => {
+        narrowed.push(`${wanted}:${memberName ?? ''}`)
+        return 'acceptEdits'
+      }
+    })
+    await executor.take(dispatch({ permissionMode: 'bypass', memberName: 'Build' }))
+    expect(narrowed).toEqual(['bypass:Build'])
+    expect(chats.made[0]).toMatchObject({ permissionMode: 'acceptEdits' })
+  })
+
+  it('refuses a dispatch whose permission this node cannot allow (FR-09/HC-05)', async () => {
+    const chats = session()
+    const store = works()
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, {
+      now: () => 1_000,
+      narrowPermissionMode: () => null
+    })
+    await expect(executor.take(dispatch({ permissionMode: 'bypass' }))).rejects.toMatchObject({ reason: 'permission-widened' })
+    expect(chats.made).toHaveLength(0)
+  })
+
   it('a ref already taken returns the session it made, never a second one (FR-03, idempotent)', async () => {
     const chats = session()
     const store = works([{ ref: 'r-1', conversationId: id(9) }])

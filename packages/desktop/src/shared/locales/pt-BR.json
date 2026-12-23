@@ -2958,6 +2958,7 @@
     "refuseConfirm": "Recusar o pedido de emparelhamento de “{name}”? Ele continuará sem par.",
     "revokeConfirm": "Revogar “{name}”? Os agentes dele param de entrar nas suas equipes até emparelhar de novo.",
     "statusPaired": "emparelhado",
+    "statusOffline": "emparelhado · offline",
     "statusInbound": "esperando sua resposta",
     "statusOutbound": "esperando o outro computador",
     "statusRevoked": "revogado",

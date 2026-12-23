@@ -1274,9 +1274,13 @@ export function createRpcHandlers(
         if (remoteExecutor) await remoteExecutor.resumeByWork(id, text)
         return remoteWorkService().reopen(id)
       }
+      // Check the local work before dialing the executor: a word pushed for a work that is not
+      // delivered would wake the remote session and then fail locally, leaving the two sides apart.
+      const work = remoteWorkService().get(id)
+      if (work.state !== 'delivered') throw new Rejection('not-delivered', '只有待验收的远端工作可以打回')
       if (sendBackPusher) {
         try {
-          await sendBackPusher(remoteWorkService().get(id).peerId, id, text)
+          await sendBackPusher(work.peerId, id, text)
         } catch (error) {
           // The executor's session is gone: record the work as unable to continue (FR-05) and tell
           // the leader why, rather than leaving it delivered with nowhere for the word to go.

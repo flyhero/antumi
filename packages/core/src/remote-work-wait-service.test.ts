@@ -128,6 +128,40 @@ describe('RemoteWorkWaitService', () => {
     expect(() => service.enter(work.id, 'approval')).toThrow(/不在运行/)
   })
 
+  it('leaves a cancelled work cancelled when its wait later expires (FR-06/FR-09)', () => {
+    const notices: WaitNotice[] = []
+    const notifying = new RemoteWorkWaitService(works, audit, { now: () => now, onNotify: (event) => notices.push(event) })
+    notifying.enter(work.id, 'approval')
+    remoteWorks.cancel(work.id)
+    now = 1_000 + DEFAULT_APPROVAL_WAIT_MS
+    notifying.sweep()
+    expect(works.get(work.id).state).toBe('cancelled')
+    expect(notices).toHaveLength(0)
+  })
+
+  it('does not rewrite a cancelled work when a late answer or auto-confirm arrives (FR-09)', () => {
+    service.enter(work.id, 'question', 'autoConfirm')
+    remoteWorks.cancel(work.id)
+    service.handle(work.id)
+    expect(works.get(work.id).state).toBe('cancelled')
+    const other = remoteWorks.dispatch({ squadRunId: id(1), memberId: id(3), peerId, ref: 'r-2', instruction: 'go', capability: 'develop' })
+    service.enter(other.id, 'approval', 'autoConfirm')
+    remoteWorks.cancel(other.id)
+    now = 1_000 + DEFAULT_APPROVAL_WAIT_MS * 2
+    service.sweep()
+    expect(works.get(other.id).state).toBe('cancelled')
+  })
+
+  it('closes an open wait quietly when the work ends elsewhere', () => {
+    service.enter(work.id, 'approval')
+    remoteWorks.cancel(work.id)
+    const closed = service.close(work.id)
+    expect(closed?.state).toBe('handled')
+    expect(service.waiting(work.id)).toBeNull()
+    expect(works.get(work.id).state).toBe('cancelled')
+    expect(service.close(work.id)).toBeNull()
+  })
+
   it('refuses to handle a wait that is not waiting', () => {
     service.enter(work.id, 'approval')
     service.handle(work.id)

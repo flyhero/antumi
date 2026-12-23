@@ -67,6 +67,15 @@ export class PeerService {
         this.trail('node_id_mismatch', held.id, { claimedNodeId: request.identity.nodeId, heldNodeId: held.nodeId })
         throw new Rejection('node-id-mismatch', '通道节点身份与配对记录不一致')
       }
+      // A pairing that was made before and dropped only needs its channel back (FR-06): refresh the
+      // record instead of asking the owner to confirm the same node again. A record that never
+      // paired (lastContactAt null) stays an open request for the owner to answer.
+      if (held.status === 'disconnected' && held.lastContactAt !== null && held.nodeId !== null &&
+        request.identity?.nodeId === held.nodeId) {
+        const paired = this.peers.update(held.id, { status: 'paired', lastContactAt: this.now() })
+        this.onChanged()
+        return paired
+      }
       return held
     }
     const identity = peerPairAccepted(request.identity ?? { nodeId: '', publicKeyFingerprint: '' })

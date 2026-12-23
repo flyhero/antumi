@@ -90,12 +90,17 @@ export class TeamSyncService {
   // whose `nodeId` matches it have a local agent config here.
   push(team: SyncedTeam, options: { localPeerId?: string } = {}): SyncedTeamCopy {
     this.checkFields(team)
+    // RK-08: a push that is not newer than the copy already held is dropped before any local work:
+    // it must never rewrite this node's agent profile or advance the config versions on its way
+    // out, only the newest version is kept.
+    const held = this.teams.get(team.id)
+    if (held && held.team.version >= team.version) return held
     let checked = team
     const nextVersions = new Map<string, number>()
     const localMember = (member: SyncedMember): boolean =>
       Boolean(member.nodeId) && (options.localPeerId === undefined || member.nodeId === options.localPeerId)
     if (this.options.agentConfig) {
-      const heldMembers = this.teams.get(team.id)?.team.members ?? []
+      const heldMembers = held?.team.members ?? []
       const members = team.members.map((member) => {
         // Only a member that actually runs on this node has a local agent config to check against;
         // local members and legacy callers pass through unchanged.

@@ -339,6 +339,44 @@ describe('PeerTransport rpc forwarding (T9b-4)', () => {
     await t.close()
   })
 
+  it('uses a fresh epoch on a re-dialed channel so its sequence starts at 1 again safely (FR-10)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const frames: unknown[] = []
+    const channel = () => {
+      const to = new PassThrough()
+      const from = new PassThrough()
+      let buffer: Buffer = Buffer.alloc(0)
+      let confirmed = false
+      to.on('data', (chunk: Buffer) => {
+        const decoded = decodeFrames(buffer = Buffer.concat([buffer, chunk]))
+        buffer = decoded.rest
+        frames.push(...decoded.frames)
+        if (!confirmed) {
+          confirmed = true
+          from.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } }))
+        }
+      })
+      return new PeerTransport(service, {
+        identity: () => ({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }),
+        spawn: () => ({ stdin: to, stdout: from, stderr: new PassThrough() }),
+        now: () => now
+      })
+    }
+    const first = channel()
+    await first.connect(peer.id)
+    void first.call('remoteWorks.query', {}).catch(() => {})
+    await first.close()
+    const second = channel()
+    await second.connect(peer.id)
+    void second.call('remoteWorks.query', {}).catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const rpcs = frames.filter((frame) => (frame as { type?: number })?.type === PEER_WIRE_RPC) as { payload: { rpc: { params: { epoch: string; seq: number } } } }[]
+    expect(rpcs).toHaveLength(2)
+    expect(rpcs.map((frame) => frame.payload.rpc.params.seq)).toEqual([1, 1])
+    expect(rpcs[0]!.payload.rpc.params.epoch).not.toBe(rpcs[1]!.payload.rpc.params.epoch)
+    await second.close()
+  })
+
   it('fails every pending call when the channel drops', async () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
     const t = transport()

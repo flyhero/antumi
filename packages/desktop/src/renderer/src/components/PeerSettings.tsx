@@ -70,9 +70,12 @@ export function PeerSettings() {
     await perform((rpc) => rpc.call('peers.setBridgePath', { id: peer.id, path }))
   }
 
-  const paired = peers.filter((peer) => peer.status === 'paired')
-  const open = peers.filter((peer) => peer.status === 'disconnected' && peer.direction === 'inbound')
-  const outbound = peers.filter((peer) => peer.status === 'disconnected' && peer.direction === 'outbound')
+  // A record that was paired before and is only offline (it has a node id and a contact time) is
+  // still a pairing, not a request awaiting the owner's answer; refusing it would delete the pair.
+  const isPairedRecord = (peer: Peer) => peer.status === 'paired' || (peer.status === 'disconnected' && peer.lastContactAt !== null)
+  const paired = peers.filter(isPairedRecord)
+  const open = peers.filter((peer) => peer.status === 'disconnected' && !isPairedRecord(peer) && peer.direction === 'inbound')
+  const outbound = peers.filter((peer) => peer.status === 'disconnected' && !isPairedRecord(peer) && peer.direction === 'outbound')
 
   return (
     <>
@@ -125,6 +128,8 @@ export function PeerSettings() {
             <PeerRow
               key={peer.id}
               peer={peer}
+              onConnect={peer.status === 'disconnected' ? () => void connect(peer) : undefined}
+              connecting={connecting === peer.id}
               onRevoke={() => void revoke(peer)}
               onBridgePathSave={(path) => void saveBridgePath(peer, path)}
             />
@@ -220,7 +225,9 @@ function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, o
   const statusText = peer.status === 'paired'
     ? t('PeerSettings.statusPaired')
     : peer.status === 'disconnected'
-      ? peer.direction === 'inbound' ? t('PeerSettings.statusInbound') : t('PeerSettings.statusOutbound')
+      ? peer.lastContactAt !== null
+        ? t('PeerSettings.statusOffline')
+        : peer.direction === 'inbound' ? t('PeerSettings.statusInbound') : t('PeerSettings.statusOutbound')
       : t('PeerSettings.statusRevoked')
 
   const seen = peer.lastContactAt ? t('PeerSettings.lastContact', { ago: agoText(peer.lastContactAt) }) : t('PeerSettings.neverContacted')

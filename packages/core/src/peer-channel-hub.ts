@@ -29,6 +29,9 @@ export type PeerChannelHubOptions = {
 
 export class PeerChannelHub {
   private readonly transports = new Map<string, PeerTransport>()
+  // Channels being opened right now: concurrent callers share one transport instead of each
+  // spawning a bridge and overwriting the map entry (a leaked second connection).
+  private readonly opening = new Map<string, Promise<PeerTransport>>()
   // The bridge command per target, once probed; a failed probe leaves no entry, so a retry probes.
   private readonly bridgeCommands = new Map<string, string[]>()
   private readonly host: PeerSshHost
@@ -42,6 +45,16 @@ export class PeerChannelHub {
   async channel(peerId: string): Promise<PeerTransport> {
     const held = this.transports.get(peerId)
     if (held) return held
+    const pending = this.opening.get(peerId)
+    if (pending) return pending
+    const opening = this.open(peerId).finally(() => {
+      if (this.opening.get(peerId) === opening) this.opening.delete(peerId)
+    })
+    this.opening.set(peerId, opening)
+    return opening
+  }
+
+  private async open(peerId: string): Promise<PeerTransport> {
     const peer = this.options.peers.get(peerId)
     const command = await this.bridgeCommand(peer.target)
     const hostname = os.hostname().trim().slice(0, 80)
@@ -105,6 +118,10 @@ export class PeerChannelHub {
   // Tears one peer's channel down, or every channel when no id is given.
   async close(peerId?: string): Promise<void> {
     if (peerId !== undefined) {
+      // A channel still being opened closes right after it lands, so no transport outlives the call.
+      const pending = this.opening.get(peerId)
+      this.opening.delete(peerId)
+      if (pending) await pending.catch(() => {})
       const held = this.transports.get(peerId)
       this.transports.delete(peerId)
       await held?.close()

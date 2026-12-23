@@ -142,16 +142,22 @@ describe('the run panel on other computers', () => {
     expect(html).not.toContain('Implement export on the other computer')
   })
 
-  it('offers stop while the work runs, retry and send back once it failed, and exhausts the retries', async () => {
-    fake.works = [remoteWork({ state: 'failed', error: { reason: 'refused', detail: '对方拒绝了这项任务' } }), remoteWork({ id: id(31), state: 'failed', attempts: MAX_REMOTE_WORK_RETRIES + 1, error: { reason: 'offline', detail: '节点失联' } })]
+  it('offers stop while the work runs, retry once it failed, and send back only for a delivered work', async () => {
+    fake.works = [
+      remoteWork({ state: 'failed', error: { reason: 'refused', detail: '对方拒绝了这项任务' } }),
+      remoteWork({ id: id(31), state: 'failed', attempts: MAX_REMOTE_WORK_RETRIES + 1, error: { reason: 'offline', detail: '节点失联' } }),
+      remoteWork({ id: id(32), state: 'delivered', attempts: MAX_REMOTE_WORK_RETRIES + 1, result: '导出完成' })
+    ]
     const html = await renderSettled()
     expect(html).toContain('已失败')
     expect(html).toContain('对方拒绝了这项任务')
     expect(html).toContain('>重试</button>')
-    expect(html).toContain('说说要改什么，对方会话会带着它继续…')
+    // Only the delivered work (result handed to the leader) shows the send-back box (FR-05/HC-03).
+    expect(html.match(/说说要改什么，对方会话会带着它继续…/g)).toHaveLength(1)
+    expect(html).toContain('已交付')
     expect(html).toContain('重试次数已用尽')
     expect(html).not.toContain('>停止</button>')
-    // The settled row offers send back; the exhausted one does not offer retry.
+    // The settled row offers send back; the exhausted ones do not offer retry.
     expect(html.match(/>重试<\/button>/g)).toHaveLength(1)
   })
 

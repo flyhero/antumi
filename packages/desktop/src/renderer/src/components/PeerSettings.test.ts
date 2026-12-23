@@ -139,6 +139,20 @@ describe('the nodes settings page', () => {
     expect(html).toContain('从未联系')
   })
 
+  it('shows an offline paired node as paired, not as a pending inbound request', async () => {
+    fake.peers = [
+      peer({ id: '55555555-5555-4555-8555-555555555555', name: '离线节点', direction: 'inbound', status: 'disconnected', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() })
+    ]
+    const html = await renderSettled()
+    expect(html).toContain('已配对 · 离线')
+    expect(html).toContain('撤销')
+    expect(html).toContain('发起配对')
+    // Refusing here would delete a real pairing, so the pending-request actions must not show.
+    expect(html).not.toContain('等你确认')
+    expect(html).not.toContain('接受')
+    expect(html).not.toContain('拒绝')
+  })
+
   it('follows a peers.changed notification', async () => {
     await renderSettled()
     expect(await renderSettled()).not.toContain('已配对节点')

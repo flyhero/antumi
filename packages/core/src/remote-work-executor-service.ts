@@ -1,4 +1,4 @@
-import type { AgentKind, ChatItem, GitFacts, RemoteWorkDispatch } from '@antumi/protocol'
+import type { AgentKind, ChatItem, ChatPermissionMode, GitFacts, RemoteWorkDispatch } from '@antumi/protocol'
 import { DEFAULT_QUEUE_TIMEOUT_MS, isAgentKind } from '@antumi/protocol'
 import { readRemoteWorkGitFacts } from './delegation-worktree'
 import { createRemoteWorkBranch, remoteWorkBranch } from './remote-work-branch'
@@ -58,6 +58,9 @@ export type RemoteWorkExecutorOptions = {
   // How long a dispatch waits in the executor's capacity queue before failing as a queue timeout
   // (FR-06/D8③); defaults to DEFAULT_QUEUE_TIMEOUT_MS.
   queueTimeoutMs?: number
+  // FR-07/FR-09/HC-05: the permission mode this node accepts for the dispatch's agent, narrowed to
+  // what the agent offers and its local profile's ceiling. Null refuses the dispatch as widened.
+  narrowPermissionMode?: (agent: AgentKind, wanted: ChatPermissionMode, memberName?: string) => ChatPermissionMode | null
 }
 
 // The first message a remote work's session opens with (FR-03/HC-01): the work's instruction, the
@@ -79,7 +82,10 @@ function remoteWorkPrompt(dispatch: RemoteWorkDispatch, branch: string | null, c
         ? `工作分支：\`${branch}\`（沿用当前分支，未另建分支）。`
         : `工作分支：\`${branch}\`（已从当前分支的 HEAD 建出）。`
       : '工作分支没有建出，先确认仓库与当前分支。'
-    lines.push(`仓库路径：\`${dispatch.repoPath}\`。${base}${target}结束前把所有改动提交到该分支（git add -A && git commit），不要合并、rebase、切换分支，也不做 push；结果里写明提交列表和还没提交的文件，发起方会取回该分支并重新验证。`)
+    const rule = dispatch.capability === 'develop'
+      ? '结束前把所有改动提交到该分支（git add -A && git commit），不要合并、rebase、切换分支，也不做 push；结果里写明提交列表和还没提交的文件，发起方会取回该分支并重新验证。'
+      : '这是只读工作：不要修改文件，也不要提交、切换分支或 push；结果里写明结论和依据。'
+    lines.push(`仓库路径：\`${dispatch.repoPath}\`。${base}${target}${rule}`)
   } else {
     lines.push('这项工作需要在你自己的项目里完成；仓库路径没有随工作带来，先向发起方确认仓库位置。')
   }
@@ -227,19 +233,26 @@ export class RemoteWorkExecutorService {
   private async start(dispatch: RemoteWorkDispatch, workId?: string): Promise<{ conversationId: string; branch: string | null }> {
     const agent = dispatch.agent
     if (agent === undefined) throw new Rejection('agent-missing', '这项工作没有指明智能体，无法在本节点受理')
+    // FR-07/FR-09/HC-05: the executor's own permission ceiling decides; a dispatch may never widen
+    // what this node's agent profile allows. No narrower mode means the work cannot start here.
+    let permissionMode = dispatch.permissionMode ?? undefined
+    if (permissionMode && this.options.narrowPermissionMode) {
+      const narrowed = this.options.narrowPermissionMode(agent, permissionMode, dispatch.memberName)
+      if (!narrowed) throw new Rejection('permission-widened', '这项工作要求的权限超过本机智能体的权限上限')
+      permissionMode = narrowed
+    }
     // Read the branch before creating the work branch, so the first message names where the work
     // started from (FR-03). An older caller without a work id stays on the current branch (FR-08).
     const currentBranch = dispatch.repoPath ? await readBranch(dispatch.repoPath) : null
     // The branch is created before the session opens, so the member starts on its own branch and
-    // never pushes it (FR-05/HC-01). An older caller without a work id falls back to the current
-    // branch (FR-08).
-    const branch = dispatch.repoPath
+    // never pushes it (FR-05/HC-01). A read-only work never switches the checkout's branch (FR-03).
+    const branch = dispatch.repoPath && dispatch.capability === 'develop'
       ? (workId ? await createRemoteWorkBranch(dispatch.repoPath, remoteWorkBranch(dispatch.squadRunId, workId)) : currentBranch)
-      : null
+      : currentBranch
     const projects = dispatch.repoPath ? [dispatch.repoPath] : []
     const conversation = await this.chats.create(agent, projects, undefined, {
       readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}`,
-      ...(dispatch.permissionMode ? { permissionMode: dispatch.permissionMode } : {}),
+      ...(permissionMode ? { permissionMode } : {}),
       ...(dispatch.model ? { model: dispatch.model } : {}),
       ...(dispatch.modelProvider ? { modelProvider: dispatch.modelProvider } : {}),
       ...(dispatch.effort ? { effort: dispatch.effort } : {}),

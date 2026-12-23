@@ -32,8 +32,18 @@ export function PeerSettings() {
     }
   }, [rpc])
 
-  const add = async (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string }) => {
-    const added = await perform((rpc) => rpc.call('peers.add', fields))
+  const add = async (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string; password?: string }) => {
+    // The password, typed once, only installs this machine's public key on the far node — it is
+    // never stored and never reaches the pairing record. A failed install keeps the form open so
+    // the operator can fix the password or drop it and configure key login by hand.
+    if (fields.password) {
+      const installed = await perform((rpc) => rpc.call('peers.installKey', { destination: fields.target, password: fields.password ?? '' }))
+      if (!installed) return
+    }
+    const added = await perform((rpc) => rpc.call('peers.add', {
+      name: fields.name, target: fields.target, autoAccept: fields.autoAccept,
+      ...(fields.callbackTarget ? { callbackTarget: fields.callbackTarget } : {})
+    }))
     if (added) setAdding(false)
   }
 
@@ -174,10 +184,11 @@ export function PeerSettings() {
   )
 }
 
-function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string }) => void; onCancel: () => void }) {
+function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string; password?: string }) => void; onCancel: () => void }) {
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
   const [callbackTarget, setCallbackTarget] = useState('')
+  const [password, setPassword] = useState('')
   const [autoAccept, setAutoAccept] = useState(false)
   const targetValid = PeerTarget.safeParse(target.trim()).success
   const callbackValid = callbackTarget.trim().length === 0 || PeerTarget.safeParse(callbackTarget.trim()).success
@@ -189,7 +200,8 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
       if (!nameValid || !targetValid || !callbackValid) return
       onAdd({
         name: name.trim(), target: target.trim(), autoAccept,
-        ...(callbackTarget.trim() ? { callbackTarget: callbackTarget.trim() } : {})
+        ...(callbackTarget.trim() ? { callbackTarget: callbackTarget.trim() } : {}),
+        ...(password ? { password } : {})
       })
     }}>
       <p className="settings-row-label">{t('PeerSettings.addForm')}</p>
@@ -209,6 +221,15 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
           onChange={(event) => setTarget(event.target.value)}
           aria-label={t('PeerSettings.target')}
         />
+        <input
+          className="input"
+          type="password"
+          autoComplete="new-password"
+          placeholder={t('PeerSettings.sshPasswordPlaceholder')}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          aria-label={t('PeerSettings.sshPassword')}
+        />
         <button type="submit" className="button primary" disabled={!nameValid || !targetValid || !callbackValid}>{t('PeerSettings.add')}</button>
         <button type="button" className="button ghost" onClick={onCancel}>{t('PeerSettings.cancel')}</button>
       </div>
@@ -223,6 +244,7 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
         />
       </div>
       <p className="settings-row-description" style={{ marginTop: 2 }}>{t('PeerSettings.callbackTargetDescription')}</p>
+      <p className="settings-row-description" style={{ marginTop: 2 }}>{t('PeerSettings.sshPasswordHint')}</p>
       <div className="mobile-pairing-actions">
         <label className="mobile-device-name">
           <input

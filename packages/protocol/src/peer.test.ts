@@ -180,6 +180,13 @@ describe('the peers rpc (FR-01)', () => {
     expect(params.safeParse({ name: 'x' }).success).toBe(false)
   })
 
+  it('takes one destination and one password for the key install, nothing else', () => {
+    const params = rpcSchemas['peers.installKey'].params
+    expect(params.parse({ destination: 'dev@10.0.0.2', password: 'secret' })).toEqual({ destination: 'dev@10.0.0.2', password: 'secret' })
+    expect(params.safeParse({ destination: 'dev@10.0.0.2', password: '' }).success).toBe(false)
+    expect(params.safeParse({ destination: 'not a target', password: 'secret' }).success).toBe(false)
+  })
+
   it('confirms a pairing request with its identity, or refuses it', () => {
     const params = rpcSchemas['peers.confirm'].params
     expect(params.parse({ requestId: 'r1', nodeId: 'node-2', publicKeyFingerprint: 'SHA256:xyz' })).toEqual({ requestId: 'r1', nodeId: 'node-2', publicKeyFingerprint: 'SHA256:xyz' })

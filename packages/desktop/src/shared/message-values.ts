@@ -2856,6 +2856,9 @@ export interface MessageValues {
   "PeerSettings.callbackTarget": NoValues
   "PeerSettings.callbackTargetPlaceholder": NoValues
   "PeerSettings.callbackTargetDescription": NoValues
+  "PeerSettings.sshPassword": NoValues
+  "PeerSettings.sshPasswordPlaceholder": NoValues
+  "PeerSettings.sshPasswordHint": NoValues
   "PeerSettings.callbackTargetInvalid": NoValues
   "PeerSettings.cancel": NoValues
   "PeerSettings.connect": NoValues

@@ -611,6 +611,11 @@ export const rpcMethods = {
   // its confirm over the channel's own frames, so no peer method answers a pairing request.
   'peers.list': { params: z.object({}), result: Peers },
   'peers.add': { params: PeerAddFields, result: Peer },
+  // The one-time SSH trust bootstrap: with the far node's password, given once, this machine's
+  // public key is appended to the far node's authorized_keys and the password is dropped the
+  // moment the run ends — never stored, never sent anywhere but that one ssh. Local-only: never
+  // added to PEER_METHODS.
+  'peers.installKey': { params: z.object({ destination: PeerTarget, password: z.string().min(1).max(500) }), result: z.object({ publicKeyFile: z.string().min(1).max(500), publicKey: z.string().min(1).max(2000) }) },
   // FR-01: the operator starts (or retries) a pairing from the settings page; the channel's
   // handshake carries the request to the far node and waits for its owner's decision. Local-only:
   // never added to PEER_METHODS.

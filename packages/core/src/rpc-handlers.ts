@@ -67,6 +67,7 @@ import type { ChatCommandStore } from './chat-commands'
 import type { CodingRuleService } from './coding-rule-service'
 import type { ConfigTransferService } from './config-transfer'
 import type { PeerService } from './peer-service'
+import { installPeerKey, nodePeerKeyHost } from './peer-key-install'
 import { peerChannelTransient } from './peer-channel-hub'
 import type { PeerConnectionGuard } from './peer-connection-guard'
 import { remoteWorkFailureOf, type RemoteWorkService } from './remote-work-service'
@@ -1131,6 +1132,13 @@ export function createRpcHandlers(
     // PEER_METHOD: a paired node must never confirm or refuse a request on this owner's behalf.
     'peers.list': () => peerService().list(),
     'peers.add': (fields) => peerService().add(fields),
+    // The one-time SSH trust bootstrap: the far node's password, given once, installs this
+    // machine's public key on it and is dropped the moment the run ends. Local-only — never a
+    // PEER_METHOD, and never reachable from a paired node's connection.
+    'peers.installKey': async ({ destination, password }, connection) => {
+      if (connection.peer) throw new Rejection('not-allowed', '该方法不在跨机白名单内')
+      return installPeerKey(destination, password, nodePeerKeyHost())
+    },
     // FR-01: start (or retry) the pairing with a node this computer added; the handshake waits for
     // the far node's owner. Local-only — never a PEER_METHOD.
     'peers.connect': async ({ id }, connection) => {

@@ -28,13 +28,13 @@ jobs:
       commit: ${{ steps.version.outputs.commit }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: pnpm
@@ -82,7 +82,7 @@ jobs:
         # Manual rebuilds can select a tag from before this check was added.
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/core/scripts/check-release-upgrade.ts') != ''
         run: pnpm --filter @antumi/core exec tsx scripts/check-release-upgrade.ts
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-notes
           path: release-notes.md
@@ -106,18 +106,18 @@ jobs:
           - arch: arm64
             runner: ubuntu-22.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       # The container builds the binding from the locked package sources.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node packages/desktop/scripts/build-linux-pty.mjs --arch ${{ matrix.arch }} --out packages/desktop/build/linux-pty
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-pty-${{ matrix.arch }}
           path: packages/desktop/build/linux-pty/
@@ -152,7 +152,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl xz-utils git python3.9 make gcc-10 g++-10
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
@@ -161,19 +161,19 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       # Node first: the image has no npm, which pnpm/action-setup needs to install itself. Asking
       # setup-node for the pnpm cache would need pnpm to already be there, so this job goes without.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: linux-pty-${{ matrix.arch }}
           path: packages/desktop/build/linux-pty
       - run: node packages/desktop/scripts/bundle-backend.mjs --platform linux --linux-backend --pty-binding packages/desktop/build/linux-pty/pty-linux-${{ matrix.arch }}.node
       - run: node packages/desktop/scripts/pack-linux-backend.mjs
       - run: node packages/desktop/scripts/smoke-linux-backend.mjs packages/desktop/build/linux-backend/backend-linux-${{ matrix.arch }}.tar.gz
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-backend-${{ matrix.arch }}
           path: packages/desktop/build/linux-backend/
@@ -189,19 +189,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node packages/desktop/scripts/bundle-backend.mjs --platform darwin --linux-backend
       - run: node packages/desktop/scripts/pack-mac-backend.mjs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-backend-darwin
           path: packages/desktop/build/linux-backend/
@@ -235,19 +235,19 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - if: runner.os == 'Linux'
         run: pnpm rebuild node-pty
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: linux-backend-*
           merge-multiple: true
@@ -269,7 +269,7 @@ jobs:
       - if: runner.os == 'Linux'
         name: Check the deb unpacks across mount points
         run: node packages/desktop/scripts/deb-hard-links.mjs packages/desktop/dist/Antumi-*-linux-amd64.deb
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
@@ -288,7 +288,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: release-*
           path: release-files

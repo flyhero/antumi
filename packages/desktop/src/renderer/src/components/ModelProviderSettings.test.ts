@@ -444,3 +444,59 @@ describe('ModelProviderSettings rows', () => {
     expect(html).not.toContain('agent-item')
   })
 })
+
+describe('ModelProviderSettings custom icons', () => {
+  const ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const form = (initial: ReturnType<typeof draftOfPreset>) => renderToStaticMarkup(createElement(ProviderForm, { initial, onDone() {} }))
+
+  beforeEach(() => connect(['model-providers', 'model-provider-icon']))
+
+  it('lets a custom provider upload, replace and remove its icon while presets keep theirs', () => {
+    const blank = form(draftOfPreset('custom'))
+    expect(blank).toContain('上传图标')
+    expect(blank).toContain('PNG 或 SVG，最大 256 KB')
+    expect(blank).not.toContain('替换图标')
+    expect(blank).not.toContain('移除图标')
+
+    const withIcon = form({ ...draftOf(customProvider({ icon: ICON })) })
+    expect(withIcon).toContain(`src="${ICON}"`)
+    expect(withIcon).toContain('替换图标')
+    expect(withIcon).toContain('移除图标')
+    expect(withIcon).not.toContain('上传图标')
+
+    const removed = form({ ...draftOf(customProvider({ icon: ICON })), icon: null })
+    expect(removed).not.toContain(ICON)
+    expect(removed).toContain('上传图标')
+    expect(removed).not.toContain('移除图标')
+
+    const preset = form(draftOf(presetProvider({ icon: ICON })))
+    expect(preset).not.toContain(ICON)
+    expect(preset).not.toContain('上传图标')
+    expect(preset).not.toContain('替换图标')
+  })
+
+  it('sends set, remove and keep correctly, and omits the field for presets or an older core', () => {
+    const draft = draftOf(customProvider({ icon: ICON }))
+    expect(inputOf(draft, true, true, true, true, true, true).icon).toBe(ICON)
+    expect(inputOf({ ...draft, icon: null }, true, true, true, true, true, true).icon).toBeNull()
+    expect(inputOf(draft, true, true, true, true, true, false).icon).toBeUndefined()
+    expect(inputOf(draftOfPreset('custom'), true, true, true, true, true, true).icon).toBeNull()
+    expect(inputOf(draftOf(presetProvider({ icon: ICON })), true, true, true, true, true, true).icon).toBeUndefined()
+
+    connect(['model-providers'])
+    expect(form(draft)).not.toContain('上传图标')
+    expect(form(draft)).not.toContain('替换图标')
+  })
+
+  it('shows the saved icon on the provider row and keeps built-in preset logos', () => {
+    useCore.setState({ modelProviders: [
+      customProvider({ icon: ICON }),
+      customProvider({ id: 'custom-2', name: 'Plain Relay' }),
+      presetProvider({ icon: ICON })
+    ] })
+    const html = renderSettings()
+    expect(html.split(ICON)).toHaveLength(2)
+    expect(html).toContain('data-vendor="zhipu"')
+    expect(html).toContain('>+</span>')
+  })
+})

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
-  NewApiThreshold, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
+  MAX_PROVIDER_ICON_BYTES, NewApiThreshold, ProviderIcon, providerIconProblem, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
   type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage
 } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
@@ -35,6 +35,8 @@ const Saved = z.object({
   headers: ProviderHeaders.optional(),
   codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional(),
+  // A custom provider's icon; absent in files written before it, and for presets.
+  icon: ProviderIcon.optional(),
   newApiThreshold: NewApiThreshold.optional(),
   keyRef: z.string().nullable(),
   revision: z.number().int(),
@@ -61,6 +63,13 @@ const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
   invalid: '地址要用有效的 http:// 或 https:// URL',
   credentials: '地址里不能带用户名或密码',
   query: '地址里不能带 ? 参数或 # 片段'
+}
+
+const ICON_PROBLEM: Record<NonNullable<ReturnType<typeof providerIconProblem>>, string> = {
+  empty: '图标文件是空的',
+  'too-large': `图标不能超过 ${MAX_PROVIDER_ICON_BYTES / 1024} KB`,
+  'unsupported-format': '图标只支持 PNG 或 SVG 格式',
+  'invalid-content': '图标文件内容无效，请选择有效的 PNG 或 SVG 图片'
 }
 
 // The user's model providers: settings in one file, keys in the credential store, so the file holds
@@ -236,6 +245,10 @@ export class ModelProviderStore {
         if (!providerWireFor(endpoints, agent)) throw new Rejection('model-provider-agent-unsupported', `${agentDescriptor(agent).label} 用不了这个服务商的接口`)
       }
       if (input.apiKey === null && !keyKept && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
+      if (input.preset === 'custom' && input.icon != null) {
+        const problem = providerIconProblem(input.icon)
+        if (problem) throw new Rejection('model-provider-icon-invalid', ICON_PROBLEM[problem])
+      }
       const now = Date.now()
       const id = previous?.id ?? (options.id ? ModelProviderId.parse(options.id) : this.newId(input.preset))
       const revision = (previous?.revision ?? 0) + 1
@@ -260,6 +273,9 @@ export class ModelProviderStore {
         headers: input.headers ?? previous?.headers ?? {},
         codexWebSocket: Boolean(endpoints.openai?.responsesUrl && (input.codexWebSocket ?? previous?.codexWebSocket)),
         smallJobs: input.smallJobs ?? previous?.smallJobs ?? 'provider',
+        icon: input.preset === 'custom'
+          ? input.icon === undefined ? (previous?.preset === 'custom' ? previous.icon : undefined) : input.icon ?? undefined
+          : undefined,
         keyRef, revision, createdAt: previous?.createdAt ?? now, updatedAt: now
       }
       await this.write(previous ? this.providers.map((each) => (each.id === id ? saved : each)) : [...this.providers, saved])
@@ -291,7 +307,7 @@ export class ModelProviderStore {
   }
 
   private shown(saved: Saved): ModelProvider {
-    const { keyRef: _keyRef, newApiThreshold: _newApiThreshold, ...rest } = saved
+    const { keyRef: _keyRef, newApiThreshold: _newApiThreshold, icon, ...rest } = saved
     const preset = saved.preset === 'custom' ? null : MODEL_PROVIDER_PRESETS[saved.preset]
     const threshold = monitoredThreshold(saved)
     const models = saved.models ?? (preset ? [...preset.models] : [])
@@ -312,6 +328,7 @@ export class ModelProviderStore {
       modelsFromPreset: saved.models === null,
       headers: saved.headers ?? {},
       smallJobs: saved.smallJobs ?? 'provider',
+      ...(saved.preset === 'custom' && icon ? { icon } : {}),
       hasKey: this.keyOf(saved) !== null
     }
   }

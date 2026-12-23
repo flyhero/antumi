@@ -22,6 +22,8 @@ import { TaskStore } from './task-store'
 import { WorktreeService } from './worktree-service'
 
 const KEY = 'sk-ark-secret-key-1234'
+const PNG_ICON = `data:image/png;base64,${Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64')}`
+const SVG_ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>').toString('base64')}`
 const models = [{ id: 'ark-code-latest', label: null, contextWindow: null, maxOutput: null, efforts: [] }]
 const preset = (changes: Partial<ModelProviderInput> = {}): ModelProviderInput => ({
   id: null, name: '火山', preset: 'volcengine-agent-plan', models, defaultModel: 'ark-code-latest', smallModel: 'ark-code-latest',
@@ -364,6 +366,75 @@ describe('ModelProviderStore', () => {
     expect(providerLaunch(decision.route, KEY).codexWebSocket).toBe(true)
     expect((await store.save(preset({ id: saved.id, apiKey: null, codexWebSocket: false }))).codexWebSocket).toBe(false)
     expect((await store.save(custom({ codexWebSocket: true }))).codexWebSocket).toBe(false)
+  })
+
+  it('keeps each custom provider\'s own icon across edits and a restart, and falls back to the default mark when removed', async () => {
+    const changed = vi.fn()
+    store = new ModelProviderStore(file, credentials, changed, (kind) => `${kind}-${++seq}`)
+    await store.load()
+    const first = await store.save(custom({ name: 'First', icon: PNG_ICON }))
+    const second = await store.save(custom({ name: 'Second', icon: SVG_ICON }))
+    expect(first.icon).toBe(PNG_ICON)
+    expect(second.icon).toBe(SVG_ICON)
+    expect(changed).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ id: first.id, icon: PNG_ICON }), expect.objectContaining({ id: second.id, icon: SVG_ICON })]))
+    expect(JSON.parse(await readFile(file, 'utf8')).providers.map((provider: { icon?: string }) => provider.icon)).toEqual([PNG_ICON, SVG_ICON])
+
+    const reloaded = new ModelProviderStore(file, credentials)
+    await reloaded.load()
+    expect(reloaded.list().map((provider) => provider.icon)).toEqual([PNG_ICON, SVG_ICON])
+
+    // An older client leaves the field out: the saved icon stays. A new one replaces or removes it.
+    const kept = await store.save(custom({ id: first.id, apiKey: null, name: 'First renamed' }))
+    expect(kept.icon).toBe(PNG_ICON)
+    const replaced = await store.save(custom({ id: first.id, apiKey: null, icon: SVG_ICON }))
+    expect(replaced.icon).toBe(SVG_ICON)
+    const removed = await store.save(custom({ id: first.id, apiKey: null, icon: null }))
+    expect(removed.icon).toBeUndefined()
+    expect(JSON.parse(await readFile(file, 'utf8')).providers[0]).not.toHaveProperty('icon')
+    expect(store.get(second.id)?.icon).toBe(SVG_ICON)
+    await store.load()
+    expect(store.get(first.id)?.icon).toBeUndefined()
+    expect(store.get(second.id)?.icon).toBe(SVG_ICON)
+  })
+
+  it('ignores icons given for a preset and keeps old configs without one', async () => {
+    const presetSaved = await store.save(preset({ icon: PNG_ICON }))
+    expect(presetSaved.icon).toBeUndefined()
+    expect(JSON.parse(await readFile(file, 'utf8')).providers[0]).not.toHaveProperty('icon')
+
+    await writeFile(file, JSON.stringify({ version: 1, providers: [{
+      id: 'custom-old-1', name: 'Old Relay', preset: 'custom',
+      anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: {} }, openai: null,
+      models, defaultModel: 'ark-code-latest', smallModel: 'ark-code-latest', agents: ['claude'],
+      keyRef: null, revision: 1, createdAt: 1, updatedAt: 1
+    }] }))
+    await store.load()
+    expect(store.get('custom-old-1')).toMatchObject({ name: 'Old Relay' })
+    expect(store.get('custom-old-1')?.icon).toBeUndefined()
+    const edited = await store.save(custom({ id: 'custom-old-1', name: 'Old Relay 2', apiKey: KEY }))
+    expect(edited.icon).toBeUndefined()
+
+    const savedCustom = await store.save(custom({ icon: PNG_ICON }))
+    const switched = await store.save(preset({ id: savedCustom.id, preset: 'zhipu-glm-coding', models: [...MODEL_PROVIDER_PRESETS['zhipu-glm-coding'].models], defaultModel: MODEL_PROVIDER_PRESETS['zhipu-glm-coding'].defaultModel, smallModel: MODEL_PROVIDER_PRESETS['zhipu-glm-coding'].smallModel, agents: ['claude'] }))
+    expect(switched.icon).toBeUndefined()
+  })
+
+  it('refuses an invalid icon without overwriting the icon already saved', async () => {
+    const saved = await store.save(custom({ icon: PNG_ICON }))
+    const bad = [
+      'data:image/gif;base64,R0lGODlh',
+      'data:image/png;base64,AAAA',
+      `data:image/svg+xml;base64,${Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')}`,
+      `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}`
+    ]
+    for (const icon of bad) {
+      await expect(store.save(custom({ id: saved.id, apiKey: null, icon }))).rejects.toMatchObject({ reason: 'model-provider-icon-invalid' })
+      expect(store.get(saved.id)?.icon).toBe(PNG_ICON)
+      expect(JSON.parse(await readFile(file, 'utf8')).providers[0].icon).toBe(PNG_ICON)
+    }
+    // The same rule runs for a new provider: nothing is written.
+    await expect(store.save(custom({ name: 'Bad', icon: bad[1] }))).rejects.toMatchObject({ reason: 'model-provider-icon-invalid' })
+    expect(store.list().map((provider) => provider.name)).toEqual(['Gateway'])
   })
 
   it('keeps headers and where small jobs go across an edit that leaves them out', async () => {

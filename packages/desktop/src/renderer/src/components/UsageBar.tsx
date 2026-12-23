@@ -754,7 +754,7 @@ export function UsageBar() {
         <UsageSegment key={entry.agent} usage={entry} now={now} />
       ))}
       {plans.map(({ provider, plan }) => (
-        <PlanUsageSegment key={provider.id} name={provider.name} mark={<ProviderMark preset={provider.preset} />} usage={plan} now={now} />
+        <PlanUsageSegment key={provider.id} name={provider.name} mark={<ProviderMark preset={provider.preset} icon={provider.icon} />} usage={plan} now={now} />
       ))}
       {quotas.map((quota) => (
         <PlanUsageSegment key={quota.key} name={quota.name} mark={<PluginIconMark icon={quota.icon} />} usage={quota.usage} now={now} quota={quota} />

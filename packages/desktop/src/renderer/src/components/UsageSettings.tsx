@@ -36,7 +36,7 @@ function QuotaProviderRow({ provider, usage, disabled }: { provider: ModelProvid
   const hidden = usePreferences((s) => s.hiddenUsageProviders)
   return (
     <div className="quota-agent-row">
-      <div className="quota-agent-identity"><ProviderMark preset={provider.preset} /><div><span id={labelId}>{provider.name}</span>{usage.plan && <span className="settings-quota-note">{usage.plan}</span>}</div></div>
+      <div className="quota-agent-identity"><ProviderMark preset={provider.preset} icon={provider.icon} /><div><span id={labelId}>{provider.name}</span>{usage.plan && <span className="settings-quota-note">{usage.plan}</span>}</div></div>
       <SettingsQuotaReadout usage={usage} authExpired={t('SettingsPage.quotaKeyRejected')} />
       <Toggle labelId={labelId} checked={!hidden.includes(provider.id)} disabled={disabled} onChange={(next) => {
         const current = usePreferences.getState().hiddenUsageProviders

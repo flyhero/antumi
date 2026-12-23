@@ -6011,6 +6011,16 @@ export interface MessageValues {
   "ModelProviderSettings.cliProxyHint": NoValues
   "ModelProviderSettings.cliProxyNote": NoValues
   "ModelProviderSettings.customHint": NoValues
+  "ModelProviderSettings.icon": NoValues
+  "ModelProviderSettings.iconHint": { value1: unknown }
+  "ModelProviderSettings.uploadIcon": NoValues
+  "ModelProviderSettings.replaceIcon": NoValues
+  "ModelProviderSettings.removeIcon": NoValues
+  "ModelProviderSettings.iconEmpty": NoValues
+  "ModelProviderSettings.iconTooLarge": { value1: unknown }
+  "ModelProviderSettings.iconUnsupportedFormat": NoValues
+  "ModelProviderSettings.iconInvalidContent": NoValues
+  "ModelProviderSettings.iconReadFailed": NoValues
   "ModelProviderSettings.verified": NoValues
   "ModelProviderSettings.unverified": NoValues
   "ModelProviderSettings.unverifiedHint": NoValues

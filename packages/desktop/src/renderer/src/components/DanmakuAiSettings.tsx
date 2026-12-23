@@ -17,6 +17,7 @@ import { dollars } from '../model-cost-format'
 import { usePreferences } from '../preferences'
 import { tokens } from '../stat-format'
 import { ChatPicker, type PickerOption } from './ChatPicker'
+import { ProviderMark } from './ProviderMark'
 import type { DanmakuPatch } from './DanmakuSettings'
 import { AgentIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow, Stepper } from './SettingsControls'
@@ -82,7 +83,7 @@ export function DanmakuAiSettings({ prefs, patch }: { prefs: DanmakuPreferences;
     const list: PickerOption[] = [{ value: 'auto', label: t('Danmaku.routeAuto') }]
     for (const provider of modelProviders) {
       const smallLabel = provider.models.find((entry) => entry.id === provider.smallModel)?.label ?? provider.smallModel
-      list.push({ value: `provider:${provider.id}`, label: t('Danmaku.providerOption', { name: provider.name }), description: smallLabel })
+      list.push({ value: `provider:${provider.id}`, label: t('Danmaku.providerOption', { name: provider.name }), description: smallLabel, icon: <ProviderMark preset={provider.preset} icon={provider.icon} /> })
     }
     const agents = offered.map((agent) => {
       const readiness = agentReadiness(agent, environment, disabledAgents, modelProviders)

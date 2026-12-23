@@ -5,6 +5,7 @@ import { setSettingsOpen, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { servingProviders } from '../model-provider-choice'
 import { ChatPicker, type PickerOption, type PickerSize } from './ChatPicker'
+import { ProviderMark } from './ProviderMark'
 
 // The choices of a provider list: the agent's own account, a saved one that no longer serves it, and each provider that does.
 export function providerOptions(agent: AgentKind, providers: readonly ModelProvider[], value: string | null): PickerOption[] {
@@ -15,7 +16,8 @@ export function providerOptions(agent: AgentKind, providers: readonly ModelProvi
     ...providers.map((provider) => ({
       value: provider.id,
       label: provider.name,
-      description: [provider.defaultModel, provider.preset !== 'custom' && !MODEL_PROVIDER_PRESETS[provider.preset].verified ? t('ModelProviderSettings.unverified') : null].filter(Boolean).join(' · ')
+      description: [provider.defaultModel, provider.preset !== 'custom' && !MODEL_PROVIDER_PRESETS[provider.preset].verified ? t('ModelProviderSettings.unverified') : null].filter(Boolean).join(' · '),
+      icon: <ProviderMark preset={provider.preset} icon={provider.icon} />
     }))
   ]
 }

@@ -29,6 +29,7 @@ const DEV = '55555555-5555-4555-8555-555555555555'
 const API_KEY = 'sk-source-secret-key-1234'
 const MCP_TOKEN = 'ghp_source_mcp_token_1234'
 const HEADER_VALUE = 'source-header-value-1234'
+const PROVIDER_ICON = `data:image/png;base64,${Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64')}`
 const model = { id: 'model-one', label: 'Model One', contextWindow: null, maxOutput: null, efforts: [] }
 const models = [model]
 
@@ -96,7 +97,7 @@ async function seedSource(h: Harness): Promise<{ content: string; provider: Mode
     id: null, name: 'Gateway', preset: 'custom', apiKey: API_KEY, agents: ['claude'],
     anthropic: { baseUrl: 'https://gateway.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
     models, defaultModel: 'model-one', smallModel: 'model-one',
-    headers: { 'X-Client': HEADER_VALUE }, smallJobs: 'off'
+    headers: { 'X-Client': HEADER_VALUE }, smallJobs: 'off', icon: PROVIDER_ICON
   })
   await h.mcp.save({
     name: 'github', previousName: null, enabled: true, agents: ['claude'],
@@ -174,6 +175,7 @@ describe('portable config transfer', () => {
     expect(bundle.modelProviders[0]?.anthropic?.baseUrl).toBe('https://gateway.example.com/anthropic')
     expect(bundle.modelProviders[0]?.models[0]?.label).toBe('Model One')
     expect(bundle.modelProviders[0]?.headers).toEqual(['X-Client'])
+    expect(bundle.modelProviders[0]?.icon).toBe(PROVIDER_ICON)
     expect(bundle.mcpServers.find((server) => server.name === 'github')?.transport).toEqual({
       type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: '/source/mcp', envKeys: ['GITHUB_TOKEN']
     })
@@ -250,6 +252,7 @@ describe('portable config transfer', () => {
     expect(target.presets).toHaveLength(1)
     expect(target.commands).toHaveLength(1)
     expect(target.providers.list()).toHaveLength(1)
+    expect(target.providers.list()[0]?.icon).toBe(PROVIDER_ICON)
     expect(target.mcp.list()).toHaveLength(2)
   })
 
@@ -289,6 +292,7 @@ describe('portable config transfer', () => {
     expect(result.failed).toEqual([])
     expect(target.providers.list()).toHaveLength(1)
     expect(target.providers.list()[0]?.id).toBe(localProvider.id)
+    expect(target.providers.list()[0]?.icon).toBe(PROVIDER_ICON)
     expect(target.profiles.saved(localReviewer.id)?.description).toBe('Reviews changes carefully.')
     const agent = target.profiles.list().find((profile) => profile.name === 'Dev')
     expect(agent?.modelProvider).toBeNull()

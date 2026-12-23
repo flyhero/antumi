@@ -2,9 +2,9 @@ import { SupportActions } from './ContactAuthor'
 import { CcSwitchImportSettings } from './CcSwitchImportSettings'
 import { keepProbe, probeProvider, useProviderProbes } from '../provider-probes'
 import { contentText, getLocale, t } from '../i18n'
-import { useLayoutEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
-  AGENT_KINDS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
+  AGENT_KINDS, MAX_PROVIDER_ICON_BYTES, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
   type AgentKind, type GeminiAuth, type GeminiProxy, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ProviderSmallJobs, type ModelProviderPreset, type ModelProviderPresetId, type ModelProviderProbe, type ProviderModel, type ProviderWire
 } from '@antumi/protocol'
 import { perform, refreshModelProviderQuota, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
@@ -12,6 +12,7 @@ import { agentLabel } from '../labels'
 import { formatTokens, pickedIds } from '../provider-model-limits'
 import { blankRow, modelsOfRows, rowOf, rowProblems, withListedRows, withPastedRows, type ModelRow, type RowProblem } from '../provider-model-rows'
 import { formatProviderHeaders, parseProviderHeaders } from '../provider-headers'
+import { loadProviderIconFile, providerIconProblemText } from '../provider-icon-upload'
 import { Segmented } from './SettingsControls'
 import { ProviderMark } from './ProviderMark'
 import { SettingsEmptyState } from './SettingsEmptyState'
@@ -22,6 +23,8 @@ import { StatusDot, type RowStatus } from './RowStatus'
 type Draft = {
   id: string | null
   name: string
+  // A custom provider's own icon as a data URL; null shows the default mark or removes the icon.
+  icon: string | null
   preset: ModelProviderPreset
   // The local gateway a custom provider was started from, its addresses filled in; null when none.
   template: ProviderTemplate | null
@@ -66,7 +69,7 @@ const presetName = (id: ModelProviderPresetId) => contentText({ zh: MODEL_PROVID
 const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => contentText(note))
 
 export function draftOfPreset(preset: ModelProviderPreset): Draft {
-  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', codexWebSocket: false, geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
+  const blank = { id: null, icon: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', codexWebSocket: false, geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
   if (preset === 'custom') return { ...blank, name: '', preset, rows: [blankRow()], defaultModel: '', smallModel: '', agents: [] }
   const entry = MODEL_PROVIDER_PRESETS[preset]
   return {
@@ -91,7 +94,7 @@ const draftOfChoice = (choice: Choice): Draft => (choice === 'cliproxyapi' ? dra
 
 export function draftOf(provider: ModelProvider): Draft {
   return {
-    id: provider.id, template: null, name: provider.name, preset: provider.preset, apiKey: '', hasKey: provider.hasKey, headers: formatProviderHeaders(provider.headers ?? {}), smallJobs: provider.smallJobs ?? 'provider',
+    id: provider.id, icon: provider.icon ?? null, template: null, name: provider.name, preset: provider.preset, apiKey: '', hasKey: provider.hasKey, headers: formatProviderHeaders(provider.headers ?? {}), smallJobs: provider.smallJobs ?? 'provider',
     quotaThreshold: provider.newApiThreshold == null ? null : String(provider.newApiThreshold),
     rows: provider.models.map(rowOf),
     defaultModel: provider.defaultModel, smallModel: provider.smallModel, agents: [...provider.agents],
@@ -129,11 +132,12 @@ function withRows(draft: Draft, rows: readonly ModelRow[]): Draft {
 }
 
 // An older core keeps neither headers nor where small jobs go: they are sent only to one that does.
-export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean, canWebSocket = false): ModelProviderInput {
+export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean, canWebSocket = false, canIcon = false): ModelProviderInput {
   const endpoints = endpointsOf(draft, canGemini)
   const { gemini: _gemini, ...baseEndpoints } = endpoints
   return {
     ...(canWebSocket && { codexWebSocket: draft.codexWebSocket }),
+    ...(canIcon && draft.preset === 'custom' && { icon: draft.icon }),
     ...(canQuota && draft.preset === 'custom' && { newApiThreshold: draft.quotaThreshold === null ? null : Number(draft.quotaThreshold) }),
     ...(extras ? { headers: parseProviderHeaders(draft.headers).headers, smallJobs: draft.smallJobs } : {}),
     id: draft.id, name: draft.name.trim(), preset: draft.preset, ...(draft.preset === 'custom' ? (canGemini ? endpoints : baseEndpoints) : {}),
@@ -170,8 +174,9 @@ function PresetGrid({ value, onPick }: { value: Choice; onPick: (choice: Choice)
   )
 }
 
-function ChoiceMark({ choice }: { choice: Choice }) {
-  return <ProviderMark preset={choice === 'cliproxyapi' ? 'local' : choice} />
+function ChoiceMark({ choice, icon }: { choice: Choice; icon?: string | null }) {
+  if (choice === 'cliproxyapi' && !icon) return <ProviderMark preset="local" />
+  return <ProviderMark preset={choice === 'cliproxyapi' ? 'custom' : choice} icon={icon} />
 }
 
 const choiceName = (choice: Choice) => (choice === 'custom' ? t('ModelProviderSettings.custom') : choice === 'cliproxyapi' ? 'CLIProxyAPI' : presetName(choice))
@@ -304,7 +309,11 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const canImages = useCore((s) => s.rpc?.features.includes('provider-model-images') ?? false)
   const canQuota = useCore((s) => s.rpc?.features.includes('new-api-quota') ?? false)
   const canGemini = useCore((s) => s.rpc?.features.includes('model-provider-gemini') ?? false)
+  const canIcon = useCore((s) => s.rpc?.features.includes('model-provider-icon') ?? false)
   const [pasting, setPasting] = useState<string | null>(null)
+  const [iconBusy, setIconBusy] = useState(false)
+  const [iconError, setIconError] = useState<string | null>(null)
+  const iconInput = useRef<HTMLInputElement>(null)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [picking, setPicking] = useState(choosing && initial.id === null)
   const [allRows, setAllRows] = useState(false)
@@ -322,6 +331,18 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const form = useRef<HTMLFormElement>(null)
   useLayoutEffect(() => { form.current?.closest('.settings-content')?.scrollTo({ top: 0 }) }, [])
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
+  const pickIcon = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || iconBusy) return
+    setIconBusy(true)
+    const loaded = await loadProviderIconFile(file)
+    setIconBusy(false)
+    if (!loaded.ok) { setIconError(providerIconProblemText(loaded.problem)); return }
+    set({ icon: loaded.icon })
+    setIconError(null)
+  }
+  const removeIcon = () => { set({ icon: null }); setIconError(null) }
   const endpoints = endpointsOf(draft, canGemini)
   const canWebSocket = useCore((s) => s.rpc?.features.includes('provider-codex-websocket') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const canFast = useCore((s) => s.rpc?.features.includes('provider-codex-fast') ?? false) && Boolean(endpoints.openai?.responsesUrl)
@@ -366,7 +387,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   ]
 
   // Picking a preset starts its form over; the key typed so far stays.
-  const pick = (next: Choice) => { setDraft((current) => ({ ...draftOfChoice(next), apiKey: current.apiKey })); setPicking(false); setAllRows(false) }
+  const pick = (next: Choice) => { setDraft((current) => ({ ...draftOfChoice(next), apiKey: current.apiKey })); setIconError(null); setPicking(false); setAllRows(false) }
   const setRows = (update: (rows: readonly ModelRow[]) => readonly ModelRow[]) => setDraft((current) => withRows(current, update(current.rows)))
   const setCell = (key: string, patch: Partial<ModelRow>) => setRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
   const addRow = () => { const row = blankRow(); setFocusKey(row.key); setAllRows(true); setRows((rows) => [...rows, row]) }
@@ -389,7 +410,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     event?.preventDefault()
     if (!ready || saving) return
     setSaving(true)
-    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota, canWebSocket)))
+    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota, canWebSocket, canIcon)))
     setSaving(false)
     // Tested again only where a test could answer differently: each test is requests the provider sees.
     const retest = draft.id === null || Boolean(draft.apiKey.trim()) || addressesOf(draft, canGemini) !== addressesOf(initial, canGemini) || draft.anthropicAuth !== initial.anthropicAuth
@@ -453,7 +474,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
       {/* The plan, one line once chosen; a saved provider keeps its plan, changing it would start another. */}
       <div className="provider-plan">
         <div className="provider-plan-chosen">
-          <ChoiceMark choice={choice} />
+          <ChoiceMark choice={choice} icon={draft.preset === 'custom' ? draft.icon : undefined} />
           <span className="provider-plan-name">{choiceName(choice)}</span>
           {presetId && <VerifiedBadge preset={presetId} />}
           <span className="provider-plan-host" title={choiceHint(choice)}>{choiceHint(choice)}</span>
@@ -473,6 +494,22 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         <span>{t('ChatCommandSettings.name')}</span>
         <input className="input" value={draft.name} onChange={(event) => set({ name: event.target.value })} maxLength={60} autoFocus={draft.id !== null} />
       </label>
+      {preset === null && canIcon && (
+        <div className="chat-command-field" role="group" aria-label={t('ModelProviderSettings.icon')}>
+          <span>{t('ModelProviderSettings.icon')}</span>
+          <div className="provider-icon-field">
+            <span className="provider-icon-preview"><ProviderMark preset="custom" icon={draft.icon} /></span>
+            <button type="button" className="button" disabled={saving || iconBusy} onClick={() => iconInput.current?.click()}>
+              {draft.icon ? t('ModelProviderSettings.replaceIcon') : t('ModelProviderSettings.uploadIcon')}
+            </button>
+            {draft.icon && <button type="button" className="button ghost" disabled={saving || iconBusy} onClick={removeIcon}>{t('ModelProviderSettings.removeIcon')}</button>}
+            <input ref={iconInput} type="file" accept="image/png,image/svg+xml,.png,.svg" hidden aria-label={draft.icon ? t('ModelProviderSettings.replaceIcon') : t('ModelProviderSettings.uploadIcon')} onChange={(event) => void pickIcon(event)} />
+          </div>
+          {iconError !== null
+            ? <span className="chat-command-hint warning" role="alert">{iconError}</span>
+            : <span className="chat-command-hint">{t('ModelProviderSettings.iconHint', { value1: MAX_PROVIDER_ICON_BYTES / 1024 })}</span>}
+        </div>
+      )}
       <div className="chat-command-field">
         <div className="provider-field-label">
           <label htmlFor={keyId}>API Key</label>
@@ -701,7 +738,7 @@ function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProb
   return (
     <div className="agent-item provider-item" data-open={open || undefined}>
       <div className="agent-item-main" onClick={(event) => { if (!(event.target instanceof Element) || !event.target.closest('button, a, input, label')) toggle() }}>
-        <ProviderMark preset={provider.preset} />
+        <ProviderMark preset={provider.preset} icon={provider.icon} />
         <div className="agent-item-text">
           <div className="agent-row-head">
             <span className="settings-row-label">{provider.name}</span>

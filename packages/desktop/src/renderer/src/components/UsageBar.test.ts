@@ -151,6 +151,23 @@ describe('status bar usage visibility', () => {
     expect(render()).toBe('')
   })
 
+  it('keeps a custom provider icon on its own row while plugin quota rows keep the plugin icon', () => {
+    const providerIcon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const pluginIcon = 'data:image/svg+xml;base64,PHN2Zy8+'
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
+    useCore.setState({ modelProviders: [{ ...provider(plan()), id: 'custom-1', name: 'Gateway', preset: 'custom', icon: providerIcon }] })
+    useCore.setState({ plugins: [{ ...plugin, icon: { data: pluginIcon } }] })
+    usePluginQuotas.setState({ quotas: [{ plugin: 'demo.gateway', id: 'plan', usage: plan() }] })
+    const html = render()
+    expect(html).toContain(`class="provider-logo provider-icon" src="${providerIcon}"`)
+    expect(html).toContain(`class="provider-mark" data-vendor="custom"`)
+    expect(html).toContain(`class="plugin-icon-image" src="${pluginIcon}"`)
+    expect(html).not.toContain(`provider-icon" src="${pluginIcon}"`)
+    const settings = renderToStaticMarkup(createElement(UsageSettings))
+    expect(settings).toContain(`class="provider-logo provider-icon" src="${providerIcon}"`)
+    expect(settings).toContain(`class="plugin-icon-image" src="${pluginIcon}"`)
+  })
+
   it('shows a plan alone when every agent is hidden, and its refused key as one to update', () => {
     usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
     useCore.setState({ modelProviders: [provider(plan({ status: 'error', error: 'auth-expired', windows: [] }))] })

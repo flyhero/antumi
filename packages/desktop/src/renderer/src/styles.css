@@ -5908,6 +5908,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A logo stands on its own, with no tile behind it, wherever it shows. */
 .provider-mark { flex-shrink: 0; display: grid; place-items: center; width: 20px; height: 20px; color: var(--text); font-size: 11px; font-weight: 600; line-height: 1; }
 .provider-logo, .provider-mark > svg, .provider-mark > .plugin-icon-image { display: block; width: 100%; height: 100%; }
+.provider-mark > .provider-icon { object-fit: contain; }
 .provider-mark[data-vendor='custom'] { color: var(--text-muted); font-size: 14px; font-weight: 400; }
 .provider-preset:hover { border-color: var(--border-2); }
 .provider-preset[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -9534,6 +9535,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
    to sit on the name's centre rather than its top. */
 .chat-picker-item .chat-picker-icon { height: 1lh; margin: 0; }
 .chat-picker-item .chat-picker-icon .agent-mark, .chat-picker-item .chat-picker-icon .agent-avatar { width: 16px; height: 16px; }
+.chat-picker-icon .provider-mark { width: 16px; height: 16px; font-size: 10px; }
+.chat-picker-icon .provider-mark > svg { width: 100%; height: 100%; opacity: 1; }
 .chat-picker svg { flex-shrink: 0; width: 14px; height: 14px; opacity: 0.7; }
 /* Beside the task's buttons: a button's height, edge and type. */
 .chat-picker:is([data-size='large'], [data-size='field']) { max-width: 280px; height: 32px; padding: 0 8px 0 12px; gap: 6px; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 13px; }

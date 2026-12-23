@@ -115,8 +115,10 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   const efforts = running?.efforts ?? []
   const tiers = running?.tiers ?? []
   const ownAccount = (provider ?? '') === '' && account ? accounts.find((each) => each.value === account) : undefined
+  const currentProvider = providers.find((each) => each.value === provider)
   // The agent's own account goes unnamed unless there are providers to tell it from.
-  const providerName = railShown ? ownAccount?.label ?? (providers.length > 1 ? providers.find((each) => each.value === provider)?.label : undefined) : undefined
+  const providerName = railShown ? ownAccount?.label ?? (providers.length > 1 ? currentProvider?.label : undefined) : undefined
+  const providerMark = providerName !== undefined ? currentProvider?.icon : undefined
   const effortName = efforts.find((each) => each.value === effort)?.label
   const tierName = tier ? tiers.find((each) => each.value === tier)?.label : undefined
   const fast = Boolean(tier && tier !== 'default' && tier !== 'inherit' && tierName)
@@ -222,7 +224,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
         kind="route"
         trail={bolt}
         flash={fast}
-        value={<>{parts.map((part, index) => <Fragment key={index}>{index > 0 && <span className="chat-picker-suffix"> · </span>}{part}</Fragment>)}</>}
+        value={<>{providerMark && <span className="chat-picker-icon" aria-hidden="true">{providerMark}</span>}{parts.map((part, index) => <Fragment key={index}>{index > 0 && <span className="chat-picker-suffix"> · </span>}{part}</Fragment>)}</>}
       >
         {routeMenu}
       </PickerShell>
@@ -246,7 +248,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           placement={placement}
           menuWidth={railShown ? 560 : 340}
           kind="route"
-          value={current && !providerName ? <span className="chat-picker-agent-name">{current.label}</span> : providerName ? <>{providerFixed && <span className="chat-picker-icon" aria-hidden="true"><LockIcon /></span>}{providerName}</> : placeholder}
+          value={current && !providerName ? <span className="chat-picker-agent-name">{current.label}</span> : providerName ? <>{providerFixed && <span className="chat-picker-icon" aria-hidden="true"><LockIcon /></span>}{providerMark && <span className="chat-picker-icon" aria-hidden="true">{providerMark}</span>}{providerName}</> : placeholder}
         >
           {routeMenu}
         </PickerShell>

@@ -254,7 +254,8 @@ export class ConfigTransferService {
         headers,
         codexWebSocket: provider.codexWebSocket,
         smallJobs: provider.smallJobs,
-        newApiThreshold: provider.newApiThreshold
+        newApiThreshold: provider.newApiThreshold,
+        ...(provider.icon ? { icon: provider.icon } : {})
       }
     }) : []
     const mcpServers = wanted.has('mcpServers') ? this.deps.mcp.list().filter((server) => !isPluginToolsServer(server)).map((server): ConfigTransferMcpServer => {
@@ -958,7 +959,8 @@ function providerInput(provider: ConfigTransferModelProvider, id: string | null,
     headers: previous ? undefined : {},
     codexWebSocket: provider.codexWebSocket,
     smallJobs: provider.smallJobs,
-    newApiThreshold: provider.newApiThreshold
+    newApiThreshold: provider.newApiThreshold,
+    ...(provider.icon !== undefined ? { icon: provider.icon } : {})
   }
 }
 

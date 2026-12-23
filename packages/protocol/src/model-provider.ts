@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { AgentKind } from './agent'
 import { agentDescriptor } from './agents'
 import { ModelProviderId } from './model-provider-id'
+import { ProviderIcon } from './provider-icon'
 import { ProviderPlanUsage } from './usage'
 
 // Third-party model providers (a coding plan's endpoints and key) that an agent can be started on in
@@ -160,6 +161,8 @@ export const ModelProvider = z.object({
   headers: ProviderHeaders.optional(),
   codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional(),
+  // A custom provider's own icon, a PNG or SVG data URL; absent for the default mark and presets.
+  icon: ProviderIcon.optional(),
   hasKey: z.boolean(),
   revision: z.number().int().nonnegative(),
   createdAt: z.number(),
@@ -191,7 +194,9 @@ export const ModelProviderInput = z.object({
   // Left out (an older client), what was saved stays.
   headers: ProviderHeaders.optional(),
   codexWebSocket: z.boolean().optional(),
-  smallJobs: ProviderSmallJobs.optional()
+  smallJobs: ProviderSmallJobs.optional(),
+  // Left out (an older client), what was saved stays; null removes a custom provider's icon.
+  icon: ProviderIcon.nullable().optional()
 })
 export type ModelProviderInput = z.infer<typeof ModelProviderInput>
 

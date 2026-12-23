@@ -35,7 +35,8 @@ describe('RemoteWorkWaitService', () => {
     works = new RemoteWorkStore(file, () => now)
     audit = new PeerAuditStore(file, undefined, () => now)
     peerService = new PeerService(peers, audit, () => now)
-    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    peerService.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     peerId = peer.id
     remoteWorks = new RemoteWorkService(works, peers, audit, { now: () => now })
     service = new RemoteWorkWaitService(works, audit, { now: () => now })
@@ -189,5 +190,26 @@ describe('RemoteWorkWaitService', () => {
     expect(works.get(work.id).error?.reason).toBe('timeout')
     // A terminal autoConfirmed work is never reopened by send-back; the leader retries or reassigns.
     expect(() => remoteWorks.sendBack(work.id, '继续')).toThrow(/待验收/)
+  })
+
+  it('records who handled a wait and the enumerated outcome (FR-10)', () => {
+    service.enter(work.id, 'approval')
+    service.handle(work.id)
+    expect(audit.list({ kind: 'approval_handled', peerId })[0]?.data).toMatchObject({ handler: 'executor', outcome: 'handled' })
+  })
+
+  it('audits a forwarded question answered by the initiator and a timeout auto-confirm (FR-10)', () => {
+    service.enter(work.id, 'question')
+    service.forward(work.id)
+    expect(audit.list({ kind: 'question_forwarded', peerId })[0]?.data).toMatchObject({ handler: 'executor', outcome: 'forwarded' })
+    const initiatorWait = service.receiveForward(work.id, { workId: work.id, state: 'forwarded', kind: 'question', title: 'Which API?' })
+    service.answer(initiatorWait.workId)
+    expect(audit.list({ kind: 'question_answered', peerId })[0]?.data).toMatchObject({ handler: 'initiator', outcome: 'answered' })
+
+    const other = remoteWorks.dispatch({ squadRunId: id(1), memberId: id(2), peerId, ref: 'r-2', instruction: 'go', capability: 'develop' })
+    service.enter(other.id, 'approval', 'autoConfirm')
+    now = 1_000 + DEFAULT_APPROVAL_WAIT_MS * 2
+    service.autoConfirm(other.id)
+    expect(audit.list({ kind: 'auto_confirmed', peerId })[0]?.data).toMatchObject({ handler: 'system', outcome: 'autoConfirmed', mode: 'autoConfirm' })
   })
 })

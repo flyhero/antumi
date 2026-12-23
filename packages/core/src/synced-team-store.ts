@@ -9,8 +9,31 @@ export class SyncedTeamStore {
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL')
+    // Sync counters and target sets live here too: a restart must not reset version numbers or
+    // forget which peers still hold a copy that needs cleanup (FR-09/MC-04/HC-05).
+    this.db.exec('CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   }
   close(): void { this.db.close() }
+  getState<T>(key: string, fallback: T): T {
+    const row = this.db.prepare('SELECT value FROM sync_state WHERE key = ?').get(key)
+    return row ? JSON.parse(String(row.value)) : fallback
+  }
+  setState(key: string, value: unknown): void {
+    this.setStates({ [key]: value })
+  }
+  // Writes several sync-state keys in one transaction, so a single change is one commit on core's
+  // main thread rather than one per key.
+  setStates(entries: Record<string, unknown>): void {
+    const stmt = this.db.prepare('INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    this.db.exec('BEGIN')
+    try {
+      for (const [key, value] of Object.entries(entries)) stmt.run(key, JSON.stringify(value))
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
   list(): SyncedTeamCopy[] {
     return this.db.prepare('SELECT data FROM synced_teams ORDER BY rowid DESC').all()
       .map((row) => SyncedTeamCopy.parse(JSON.parse(String(row.data))))

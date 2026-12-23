@@ -65,10 +65,14 @@ describe('a peer connection claimed by system.hello (T9b-7)', () => {
   })
 
   // A paired inbound record: the other node dialed in, so its connection is the initiator's.
-  const pairedInbound = (nodeId = 'node-b') => service.answerRequest({
-    requestId: id(4), name: 'Studio', target: 'dev@my-box', autoAccept: true,
-    identity: { nodeId, publicKeyFingerprint: 'fp-b' }
-  })
+  const pairedInbound = (nodeId = 'node-b') => {
+    service.add({ name: 'My laptop', target: 'me@laptop', autoAccept: true })
+    return service.answerRequest({
+      requestId: id(4), name: 'Studio', target: 'dev@my-box', autoAccept: false,
+      callbackTarget: 'me@laptop', callbackName: 'Laptop',
+      identity: { nodeId, publicKeyFingerprint: 'fp-b' }
+    })
+  }
 
   it('holds a claimed inbound connection to the initiator side (FR-07)', async () => {
     pairedInbound()

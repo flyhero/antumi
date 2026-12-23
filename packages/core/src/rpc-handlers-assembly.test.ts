@@ -121,7 +121,8 @@ describe('cross-host assembly in createRpcHandlers', () => {
         }
       }
     )
-    const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    peers.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     peerId = peer.id
     work = remoteWorks.dispatch({ squadRunId: id(1), memberId: id(2), peerId, ref: 'r-1', instruction: 'go', capability: 'develop' })
   })
@@ -148,7 +149,8 @@ describe('cross-host assembly in createRpcHandlers', () => {
     withExecutor = true,
     withPusher?: (peerId: string, workId: string, text: string) => Promise<void>,
     withPairPusher?: (requestId: string, kind: 'confirm' | 'refuse') => void,
-    withGuard = true
+    withGuard = true,
+    withPeerConnect?: (peerId: string) => Promise<void>
   ): RpcHandlers => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
@@ -161,7 +163,9 @@ describe('cross-host assembly in createRpcHandlers', () => {
     peers, remoteWorks, undefined, undefined, undefined, undefined,
     withGuard ? guard : undefined, withExecutor ? executor : undefined,
     withPusher,
-    withPairPusher
+    withPairPusher,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    withPeerConnect
   )
 
   // A connection claimed as the paired peer's (system.hello ran claim already).
@@ -178,6 +182,22 @@ describe('cross-host assembly in createRpcHandlers', () => {
     wiring: new Set<string>(), usageKinds: new Set<string>(),
     notify() {}, onClose: () => () => {}
   }) as never
+
+  it('passes the callback target from peers.add through to the record (FR-01)', async () => {
+    const h = handlers()
+    const added = await h['peers.add'](
+      { name: 'Lab', target: 'dev@lab-box', autoAccept: false, callbackTarget: 'me@laptop' },
+      localConnection()
+    )
+    expect(added.callbackTarget).toBe('me@laptop')
+  })
+
+  it('starts a pairing over the channel from peers.connect (FR-01)', async () => {
+    const connected: string[] = []
+    const h = handlers(true, undefined, undefined, false, async (id) => { connected.push(id) })
+    await expect(h['peers.connect']({ id: peerId }, localConnection())).resolves.toEqual({ ok: true })
+    expect(connected).toEqual([peerId])
+  })
 
   it('mounts the guard: a call past the per-minute ceiling is refused and recorded (FR-07/FR-10)', async () => {
     // No executor is wired in this test (the guard is what it is about): a bare dispatch passes the
@@ -208,6 +228,24 @@ describe('cross-host assembly in createRpcHandlers', () => {
     const again = await dispatch()
     expect(again.id).toBe(work.id)
     expect(sessionStore.list(id(1)).filter((session) => session.ref === 'r-2')).toHaveLength(1)
+  })
+
+  it('cancels a work still waiting for executor capacity instead of failing it (FR-06)', async () => {
+    // No room for the agent: the dispatch waits in the executor's queue and its RPC stays open.
+    chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 0 } }, () => squads.tick())
+    const h = handlers(true, undefined, undefined, false)
+    const pending = h['remoteWorks.dispatch'](
+      { squadRunId: id(1), memberId: id(2), peerId, ref: 'r-queue', instruction: 'wait for room', capability: 'develop', agent: 'claude' },
+      claimedConnection()
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const queued = remoteWorks.list().find((item) => item.ref === 'r-queue')!
+    // The owner cancels it while queued: the cancel succeeds and the work ends cancelled, never
+    // failed with a reason outside the protocol's enum.
+    const cancelled = await h['remoteWorks.cancel']({ id: queued.id }, claimedConnection())
+    expect(cancelled.state).toBe('cancelled')
+    expect(remoteWorks.get(queued.id).state).toBe('cancelled')
+    await expect(pending).resolves.toMatchObject({ id: queued.id, state: 'cancelled' })
   })
 
   it('settles a dispatched work when its session ends, onto the work record and the audit (FR-05)', async () => {
@@ -337,16 +375,16 @@ describe('cross-host assembly in createRpcHandlers', () => {
     const decisions: { requestId: string; kind: 'confirm' | 'refuse' }[] = []
     const h = handlers(false, undefined, (requestId, kind) => { decisions.push({ requestId, kind }) })
     // The bridge on this machine holds an inbound request open for the owner.
-    const open = peers.answerRequest({ requestId: '12121212-1212-4121-8121-121212121212', name: 'Studio', target: 'dev@open-box', autoAccept: false })
+    const open = peers.answerRequest({ requestId: '12121212-1212-4121-8121-121212121212', name: 'Studio', target: 'dev@open-box', autoAccept: false, callbackTarget: 'me@open-box' })
     expect(open.status).toBe('disconnected')
     // The owner confirms: the record pairs, and the bridge is told to answer the channel.
     const local = localConnection()
-    const confirmed = h['peers.confirm']({ requestId: open.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' }, local)
+    const confirmed = h['peers.confirm']({ requestId: open.id, nodeId: 'node-inbound', publicKeyFingerprint: 'fp-inbound' }, local)
     expect(confirmed).toBeDefined()
     expect(decisions).toEqual([{ requestId: open.id, kind: 'confirm' }])
     expect(peerStore.get(open.id).status).toBe('paired')
     // The owner refuses another open request: the bridge is told to refuse it.
-    const second = peers.answerRequest({ requestId: '13131313-1313-4131-8131-131313131313', name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    const second = peers.answerRequest({ requestId: '13131313-1313-4131-8131-131313131313', name: 'Lab', target: 'dev@lab-box', autoAccept: false, callbackTarget: 'me@lab-box' })
     h['peers.refuse']({ requestId: second.id }, local)
     expect(decisions).toEqual([{ requestId: open.id, kind: 'confirm' }, { requestId: second.id, kind: 'refuse' }])
     expect(peerStore.find(second.id)).toBeNull()

@@ -135,6 +135,18 @@ describe('synced team copy lifecycle (FR-09/MC-04)', () => {
     expect(audit.list({ kind: 'synced_team_removed', peerId: live.id })).toHaveLength(1)
   })
 
+  it('accepts teamSync.push only from the node named as originPeerId (FR-09)', async () => {
+    const origin = peerService.add({ name: 'Origin', target: 'dev@origin', autoAccept: false })
+    peerService.confirm({ requestId: origin.id, nodeId: id(4), publicKeyFingerprint: 'fp-origin' })
+    const other = peerService.add({ name: 'Other', target: 'dev@other', autoAccept: false })
+    peerService.confirm({ requestId: other.id, nodeId: id(5), publicKeyFingerprint: 'fp-other' })
+    const h = handlers()
+    expect(() => h['teamSync.push'](team(), connection({ peerId: other.id, nodeId: id(5), direction: 'initiator' }))).toThrow(/不属于此节点/)
+    expect(teamSync.get(id(1))).toBeNull()
+    const copy = await h['teamSync.push'](team(), connection({ peerId: origin.id, nodeId: id(4), direction: 'initiator' }))
+    expect(copy.team.id).toBe(id(1))
+  })
+
   it('accepts the owner role/SOP sync only from the executor side (FR-09/D7)', () => {
     const origin = peerService.add({ name: 'Origin', target: 'dev@origin', autoAccept: false })
     peerService.confirm({ requestId: origin.id, nodeId: id(4), publicKeyFingerprint: 'fp-origin' })

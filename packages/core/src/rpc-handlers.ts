@@ -275,7 +275,10 @@ export function createRpcHandlers(
   // FR-03/HC-02: read the project paths a paired node declares via `projects.list`.
   peerProjects?: (peerId: string) => Promise<string[]>,
   // FR-09/D7: a per-member remote-edit switch changed, so the initiator re-pushes affected teams.
-  onRemoteEditChanged?: (memberId: string) => void
+  onRemoteEditChanged?: (memberId: string) => void,
+  // FR-01: start (or retry) a pairing over the peer channel; the handshake waits for the far
+  // node's owner to confirm or refuse.
+  peerConnect?: (peerId: string) => Promise<void>
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -370,17 +373,15 @@ export function createRpcHandlers(
   // peer (local client, phone) never reaches the guard; without a guard wired the call passes.
   const guardPeerCall = (connection: Connection, method: RpcMethod, fields: { ref?: string; squadRunId?: string } = {}): void => {
     if (!peerGuard || !connection.peer) return
-    // The guard's identity and replay checks read these from the call, so fill them from the real
-    // pairing record and work store here — otherwise both checks and their audit are dead code.
-    const peer = peers?.list().find((item) => item.id === connection.peer?.peerId)
+    // The guard's identity and replay checks read these from the call, so fill them from the
+    // channel's claimed identity and the work store here — reading the node id back from the
+    // pairing record would make the check tautological and its audit dead code.
     const taken = fields.ref !== undefined && fields.squadRunId !== undefined
       ? new Set((remoteWorks?.list() ?? []).map((work) => `${work.squadRunId}:${work.ref}`))
       : undefined
     peerGuard.check({
       peerId: connection.peer.peerId, method, direction: connection.peer.direction,
-      identity: peer?.nodeId && peer.publicKeyFingerprint
-        ? { nodeId: peer.nodeId, publicKeyFingerprint: peer.publicKeyFingerprint }
-        : undefined,
+      identity: { nodeId: connection.peer.nodeId },
       ref: fields.ref, squadRunId: fields.squadRunId, taken
     })
   }
@@ -1085,7 +1086,15 @@ export function createRpcHandlers(
     // Nodes this computer trusts (feature federated-squads, FR-01). The pairing flow adds one over
     // the SSH channel; a paired node calls peers.confirm / peers.refuse back over its own channel.
     'peers.list': () => peerService().list(),
-    'peers.add': ({ name, target, autoAccept }) => peerService().add({ name, target, autoAccept }),
+    'peers.add': (fields) => peerService().add(fields),
+    // FR-01: start (or retry) the pairing with a node this computer added; the handshake waits for
+    // the far node's owner. Local-only — never a PEER_METHOD.
+    'peers.connect': async ({ id }, connection) => {
+      if (connection.peer) throw new Rejection('not-allowed', '该方法不在跨机白名单内')
+      if (!peerConnect) throw new Rejection('channel-unavailable', '节点通道不可用')
+      await peerConnect(id)
+      return OK
+    },
     'peers.remove': async ({ id }) => {
       const nodeId = peerService().list().find((peer) => peer.id === id)?.nodeId ?? null
       if (onPeerRemoved) await onPeerRemoved(id, nodeId)
@@ -1142,18 +1151,20 @@ export function createRpcHandlers(
       if (!remoteExecutor) return work
       // Then the executor takes it under its ref and builds the session that runs it here (FR-03),
       // creating its own branch from the current HEAD (FR-05/HC-01).
-      // A refusal from the executor — no agent named, the agent not runnable here, no capacity —
-      // settles the work failed with the protocol's reason, so the initiator marks it failed and
-      // the leader may reassign (FR-03/FR-07).
+      // A refusal from the executor — no agent named, the agent not runnable here, or a capacity
+      // queue that timed out — settles the work failed with the protocol's reason (FR-03/FR-07).
+      // Capacity itself is not a refusal: take() waits in the executor's queue (D8③).
       try {
         await remoteExecutor.take(resolved, work.id)
         remoteExecutor.tie(fields.squadRunId, fields.ref, work.id)
       } catch (error) {
-        // A refusal from the executor settles the work failed with a reason the protocol says (FR-07):
-        // the executor's own reasons (agent-capacity) ride as `refused`, its protocol reasons ride as
-        // they are. The initiator marks the work failed and the leader may reassign (FR-03).
         if (error instanceof Rejection) {
-          const reason: RemoteWorkError['reason'] = error.reason === 'agent-capacity' ? 'refused' : error.reason as RemoteWorkError['reason']
+          // The owner cancelled this work while it still waited for capacity: it ends cancelled,
+          // never failed with a reason outside the protocol's enum, and the caller gets that record.
+          if (error.reason === 'cancelled') {
+            try { return remoteWorkService().cancel(work.id) } catch { return remoteWorkService().get(work.id) }
+          }
+          const reason: RemoteWorkError['reason'] = error.reason === 'agent-capacity' ? 'timeout' : error.reason as RemoteWorkError['reason']
           remoteWorkService().fail(work.id, { reason, detail: error.message })
           throw error
         }
@@ -1190,8 +1201,16 @@ export function createRpcHandlers(
       if (connection.peer) {
         // Executor side: interrupt the session this work rides on before settling its local copy
         // (FR-06), so a late turn cannot keep writing to the remote branch.
-        if (remoteExecutor) await remoteExecutor.stopByWork(id)
-        return remoteWorkService().cancel(id)
+        if (remoteExecutor) {
+          try {
+            await remoteExecutor.stopByWork(id)
+          } catch (error) {
+            // A work still waiting for capacity has no session to stop: it is simply cancelled.
+            if (!(error instanceof Rejection && error.reason === 'cancelled')) throw error
+          }
+        }
+        const held = remoteWorkService().get(id)
+        return held.state === 'cancelled' ? held : remoteWorkService().cancel(id)
       }
       // Initiator side: carry the cancel to the executor first, so a failed channel leaves the
       // local work open and retryable rather than claiming a cancellation that never reached it.
@@ -1282,10 +1301,16 @@ export function createRpcHandlers(
       if (!waitHooks?.settings) throw new Rejection('remote-settings-unavailable')
       return waitHooks.settings.save(patch)
     },
-    // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
-    // nodes that hold its members; each keeps a read-only copy at the latest version. The push is
-    // a cross-host call, so it passes the guard first (FR-07/FR-10).
-    'teamSync.push': (team, connection) => { guardPeerCall(connection, 'teamSync.push'); return teamSyncService().push(team) },
+    // Team sync (feature federated-squads, FR-09): only the origin node may push its team
+    // definition, so a paired node cannot overwrite a read-only copy with a team attributed to
+    // another node. The push is a cross-host call, so it passes the guard first (FR-07/FR-10).
+    'teamSync.push': (team, connection) => {
+      guardPeerCall(connection, 'teamSync.push')
+      if (connection.peer && team.originPeerId !== connection.peer.nodeId) {
+        throw new Rejection('not-allowed', '该团队副本不属于此节点')
+      }
+      return teamSyncService().push(team)
+    },
     // FR-09/MC-04: drop a read-only copy on archive, member removal or revoked trust. Only the
     // origin node's peer may order a copy with its originPeerId removed.
     'teamSync.remove': ({ squadId, version }, connection) => {

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { WebSocket } from 'ws'
 import { z } from 'zod'
 import { PROTOCOL_VERSION } from '@antumi/protocol'
-import { PeerBridge, type PeerBridgeLink } from './peer-bridge'
+import { bridgeHome, PeerBridge, type PeerBridgeLink } from './peer-bridge'
 import { Rejection } from './rejection'
 
 // The peer bridge as a program: `node peer-bridge.mjs` on the peer's machine, started by the
@@ -46,7 +46,8 @@ function connectLocalCore(port: number, token: string): Promise<PeerBridgeLink> 
 function waitForOwnerDecision(
   requestId: string,
   port: number,
-  token: string
+  token: string,
+  stop: Promise<unknown>
 ): Promise<{ kind: 'confirm' | 'refuse' }> {
   return new Promise((resolve) => {
     let settled = false
@@ -69,6 +70,9 @@ function waitForOwnerDecision(
     // bridge exits rather than hold the channel open forever (design-T9b §3.3).
     socket.on('close', () => settle('refuse'))
     socket.on('error', () => settle('refuse'))
+    // The SSH channel closed (handshake timeout or stdin end) while the owner had not decided:
+    // close this loopback socket too so the bridge process can exit.
+    void stop.then(() => settle('refuse'))
   })
 }
 
@@ -88,11 +92,11 @@ const bridge = new PeerBridge({
   protocolVersion: PROTOCOL_VERSION,
   connect: (endpoint) => connectLocalCore(endpoint.port, endpoint.token),
   // The owner's decision on an open request: hold it open until core pushes `peers.pairDecided`
-  // back (design-T9b §3.3). The endpoint is read from this node's home — the bridge config names
-  // it, and core.json lives there.
+  // back (design-T9b §3.3). The endpoint is read from this node's own home, never from the
+  // initiator's config (their home paths differ).
   decide: async (request) => {
-    const endpoint = await readLocalEndpoint(request.home)
-    return waitForOwnerDecision(request.requestId, endpoint.port, endpoint.token)
+    const endpoint = await readLocalEndpoint(bridgeHome())
+    return waitForOwnerDecision(request.requestId, endpoint.port, endpoint.token, request.stop)
   }
 })
 

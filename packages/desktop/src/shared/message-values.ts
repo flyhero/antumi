@@ -2796,7 +2796,13 @@ export interface MessageValues {
   "PeerSettings.namePlaceholder": NoValues
   "PeerSettings.target": NoValues
   "PeerSettings.targetPlaceholder": NoValues
+  "PeerSettings.callbackTarget": NoValues
+  "PeerSettings.callbackTargetPlaceholder": NoValues
+  "PeerSettings.callbackTargetDescription": NoValues
+  "PeerSettings.callbackTargetInvalid": NoValues
   "PeerSettings.cancel": NoValues
+  "PeerSettings.connect": NoValues
+  "PeerSettings.connecting": NoValues
   "PeerSettings.autoAccept": NoValues
   "PeerSettings.targetInvalid": NoValues
   "PeerSettings.inbound": NoValues

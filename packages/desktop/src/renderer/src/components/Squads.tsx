@@ -441,7 +441,7 @@ function SquadOverview({ squad }: { squad: Squad }) {
 }
 
 // The settings of the member picked in the chart.
-function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRemove, peers = [] }: {
+export function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRemove, peers = [] }: {
   member: SquadMember; leader: boolean; agents: readonly AgentKind[]; disabled: boolean
   onChange(member: SquadMember): void; onLead(): void; onRemove(): void; peers?: readonly Peer[]
 }) {
@@ -467,6 +467,10 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
   const remote = federated && isRemoteMember(member)
   const remoteProjects = usePeerProjects(remote ? member.nodeId ?? null : null)
   const allowRemoteEdit = useRemoteEditPermissions().find((row) => row.memberId === member.id)?.allowRemoteEdit ?? true
+  // FR-09: when this member's switch is off, the initiator's editor must not offer edits to the
+  // agent config (role/SOP, engine route, capability, permission mode); the switch itself stays
+  // editable so the initiator can turn remote edits back on.
+  const agentConfigReadOnly = disabled || (remote && !allowRemoteEdit)
   const remoteInvalid = Boolean(member.nodeId) && !nodePeer
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
@@ -498,7 +502,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
       </div>
         <fieldset className="squad-seat-fields" disabled={disabled}>
           <label className="squad-field">{t('AgentProfiles.role')}
-            <ChatPicker label={t('AgentProfiles.role')} value={member.profileId ?? ''} placeholder={t('AgentProfiles.customMember')} size="field" placement="below"
+            <ChatPicker label={t('AgentProfiles.role')} value={member.profileId ?? ''} placeholder={t('AgentProfiles.customMember')} size="field" placement="below" disabled={agentConfigReadOnly}
               options={[{ value: '', label: t('AgentProfiles.customMember'), icon: <SlidersIcon /> },
                 ...(referenceIssue && member.profileId ? [{ value: member.profileId, label: referenceName, disabled: true, icon: <ProfileAvatar profile={{ id: member.profileId, agent: effectiveAgent }} /> }] : []),
                 ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section, icon: <ProfileAvatar profile={item} /> }))]}
@@ -508,16 +512,16 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
               }} />
           </label>
           <div className="squad-member-options">
-            <label className="squad-field">{tr('Squads.name', { value1: <input className="input" value={member.name} maxLength={60} required onChange={(event) => onChange({ ...member, name: event.target.value })} /> })}</label>
+            <label className="squad-field">{tr('Squads.name', { value1: <input className="input" value={member.name} maxLength={60} required disabled={agentConfigReadOnly} onChange={(event) => onChange({ ...member, name: event.target.value })} /> })}</label>
             <div className="squad-field squad-field-route">{t('AgentProfiles.engineRoute')}
               <AgentRoutePicker agent={effectiveAgent} agents={agents}
                 onAgent={(agent) => { if (agent !== member.agent) onChange({ ...member, agent, model: null, effort: null, modelProvider: null }) }}
-                catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
+                catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || agentConfigReadOnly}
                 modelProvider={modelProvider} providerLocked={Boolean(profile)}
                 onProvider={providersSupported ? (value) => onChange({ ...member, modelProvider: value, model: null, effort: null }) : undefined}
-                onRefresh={profile || disabled ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
+                onRefresh={profile || agentConfigReadOnly ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
                 onChange={(next) => onChange({ ...member, model: next.model ?? null, effort: next.effort ?? null })} /></div>
-            {!leader && <div className="squad-field">{tr('Squads.capability', { value1: <ChatPicker label={t('Squads.capability_1905')} disabled={Boolean(profile && profile.capability !== 'develop')} value={member.capability} placeholder={t('Squads.readOnlyAnalysisReview')} size="field" placement="below"
+            {!leader && <div className="squad-field">{tr('Squads.capability', { value1: <ChatPicker label={t('Squads.capability_1905')} disabled={Boolean(profile && profile.capability !== 'develop') || agentConfigReadOnly} value={member.capability} placeholder={t('Squads.readOnlyAnalysisReview')} size="field" placement="below"
                 options={[
                   { value: 'readOnly', label: t('Squads.readOnlyAnalysisReview'), disabled: !supportsReadOnly && member.capability === 'develop',
                     description: supportsReadOnly ? t('Squads.readAnalyzeAndReviewCodeWithoutEditingMultiple') : t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) }) },
@@ -527,7 +531,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
             {/* A developer's own; its pick goes back to the agent's default where a new agent lacks it. */}
             {modesSupported && !leader && member.capability === 'develop' && <div className="squad-field">{tr('Squads.permissionMode', { value1: <MemberModePicker
                 agent={effectiveAgent} model={resolveModel(catalog, resolveEffectiveModelChoice({ model: effectiveModel ?? undefined }, agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog))).model} onProvider={Boolean(provider)} loading={catalog === undefined}
-                value={member.permissionMode ?? undefined} size="field" placement="below" disabled={disabled}
+                value={member.permissionMode ?? undefined} size="field" placement="below" disabled={agentConfigReadOnly}
                 offer={(modes) => modes.filter((mode) => squadTeamModes(true).includes(mode))}
                 settle={(offered) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, offered)}
                 held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadModeLabel(mode) }) : null}
@@ -555,7 +559,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
           </div>
           {remoteInvalid && <p className="modal-error" role="alert">{t('Squads.leaderRemoteInvalid')}</p>}
           {readOnlyUnsupported && <p className="modal-error" role="alert">{t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
-          <label className="squad-field">{tr('Squads.roleDescription', { value1: <textarea className="input" value={member.role} maxLength={2000} rows={2} placeholder={t('Squads.responsibilitiesExpertiseAndDeliveryRequirements')} onChange={(event) => onChange({ ...member, role: event.target.value })} /> })}</label>
+          <label className="squad-field">{tr('Squads.roleDescription', { value1: <textarea className="input" value={member.role} maxLength={2000} rows={2} disabled={agentConfigReadOnly} placeholder={t('Squads.responsibilitiesExpertiseAndDeliveryRequirements')} onChange={(event) => onChange({ ...member, role: event.target.value })} /> })}</label>
         </fieldset>
     </section>
   )

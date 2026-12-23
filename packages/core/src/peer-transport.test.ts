@@ -129,8 +129,9 @@ describe('PeerTransport', () => {
   })
 
   it('marks a paired peer disconnected when the channel drops, and paired again when it comes back', async () => {
-    // Paired without a channel yet: autoAccept writes the pair at once, as a confirmed pairing would.
-    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    // Paired without a channel yet: the far node's confirmation writes the pair.
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     expect(store.get(peer.id).status).toBe('paired')
     const t = transport()
     // First connect: the fake node confirms, then the channel drops.
@@ -174,7 +175,8 @@ describe('PeerTransport', () => {
   })
 
   it('does not dial a peer that is revoked', async () => {
-    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     service.remove(peer.id)
     const t = transport()
     await expect(t.connect(peer.id)).rejects.toThrow(/撤销|revoked/)
@@ -183,7 +185,8 @@ describe('PeerTransport', () => {
   })
 
   it('reuses a live channel instead of redialing on every connect (FR-06)', async () => {
-    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } })
     const t = transport()
     await t.connect(peer.id)

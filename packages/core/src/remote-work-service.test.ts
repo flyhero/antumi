@@ -34,7 +34,8 @@ describe('RemoteWorkService', () => {
     works = new RemoteWorkStore(file, () => now)
     audit = new PeerAuditStore(file, undefined, () => now)
     peerService = new PeerService(peers, audit, () => now)
-    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    peerService.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     peerId = peer.id
     squadStore = new SquadStore(file, () => now)
     // A run holding its leader's conversation, so the delivery source can resolve where a settled
@@ -107,7 +108,8 @@ describe('RemoteWorkService', () => {
   })
 
   it('queues a dispatch when the peer is unreachable, and fails it when the queue times out', () => {
-    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: true })
+    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    peerService.confirm({ requestId: offline.id, nodeId: 'node-lab', publicKeyFingerprint: 'fp-lab' })
     service.setReachable(offline.id, false)
     const queued = dispatch({ peerId: offline.id })
     expect(queued.state).toBe('queued')
@@ -123,7 +125,8 @@ describe('RemoteWorkService', () => {
   })
 
   it('takes the queue timeout from the options', () => {
-    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: true })
+    const offline = peerService.add({ name: 'Lab', target: 'dev@lab-box', autoAccept: false })
+    peerService.confirm({ requestId: offline.id, nodeId: 'node-lab', publicKeyFingerprint: 'fp-lab' })
     const quick = new RemoteWorkService(works, peers, audit, { now: () => now, queueTimeoutMs: 10_000 })
     quick.setReachable(offline.id, false)
     const queued = quick.dispatch({ squadRunId: id(2), memberId: id(2), peerId: offline.id, ref: 'q-1', instruction: 'go', capability: 'develop' })

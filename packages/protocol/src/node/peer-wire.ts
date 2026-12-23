@@ -22,7 +22,12 @@ export const PeerHello = z.object({
     requestId: z.string().trim().min(1).max(200),
     name: z.string().trim().min(1).max(80),
     target: z.string().trim().min(1).max(500),
-    autoAccept: z.boolean()
+    autoAccept: z.boolean(),
+    // The initiator's own reachable SSH target and display name, so the far node can dial back
+    // and label the inbound request. Optional for older callers; without them the far node needs
+    // its own peer record for the initiator to complete pairing.
+    callbackTarget: z.string().trim().min(1).max(500).optional(),
+    callbackName: z.string().trim().min(1).max(80).optional()
   }).optional()
 })
 export type PeerHello = z.infer<typeof PeerHello>

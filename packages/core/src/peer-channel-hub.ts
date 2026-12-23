@@ -1,3 +1,4 @@
+import os from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import { PeerTransport } from './peer-transport'
 import { nodePeerSshHost, spawnPeerBridge, type PeerSshHost } from './peer-ssh'
@@ -13,8 +14,6 @@ import type { NodeIdentity } from '@antumi/protocol/node'
 export type PeerChannelHubOptions = {
   peers: PeerService
   identity: () => NodeIdentity
-  // This node's home folder, sent in the bridge config so it can read core.json and node.json.
-  home: string
   // The operator's manual bridge path for a target, when the probe found none (design-T9b §5.2).
   manualBridgePath?: (target: string) => string | null
   // The handshake wait for the owner's pairing decision (PRD FR-01/MC-03); undefined falls back to
@@ -43,16 +42,19 @@ export class PeerChannelHub {
     if (held) return held
     const peer = this.options.peers.get(peerId)
     const command = await this.bridgeCommand(peer.target)
+    const hostname = os.hostname().trim().slice(0, 80)
+    // Only this node's facts go in the config: the bridge resolves its own home, its own pairing
+    // record and its own autoAccept on the far machine. `callbackTarget` is this node's own SSH
+    // target as the far node can dial back to it, never `peer.target` (which points at the far
+    // node). `name` in `pairing` is the label this node gave the far node; `callbackName` is how
+    // the far node should label this node (its hostname, shortened to the protocol's limit).
     const config = JSON.stringify({
       identity: this.options.identity(),
-      pairing: { requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept },
-      peer: {
-        id: peer.id, name: peer.name, autoAccept: peer.autoAccept,
-        ...(peer.nodeId && peer.publicKeyFingerprint
-          ? { identity: { nodeId: peer.nodeId, publicKeyFingerprint: peer.publicKeyFingerprint } }
-          : {})
+      pairing: {
+        requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept,
+        ...(peer.callbackTarget ? { callbackTarget: peer.callbackTarget } : {}),
+        ...(hostname ? { callbackName: hostname } : {})
       },
-      home: this.options.home,
       // This node's record direction derives the caller's side: inbound means the far node
       // initiated the pairing and is the initiator of this channel; outbound means it is the executor.
       direction: peer.direction === 'inbound' ? 'initiator' : 'executor'

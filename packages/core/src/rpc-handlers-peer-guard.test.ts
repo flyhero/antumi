@@ -86,7 +86,8 @@ describe('cross-host calls through PeerConnectionGuard', () => {
     chats.setSquadLeader((conversation) => squads.leads(conversation))
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
     // One paired peer to call from.
-    const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    peers.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     peerId = peer.id
   })
 
@@ -166,5 +167,20 @@ describe('cross-host calls through PeerConnectionGuard', () => {
     await expect(dispatch(h, 'r-3')).resolves.toMatchObject({ state: 'running' })
     expect(auditStore.list({ peerId, kind: 'rate_limited' })).toHaveLength(0)
     expect(auditStore.list({ peerId, kind: 'replay_refused' })).toHaveLength(0)
+  })
+
+  it('rejects a channel whose claimed node id differs from the pairing record (FR-10)', async () => {
+    const h = handlers(true)
+    const wrongNode = {
+      attached: new Set<string>(), watching: new Set<string>(), browsing: new Set<string>(),
+      wiring: new Set<string>(), usageKinds: new Set<string>(),
+      peer: { peerId, direction: 'initiator' as const, nodeId: 'node-intruder' },
+      notify() {}, onClose: () => () => {}
+    } as never
+    await expect(h['remoteWorks.dispatch'](
+      { squadRunId: id(1), memberId: id(2), peerId, ref: 'r-1', instruction: 'go', capability: 'develop' },
+      wrongNode
+    )).rejects.toMatchObject({ reason: 'node-id-mismatch' })
+    expect(auditStore.list({ peerId, kind: 'node_id_mismatch' })).toHaveLength(1)
   })
 })

@@ -16,7 +16,7 @@ export type PeerCall = {
   method: RpcMethod
   direction: 'initiator' | 'executor'
   // The channel's own identity, when the transport carries one: the pairing's record must match it.
-  identity?: { nodeId: string; publicKeyFingerprint: string }
+  identity?: { nodeId: string; publicKeyFingerprint?: string }
   ref?: string
   squadRunId?: string
   taken?: ReadonlySet<string>

@@ -109,7 +109,8 @@ describe('squads.dispatch cross-host reroute', () => {
       return echoed
     })
     // One paired peer to send to, one local member id.
-    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    const peer = peerService.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    peerService.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     const squad = await squads.create({
       name: 'Delivery',
       leaderId: id(1),

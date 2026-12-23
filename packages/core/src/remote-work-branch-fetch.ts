@@ -68,7 +68,24 @@ export async function fetchRemoteWorkBranch(
     return remoteBranchRef(fields.peerId, fields.workId)
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)
-    const safe = raw.split(fields.remoteRepoPath).join('<remote-repo>')
+    // Git may normalize the remote path (slashes, trailing slash, ./) before quoting it in an
+    // error; replace every plausible spelling, longest first, so none of it leaks to the client.
+    const forward = path.posix.normalize(fields.remoteRepoPath.replace(/\\/g, '/'))
+    const native = path.normalize(fields.remoteRepoPath)
+    const variants = new Set([
+      fields.remoteRepoPath,
+      forward,
+      forward.replace(/\/+$/, ''),
+      native,
+      `${fields.peerTarget}:${fields.remoteRepoPath}`,
+      `${fields.peerTarget}:${forward}`,
+      `${fields.peerTarget}:${forward.replace(/\/+$/, '')}`,
+      `${fields.peerTarget}:${native}`
+    ])
+    let safe = raw
+    for (const variant of [...variants].sort((a, b) => b.length - a.length)) {
+      if (variant.length > 1) safe = safe.split(variant).join('<remote-repo>')
+    }
     throw new Rejection('branch-fetch-failed', '无法从远端取回分支，请人工导出补丁或经共享 Git 远端交换', safe)
   }
 }

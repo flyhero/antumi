@@ -5,7 +5,7 @@ import type { StateCreator } from 'zustand'
 import { Peer, SyncedTeam, SyncedTeamCopy, Squad, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
-import { SquadCard, SyncedMemberDetail, SyncedSquadCard, SyncedSquadOverview } from './Squads'
+import { MemberEditor, SquadCard, SyncedMemberDetail, SyncedSquadCard, SyncedSquadOverview } from './Squads'
 
 // The card reads its synced team copies through an effect and re-renders on state changes, neither
 // of which happens in a static render. This mirrors SquadWorkPanel.test.ts: a hand-rolled hook
@@ -67,13 +67,14 @@ const copy = (overrides: Partial<SyncedTeamCopy> = {}): SyncedTeamCopy => Synced
 
 // A fake core: teamSync.list answers with what the test set, teamSync.list calls are recorded, and a
 // test can push a teamSync.changed notification in.
-const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], peers: [] as Peer[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
+const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], peers: [] as Peer[], permissions: [] as Array<{ memberId: string; peerId: string | null; agentId: string | null; allowRemoteEdit: boolean; updatedAt: number }>, calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
 
 function connection(features: readonly string[] = ['squads', 'federated-squads']): RpcConnection {
   const client = createRpcClient((frame) => {
     const request = JSON.parse(frame) as { id: number; method: string; params: Record<string, unknown> }
     fake.calls.push({ method: request.method, params: request.params })
     if (request.method === 'teamSync.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.copies }))
+    else if (request.method === 'teamSync.permissions') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.permissions }))
     else if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.peers }))
     else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
   })
@@ -102,6 +103,7 @@ beforeEach(() => {
   hooks.cursor = 0
   fake.copies = []
   fake.peers = []
+  fake.permissions = []
   fake.calls = []
   fake.notify = null
   useCore.setState({ ...useCore.getInitialState(), rpc: connection() }, true)
@@ -220,5 +222,25 @@ describe('the read-only copy of a team from another node (FR-09)', () => {
     const html = await renderSettled(createElement(SyncedSquadOverview, { copy: { ...copy, team }, peers, onBack() {} }))
     expect(html).toContain('可承接委派')
     expect(html).not.toContain('仅协调')
+  })
+})
+
+describe('the team editor with a remote-edit switch (FR-09)', () => {
+  it('makes the agent config read-only and names the managing node when remote edits are off', async () => {
+    fake.peers = peers
+    fake.permissions = [{ memberId: id(3), peerId: id(4), agentId: null, allowRemoteEdit: false, updatedAt: 0 }]
+    const member = {
+      id: id(3), name: 'Build', agent: 'codex' as const, model: 'gpt-5', effort: 'high',
+      role: 'implement', capability: 'develop' as const, permissionMode: 'acceptEdits' as const,
+      nodeId: id(4), repoPath: null
+    }
+    const html = await renderSettled(createElement(MemberEditor, {
+      member, leader: false, agents: ['codex'], disabled: false,
+      onChange() {}, onLead() {}, onRemove() {}, peers
+    }))
+    expect(html).toContain('该智能体配置由 Builder Node 管理，请到节点 Builder Node 修改。')
+    expect(html).toContain('disabled=""')
+    // The switch itself stays usable so the initiator can turn remote edits back on.
+    expect(html).not.toContain('<input type="checkbox" disabled=""')
   })
 })

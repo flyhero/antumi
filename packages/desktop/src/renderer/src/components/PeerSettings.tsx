@@ -19,6 +19,7 @@ export function PeerSettings() {
   const rpc = useCore((s) => s.rpc)
   const [peers, setPeers] = useState<Peer[]>([])
   const [adding, setAdding] = useState(false)
+  const [connecting, setConnecting] = useState<string | null>(null)
 
   useEffect(() => {
     if (!rpc) return
@@ -31,9 +32,18 @@ export function PeerSettings() {
     }
   }, [rpc])
 
-  const add = async (fields: { name: string; target: string; autoAccept: boolean }) => {
+  const add = async (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string }) => {
     const added = await perform((rpc) => rpc.call('peers.add', fields))
     if (added) setAdding(false)
+  }
+
+  const connect = async (peer: Peer) => {
+    setConnecting(peer.id)
+    try {
+      await perform((rpc) => rpc.call('peers.connect', { id: peer.id }))
+    } finally {
+      setConnecting(null)
+    }
   }
 
   const confirm = async (peer: Peer) => {
@@ -99,7 +109,12 @@ export function PeerSettings() {
       {outbound.length > 0 && (
         <SettingsGroup title={t('PeerSettings.outbound')} icon={<LaptopIcon />}>
           {outbound.map((peer) => (
-            <PeerRow key={peer.id} peer={peer} />
+            <PeerRow
+              key={peer.id}
+              peer={peer}
+              onConnect={() => void connect(peer)}
+              connecting={connecting === peer.id}
+            />
           ))}
         </SettingsGroup>
       )}
@@ -124,18 +139,23 @@ export function PeerSettings() {
   )
 }
 
-function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: string; autoAccept: boolean }) => void; onCancel: () => void }) {
+function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string }) => void; onCancel: () => void }) {
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
+  const [callbackTarget, setCallbackTarget] = useState('')
   const [autoAccept, setAutoAccept] = useState(false)
   const targetValid = PeerTarget.safeParse(target.trim()).success
+  const callbackValid = callbackTarget.trim().length === 0 || PeerTarget.safeParse(callbackTarget.trim()).success
   const nameValid = name.trim().length > 0 && name.trim().length <= 80
 
   return (
     <form className="mobile-relay-step" onSubmit={(event) => {
       event.preventDefault()
-      if (!nameValid || !targetValid) return
-      onAdd({ name: name.trim(), target: target.trim(), autoAccept })
+      if (!nameValid || !targetValid || !callbackValid) return
+      onAdd({
+        name: name.trim(), target: target.trim(), autoAccept,
+        ...(callbackTarget.trim() ? { callbackTarget: callbackTarget.trim() } : {})
+      })
     }}>
       <p className="settings-row-label">{t('PeerSettings.addForm')}</p>
       <p className="settings-row-description">{t('PeerSettings.addFormDescription')}</p>
@@ -154,9 +174,20 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
           onChange={(event) => setTarget(event.target.value)}
           aria-label={t('PeerSettings.target')}
         />
-        <button type="submit" className="button primary" disabled={!nameValid || !targetValid}>{t('PeerSettings.add')}</button>
+        <button type="submit" className="button primary" disabled={!nameValid || !targetValid || !callbackValid}>{t('PeerSettings.add')}</button>
         <button type="button" className="button ghost" onClick={onCancel}>{t('PeerSettings.cancel')}</button>
       </div>
+      <div className="mobile-inline-form" style={{ marginTop: 4 }}>
+        <input
+          className="input"
+          placeholder={t('PeerSettings.callbackTargetPlaceholder')}
+          value={callbackTarget}
+          onChange={(event) => setCallbackTarget(event.target.value)}
+          aria-label={t('PeerSettings.callbackTarget')}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+      </div>
+      <p className="settings-row-description" style={{ marginTop: 2 }}>{t('PeerSettings.callbackTargetDescription')}</p>
       <div className="mobile-pairing-actions">
         <label className="mobile-device-name">
           <input
@@ -170,14 +201,19 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
       {target.trim() && !targetValid && (
         <p className="settings-row-description mobile-field-error" role="alert">{t('PeerSettings.targetInvalid')}</p>
       )}
+      {callbackTarget.trim() && !callbackValid && (
+        <p className="settings-row-description mobile-field-error" role="alert">{t('PeerSettings.callbackTargetInvalid')}</p>
+      )}
     </form>
   )
 }
 
-function PeerRow({ peer, onConfirm, onRefuse, onRevoke, onBridgePathSave }: {
+function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onBridgePathSave }: {
   peer: Peer
   onConfirm?: () => void
   onRefuse?: () => void
+  onConnect?: () => void
+  connecting?: boolean
   onRevoke?: () => void
   onBridgePathSave?: (path: string | null) => void
 }) {
@@ -196,6 +232,11 @@ function PeerRow({ peer, onConfirm, onRefuse, onRevoke, onBridgePathSave }: {
       control={() => (
         <>
           <div className="mobile-device-controls">
+            {onConnect && (
+              <button type="button" className="button primary" disabled={connecting} onClick={onConnect}>
+                {connecting ? t('PeerSettings.connecting') : t('PeerSettings.connect')}
+              </button>
+            )}
             {onConfirm && (
               <button type="button" className="button primary" onClick={onConfirm}>{t('PeerSettings.confirm')}</button>
             )}

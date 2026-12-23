@@ -164,6 +164,15 @@ describe('TeamSyncService config authority (HC-05)', () => {
     expect(service.get(id(1))).toBeNull()
   })
 
+  it('refuses when every offered mode is wider than the requested mode (no reverse widening)', () => {
+    const wideOnly = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ offered: ['ask', 'auto'], ceiling: 'auto' })
+    })
+    expect(() => wideOnly.push(team({}, { permissionMode: 'read-only', baseVersion: 0 }))).toThrow(/permission-widened|权限/)
+    expect(audit.list({ kind: 'permission_widened' })).toHaveLength(1)
+    expect(wideOnly.get(id(1))).toBeNull()
+  })
+
   it('refuses a stale baseVersion and carries the new configVersion back (config-conflict)', () => {
     const first = service.push(team({}, { baseVersion: 0 }))
     expect(first.team.members[1]?.configVersion).toBe(1)
@@ -216,5 +225,24 @@ describe('TeamSyncService config authority (HC-05)', () => {
     try { service.push(team({ version: 2 }, { baseVersion: 1 })) } catch (error) {
       expect((error as Rejection).payload).toMatchObject({ currentVersion: 2 })
     }
+  })
+
+  it('persists config versions across a restart (P1)', () => {
+    service.push(team({}, { baseVersion: 0 }))
+    service.bumpConfigVersion(id(3))
+    const reopened = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' })
+    })
+    expect(reopened.bumpConfigVersion(id(3))).toBe(3)
+    expect(() => reopened.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/刷新/)
+  })
+
+  it('refuses a push when the local agent config is ambiguous (P2)', () => {
+    const ambiguous = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ offered: [], ceiling: null, conflict: '本机存在多个同名同引擎智能体配置' })
+    })
+    expect(() => ambiguous.push(team())).toThrow(/同名同引擎/)
+    expect(audit.list({ kind: 'config_conflict' })).toHaveLength(1)
+    expect(ambiguous.get(id(1))).toBeNull()
   })
 })

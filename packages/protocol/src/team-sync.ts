@@ -127,8 +127,8 @@ export function permissionModeWiderThan(wanted: ChatPermissionMode, ceiling: Cha
 }
 
 // Narrows `wanted` to what the remote agent offers, then checks it against the owner's ceiling.
-// `widened: true` means even the narrowed mode is wider than the ceiling and the push is refused
-// with `permission-widened` (FR-09/HC-05).
+// `widened: true` means no offered mode can satisfy `wanted` without widening it (or the narrowed
+// mode is wider than the ceiling), and the push is refused with `permission-widened` (FR-09/HC-05).
 export function narrowPermissionMode(
   wanted: ChatPermissionMode,
   offered: readonly ChatPermissionMode[],
@@ -136,7 +136,10 @@ export function narrowPermissionMode(
 ): { mode: ChatPermissionMode | null; widened: boolean } {
   const order = (a: ChatPermissionMode, b: ChatPermissionMode) => PERMISSION_MODE_RANK[a] - PERMISSION_MODE_RANK[b]
   const atMost = offered.filter((mode) => PERMISSION_MODE_RANK[mode] <= PERMISSION_MODE_RANK[wanted]).sort(order)
-  const mode = offered.length ? (atMost.at(-1) ?? [...offered].sort(order)[0]!) : wanted
+  // Falling back to the narrowest offered mode when every offered mode is wider than `wanted`
+  // would widen the initiator's request (e.g. read-only → ask). Refuse instead.
+  if (offered.length > 0 && atMost.length === 0) return { mode: null, widened: true }
+  const mode = atMost.at(-1) ?? wanted
   if (ceiling !== null && permissionModeWiderThan(mode, ceiling)) return { mode: null, widened: true }
   return { mode, widened: false }
 }

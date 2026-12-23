@@ -117,7 +117,7 @@ export class RemoteWorkWaitService {
     const wait = this.open(workId)
     const settled = this.settle(wait, 'handled')
     this.works.patch(workId, { state: 'running' })
-    this.trail(wait, wait.kind === 'approval' ? 'approval_handled' : 'question_answered')
+    this.trail(wait, wait.kind === 'approval' ? 'approval_handled' : 'question_answered', 'handled', 'executor')
     return settled
   }
 
@@ -128,7 +128,7 @@ export class RemoteWorkWaitService {
     if (wait.kind !== 'question') throw new Rejection('not-question', '只有提问可以转交发起方，审批必须由远端主人类处理')
     const settled = this.save({ ...this.settle(wait, 'handled'), forwardedAt: this.now() })
     this.works.patch(workId, { state: 'running' })
-    this.trail(wait, 'question_forwarded')
+    this.trail(wait, 'question_forwarded', 'forwarded', 'executor')
     return settled
   }
 
@@ -153,7 +153,9 @@ export class RemoteWorkWaitService {
   answer(workId: string): RemoteWorkWait {
     const wait = this.open(workId)
     if (wait.side !== 'initiator') throw new Rejection('not-forwarded', '这不是转交发起方的提问')
-    return this.settle(wait, 'handled')
+    const settled = this.settle(wait, 'handled')
+    this.trail(wait, 'question_answered', 'answered', 'initiator')
+    return settled
   }
 
   // The remote human never answered and the wait ran out (FR-04): the work fails for the leader to
@@ -163,7 +165,7 @@ export class RemoteWorkWaitService {
     if (wait.mode !== 'wait') throw new Rejection('not-waiting', '自动确认模式不等待超时')
     const settled = this.settle(wait, 'expired')
     this.works.patch(workId, { state: 'failed', error: { reason: 'timeout', detail: '等待远端主人类处理超时' } })
-    this.trail(wait, 'remote_work_failed')
+    this.trail(wait, 'remote_work_failed', 'expired', 'system')
     this.notify(wait, 'expired')
     return settled
   }
@@ -181,7 +183,7 @@ export class RemoteWorkWaitService {
       result: autoConfirmReason(wait.kind),
       error: { reason: 'timeout', detail: autoConfirmReason(wait.kind) }
     })
-    this.trail(wait, 'auto_confirmed')
+    this.trail(wait, 'auto_confirmed', 'autoConfirmed', 'system')
     this.notify(wait, 'autoConfirmed')
     return settled
   }
@@ -233,12 +235,20 @@ export class RemoteWorkWaitService {
     return this.save({ ...wait, state, endedAt: at, autoConfirmedAt: state === 'autoConfirmed' ? at : null })
   }
 
-  private trail(wait: RemoteWorkWait, kind: Parameters<PeerAuditStore['record']>[0]['kind']): void {
+  // FR-10: every approval/question action records who handled it and the enumerated outcome —
+  // never the question's text, only the operation's facts.
+  private trail(
+    wait: RemoteWorkWait,
+    kind: Parameters<PeerAuditStore['record']>[0]['kind'],
+    outcome: 'handled' | 'forwarded' | 'answered' | 'expired' | 'autoConfirmed',
+    handler: 'executor' | 'initiator' | 'system' = wait.side === 'initiator' ? 'initiator' : 'executor'
+  ): void {
     const work = this.works.get(wait.workId)
     this.audit.record({
       kind, peerId: work.peerId,
       data: {
-        workId: wait.workId, kind: wait.kind, mode: wait.mode,
+        workId: wait.workId, kind: wait.kind, mode: wait.mode, side: wait.side,
+        handler, outcome,
         requestedAt: wait.requestedAt, seenAt: wait.seenAt ?? null,
         waitedMs: this.now() - wait.startedAt
       }

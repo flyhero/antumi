@@ -89,6 +89,17 @@ describe('remote work branch exchange (FR-05/HC-01)', () => {
     })
   })
 
+  it('redacts a normalized spelling of the executor path too (P2)', async () => {
+    const secret = '/private/executor/repo'
+    await expect(fetchRemoteWorkBranch({
+      peerTarget: 'dev@studio', remoteRepoPath: secret,
+      branch: 'antumi/00000001-00000002', peerId: uuid(3), workId: uuid(2), localRepoPath: '/local/repo'
+    }, async () => { throw new Error(`fatal: could not read from dev@studio:${secret}/`) })).rejects.toMatchObject({
+      reason: 'branch-fetch-failed',
+      detail: expect.not.stringContaining('private')
+    })
+  })
+
   it('matches the local checkout by directory name and only when unambiguous', () => {
     expect(resolveLocalRepo('/remote/work/project', ['/home/me/other', '/home/me/project'])).toBe('/home/me/project')
     expect(resolveLocalRepo('/remote/work/project', ['/a/project', '/b/project'])).toBeNull()

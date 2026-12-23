@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { PeerAddFields, peerPairAccepted, PeerPairAccepted, type Peer, type PeerAuditEvent, type PeerAuditKind } from '@antumi/protocol'
+import { PeerAddFields, PeerName, PeerTarget, peerPairAccepted, PeerPairAccepted, type Peer, type PeerAuditEvent, type PeerAuditKind } from '@antumi/protocol'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerStore } from './peer-store'
 import { Rejection } from './rejection'
@@ -31,39 +31,67 @@ export class PeerService {
   // One record by id, for the channel that dials it (FR-01).
   get(id: string): Peer { return this.peers.get(id) }
 
-  // A request this node starts: the peer stays unpaired (disconnected) until the other confirms, or
-  // at once when autoAccept is on — then this node's answer needs no human (the other's side is the
-  // human that asked).
+  // A request this node starts: the peer stays disconnected until the far node's owner confirms.
+  // `autoAccept` is this node's pairing-level flag ("accept its pairing request without asking"),
+  // not permission to skip the far node's human confirmation (FR-01 双向确认).
   add(fields: PeerAddFields): Peer {
     const parsed = PeerAddFields.parse(fields)
-    const auto = parsed.autoAccept
     const peer = this.peers.save({
       name: parsed.name, target: parsed.target, autoAccept: parsed.autoAccept,
+      callbackTarget: parsed.callbackTarget ?? null,
       nodeId: null, publicKeyFingerprint: null, direction: 'outbound',
-      status: auto ? 'paired' : 'disconnected', revokedAt: null, lastContactAt: auto ? this.now() : null
+      status: 'disconnected', revokedAt: null, lastContactAt: null
     })
-    if (auto) this.trail('peer_pair_created', peer.id, { direction: 'outbound', autoAccept: true })
     this.onChanged()
     return peer
   }
 
-  // An inbound request the other node sent. `identity` is its answer, carried in the same exchange:
-  // it is saved on the record whether or not autoAccept pairs at once, since the owner's later
-  // confirm reads the node id and fingerprint back from that record. Paired at once when autoAccept
-  // is on — then the identity is required — otherwise held for the owner to confirm or refuse.
+  // An inbound request the other node sent. `name`/`target`/`autoAccept` in `request` describe the
+  // initiator's own side; this node's record uses THIS node's own target back to the initiator
+  // (`callbackTarget`, or an outbound record the operator already added for it) and THIS node's own
+  // autoAccept flag. Never store the initiator's target as this node's callback target.
   //
   // The bridge on this node's machine dials in for one request, and may dial twice for it (a
   // reconnect, a retry): the second answer finds the record already held and returns it, rather than
   // refusing the target as taken by this node's own record.
-  answerRequest(request: { requestId: string; name: string; target: string; autoAccept: boolean; identity?: { nodeId: string; publicKeyFingerprint: string } }): Peer {
+  answerRequest(request: {
+    requestId: string; name: string; target: string; autoAccept: boolean
+    identity?: { nodeId: string; publicKeyFingerprint: string }
+    callbackTarget?: string; callbackName?: string
+  }): Peer {
     const held = this.peers.find(request.requestId)
-    if (held) return held
-    const auto = request.autoAccept
+    if (held) {
+      // FR-10: on a reconnect, the hello identity must match the record this node holds.
+      if (request.identity && held.nodeId && (held.nodeId !== request.identity.nodeId ||
+        (held.publicKeyFingerprint && held.publicKeyFingerprint !== request.identity.publicKeyFingerprint))) {
+        this.trail('node_id_mismatch', held.id, { claimedNodeId: request.identity.nodeId, heldNodeId: held.nodeId })
+        throw new Rejection('node-id-mismatch', '通道节点身份与配对记录不一致')
+      }
+      return held
+    }
     const identity = peerPairAccepted(request.identity ?? { nodeId: '', publicKeyFingerprint: '' })
+    // The operator may have added this node's target for the initiator already; adopt its own name
+    // and autoAccept along with the target, so both sides' pairing-level flags stay independent.
+    const own = request.callbackTarget
+      ? this.peers.list().find((peer) => peer.direction === 'outbound' && peer.status === 'disconnected' && peer.target === request.callbackTarget) ?? null
+      : null
+    const target = own?.target ?? request.callbackTarget
+    if (!target || !PeerTarget.safeParse(target).success) {
+      throw new Rejection('callback-target-missing', '缺少本节点回拨对方的 SSH 目标，请填写回拨目标或先添加该节点')
+    }
+    const auto = own ? own.autoAccept : false
     if (auto && !identity) throw new Rejection('invalid-identity', '对端节点身份不完整')
+    if (identity) {
+      const taken = this.peers.findByNodeId(identity.nodeId)
+      if (taken && taken.status === 'paired' && taken.id !== request.requestId) {
+        throw new Rejection('peer-node-taken', '该节点身份已被另一配对持有')
+      }
+    }
+    if (own) this.peers.remove(own.id)
     const peer = this.peers.save({
-      id: request.requestId, name: PeerAddFields.shape.name.parse(request.name), target: PeerAddFields.shape.target.parse(request.target),
-      autoAccept: request.autoAccept, nodeId: identity?.nodeId ?? null, publicKeyFingerprint: identity?.publicKeyFingerprint ?? null,
+      id: request.requestId, name: PeerName.parse(own?.name ?? request.callbackName ?? request.name), target,
+      autoAccept: auto, callbackTarget: null,
+      nodeId: identity?.nodeId ?? null, publicKeyFingerprint: identity?.publicKeyFingerprint ?? null,
       direction: 'inbound', status: auto ? 'paired' : 'disconnected', revokedAt: null, lastContactAt: auto ? this.now() : null
     })
     if (auto && identity) this.trail('peer_pair_created', peer.id, { direction: 'inbound', autoAccept: true })

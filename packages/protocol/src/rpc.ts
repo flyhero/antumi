@@ -65,7 +65,7 @@ import { DiscussionPreset, DiscussionPresetFields, DiscussionPresetName } from '
 
 import { SquadCall, SquadCallTarget } from './squad-call'
 import { TaskCall, TaskCallBrief, TaskCallMessageText, TaskCallTitle } from './task-call'
-import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, PeerSeqFields, Peers, PeerStatus } from './peer'
+import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, PeerName, PeerSeqFields, Peers, PeerStatus, PeerTarget } from './peer'
 import { RemoteWork, RemoteWorkDispatch, RemoteWorkResult } from './remote-work'
 import { RemoteWaitAnswer, RemoteWaitUpdate, RemoteWorkSettings, RemoteWorkSettingsInput, RemoteWorkWait } from './remote-work-wait'
 import { RemoteConfigPermission, SyncedTeam, SyncedTeamCopy } from './team-sync'
@@ -573,6 +573,10 @@ export const rpcMethods = {
   // a paired node calls peers.confirm / peers.refuse back over its channel.
   'peers.list': { params: z.object({}), result: Peers },
   'peers.add': { params: PeerAddFields, result: Peer },
+  // FR-01: the operator starts (or retries) a pairing from the settings page; the channel's
+  // handshake carries the request to the far node and waits for its owner's decision. Local-only:
+  // never added to PEER_METHODS.
+  'peers.connect': { params: z.object({ id: z.string().uuid() }), result: Ok },
   'peers.remove': { params: z.object({ id: z.string().uuid() }), result: Ok },
   // The other node's answer to a pairing request: its identity, or a refusal (FR-01).
   'peers.confirm': { params: z.object({ requestId: z.string().min(1).max(200), nodeId: z.string().trim().min(1).max(200), publicKeyFingerprint: z.string().trim().min(1).max(500) }), result: Ok },
@@ -580,7 +584,7 @@ export const rpcMethods = {
   // The bridge on this node's machine tells core about an inbound pairing request the other node
   // dialed in with (design-T9b §3.3): core holds the record for this node's owner to confirm or
   // refuse. Local-only — the bridge reaches it over loopback, never added to PEER_METHODS.
-  'peers.answer': { params: z.object({ requestId: z.string().min(1).max(200), name: z.string().trim().min(1).max(80), target: z.string().trim().min(1).max(500), autoAccept: z.boolean(), identity: z.object({ nodeId: z.string().trim().min(1).max(200), publicKeyFingerprint: z.string().trim().min(1).max(500) }).optional() }), result: Peer },
+  'peers.answer': { params: z.object({ requestId: z.string().min(1).max(200), name: z.string().trim().min(1).max(80), target: z.string().trim().min(1).max(500), autoAccept: z.boolean(), identity: z.object({ nodeId: z.string().trim().min(1).max(200), publicKeyFingerprint: z.string().trim().min(1).max(500) }).optional(), callbackTarget: PeerTarget.optional(), callbackName: PeerName.optional() }), result: Peer },
   // The operator's manual bridge path for a paired peer (design-T9b §5.2 fallback). Local-only:
   // never added to PEER_METHODS. Null path clears the manual override.
   'peers.setBridgePath': { params: z.object({ id: z.string().uuid(), path: z.string().trim().min(1).max(500).nullable() }), result: Peer },

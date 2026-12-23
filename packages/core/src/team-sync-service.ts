@@ -21,6 +21,9 @@ export type AgentConfigPolicy = {
   offered: readonly ChatPermissionMode[]
   // The widest mode the owner allowed for this agent; null when no explicit ceiling is set.
   ceiling: ChatPermissionMode | null
+  // A local ambiguity (e.g. two profiles with the same agent and name) that prevents identifying
+  // the target config: the push is refused as config-conflict rather than guessing a profile.
+  conflict?: string
 }
 
 export type TeamSyncServiceOptions = {
@@ -44,17 +47,28 @@ export type TeamSyncServiceOptions = {
 // the initiator may edit a remote member's agent config only when that member's own switch allows
 // it, and the owner's fields (role description, SOP) travel back regardless.
 export class TeamSyncService {
-  // Local config version per member, advanced on each accepted push and on owner edits. Kept in
-  // memory for the running process; the node's own agent profile timestamp seeds it (HC-05).
-  private readonly versions = new Map<string, number>()
-  private readonly externalSeen = new Map<string, number>()
+  // Local config version per member, advanced on each accepted push and on owner edits. The node's
+  // own agent profile timestamp seeds it (HC-05); both maps are persisted with the team copies so
+  // a restart keeps the version baseline and does not mistake a reload for a concurrent edit.
+  private readonly versions: Map<string, number>
+  private readonly externalSeen: Map<string, number>
 
   constructor(
     private readonly teams: SyncedTeamStore,
     private readonly permissions: RemoteConfigPermissionStore,
     private readonly audit: PeerAuditStore,
     private readonly options: TeamSyncServiceOptions = {}
-  ) {}
+  ) {
+    this.versions = new Map(Object.entries(teams.getState<Record<string, number>>('agentConfigVersions', {})))
+    this.externalSeen = new Map(Object.entries(teams.getState<Record<string, number>>('agentConfigExternalSeen', {})))
+  }
+
+  private persistVersions(): void {
+    this.teams.setStates({
+      agentConfigVersions: Object.fromEntries(this.versions),
+      agentConfigExternalSeen: Object.fromEntries(this.externalSeen)
+    })
+  }
 
   // A push from the initiator: the fields are checked against the whitelist first, then each
   // member's baseVersion and permission mode are checked against this node's own agent config
@@ -70,6 +84,10 @@ export class TeamSyncService {
         // local members and legacy callers pass through unchanged.
         const policy = member.nodeId ? this.options.agentConfig!(member) : null
         if (!policy) return member
+        if (policy.conflict) {
+          this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, reason: policy.conflict } })
+          throw new Rejection('config-conflict', policy.conflict, undefined, { memberId: member.id })
+        }
         let version = this.versions.get(member.id) ?? 0
         if (policy.externalVersion !== undefined && this.externalSeen.get(member.id) !== policy.externalVersion) {
           // The first sight of an agent's config sets the baseline; a later change by the owner
@@ -81,6 +99,7 @@ export class TeamSyncService {
           // Publish the latest version so a refresh followed by a push on that version succeeds;
           // the refusal carries it in the payload for the initiator to reload (HC-05).
           this.versions.set(member.id, version)
+          this.persistVersions()
           this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, baseVersion: member.baseVersion, currentVersion: version } })
           throw new Rejection('config-conflict', '远端配置已更新，请刷新后重新编辑', undefined, { memberId: member.id, currentVersion: version })
         }
@@ -100,6 +119,7 @@ export class TeamSyncService {
     }
     const copy = this.teams.save({ team: checked, acceptedVersion: checked.version, receivedAt: this.options.now?.() ?? Date.now() })
     for (const [memberId, version] of nextVersions) this.versions.set(memberId, version)
+    this.persistVersions()
     if (this.options.applyAgentConfig) {
       for (const member of checked.members) {
         if (!member.nodeId || !member.allowRemoteEdit) continue
@@ -107,7 +127,10 @@ export class TeamSyncService {
         // Writing the local profile advances its updatedAt; keep the baseline so the owner's own
         // save is not mistaken for a concurrent edit on the next push.
         const policy = this.options.agentConfig?.(member)
-        if (policy?.externalVersion !== undefined) this.externalSeen.set(member.id, policy.externalVersion)
+        if (policy?.externalVersion !== undefined) {
+          this.externalSeen.set(member.id, policy.externalVersion)
+          this.persistVersions()
+        }
       }
     }
     this.audit.record({ kind: 'remote_config_synced', peerId: null, data: { squadId: checked.id, version: checked.version, members: checked.members.length } })
@@ -120,6 +143,7 @@ export class TeamSyncService {
   bumpConfigVersion(memberId: string): number {
     const version = (this.versions.get(memberId) ?? 0) + 1
     this.versions.set(memberId, version)
+    this.persistVersions()
     return version
   }
 

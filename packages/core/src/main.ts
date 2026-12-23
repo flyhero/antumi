@@ -375,6 +375,8 @@ const conversations = new ConversationService(
       for (const item of event.items) {
         if (item.kind === 'turn') void remoteExecutor.observe(event.conversationId, item).catch((error: unknown) => console.error('[antumi-core] observing a remote work session failed', error))
       }
+      // A turn frees an Agent-capacity slot: start the next queued remote work at once (FR-06/D8③).
+      if (event.items.some((item) => item.kind === 'turn')) void remoteExecutor.drain().catch((error: unknown) => console.error('[antumi-core] draining remote capacity queue failed', error))
       for (const id of new Set(event.items.map((item) => item.stageId))) {
         const stage = conversationsStore.stage(id)
         if (stage) analytics.observe(stage, event.items.filter((item) => item.stageId === id))
@@ -1776,6 +1778,10 @@ const remoteExecutor = new RemoteWorkExecutorService(
 // here, after both the delivery service and the work service exist.
 remoteWorkDelivery = remoteWorks.deliverySource()
 delivery.register(remoteWorkDelivery)
+// A synced member names its agent by engine + display name; only a unique local match may receive
+// config edits, so two same-name same-engine profiles never cross-contaminate.
+const localProfileMatches = (member: SyncedMember) =>
+  profiles.list().filter((item) => item.agent === member.agent && item.name === member.name)
 const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, peerAudit, {
   onChanged: (copy) => server?.broadcast('teamSync.changed', { copy }),
   onRemoved: (squadId) => server?.broadcast('teamSync.changed', { removed: squadId }),
@@ -1783,7 +1789,11 @@ const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, pee
   // agent actually offers and never widens past the owner's configured mode; a stale baseVersion
   // is refused as config-conflict rather than field-merged.
   agentConfig: (member: SyncedMember) => {
-    const profile = profiles.list().find((item) => item.agent === member.agent && item.name === member.name)
+    const matches = localProfileMatches(member)
+    if (matches.length > 1) {
+      return { offered: [], ceiling: null, conflict: '本机存在多个同名同引擎智能体配置，请在本机区分后再同步' }
+    }
+    const profile = matches[0]
     const parsed = ChatPermissionMode.safeParse(profile ? agentMode(profile) : null)
     return {
       externalVersion: profile?.updatedAt,
@@ -1794,8 +1804,9 @@ const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, pee
   // FR-09: apply the initiator's whitelisted LLM fields to this node's local agent config, so a
   // remote edit takes effect on the next dispatch; the owner's own role/SOP is never overwritten.
   applyAgentConfig: (member, version) => {
-    const profile = profiles.list().find((item) => item.agent === member.agent && item.name === member.name)
-    if (!profile) return
+    const matches = localProfileMatches(member)
+    if (matches.length !== 1) return
+    const profile = matches[0]!
     if (profile.model === member.model && profile.modelProvider === member.modelProvider && profile.effort === member.effort) return
     profiles.save({ ...profile, model: member.model, modelProvider: member.modelProvider, effort: member.effort }, profile.id)
     peerAudit.record({ kind: 'remote_config_edit', peerId: null, data: { memberId: member.id, agentId: profile.id, fields: ['model', 'modelProvider', 'effort'], version } })
@@ -1906,7 +1917,6 @@ const remoteWaits = new RemoteWorkWaitService(remoteWorkStore, peerAudit, {
 const peerChannels = new PeerChannelHub({
   peers,
   identity: () => nodeIdentity,
-  home: paths.home,
   manualBridgePath: (target) => peers.list().find((p) => p.target === target)?.bridgePath ?? null,
   // The owner's pairing decision wait (PRD FR-01/MC-03): 60 seconds by default, overridable.
   handshakeTimeoutMs: handshakeTimeoutFromEnv(),
@@ -2004,6 +2014,13 @@ const peerProjects = async (peerId: string): Promise<string[]> => {
   return Array.isArray(listed) ? listed.filter((item): item is string => typeof item === 'string') : []
 }
 
+// FR-01: the operator starts (or retries) a pairing from the settings page; the channel's handshake
+// carries the request to the far node and waits for its owner's decision.
+const peerConnect = async (peerId: string): Promise<void> => {
+  const transport = await peerChannels.channel(peerId)
+  await transport.connect(peerId)
+}
+
 const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWorkDispatch): Promise<RemoteWork> => {
   const transport = await peerChannels.channel(peerId)
   try {
@@ -2034,24 +2051,39 @@ const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWork
 // latest copy — the version keeps climbing, so the next change carries it, and a node that comes
 // back takes the newest push it sees (RK-08). The local copy is what a member's node reads; the
 // initiator's snapshot never decides what its agent runs there.
-const syncedVersions = new Map<string, number>()
+// Restored on startup so a restart keeps monotonic team versions, the peers holding copies and the
+// ops a disconnected peer still needs (FR-09/MC-04/HC-05). Written through on every change.
+const syncedVersions = new Map<string, number>(Object.entries(syncedTeamStore.getState<Record<string, number>>('syncedVersions', {})))
 // The remote agent config version each member's last accepted push carried back (HC-05). Used as
 // baseVersion on the next edit so a concurrent owner edit is refused as config-conflict.
-const remoteConfigVersions = new Map<string, number>()
+const remoteConfigVersions = new Map<string, number>(Object.entries(syncedTeamStore.getState<Record<string, number>>('remoteConfigVersions', {})))
 // The peers a team was last pushed to, and the operations a disconnected peer still needs (MC-04).
-const syncedTargets = new Map<string, Set<string>>()
+const syncedTargets = new Map<string, Set<string>>(
+  Object.entries(syncedTeamStore.getState<Record<string, string[]>>('syncedTargets', {})).map(([id, list]) => [id, new Set(list)])
+)
 type TeamSyncOp =
   | { kind: 'push'; version: number; team: SyncedTeam }
   | { kind: 'remove'; version: number; squadId: string }
-const pendingTeamOps = new Map<string, TeamSyncOp[]>()
+const pendingTeamOps = new Map<string, TeamSyncOp[]>(
+  Object.entries(syncedTeamStore.getState<Record<string, TeamSyncOp[]>>('pendingTeamOps', {}))
+)
+const persistSyncState = (): void => {
+  syncedTeamStore.setStates({
+    syncedVersions: Object.fromEntries(syncedVersions),
+    remoteConfigVersions: Object.fromEntries(remoteConfigVersions),
+    syncedTargets: Object.fromEntries([...syncedTargets].map(([id, set]) => [id, [...set]])),
+    pendingTeamOps: Object.fromEntries(pendingTeamOps)
+  })
+}
 const sameTeamOp = (a: TeamSyncOp, b: TeamSyncOp): boolean => a.kind === b.kind && a.version === b.version &&
   (a.kind === 'push' && b.kind === 'push' ? a.team.id === b.team.id : a.kind === 'remove' && b.kind === 'remove' ? a.squadId === b.squadId : false)
 const queueTeamOp = (peerId: string, op: TeamSyncOp): void => {
   const queued = pendingTeamOps.get(peerId) ?? []
   if (!queued.some((held) => sameTeamOp(held, op))) queued.push(op)
   pendingTeamOps.set(peerId, queued)
+  persistSyncState()
 }
-const sendTeamOp = async (peerId: string, op: TeamSyncOp): Promise<void> => {
+const sendTeamOp = async (peerId: string, op: TeamSyncOp, options: { dropOnFailure?: boolean } = {}): Promise<void> => {
   try {
     const transport = await peerChannels.channel(peerId)
     await transport.connect(peerId)
@@ -2060,15 +2092,20 @@ const sendTeamOp = async (peerId: string, op: TeamSyncOp): Promise<void> => {
       for (const member of copy?.team?.members ?? []) {
         if (member.configVersion !== undefined) remoteConfigVersions.set(member.id, member.configVersion)
       }
+      persistSyncState()
     } else {
       await transport.call('teamSync.remove', { squadId: op.squadId, version: op.version })
     }
     const queued = pendingTeamOps.get(peerId)
-    if (queued) pendingTeamOps.set(peerId, queued.filter((held) => !sameTeamOp(held, op)))
+    if (queued) {
+      pendingTeamOps.set(peerId, queued.filter((held) => !sameTeamOp(held, op)))
+      persistSyncState()
+    }
   } catch (error) {
     // A channel or peer failure is the node's state, not the team's: keep the op so the next change
-    // or reconnect carries the newest copy / cleanup to the node (RK-08/MC-04).
-    queueTeamOp(peerId, op)
+    // or reconnect carries the newest copy / cleanup to the node (RK-08/MC-04). A cleanup for a peer
+    // being revoked is dropped instead, so it cannot revive after the pairing is gone.
+    if (!options.dropOnFailure) queueTeamOp(peerId, op)
     const reason = error instanceof Rejection ? error.reason : 'offline'
     const detail = error instanceof Error ? error.message : String(error)
     // FR-09: a refused or unreachable config push must be visible on the initiator, not just in
@@ -2115,6 +2152,7 @@ pushSquadSync = (squad: Squad): void => {
     for (const peerId of targets) void sendTeamOp(peerId, { kind: 'push', version, team })
   }
   syncedTargets.set(squad.id, new Set(targets))
+  persistSyncState()
 }
 // FR-09/D7: a per-member switch changed on the initiator; repush the team so the executor's copy
 // reflects whether this node may edit that member's agent config.
@@ -2129,13 +2167,14 @@ const onPeerRemoved = async (peerId: string, nodeId: string | null): Promise<voi
     if (!targets.has(peerId)) continue
     const version = (syncedVersions.get(squadId) ?? 0) + 1
     syncedVersions.set(squadId, version)
-    removes.push(sendTeamOp(peerId, { kind: 'remove', version, squadId }))
+    removes.push(sendTeamOp(peerId, { kind: 'remove', version, squadId }, { dropOnFailure: true }))
     syncedTargets.set(squadId, new Set([...targets].filter((id) => id !== peerId)))
   }
   // Give the cleanup a short window to land before the pairing is revoked; pending ops for a dead
   // peer are dropped once the pairing is gone.
   await Promise.race([Promise.allSettled(removes), new Promise((resolve) => setTimeout(resolve, 2000))])
   pendingTeamOps.delete(peerId)
+  persistSyncState()
   for (const copy of teamSync.list()) {
     if (nodeId && copy.team.originPeerId === nodeId) teamSync.remove(copy.team.id, undefined, peerId)
   }
@@ -2159,7 +2198,9 @@ const onOwnerProfileSaved = (profile: ReturnType<typeof profiles.save>): void =>
     const origin = peers.list().find((peer) => peer.status === 'paired' && peer.nodeId === copy.team.originPeerId)
     if (!origin) continue
     for (const member of copy.team.members) {
-      if (member.agent !== profile.agent || member.name !== profile.name || member.nodeId === null) continue
+      if (member.nodeId === null) continue
+      const matches = localProfileMatches(member)
+      if (matches.length !== 1 || matches[0]!.id !== profile.id) continue
       if (member.role === role) continue
       void (async () => {
         const transport = await peerChannels.channel(origin.id)
@@ -2275,7 +2316,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, onRemoteEditChanged)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, onRemoteEditChanged, peerConnect)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -2335,6 +2376,7 @@ setInterval(() => void conversations.releaseIdle(), 60_000).unref()
 // enough for a minute-scale queue timeout, and the sweep is cheap (it reads the open works only).
 setInterval(() => {
   try {
+    void remoteExecutor.drain().catch((error: unknown) => console.error('[antumi-core] draining remote capacity queue failed', error))
     const failed = remoteWorks.sweep()
     if (failed.length > 0) console.log(`[antumi-core] remote work sweep settled ${failed.length} work(s)`)
     // FR-06/MC-01: queue timeouts and lost works are the initiator's human's notices.

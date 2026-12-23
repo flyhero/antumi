@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import os from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import {
   PeerPairConfirm, PeerPairRefuse, decodeFrames, encodeFrame,
@@ -93,7 +94,17 @@ export class PeerTransport {
     streams.stdout.on('error', () => this.onClosed())
     streams.stdout.on('end', () => this.onClosed())
     streams.stdout.on('close', () => this.onClosed())
-    this.stdin.write(encodeFrame({ type: PEER_WIRE_HELLO, payload: { hello: { ...this.options.identity(), pairing: { requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept } } } }))
+    // `name`/`target` describe the far node as this node knows it; `callbackTarget`/`callbackName`
+    // describe this node as the far node can dial back and label it (FR-01 双侧各自配置).
+    const hostname = os.hostname().trim().slice(0, 80)
+    this.stdin.write(encodeFrame({ type: PEER_WIRE_HELLO, payload: { hello: {
+      ...this.options.identity(),
+      pairing: {
+        requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept,
+        ...(peer.callbackTarget ? { callbackTarget: peer.callbackTarget } : {}),
+        ...(hostname ? { callbackName: hostname } : {})
+      }
+    } } }))
     return this.handshake()
   }
 

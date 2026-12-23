@@ -33,7 +33,11 @@ export const PEER_MAX = 40
 export const PeerAddFields = z.object({
   name: PeerName,
   target: PeerTarget,
-  autoAccept: z.boolean().default(false)
+  autoAccept: z.boolean().default(false),
+  // This node's own SSH target as the other node can dial back to it. Without it the far node
+  // cannot deliver results or wait questions over its own channel, so it must come from this
+  // node's operator (or from a peer record the far node already holds), never from `target`.
+  callbackTarget: PeerTarget.optional()
 })
 export type PeerAddFields = z.infer<typeof PeerAddFields>
 
@@ -41,6 +45,8 @@ export const Peer = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1).max(80),
   target: PeerTarget,
+  // This node's own SSH target for the far node to dial back; null when not declared.
+  callbackTarget: PeerTarget.nullable().optional(),
   // Whether this node answers the other's pairing request without asking its owner.
   autoAccept: z.boolean(),
   // The other node's own identity, once paired; null while a request is open or after a refusal.

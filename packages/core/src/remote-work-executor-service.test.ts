@@ -175,7 +175,7 @@ describe('remote work executor service (FR-05 completion)', () => {
   // The session a test stands in for the conversation service, with the conversation's chat state
   // and chat items the executor reads when the work's turn ends.
   const session = (opts: {
-    capacity?: boolean
+    capacity?: boolean | (() => boolean)
     chat?: { turn: 'idle' | 'running' | 'awaiting'; request?: { async?: boolean } | null } | null
     items?: ChatItem[]
   } = {}) => {
@@ -194,7 +194,7 @@ describe('remote work executor service (FR-05 completion)', () => {
       send: async (conversationId: string, text: string, _images: readonly string[], _queue: boolean, _steer: boolean, ref?: string) => {
         sent.push({ id: conversationId, text, ref: ref ?? '' })
       },
-      capacityAvailable: () => opts.capacity ?? true,
+      capacityAvailable: () => (typeof opts.capacity === 'function' ? opts.capacity() : opts.capacity ?? true),
       get: async (conversationId: string) => {
         const found = chats.find((each) => each.id === conversationId)
         if (!found) throw new Rejection('conversation-not-found', 'no conversation')
@@ -368,5 +368,50 @@ describe('remote work executor service (FR-05 completion)', () => {
     const taken = await executor.take(dispatch())
     await executor.observe(taken.conversationId, chatItem({ kind: 'turn', state: 'completed' }))
     expect(out.settled[0]!.result).toBe('做完了')
+  })
+
+  it('queues a dispatch until capacity frees instead of failing it (FR-06/D8③)', async () => {
+    let full = true
+    const chats = session({ capacity: () => !full })
+    const store = works()
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000 })
+    const taking = executor.take(dispatch({ repoPath: undefined }), id(5))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(chats.made).toHaveLength(0)
+    full = false
+    expect(await executor.drain()).toBe(1)
+    const taken = await taking
+    expect(taken.conversationId).toBe(id(1))
+    expect(chats.made).toHaveLength(1)
+  })
+
+  it('joins a repeated dispatch of the same queued work to one wait (FR-06)', async () => {
+    let full = true
+    const chats = session({ capacity: () => !full })
+    const store = works()
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000 })
+    const first = executor.take(dispatch({ repoPath: undefined }), id(5))
+    const second = executor.take(dispatch({ repoPath: undefined }), id(5))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(chats.made).toHaveLength(0)
+    full = false
+    expect(await executor.drain()).toBe(1)
+    expect((await first).conversationId).toBe((await second).conversationId)
+    expect(chats.made).toHaveLength(1)
+  })
+
+  it('fails a capacity-queued dispatch after the queue timeout (FR-06)', async () => {
+    const chats = session({ capacity: false })
+    const executor = new RemoteWorkExecutorService(chats as never, works() as never, { queueTimeoutMs: 15 })
+    await expect(executor.take(dispatch(), id(5))).rejects.toMatchObject({ reason: 'agent-capacity' })
+  })
+
+  it('releases a capacity-queued dispatch when the work is cancelled', async () => {
+    const chats = session({ capacity: false })
+    const executor = new RemoteWorkExecutorService(chats as never, works() as never, { queueTimeoutMs: 60_000 })
+    const taking = executor.take(dispatch(), id(5))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await executor.stopByWork(id(5))
+    await expect(taking).rejects.toMatchObject({ reason: 'cancelled' })
   })
 })

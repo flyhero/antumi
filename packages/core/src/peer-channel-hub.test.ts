@@ -1,5 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM } from '@antumi/protocol/node'
+import { PeerBridge, parsePeerBridgeConfig } from './peer-bridge'
 import { PeerChannelHub } from './peer-channel-hub'
 import { PeerService } from './peer-service'
 import type { PeerSshHost } from './peer-ssh'
@@ -36,7 +41,7 @@ describe('PeerChannelHub', () => {
     const peers = {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
-    const hub = new PeerChannelHub({ peers, identity: () => identity, home: '/home/dev', host })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host })
     // The probe is not stubbed here: resolveBridgeCommand would run over ssh. Instead, exercise the
     // cache by calling channel twice and checking the config line was written once per connect.
     // (The probe itself is covered in peer-bridge-path.test.ts.)
@@ -51,21 +56,117 @@ describe('PeerChannelHub', () => {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
     // Stub the path resolution by pointing manualBridgePath at a fixed path: no probe runs.
-    const hub = new PeerChannelHub({ peers, identity: () => identity, home: '/home/dev', host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
     const transport = await hub.channel('peer-1')
     // connect() is what spawns the bridge; the fake node never answers, so it stays pending — the
     // config line has already been written by then, which is what this test asserts.
     void transport.connect('peer-1').catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 10))
-    // The config line carries the identity, the pairing request and the home; the token is absent.
-    const first = written.join('')
+    // The config carries only the initiator's facts: no home, no far-side identity, no token.
+    const first = written.join('').split('\n')[0] ?? ''
     expect(first).toContain('"nodeId":"node-a"')
     expect(first).toContain('"requestId":"peer-1"')
-    expect(first).toContain('"home":"/home/dev"')
+    expect(first).not.toContain('"home"')
+    expect(first).not.toContain('"peer":')
     expect(first).not.toContain('token')
+    expect(parsePeerBridgeConfig(first)).toMatchObject({
+      identity, pairing: { requestId: 'peer-1', name: 'Studio', target: 'dev@my-box', autoAccept: false }
+    })
     expect(spawned).toHaveLength(1)
     expect(spawned[0]?.destination).toBe('dev@my-box')
     await transport.close()
+  })
+
+  it('sends the initiator callback target so the far bridge stores a reachable target', async () => {
+    const { host, written } = fakeHost()
+    const peers = {
+      get: (id: string) => ({
+        id, name: 'Studio', target: 'dev@my-box', callbackTarget: 'me@laptop',
+        autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b',
+        direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0
+      })
+    } as unknown as PeerService
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+    const transport = await hub.channel('peer-1')
+    void transport.connect('peer-1').catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const config = parsePeerBridgeConfig(written.join('').split('\n')[0] ?? '')
+    expect(config.pairing.callbackTarget).toBe('me@laptop')
+    expect(config.pairing.callbackName).toBeTruthy()
+    expect(config.pairing.target).toBe('dev@my-box')
+    expect(config.pairing.callbackTarget).not.toBe(config.pairing.target)
+    await transport.close()
+  })
+
+  it('hands a Hub-written config to the bridge, which resolves its own home and callback target', async () => {
+    // The end-to-end contract between hub and bridge (P0): the hub writes the config line over the
+    // ssh stream, and the bridge reads it, uses its own ANTUMI_HOME and forwards A's callback
+    // target to its local core — never the initiator's home or peer record.
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-hub-bridge-'))
+    const home = path.join(dir, 'far-home')
+    mkdirSync(home, { recursive: true })
+    writeFileSync(path.join(home, 'core.json'), JSON.stringify({ port: 9876, token: 'far-token' }))
+    writeFileSync(path.join(home, 'node.json'), JSON.stringify({ nodeId: 'node-b', publicKeyFingerprint: 'fp-b' }))
+    vi.stubEnv('ANTUMI_HOME', home)
+    try {
+      const { host, written, stdout } = fakeHost()
+      const peers = {
+        get: (id: string) => ({
+          id, name: 'Studio', target: 'dev@my-box', callbackTarget: 'me@laptop',
+          autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b',
+          direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0
+        })
+      } as unknown as PeerService
+      const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+      const transport = await hub.channel('peer-1')
+      void transport.connect('peer-1').catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const configLine = written.join('').split('\n')[0] ?? ''
+      expect(parsePeerBridgeConfig(configLine).pairing.callbackTarget).toBe('me@laptop')
+
+      const bridgeStdin = new PassThrough()
+      const bridgeStdout = new PassThrough()
+      const seen: { type: number; payload: unknown }[] = []
+      let buf: Buffer = Buffer.alloc(0)
+      bridgeStdout.on('data', (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk])
+        const decoded = decodeFrames(buf)
+        buf = decoded.rest
+        seen.push(...decoded.frames)
+      })
+      const sent: string[] = []
+      const bridge = new PeerBridge({
+        stdin: bridgeStdin, stdout: bridgeStdout,
+        connect: async (endpoint) => ({
+          send: (frame: string) => {
+            sent.push(frame)
+            const call = JSON.parse(frame) as { method?: string; id?: number }
+            if (call.method === 'peers.answer' && typeof call.id === 'number') {
+              setTimeout(() => bridge.receive(JSON.stringify({
+                jsonrpc: '2.0', id: call.id,
+                result: { id: 'peer-1', name: 'Laptop', target: 'me@laptop', autoAccept: false, nodeId: null, publicKeyFingerprint: null, direction: 'inbound', status: 'disconnected', revokedAt: null, lastContactAt: null, createdAt: 0, bridgePath: null }
+              })), 5)
+            }
+          },
+          close: () => {},
+          closed: new Promise<void>(() => {})
+        }),
+        decide: async () => ({ kind: 'confirm' })
+      })
+      bridgeStdin.write(Buffer.concat([
+        Buffer.from(configLine + '\n', 'utf8'),
+        encodeFrame({ type: PEER_WIRE_HELLO, payload: { hello: { ...identity, pairing: parsePeerBridgeConfig(configLine).pairing } } })
+      ]))
+      await vi.waitFor(() => expect(seen.some((frame) => frame.type === PEER_WIRE_PAIR_CONFIRM)).toBe(true))
+      expect(sent.find((frame) => frame.includes('peers.answer'))).toContain('"callbackTarget":"me@laptop"')
+      expect(seen.find((frame) => frame.type === PEER_WIRE_PAIR_CONFIRM)?.payload).toMatchObject({ requestId: 'peer-1', nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+      await bridge.stop()
+      await transport.close()
+      expect(stdout).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
   })
 
   it('invalidate drops the cached command and closes the transport for that target', async () => {
@@ -74,7 +175,7 @@ describe('PeerChannelHub', () => {
     const peers = {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
-    const hub = new PeerChannelHub({ peers, identity: () => identity, home: '/home/dev', host, manualBridgePath: () => { pathCalls++; return '/opt/antumi/peer-bridge.mjs' } })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => { pathCalls++; return '/opt/antumi/peer-bridge.mjs' } })
     const transport = await hub.channel('peer-1')
     void transport.connect('peer-1').catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 10))

@@ -1,5 +1,5 @@
 import type { AgentKind, ChatItem, GitFacts, RemoteWorkDispatch } from '@antumi/protocol'
-import { isAgentKind } from '@antumi/protocol'
+import { DEFAULT_QUEUE_TIMEOUT_MS, isAgentKind } from '@antumi/protocol'
 import { readRemoteWorkGitFacts } from './delegation-worktree'
 import { createRemoteWorkBranch, remoteWorkBranch } from './remote-work-branch'
 import { Rejection } from './rejection'
@@ -50,6 +50,9 @@ export type RemoteWorkExecutorOptions = {
   // and the git facts the executor read. The caller (main.ts) carries the settle back to the
   // initiator over the peer channel.
   settles?: (workId: string, result: { state: 'completed' | 'failed'; result: string | null; error: { reason: string; detail: string } | null; git: GitFacts | null }) => void
+  // How long a dispatch waits in the executor's capacity queue before failing as a queue timeout
+  // (FR-06/D8③); defaults to DEFAULT_QUEUE_TIMEOUT_MS.
+  queueTimeoutMs?: number
 }
 
 // The first message a remote work's session opens with (FR-03/HC-01): the work's instruction, the
@@ -110,6 +113,13 @@ export class RemoteWorkExecutorService {
   private readonly sessions = new Map<string, { repoPath: string | null; base: string | null }>()
   // The works already settled, so a session that ends twice (or a replayed frame) settles once.
   private readonly settled = new Set<string>()
+  // Dispatches waiting for the executor's Agent-capacity queue (FR-06/D8③), in FIFO order.
+  private readonly waiting = new Map<string, {
+    dispatch: RemoteWorkDispatch; workId?: string
+    promise: Promise<{ conversationId: string; branch: string | null }>
+    resolve: (value: { conversationId: string; branch: string | null }) => void
+    reject: (error: Error) => void; timer: ReturnType<typeof setTimeout>
+  }>()
 
   constructor(
     private readonly chats: RemoteSessionDeps,
@@ -135,15 +145,71 @@ export class RemoteWorkExecutorService {
   async take(dispatch: RemoteWorkDispatch, workId?: string): Promise<{ conversationId: string; branch: string | null }> {
     const taken = this.sessionsStore.forRef(dispatch.squadRunId, dispatch.ref)
     if (taken) return { conversationId: taken.conversationId, branch: null }
-    if (dispatch.agent === undefined) throw new Rejection('agent-missing', '这项工作没有指明智能体，无法在本节点受理')
+    const agent = dispatch.agent
+    if (agent === undefined) throw new Rejection('agent-missing', '这项工作没有指明智能体，无法在本节点受理')
     // The node's own check is what decides whether the agent runs here (FR-03); without one, the
     // executor falls back to the protocol's enum. A node that says no is never overruled.
     if (this.options.agentExists) {
-      if (!this.options.agentExists(dispatch.agent)) throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
-    } else if (!isAgentKind(dispatch.agent)) {
+      if (!this.options.agentExists(agent)) throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
+    } else if (!isAgentKind(agent)) {
       throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
     }
-    if (!this.chats.capacityAvailable(dispatch.agent)) throw new Rejection('agent-capacity', '本节点智能体并发已满，工作排队')
+    if (!this.chats.capacityAvailable(agent)) {
+      const queued = await this.waitForCapacity(dispatch, agent, workId ?? `${dispatch.squadRunId}:${dispatch.ref}`, workId)
+      if (queued) return queued
+    }
+    return this.start(dispatch, workId)
+  }
+
+  // Holds a dispatch in the executor's capacity queue until `drain` finds room or the queue timeout
+  // expires (FR-06/D8③). The initiator's dispatch RPC stays open, so its work is never marked
+  // failed just because the executor is momentarily busy. `drain` starts the session and resolves
+  // the waiting `take` with it — never both.
+  private waitForCapacity(
+    dispatch: RemoteWorkDispatch, agent: AgentKind, key: string, workId?: string
+  ): Promise<{ conversationId: string; branch: string | null } | null> {
+    if (this.chats.capacityAvailable(agent)) return Promise.resolve(null)
+    // A repeated dispatch of the same work joins the wait already held rather than replacing it,
+    // so no caller is left with a promise nothing will settle.
+    const existing = this.waiting.get(key)
+    if (existing) return existing.promise
+    let resolve!: (value: { conversationId: string; branch: string | null }) => void
+    let reject!: (error: Error) => void
+    const promise = new Promise<{ conversationId: string; branch: string | null }>((res, rej) => { resolve = res; reject = rej })
+    const timer = setTimeout(() => {
+      // Only this entry's own timer may remove it; a newer wait under the same key stays put.
+      if (this.waiting.get(key)?.timer === timer) this.waiting.delete(key)
+      reject(new Rejection('agent-capacity', '本节点智能体并发已满，排队超时'))
+    }, this.options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS)
+    timer.unref()
+    this.waiting.set(key, { dispatch, workId, promise, resolve, reject, timer })
+    return promise
+  }
+
+  // Starts the queued dispatches that now have room, in FIFO order. Called when a session ends and
+  // on the periodic sweep; returns how many started.
+  async drain(): Promise<number> {
+    let started = 0
+    for (const [key, held] of [...this.waiting]) {
+      const agent = held.dispatch.agent
+      if (agent === undefined || !this.chats.capacityAvailable(agent)) continue
+      clearTimeout(held.timer)
+      if (this.waiting.get(key) === held) this.waiting.delete(key)
+      try {
+        const session = await this.start(held.dispatch, held.workId)
+        held.resolve(session)
+        started++
+      } catch (error) {
+        held.reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    }
+    return started
+  }
+
+  // Creates the session for a dispatch whose agent and capacity have already been checked.
+  private async start(dispatch: RemoteWorkDispatch, workId?: string): Promise<{ conversationId: string; branch: string | null }> {
+    const agent = dispatch.agent
+    if (agent === undefined) throw new Rejection('agent-missing', '这项工作没有指明智能体，无法在本节点受理')
     // Read the branch before creating the work branch, so the first message names where the work
     // started from (FR-03). An older caller without a work id stays on the current branch (FR-08).
     const currentBranch = dispatch.repoPath ? await readBranch(dispatch.repoPath) : null
@@ -154,7 +220,7 @@ export class RemoteWorkExecutorService {
       ? (workId ? await createRemoteWorkBranch(dispatch.repoPath, remoteWorkBranch(dispatch.squadRunId, workId)) : currentBranch)
       : null
     const projects = dispatch.repoPath ? [dispatch.repoPath] : []
-    const conversation = await this.chats.create(dispatch.agent, projects, undefined, { readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}` })
+    const conversation = await this.chats.create(agent, projects, undefined, { readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}` })
     await this.chats.send(conversation.id, remoteWorkPrompt(dispatch, branch, currentBranch), `remote-work:${dispatch.ref}`)
     this.sessionsStore.save(dispatch.squadRunId, dispatch.ref, conversation.id)
     // The commit the work starts from, so its git facts count what the member added since (FR-05).
@@ -289,6 +355,13 @@ export class RemoteWorkExecutorService {
   // The owner stopped this node's session (FR-06/HC-04): read what git holds so the initiator can
   // still fetch committed work, stop the conversation and prevent a late turn from settling again.
   async stopByWork(workId: string): Promise<GitFacts | null> {
+    // A work still waiting in the capacity queue has no session: release the RPC with a refusal.
+    const waiting = this.waiting.get(workId)
+    if (waiting) {
+      clearTimeout(waiting.timer)
+      if (this.waiting.get(workId) === waiting) this.waiting.delete(workId)
+      waiting.reject(new Rejection('cancelled', '工作已取消，不再排队'))
+    }
     for (const work of this.works.values()) {
       if (work.workId !== workId) continue
       const session = this.sessionsStore.forRef(work.squadRunId, work.ref)

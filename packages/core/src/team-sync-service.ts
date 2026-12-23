@@ -208,9 +208,6 @@ export class TeamSyncService {
     return copy
   }
 
-  // The owner edited this node's agent config (role/SOP) outside a push: advance the version so a
-  // previously read baseVersion is refused as config-conflict rather than silently overwritten.
-
   list(): SyncedTeamCopy[] { return this.teams.list() }
   get(squadId: string): SyncedTeamCopy | null { return this.teams.get(squadId) }
   // A cleanup instruction from the initiator (FR-09/MC-04): drop the copy immediately, unless a

@@ -25,7 +25,9 @@ export const PRODUCTION_CSP = [
   'connect-src ws://127.0.0.1:* blob:',
   // The preview frames in the chat: files the agent asked to show, served by main (antumi-preview:),
   // and the pages plugins ship (antumi-plugin:).
-  `frame-src antumi-preview: ${AGENT_PREVIEW_SCHEME}: antumi-visualization: antumi-plugin:`
+  `frame-src antumi-preview: ${AGENT_PREVIEW_SCHEME}: antumi-visualization: antumi-plugin:`,
+  // default-src does not cover base-uri and form-action. The web gateway's policy has these too.
+  "object-src 'none'", "base-uri 'none'", "form-action 'none'"
 ].join('; ')
 
 const page = (name: string) => fileURLToPath(new URL(`./src/renderer/${name}`, import.meta.url))

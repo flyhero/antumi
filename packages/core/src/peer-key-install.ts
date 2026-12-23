@@ -2,14 +2,17 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { statSync } from 'node:fs'
 import os from 'node:os'
 import fs from 'node:fs'
-import { remoteCommand, shellQuote, sshFailureFrom, validSshDestination } from './peer-ssh'
+import { remoteCommand, shellQuote, windowsPowerShellCommand, nonPosixAnswer, sshFailureFrom, validSshDestination } from './peer-ssh'
 import { Rejection } from './rejection'
 
 // The one-time SSH trust bootstrap (settings → 跨主机节点): the operator types the far node's
 // password once, this machine's public key is appended to the far node's authorized_keys, and the
 // password is dropped the moment the run ends — never stored, never sent anywhere but that one
 // ssh. Everything after this goes through key login, exactly as if the operator had run
-// ssh-copy-id by hand (FR-01, the path the settings page's failure hint asks for).
+// ssh-copy-id by hand (FR-01). A POSIX target takes the sh script; one whose default shell is cmd
+// or PowerShell takes the PowerShell script, which also lands the key in
+// administrators_authorized_keys — the file Windows OpenSSH reads for administrators — when the
+// far user is one.
 
 // What the installer reads of this machine; tests stand theirs in. The file calls are here rather
 // than direct fs calls so a test can watch the askpass file appear and vanish.
@@ -58,10 +61,27 @@ export async function localPublicKey(host: PeerKeyHost): Promise<{ file: string;
   if (!host.isFile(keygen)) throw new Rejection('ssh-not-found', '本机找不到 ssh-keygen，无法生成 SSH 密钥')
   const keyFile = join([home, '.ssh', 'id_ed25519'])
   const child = host.spawn(keygen, ['-t', 'ed25519', '-N', '', '-q', '-f', keyFile], { stdio: 'ignore', windowsHide: true })
-  await exitOf(child, 30_000)
+  await collect(child, 30_000)
   const line = readKey(`${keyFile}.pub`)
   if (!line) throw new Rejection('peer-key-install', '本机 SSH 密钥生成失败，请在终端手动执行 ssh-keygen 后重试')
   return { file: keyFile, line }
+}
+
+// One run of a child, its exit and streams collected. Nothing else of the child is used.
+function collect(child: ChildProcess, killAfterMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const outChunks: Buffer[] = []
+    const errChunks: Buffer[] = []
+    const timer = setTimeout(() => { child.kill?.() }, killAfterMs)
+    const done = (code: number | null) => {
+      clearTimeout(timer)
+      resolve({ code, stdout: remoteText(Buffer.concat(outChunks)), stderr: remoteText(Buffer.concat(errChunks)) })
+    }
+    child.stdout?.on('data', (chunk: Buffer) => { outChunks.push(chunk) })
+    child.stderr?.on('data', (chunk: Buffer) => { errChunks.push(chunk) })
+    child.on('error', () => done(null))
+    child.on('exit', (code) => done(code))
+  })
 }
 
 // What a far node said, decoded: a Windows remote answers in its OEM codepage (GBK on zh-CN
@@ -73,22 +93,7 @@ export function remoteText(raw: Buffer): string {
   try { return new TextDecoder('gbk').decode(raw) } catch { return utf8 }
 }
 
-// One run of a child, its exit and stderr collected. Nothing else of the child is used.
-function exitOf(child: ChildProcess, killAfterMs: number): Promise<{ code: number | null; stderr: string }> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = []
-    const timer = setTimeout(() => { child.kill?.() }, killAfterMs)
-    const done = (code: number | null) => {
-      clearTimeout(timer)
-      resolve({ code, stderr: remoteText(Buffer.concat(chunks)) })
-    }
-    child.stderr?.on('data', (chunk: Buffer) => { chunks.push(chunk) })
-    child.on('error', () => done(null))
-    child.on('exit', (code) => done(code))
-  })
-}
-
-// The remote script: make ~/.ssh safe and writable by its owner only, then add the key once —
+// The POSIX remote script: make ~/.ssh safe and writable by its owner only, then add the key once —
 // `grep -qxF` makes a rerun a no-op instead of a second copy.
 function installScript(keyLine: string): string {
   const key = shellQuote(keyLine)
@@ -96,10 +101,37 @@ function installScript(keyLine: string): string {
     ` && (grep -qxF ${key} ~/.ssh/authorized_keys || printf '%s\\n' ${key} >> ~/.ssh/authorized_keys)`
 }
 
+// The Windows remote script: the key goes to the user's own authorized_keys, and — Windows OpenSSH
+// reads that file only for non-administrators — to administrators_authorized_keys when the far
+// user is one, whose ACL must hold nothing but SYSTEM and Administrators or sshd ignores the file.
+// icacls gets SIDs, not account names, so a localized Windows reads them the same way. Exported
+// for the test that runs it under a real PowerShell with redirected paths.
+export function windowsInstallScript(keyLine: string): string {
+  return [
+    `$k = '${keyLine}'`,
+    "$ssh = Join-Path $env:USERPROFILE '.ssh'",
+    'New-Item -ItemType Directory -Force -Path $ssh | Out-Null',
+    '$ak = Join-Path $ssh "authorized_keys"',
+    'if (-not (Test-Path $ak)) { New-Item -ItemType File -Force -Path $ak | Out-Null }',
+    'if (-not (Select-String -Path $ak -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $ak -Value $k }',
+    'try {',
+    '  $p = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()',
+    '  if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {',
+    "    $adm = 'C:\\ProgramData\\ssh\\administrators_authorized_keys'",
+    '    if (-not (Test-Path $adm)) { New-Item -ItemType File -Force -Path $adm | Out-Null }',
+    '    if (-not (Select-String -Path $adm -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $adm -Value $k }',
+    "    icacls $adm /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:R' | Out-Null",
+    '  }',
+    '} catch { }',
+    "Write-Output 'ANTUMI_KEY_OK'"
+  ].join('\r\n')
+}
+
 // Installs this machine's public key on the far node with the password given, and answers with the
-// key that was installed. The password lives only in the askpass helper of this one ssh run: on
-// POSIX a 0700 temp script removed the moment the run ends, on Windows an env var of that same
-// short-lived process (cmd's echo re-parses its input, so the password cannot sit in the script).
+// key that was installed. The password lives only in the askpass helper of these ssh runs: on POSIX
+// a 0700 temp script removed the moment the last run ends, on Windows an env var of those same
+// short-lived processes (cmd's echo re-parses its input, so the password cannot sit in the script).
+// A POSIX answer is tried first; one whose shell knew none of its words gets the Windows script.
 export async function installPeerKey(destination: string, password: string, host: PeerKeyHost): Promise<{ publicKeyFile: string; publicKey: string }> {
   if (!validSshDestination(destination)) throw new Rejection('ssh-bad-destination', 'SSH 目标地址无效')
   if (password.length === 0) throw new Rejection('ssh-bad-password', '请填写对方 SSH 账号的密码')
@@ -111,44 +143,54 @@ export async function installPeerKey(destination: string, password: string, host
   if (windows) host.writeFile(askpass, '@echo off\r\npowershell -NoProfile -Command "[Console]::Out.Write($env:ANTUMI_ASKPASS_SECRET)"\r\n')
   else host.writeFile(askpass, `#!/bin/sh\nprintf '%s\\n' ${shellQuote(password)}\n`, 0o700)
   try {
-    // `accept-new` confirms a first-contact host key by itself; BatchMode stays off because this
-    // one run is exactly the run that may ask for a password — through the askpass helper only.
-    const child = host.spawn(ssh, [
-      '-o', 'StrictHostKeyChecking=accept-new',
-      '-o', 'ConnectTimeout=15',
-      '-o', 'PubkeyAuthentication=no',
-      '-o', 'NumberOfPasswordPrompts=1',
-      '-o', 'PreferredAuthentications=password,keyboard-interactive',
-      '--', destination, remoteCommand(['sh', '-c', installScript(key.line)])
-    ], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-      windowsHide: true,
-      env: {
-        ...host.env,
-        SSH_ASKPASS: askpass,
-        SSH_ASKPASS_REQUIRE: 'force',
-        DISPLAY: host.env.DISPLAY ?? ':0',
-        ...(windows ? { ANTUMI_ASKPASS_SECRET: password } : {})
-      }
-    })
-    const { code, stderr } = await exitOf(child, 30_000)
-    if (code === 0) return { publicKeyFile: key.file, publicKey: key.line }
-    const said = stderr.trim()
-    const low = said.toLowerCase()
-    if (low.includes('permission denied') || low.includes('no supported authentication methods')) {
+    const runOnce = (command: string) => {
+      // `accept-new` confirms a first-contact host key by itself; BatchMode stays off because this
+      // one run is exactly the run that may ask for a password — through the askpass helper only.
+      return collect(host.spawn(ssh, [
+        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', 'ConnectTimeout=15',
+        '-o', 'PubkeyAuthentication=no',
+        '-o', 'NumberOfPasswordPrompts=1',
+        '-o', 'PreferredAuthentications=password,keyboard-interactive',
+        '--', destination, command
+      ], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: {
+          ...host.env,
+          SSH_ASKPASS: askpass,
+          SSH_ASKPASS_REQUIRE: 'force',
+          DISPLAY: host.env.DISPLAY ?? ':0',
+          ...(windows ? { ANTUMI_ASKPASS_SECRET: password } : {})
+        }
+      }), 30_000)
+    }
+    const installed = () => ({ publicKeyFile: key.file, publicKey: key.line })
+    const first = await runOnce(remoteCommand(['sh', '-c', installScript(key.line)]))
+    if (first.code === 0) return installed()
+    // A decisive answer — a rejected password, an unreachable node, an unconfirmed host key — is
+    // the same whatever the far platform; nothing a Windows script would change.
+    const said = first.stderr.toLowerCase()
+    if (said.includes('permission denied') || said.includes('no supported authentication methods')) {
       throw new Rejection('ssh-password-wrong', '密码被对方拒绝，请确认对方 SSH 账号的密码后重试')
     }
+    const mapped = sshFailureFrom(first.stderr)
+    if (mapped) throw mapped
+    // The far shell never ran the POSIX script: it is probably cmd or PowerShell. Ask PowerShell,
+    // whose answer lands the key where Windows OpenSSH reads it.
+    const second = await runOnce(windowsPowerShellCommand(windowsInstallScript(key.line)))
+    if (second.code === 0 && second.stdout.includes('ANTUMI_KEY_OK')) return installed()
     // The real reason rides in the message: the toast shows the message only, so what the far node
-    // or ssh said has to be in it for a failed install to be diagnosable without the logs.
-    const why = said.slice(0, 200)
-    throw sshFailureFrom(stderr) ?? new Rejection(
-      'peer-key-install',
-      why.length > 0
-        ? `公钥安装失败：${why}`
-        : code === null
-          ? '本机 ssh 未能启动，公钥安装没有执行'
-          : '公钥安装失败且对方没有回传原因，请在终端手动执行 ssh 登录一次后重试'
-    )
+    // or ssh said has to be in it for a failed install to be diagnosable without the logs. A
+    // "not recognized" from the first run only says the far shell is a Windows one, so a Windows
+    // answer that says something else is the one to show; a Windows answer that itself was not
+    // understood leaves the first one.
+    const firstWhy = first.stderr.trim().slice(0, 200)
+    const secondWhy = (second.stderr.trim() || second.stdout.trim()).slice(0, 200)
+    const why = nonPosixAnswer(first.stderr) && !nonPosixAnswer(second.stderr) && secondWhy.length > 0
+      ? secondWhy
+      : firstWhy.length > 0 ? firstWhy : secondWhy
+    throw new Rejection('peer-key-install', `公钥安装失败：${why || '对方没有回传原因'}`)
   } finally {
     host.removeFile(askpass)
   }

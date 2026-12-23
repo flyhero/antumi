@@ -2,6 +2,7 @@ import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { installPeerKey, localPublicKey, remoteText, type PeerKeyHost } from './peer-key-install'
+import { remoteCommandFor, windowsPowerShellCommand } from './peer-ssh'
 
 // The installer drives two programs over the host: ssh-keygen when this machine holds no key, and
 // ssh for the one passworded run. A fake host stands in for both, recording what each was given.
@@ -11,17 +12,33 @@ type Spawned = { file: string; args: string[]; options: SpawnOptions }
 // Extra over what a host holds: the stderr the fake ssh answers with, and so its exit code.
 type FakeHostOver = Partial<PeerKeyHost> & { spawnStderr?: string }
 
-function fakeChild(stderr = ''): ChildProcess {
+function fakeChild(stderr = '', stdout = ''): ChildProcess {
   const child = new PassThrough() as unknown as ChildProcess
   const err = new PassThrough()
   err.end(stderr)
   child.stderr = err
+  const out = new PassThrough()
+  out.end(stdout)
+  child.stdout = out
   child.kill = () => true
   child.on = ((event: string, handler: (...rest: unknown[]) => void) => {
     if (event === 'exit') setImmediate(() => (handler as (code: number) => void)(stderr ? 1 : 0))
     return child
   }) as ChildProcess['on']
   return child
+}
+
+// A host standing for a Windows far node: its shell answers the POSIX script with "not recognized"
+// and runs the PowerShell script that follows, answering with the marker the installer waits for.
+function windowsRemoteHost(winStdout = 'ANTUMI_KEY_OK', winStderr = ''): PeerKeyHost & { spawned: Spawned[]; written: Map<string, string>; removed: string[] } {
+  const host = fakeHost()
+  host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here\n')
+  host.spawn = (file, args, options) => {
+    host.spawned.push({ file, args, options })
+    const isWindowsScript = (args.at(-1) ?? '').includes('EncodedCommand')
+    return fakeChild(isWindowsScript ? winStderr : `'printf' 不是内部或外部命令，也不是可运行的程序\n`, isWindowsScript ? winStdout : '')
+  }
+  return host
 }
 
 // A host whose ssh-keygen writes the keypair it was asked for; every spawn is recorded.
@@ -171,5 +188,51 @@ describe('localPublicKey', () => {
     const host = fakeHost()
     host.written.set('/home/me/.ssh/id_rsa.pub', 'ssh-rsa AAAARsa me@here\n')
     expect((await localPublicKey(host)).file).toBe('/home/me/.ssh/id_rsa')
+  })
+})
+
+describe('a Windows far node', () => {
+  it('installs the key through PowerShell after the POSIX script was not recognized', async () => {
+    const host = windowsRemoteHost()
+    const answer = await installPeerKey('bs0@10.0.0.2', 'secret-pass', host)
+    expect(answer.publicKey).toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here')
+    // Two ssh runs: the POSIX script first, then the PowerShell one that carried the key.
+    expect(host.spawned.map((run) => run.args.at(-1))).toHaveLength(2)
+    const [first, second] = host.spawned
+    if (!first || !second) throw new Error('both runs must have happened')
+    expect(second.args.at(-1)).toContain('EncodedCommand')
+    // The PowerShell script is readable from its base64 and lands the key where Windows OpenSSH
+    // reads it for administrators, without the password anywhere in it.
+    const encoded = /EncodedCommand ([A-Za-z0-9+/=]+)/.exec(second.args.at(-1) ?? '')?.[1] ?? ''
+    const script = Buffer.from(encoded, 'base64').toString('utf16le')
+    expect(script).toContain('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample')
+    expect(script).toContain('administrators_authorized_keys')
+    expect(script).not.toContain('secret-pass')
+    expect(second.args.join(' ')).not.toContain('secret-pass')
+    // One askpass helper served both runs and is gone after.
+    expect(first.options.env?.SSH_ASKPASS).toBe(second.options.env?.SSH_ASKPASS)
+    expect(host.removed).toEqual([first.options.env?.SSH_ASKPASS as string])
+  })
+
+  it('reports the Windows answer when the Windows script failed with its own reason', async () => {
+    const host = windowsRemoteHost('', 'New-Item : 拒绝访问路径。')
+    await expect(installPeerKey('bs0@10.0.0.2', 'pw', host)).rejects.toMatchObject({
+      reason: 'peer-key-install',
+      message: expect.stringContaining('拒绝访问路径')
+    })
+  })
+})
+
+describe('remoteCommandFor', () => {
+  it('wraps POSIX words in the /bin/sh quoting and runs a Windows node path plainly', () => {
+    expect(remoteCommandFor(['/usr/bin/env', 'node', '/opt/peer-bridge.mjs'])).toContain('/bin/sh')
+    expect(remoteCommandFor(['node', 'C:\\Users\\bs0\\.antumi\\backend\\x\\peer-bridge.mjs'])).toBe('node "C:\\Users\\bs0\\.antumi\\backend\\x\\peer-bridge.mjs"')
+  })
+
+  it('answers the PowerShell command form for a Windows script', () => {
+    expect(windowsPowerShellCommand('Write-Output 1')).toContain('powershell -NoProfile -EncodedCommand ')
+    // The script rides as base64 of its UTF-16LE bytes and decodes back intact.
+    const encoded = windowsPowerShellCommand('Write-Output 1').split(' ').at(-1) ?? ''
+    expect(Buffer.from(encoded, 'base64').toString('utf16le')).toBe('Write-Output 1')
   })
 })

@@ -58,6 +58,15 @@ describe('bridgeScriptFromProbe', () => {
     expect(bridgeScriptFromProbe('ANTUMI_HOME=relative\n1.2.0-a\n')).toBeNull()
     expect(bridgeScriptFromProbe('')).toBeNull()
   })
+
+  it('reads a Windows home the same way and joins it with backslashes', () => {
+    const answer = 'ANTUMI_HOME=C:\\Users\\bs0\n0.22.0-old\n0.23.4-abc\nANTUMI_BACKENDS=2\n'
+    expect(bridgeScriptFromProbe(answer)).toEqual({
+      script: 'C:\\Users\\bs0\\.antumi\\backend\\0.23.4-abc\\peer-bridge.mjs',
+      backendCount: 2
+    })
+    expect(bridgeScriptFromProbe('ANTUMI_HOME=C:\\Users\\bs0\nANTUMI_BACKENDS=0\n')?.script).toBeNull()
+  })
 })
 
 // A host whose ssh answers with the probe output given and then exits zero: the probe reads
@@ -88,6 +97,42 @@ function probeHost(output: string): PeerSshHost {
   }
 }
 
+// A host standing for a Windows far node: its cmd answers the POSIX probe with "not recognized",
+// then PowerShell answers the Windows probe with the output given. The commands each run took are
+// recorded so a test can see which probe reached the target.
+function windowsProbeHost(winOutput: string): PeerSshHost & { commands: string[] } {
+  const commands: string[] = []
+  const host = {
+    platform: 'linux',
+    env: {},
+    isFile: () => true,
+    spawn: (_file: string, args: string[]) => {
+      const command = args.at(-1) ?? ''
+      commands.push(command)
+      const isWindowsProbe = command.includes('EncodedCommand')
+      const stdout = new PassThrough()
+      const stderr = new PassThrough()
+      const handlers = new Map<string, ((...args: unknown[]) => void) | undefined>()
+      const child = {
+        stdin: new PassThrough(),
+        stdout,
+        stderr,
+        kill: () => {},
+        on: (event: string, handler: (...args: unknown[]) => void) => {
+          handlers.set(event, handler)
+          return child
+        }
+      }
+      if (isWindowsProbe) stdout.end(winOutput)
+      else stderr.end("'printf' 不是内部或外部命令，也不是可运行的程序\n")
+      // Exit only after the probe has had its tick to read its streams.
+      setTimeout(() => handlers.get('exit')?.(isWindowsProbe ? 0 : 1), 10)
+      return child as never
+    }
+  }
+  return Object.assign(host, { commands }) as PeerSshHost & { commands: string[] }
+}
+
 describe('probeBridgeScript', () => {
   it('resolves the newest folder that holds a peer-bridge.mjs', async () => {
     const script = await probeBridgeScript('dev@my-box', probeHost('ANTUMI_HOME=/home/dev\n0.9.0-def\n0.10.0-abc\nANTUMI_BACKENDS=2\n'))
@@ -107,6 +152,24 @@ describe('probeBridgeScript', () => {
   it('refuses a bad destination before anything else', async () => {
     await expect(probeBridgeScript('-oProxyCommand=x')).rejects.toMatchObject({ reason: 'ssh-bad-destination' })
   })
+
+  it('probes a Windows target through PowerShell when its shell knew none of the POSIX words', async () => {
+    const host = windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\n0.23.4-abc\nANTUMI_BACKENDS=1\n')
+    const script = await probeBridgeScript('bs0@win-box', host)
+    expect(script).toBe('C:\\Users\\bs0\\.antumi\\backend\\0.23.4-abc\\peer-bridge.mjs')
+    // The first run was the POSIX probe, the second the PowerShell one.
+    expect(host.commands).toHaveLength(2)
+    expect(host.commands[0]).toContain('/bin/sh')
+    expect(host.commands[1]).toContain('EncodedCommand')
+    const encoded = /EncodedCommand ([A-Za-z0-9+/=]+)/.exec(host.commands[1] ?? '')?.[1] ?? ''
+    expect(Buffer.from(encoded, 'base64').toString('utf16le')).toContain('.antumi\\backend')
+  })
+
+  it('still refuses an outdated Windows peer, and a Windows target without a backend stays missing', async () => {
+    await expect(probeBridgeScript('bs0@win-box', windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\nANTUMI_BACKENDS=1\n')))
+      .rejects.toMatchObject({ reason: 'peer-bridge-outdated' })
+    expect(await probeBridgeScript('bs0@win-box', windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\nANTUMI_BACKENDS=0\n'))).toBeNull()
+  })
 })
 
 // The bridge path resolution (design-T9b §5.2): the newest archive folder under ~/.antumi/backend,
@@ -122,6 +185,11 @@ describe('resolveBridgeCommand', () => {
   it('trims the manual path', async () => {
     const command = await resolveBridgeCommand('dev@my-box', '  /opt/antumi/peer-bridge.mjs  ')
     expect(command).toEqual(['/usr/bin/env', 'node', '/opt/antumi/peer-bridge.mjs'])
+  })
+
+  it('runs a Windows manual path or a probed Windows script through node alone', async () => {
+    expect(await resolveBridgeCommand('bs0@win-box', 'C:\\opt\\antumi\\peer-bridge.mjs')).toEqual(['node', 'C:\\opt\\antumi\\peer-bridge.mjs'])
+    expect(await resolveBridgeCommand('bs0@win-box', null, windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\n0.23.4-abc\nANTUMI_BACKENDS=1\n'))).toEqual(['node', 'C:\\Users\\bs0\\.antumi\\backend\\0.23.4-abc\\peer-bridge.mjs'])
   })
 
   it('refuses a bad destination before anything else', async () => {

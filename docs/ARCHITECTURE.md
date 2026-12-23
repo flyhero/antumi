@@ -1284,7 +1284,7 @@ pnpm dist:win     # 打包 Windows 安装包
 
 ### 通道与准入
 
-- **配对**：`peers.*` 记录对端身份（`nodeId`、公钥指纹）、SSH 目标与方向（发起方/执行方）；握手默认等 60 秒（`ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS` 可配）。`peer-channel-hub.ts` 为每个已配对节点维护一条 `PeerTransport`，复用系统 `ssh`（`BatchMode=yes`、known_hosts、跳板机规则）启动对端 bridge 后在其 stdio 上跑 peer-wire 帧；core 的 token 不跨机传，对端 bridge 自读 `core.json`。
+- **配对**：`peers.*` 记录对端身份（`nodeId`、公钥指纹）、SSH 目标与方向（发起方/执行方）；握手默认等 60 秒（`ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS` 可配）。`peer-channel-hub.ts` 为每个已配对节点维护一条 `PeerTransport`，复用系统 `ssh`（`BatchMode=yes`、known_hosts、跳板机规则）启动对端 bridge 后在其 stdio 上跑 peer-wire 帧；core 的 token 不跨机传，对端 bridge 自读 `core.json`。对端可以是 Linux、macOS 或 Windows（对端需安装并启动 OpenSSH Server）：公钥安装与后端探测先按 POSIX 试，对端默认 shell 是 cmd/PowerShell 时改走 PowerShell（`peer-ssh.ts` 的 `windowsPowerShellCommand`，公钥会按需同时落到 `administrators_authorized_keys` 并修 ACL）；Windows 对端的 bridge 由 `node "路径"` 直接启动（`remoteCommandFor`），报错按对端编码解读（非 UTF-8 回答按 GBK）。
 - **白名单与方向**：`protocol/src/peer.ts` 的 `PEER_METHODS`（13 个）在 `rpc-server.ts` 于任何 handler 之前校验，再按 `PEER_PUSH_METHODS` / `PEER_CALLBACK_METHODS` 限制调用方向；`remoteWorks.retry` / `remoteWorks.refuse` 是本端方法。
 - **防重放与限流**：`PeerConnectionGuard` 校验配对有效性、方向、节点身份、每分钟调用上限（默认 60，可在「节点活动」配置）与每通道单调递增序号（每进程 `epoch` + `seq` + `sentAt`，容忍窗口「序号差 ≤ 100 且时间差 ≤ 5 分钟」）；重复 `ref` 由 `remote_works` 的开放工作唯一索引挡住。拒绝与异常记入本地审计。
 

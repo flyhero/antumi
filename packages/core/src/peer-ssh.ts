@@ -44,6 +44,30 @@ export function remoteCommand(argv: readonly string[]): string {
   return `/bin/sh -c 'eval "$(echo ${Buffer.from(script).toString('base64')} | base64 -d)"'`
 }
 
+// What ssh hands the target's login shell, for the bridge start: a POSIX target gets the /bin/sh
+// wrapper above; a Windows target (whose default shell is cmd or PowerShell) gets the words
+// plainly — `node "C:\path"` runs the same under both, and a drive-letter script path only ever
+// arrives from the Windows probe, so the shape of the argv decides the shell treatment.
+export function remoteCommandFor(argv: readonly string[]): string {
+  const last = argv.at(-1) ?? ''
+  if (argv[0] === 'node' && /^[A-Za-z]:[\\/]/.test(last)) return `node "${last}"`
+  return remoteCommand(argv)
+}
+
+// A PowerShell one-liner for a Windows target, as its whole answer must be: the script rides as
+// base64 of its UTF-16LE bytes, which no shell on the far side can reshape — cmd and PowerShell
+// both run `powershell -NoProfile -EncodedCommand` unchanged, quotes and newlines included.
+export function windowsPowerShellCommand(script: string): string {
+  return `powershell -NoProfile -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`
+}
+
+// What a far node's stderr says when its login shell knew none of the words it was given — a
+// Windows target whose default shell is cmd or PowerShell, not one that is unreachable or
+// refusing. Shared by the probe and the key install, which both try the POSIX way first.
+export function nonPosixAnswer(stderr: string): boolean {
+  return /not recognized|不是内部或外部命令|无法将|is not recognized as the name of a cmdlet/i.test(stderr)
+}
+
 // Every connection: never a prompt (there is no terminal to answer it), none of what the user's
 // config sets up for an interactive login (a remote command, forwarded ports, a local command),
 // and a dead link noticed within a minute. No shared connections: the peer channel is one long-lived
@@ -68,7 +92,7 @@ export function sshArgs(destination: string, command: string): string[] {
 export function sshSpawn(host: PeerSshHost, destination: string, argv: readonly string[]): ChildProcess {
   const file = sshExecutable(host)
   if (!file) throw new Rejection('ssh-not-found', '本机找不到 ssh，无法连接远端节点')
-  return host.spawn(file, sshArgs(destination, remoteCommand(argv)), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  return host.spawn(file, sshArgs(destination, remoteCommandFor(argv)), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
 }
 
 // What ssh's stderr says when the connection itself failed, before any handshake could happen: a

@@ -262,12 +262,15 @@ export class RemoteWorkExecutorService {
 
   // Answers the request in the work's session, on behalf of this node's owner (for an approval)
   // or with the initiator's answer to a forwarded question (FR-04, D8①).
-  async respondRequest(workId: string, answer: { decision: 'allow' | 'deny'; message?: string }): Promise<{ requestId: string; kind: 'approval' | 'question' }> {
+  async respondRequest(workId: string, answer: { decision: 'allow' | 'deny'; message?: string }, expectKind?: 'approval' | 'question'): Promise<{ requestId: string; kind: 'approval' | 'question' }> {
     if (!this.chats.respond) throw new Rejection('session-gone', '远端会话已结束，无法处理请求')
     const conversationId = this.conversationForWork(workId)
     if (!conversationId) throw new Rejection('session-gone', '远端会话已结束，无法处理请求')
     const pending = await this.pendingRequest(conversationId)
     if (!pending) throw new Rejection('chat-request-gone', '这项工作的请求已经处理完毕')
+    // The initiator may answer only a question its owner forwarded; it can never approve an
+    // approval, even by sending an answerQuestion frame (FR-04/FR-07).
+    if (expectKind && pending.kind !== expectKind) throw new Rejection('not-allowed', '请求类型与处理方式不一致')
     await this.chats.respond(conversationId, pending.requestId, answer)
     return { requestId: pending.requestId, kind: pending.kind }
   }

@@ -3014,6 +3014,7 @@
     "kindConfigConflict": "Conflito de configuração",
     "kindPermissionWidened": "Permissão ampliada",
     "kindQuestionForwarded": "Pergunta encaminhada",
+    "kindQuestionAnswered": "Pergunta respondida",
     "kindApprovalHandled": "Aprovação tratada",
     "kindAutoConfirmed": "Confirmado automaticamente",
     "kindRemoteUnreachable": "Nó inacessível",

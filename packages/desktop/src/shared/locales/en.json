@@ -3014,6 +3014,7 @@
     "kindConfigConflict": "Configuration conflict",
     "kindPermissionWidened": "Permission widened",
     "kindQuestionForwarded": "Question forwarded",
+    "kindQuestionAnswered": "Question answered",
     "kindApprovalHandled": "Approval handled",
     "kindAutoConfirmed": "Auto-confirmed",
     "kindRemoteUnreachable": "Node unreachable",

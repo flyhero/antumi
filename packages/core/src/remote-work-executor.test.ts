@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RemoteWorkDispatch } from '@antumi/protocol'
 import { checkRemoteDispatch } from './remote-work-executor'
+import { RemoteWorkExecutorService, type RemoteSessionDeps, type RemoteWorkSessionDeps } from './remote-work-executor-service'
 import { Rejection } from './rejection'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -109,5 +110,40 @@ describe('remote work project mapping (HC-02)', () => {
   it('checks existence and git status for the inferred path', () => {
     expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps({ declaredProjects: ['/repo/one'], repoExists: false })))).toBe('project-missing')
     expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps({ declaredProjects: ['/repo/one'], repoIsGit: false })))).toBe('project-not-git')
+  })
+})
+
+// FR-04/FR-07: a forwarded question's answer from the initiator must never be able to approve a
+// pending approval in the executor's member session.
+describe('remote work request responses (FR-04)', () => {
+  it('refuses to answer an approval as a forwarded question', async () => {
+    const respond = vi.fn(async () => {})
+    const chats = {
+      create: async () => ({ id: 'conv-1' }),
+      send: async () => {},
+      capacityAvailable: () => true,
+      get: async () => ({
+        chat: { turn: 'awaiting', request: { requestId: 'req-1', kind: 'approval' as const } },
+        items: [{ kind: 'approval', requestId: 'req-1', detail: 'run a command' }]
+      }),
+      respond
+    } as unknown as RemoteSessionDeps
+    const sessions: RemoteWorkSessionDeps = {
+      forRef: (squadRunId, ref) => ({ squadRunId, ref, conversationId: 'conv-1' }),
+      save: (squadRunId, ref) => ({ squadRunId, ref, conversationId: 'conv-1' })
+    }
+    const executor = new RemoteWorkExecutorService(chats, sessions)
+    const fields = RemoteWorkDispatch.parse({
+      squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'r-1',
+      instruction: 'do it', capability: 'develop', agent: 'codex'
+    })
+    await executor.take(fields, id(5))
+    executor.tie(fields.squadRunId, fields.ref, id(5))
+
+    await expect(executor.respondRequest(id(5), { decision: 'allow', message: 'yes' }, 'question'))
+      .rejects.toMatchObject({ reason: 'not-allowed' })
+    expect(respond).not.toHaveBeenCalled()
+    await executor.respondRequest(id(5), { decision: 'deny' }, 'approval')
+    expect(respond).toHaveBeenCalledWith('conv-1', 'req-1', { decision: 'deny' })
   })
 })

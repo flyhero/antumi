@@ -343,8 +343,10 @@ describe('squads.dispatch cross-host reroute', () => {
       expect(await h['remoteWaits.list']({}, local)).toHaveLength(1)
       expect(waitPusher).toHaveBeenCalledWith(work.id, 'awaiting', expect.objectContaining({ requestId: 'ask-1' }))
       await h['remoteWaits.handle']({ workId: work.id, message: 'main' }, local)
-      expect(promptAnswer).toHaveBeenCalledWith(work.id, { decision: 'allow', message: 'main' })
+      expect(promptAnswer).toHaveBeenCalledWith(work.id, { kind: 'question', decision: 'allow', message: 'main' })
       expect(worksStore.get(work.id).state).toBe('running')
+      expect(auditStore.list({ kind: 'question_answered' })).toHaveLength(1)
+      expect(auditStore.list({ kind: 'question_forwarded' })).toHaveLength(0)
 
       waits.enter(work.id, 'question', 'wait', { requestId: 'ask-2', title: 'Which env?', detail: 'prod?' })
       await h['remoteWaits.forward']({ workId: work.id }, local)
@@ -364,5 +366,26 @@ describe('squads.dispatch cross-host reroute', () => {
       waitStore.close()
       settingsStore.close()
     }
+  })
+
+  it('refuses a paired node touching another pairing\'s work (FR-07/FR-10)', async () => {
+    const peer = peerService.list()[0]!
+    peerStore.update(peer.id, { nodeId: 'node-b', publicKeyFingerprint: 'fp' })
+    const other = peerService.add({ name: 'Other', target: 'dev@other', autoAccept: true })
+    peerStore.update(other.id, { nodeId: 'node-c', publicKeyFingerprint: 'fp-c' })
+    const h = handlers(true, false, undefined, { waits: new RemoteWorkWaitService(worksStore, auditStore) })
+    const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    const otherConnection: Connection = { ...local, peer: { peerId: other.id, direction: 'executor', nodeId: 'node-c' } }
+    const work = remoteWorks.dispatch({ squadRunId: id(9), memberId: id(2), peerId: peer.id, ref: 'r-other-peer', instruction: 'do it', capability: 'develop' })
+
+    expect(() => h['remoteWorks.deliverResult']({ workId: work.id, state: 'completed', result: 'forged', error: null, git: null }, otherConnection))
+      .toThrow(/不属于此节点/)
+    await expect(h['remoteWorks.waiting']({ workId: work.id, state: 'awaiting' }, otherConnection))
+      .rejects.toMatchObject({ reason: 'not-allowed' })
+    await expect(h['remoteWorks.cancel']({ id: work.id }, otherConnection))
+      .rejects.toMatchObject({ reason: 'not-allowed' })
+    expect(() => h['remoteWorks.query']({ ref: work.ref }, otherConnection))
+      .toThrow(/不属于此节点/)
+    expect(worksStore.get(work.id).state).toBe('running')
   })
 })

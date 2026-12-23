@@ -3014,6 +3014,7 @@
     "kindConfigConflict": "配置冲突",
     "kindPermissionWidened": "权限扩大",
     "kindQuestionForwarded": "提问转交",
+    "kindQuestionAnswered": "提问回答",
     "kindApprovalHandled": "审批处理",
     "kindAutoConfirmed": "自动确认",
     "kindRemoteUnreachable": "节点失联",

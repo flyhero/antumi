@@ -68,6 +68,10 @@ export class PeerTransport {
   async connect(peerId: string): Promise<void> {
     const peer = this.service.get(peerId)
     if (peer.status === 'revoked') throw new Rejection('peer-revoked', '该节点已撤销互信，不能建立通道')
+    // A live channel to the same paired peer is reusable: wait notices, cancellations and results
+    // all call connect() before sending, and redialing each time would drop the peer's status on
+    // the other side and break its in-flight work (FR-06).
+    if (!this.down && this.peerId === peerId && this.stdin && peer.status === 'paired') return
     this.drop()
     const streams = this.options.spawn(peer.target)
     this.peerId = peerId

@@ -22,7 +22,7 @@ const AUDIT_KIND: Record<PeerAuditKind, string> = localized(() => ({
   remote_work_dispatched: t('NodeActivity.kindDispatched'), remote_work_accepted: t('NodeActivity.kindAccepted'), remote_work_refused: t('NodeActivity.kindRefused'),
   remote_work_failed: t('NodeActivity.kindFailed'), remote_config_edit: t('NodeActivity.kindConfigEdit'), remote_config_synced: t('NodeActivity.kindConfigSynced'),
   config_conflict: t('NodeActivity.kindConfigConflict'), permission_widened: t('NodeActivity.kindPermissionWidened'),
-  question_forwarded: t('NodeActivity.kindQuestionForwarded'), approval_handled: t('NodeActivity.kindApprovalHandled'), auto_confirmed: t('NodeActivity.kindAutoConfirmed'),
+  question_forwarded: t('NodeActivity.kindQuestionForwarded'), question_answered: t('NodeActivity.kindQuestionAnswered'), approval_handled: t('NodeActivity.kindApprovalHandled'), auto_confirmed: t('NodeActivity.kindAutoConfirmed'),
   remote_unreachable: t('NodeActivity.kindRemoteUnreachable'), remote_reconnected: t('NodeActivity.kindRemoteReconnected'),
   branch_fetch_failed: t('NodeActivity.kindBranchFetchFailed'), rate_limited: t('NodeActivity.kindRateLimited'),
   node_id_mismatch: t('NodeActivity.kindNodeIdMismatch'), replay_refused: t('NodeActivity.kindReplayRefused')
@@ -145,7 +145,7 @@ function WaitCard({ wait, work, peerName, onRefresh }: {
         <span className="squad-work-text">
           <span className="muted">{peerName} · {isApproval ? t('NodeActivityView.waitApproval') : t('NodeActivityView.waitQuestion')}</span>
           {work ? workHeadline(work.instruction) : wait.title}
-          {wait.title && <p>{wait.title}</p>}
+          {work && wait.title && <p>{wait.title}</p>}
           {wait.detail && <p className="muted">{wait.detail}</p>}
           {forwarded && <p className="muted">{t('NodeActivityView.waitForwardedHint')}</p>}
         </span>
@@ -177,12 +177,16 @@ function WaitCard({ wait, work, peerName, onRefresh }: {
 function SettingsSection({ settings, onChange }: { settings: RemoteWorkSettings; onChange(next: RemoteWorkSettings): void }) {
   const [draft, setDraft] = useState(settings)
   useEffect(() => setDraft(settings), [settings])
-  const save = () => void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.save', {
-    waitMode: draft.waitMode,
-    approvalWaitTimeoutMs: draft.approvalWaitTimeoutMs,
-    queueTimeoutMs: draft.queueTimeoutMs,
-    unreachableToleranceMs: draft.unreachableToleranceMs
-  })).then((next) => { if (next) onChange(next) })
+  const save = () => {
+    const timeouts = [draft.approvalWaitTimeoutMs, draft.queueTimeoutMs, draft.unreachableToleranceMs]
+    if (timeouts.some((value) => !Number.isFinite(value) || value <= 0)) return
+    void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.save', {
+      waitMode: draft.waitMode,
+      approvalWaitTimeoutMs: draft.approvalWaitTimeoutMs,
+      queueTimeoutMs: draft.queueTimeoutMs,
+      unreachableToleranceMs: draft.unreachableToleranceMs
+    })).then((next) => { if (next) onChange(next) }).catch(() => { /* invalid input: keep the draft */ })
+  }
   return (
     <section className="node-activity-settings">
       <h3 className="node-activity-heading">{t('NodeActivityView.settingsTitle')}</h3>

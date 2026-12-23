@@ -2865,6 +2865,7 @@ export interface MessageValues {
   "NodeActivity.kindConfigConflict": NoValues
   "NodeActivity.kindPermissionWidened": NoValues
   "NodeActivity.kindQuestionForwarded": NoValues
+  "NodeActivity.kindQuestionAnswered": NoValues
   "NodeActivity.kindApprovalHandled": NoValues
   "NodeActivity.kindAutoConfirmed": NoValues
   "NodeActivity.kindRemoteUnreachable": NoValues

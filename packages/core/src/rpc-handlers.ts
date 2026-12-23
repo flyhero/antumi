@@ -69,7 +69,7 @@ import type { PeerConnectionGuard } from './peer-connection-guard'
 import type { RemoteWorkService } from './remote-work-service'
 import type { RemoteWorkSettingsStore } from './remote-work-settings'
 import type { RemoteWorkWaitService } from './remote-work-wait-service'
-import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, type RemoteWaitAnswer, type RemoteWaitUpdate, type RemoteWorkWait } from '@antumi/protocol'
+import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, type RemoteWaitAnswer, type RemoteWaitKind, type RemoteWaitUpdate, type RemoteWorkWait } from '@antumi/protocol'
 import type { TeamSyncService } from './team-sync-service'
 import type { TerminalService } from './terminal-service'
 import type { ProjectConfigStore } from './project-config'
@@ -145,7 +145,7 @@ export type CrossHostWaitHooks = {
   settings?: RemoteWorkSettingsStore
   waitPusher?: (workId: string, state: RemoteWaitUpdate['state'], wait?: RemoteWorkWait) => Promise<void>
   questionAnswerPusher?: (peerId: string, answer: RemoteWaitAnswer) => Promise<void>
-  promptAnswer?: (workId: string, answer: { decision: 'allow' | 'deny'; message?: string }) => Promise<void>
+  promptAnswer?: (workId: string, answer: { kind: RemoteWaitKind; decision: 'allow' | 'deny'; message?: string }) => Promise<void>
   onWaitUpdate?: (update: RemoteWaitUpdate, connection: Connection) => void | Promise<void>
   onQuestionAnswer?: (answer: RemoteWaitAnswer, connection: Connection) => void | Promise<void>
 }
@@ -372,6 +372,13 @@ export function createRpcHandlers(
         : undefined,
       ref: fields.ref, squadRunId: fields.squadRunId, taken
     })
+  }
+  // A paired node may only act on works that belong to its own pairing (FR-07/FR-10). Without this
+  // check any paired node could settle, cancel or forge a wait on another peer's work by its id.
+  const assertPeerWork = (connection: Connection, workId: string): void => {
+    if (!connection.peer) return
+    const work = remoteWorks?.list().find((item) => item.id === workId)
+    if (!work || work.peerId !== connection.peer.peerId) throw new Rejection('not-allowed', '该工作不属于此节点')
   }
   const teamSyncService = (): TeamSyncService => {
     if (!teamSync) throw new Rejection('team-sync-unavailable')
@@ -1078,6 +1085,7 @@ export function createRpcHandlers(
     // and the repository exist here, and the ref has not been taken already.
     'remoteWorks.dispatch': async (fields, connection) => {
       guardPeerCall(connection, 'remoteWorks.dispatch', fields)
+      if (connection.peer && fields.peerId !== connection.peer.peerId) throw new Rejection('not-allowed', '该工作不属于此节点')
       // The executor's own checks before it takes the work (FR-03/HC-02). A refusal settles the work
       // with the protocol's reason; the initiator marks it failed and the leader may reassign. The
       // projects this node declares via projects.list are the only paths it accepts (HC-02).
@@ -1126,6 +1134,7 @@ export function createRpcHandlers(
       guardPeerCall(connection, 'remoteWorks.query', { ref })
       const held = remoteWorkService().list().find((work) => work.ref === ref)
       if (!held) throw new Rejection('work-not-found', '这项工作不存在')
+      assertPeerWork(connection, held.id)
       return held
     },
     'remoteWorks.retry': async ({ id }, connection) => {
@@ -1145,6 +1154,7 @@ export function createRpcHandlers(
     },
     'remoteWorks.cancel': async ({ id }, connection) => {
       guardPeerCall(connection, 'remoteWorks.cancel')
+      assertPeerWork(connection, id)
       if (connection.peer) {
         // Executor side: interrupt the session this work rides on before settling its local copy
         // (FR-06), so a late turn cannot keep writing to the remote branch.
@@ -1170,6 +1180,7 @@ export function createRpcHandlers(
     // executor, the session resumes and its local record reopens with a controlled forward move.
     'remoteWorks.sendBack': async ({ id, text }, connection) => {
       guardPeerCall(connection, 'remoteWorks.sendBack')
+      assertPeerWork(connection, id)
       if (connection.peer) {
         if (remoteExecutor) await remoteExecutor.resumeByWork(id, text)
         return remoteWorkService().reopen(id)
@@ -1179,6 +1190,7 @@ export function createRpcHandlers(
     },
     'remoteWorks.deliverResult': (result, connection) => {
       guardPeerCall(connection, 'remoteWorks.deliverResult')
+      assertPeerWork(connection, result.workId)
       const work = remoteWorkService().deliverResult(result)
       if (connection.peer) onRemoteResult?.(work, result)
       return work
@@ -1188,11 +1200,13 @@ export function createRpcHandlers(
     // allowlist; approvals are never forwarded or answered from the initiator side.
     'remoteWorks.waiting': async (update, connection) => {
       guardPeerCall(connection, 'remoteWorks.waiting')
+      assertPeerWork(connection, update.workId)
       await waitHooks?.onWaitUpdate?.(update, connection)
       return OK
     },
     'remoteWorks.answerQuestion': async (answer, connection) => {
       guardPeerCall(connection, 'remoteWorks.answerQuestion')
+      assertPeerWork(connection, answer.workId)
       await waitHooks?.onQuestionAnswer?.(answer, connection)
       return OK
     },
@@ -1210,6 +1224,7 @@ export function createRpcHandlers(
       if (wait.kind === 'question' && !message?.trim()) throw new Rejection('answer-required', '请填写回答')
       if (waitHooks.promptAnswer) {
         await waitHooks.promptAnswer(workId, {
+          kind: wait.kind,
           decision: wait.kind === 'approval' ? (decision ?? 'deny') : 'allow',
           ...(message !== undefined ? { message } : {})
         })

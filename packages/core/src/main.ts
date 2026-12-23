@@ -47,7 +47,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkStateAllows, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -2089,19 +2089,25 @@ const waitHooks: CrossHostWaitHooks = {
   },
   promptAnswer: async (workId, answer) => {
     if (!remoteExecutor) throw new Rejection('session-gone', '远端会话不可用')
-    await remoteExecutor.respondRequest(workId, answer)
+    await remoteExecutor.respondRequest(workId, answer, answer.kind)
   },
   onWaitUpdate: async (update) => {
+    // A late wait frame must never reopen a terminal work (FR-09 state machine): ignore state
+    // moves the authoritative work record no longer permits, while still closing a forwarded card.
+    const allowMove = (target: 'awaiting' | 'running'): boolean => {
+      const work = remoteWorkStore.get(update.workId)
+      return work.state === target || remoteWorkStateAllows(work.state, target)
+    }
     try {
       if (update.state === 'awaiting') {
-        remoteWorks.markAwaiting(update.workId)
+        if (allowMove('awaiting')) remoteWorks.markAwaiting(update.workId)
       } else if (update.state === 'forwarded') {
         if (update.kind !== 'question') return
-        remoteWorks.markRunning(update.workId)
+        if (allowMove('running')) remoteWorks.markRunning(update.workId)
         remoteWaits.receiveForward(update.workId, update)
         peerAudit.record({ kind: 'question_forwarded', peerId: remoteWorkStore.get(update.workId).peerId, data: { workId: update.workId, requestId: update.requestId ?? null } })
       } else {
-        remoteWorks.markRunning(update.workId)
+        if (allowMove('running')) remoteWorks.markRunning(update.workId)
         const held = remoteWaits.waiting(update.workId)
         if (held?.side === 'initiator') remoteWaits.answer(update.workId)
       }
@@ -2112,7 +2118,7 @@ const waitHooks: CrossHostWaitHooks = {
   },
   onQuestionAnswer: async (answer) => {
     if (!remoteExecutor) throw new Rejection('session-gone', '远端会话不可用')
-    await remoteExecutor.respondRequest(answer.workId, { decision: 'allow', message: answer.text })
+    await remoteExecutor.respondRequest(answer.workId, { decision: 'allow', message: answer.text }, 'question')
     try { remoteWaits.handle(answer.workId) } catch { /* the wait closed when it was forwarded */ }
     await pushWaitUpdate(answer.workId, 'running')
   }

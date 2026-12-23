@@ -117,7 +117,7 @@ export class RemoteWorkWaitService {
     const wait = this.open(workId)
     const settled = this.settle(wait, 'handled')
     this.works.patch(workId, { state: 'running' })
-    this.trail(wait, wait.kind === 'approval' ? 'approval_handled' : 'question_forwarded')
+    this.trail(wait, wait.kind === 'approval' ? 'approval_handled' : 'question_answered')
     return settled
   }
 

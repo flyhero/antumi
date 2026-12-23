@@ -181,6 +181,16 @@ describe('PeerTransport', () => {
     expect(spawnCalls).toHaveLength(0)
     await t.close()
   })
+
+  it('reuses a live channel instead of redialing on every connect (FR-06)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: true })
+    node({ type: PEER_WIRE_PAIR_CONFIRM, payload: { requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' } })
+    const t = transport()
+    await t.connect(peer.id)
+    await t.connect(peer.id)
+    expect(spawnCalls).toHaveLength(1)
+    await t.close()
+  })
 })
 
 // Forwarding rpc frames over an established channel (design-T9b §4): once the handshake is done,

@@ -154,6 +154,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
   type Popup = { window: BrowserWindow; contentsId: number; tab: Tab }
   const popups = new Map<number, Popup>()
   const popupsOfTab = new Map<string, Set<Popup>>()
+  // From a site's second alert or confirm on, its box offers to stop them: in a loop, they would
+  // keep the user from the whole app.
+  const pageDialogs = () => ({ safeDialogs: true, safeDialogsMessage: label('Native.stopPageDialogs') })
   let server: HostServer | null = null
   let closing = false
 
@@ -371,7 +374,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
       if (!http && url !== 'about:blank') return { action: 'deny' }
       const partition = partitionOfTab.get(tab.id)
       if (!partition || (popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
-      return { action: 'allow', createWindow: (options) => openPopup(tab, partition, opener, details.features, options).webContents }
+      return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: pageDialogs() }, createWindow: (options) => openPopup(tab, partition, opener, details.features, options).webContents }
     }
     if (!http) return { action: 'deny' }
     openLinkTab(tab, url, byUser)
@@ -386,7 +389,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
     const partition = within ?? await partitionOf(machine)
     // Off the panel a tab rests as a hidden page does (see WindowSlot), its frames and timers held
     // back, so a video or an animation left open costs nothing; keepAwake lifts that for the agent.
-    const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, ...pageDialogs() } })
     view.setBounds({ x: 0, y: 0, ...BROWSER_VIEWPORT })
     const contents = view.webContents
     gate.install(contents.session, reachOf(machine.at.host, partition))

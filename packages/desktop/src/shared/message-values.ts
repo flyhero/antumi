@@ -7918,6 +7918,7 @@ export interface MessageValues {
   "Native.couldNotPut": { detail: unknown }
   "Native.otherMachineCannotReach": NoValues
   "Native.wslCannotReach": NoValues
+  "Native.stopPageDialogs": NoValues
   "Native.leave": NoValues
   "Native.stay": NoValues
   "Native.leaveSite": NoValues

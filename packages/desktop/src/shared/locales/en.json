@@ -8619,6 +8619,7 @@
     "couldNotPut": "Could not put it on the server: {detail}",
     "otherMachineCannotReach": "Antumi runs on another machine, which cannot reach the files of this computer",
     "wslCannotReach": "This place cannot be reached from the WSL distro Antumi runs in",
+    "stopPageDialogs": "Stop this site from showing more messages",
     "leave": "Leave",
     "stay": "Stay",
     "leaveSite": "Leave site?",

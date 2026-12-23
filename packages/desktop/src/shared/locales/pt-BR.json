@@ -8619,6 +8619,7 @@
     "couldNotPut": "Não foi possível colocar no servidor: {detail}",
     "otherMachineCannotReach": "Antumi roda em outra máquina, que não consegue acessar os arquivos deste computador",
     "wslCannotReach": "Este lugar não pode ser alcançado a partir da distro WSL Antumi executada",
+    "stopPageDialogs": "Não mostrar mais mensagens deste site",
     "leave": "Deixar",
     "stay": "Ficar",
     "leaveSite": "Sair do site?",

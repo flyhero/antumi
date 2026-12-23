@@ -8619,6 +8619,7 @@
     "couldNotPut": "没能放到服务器上：{detail}",
     "otherMachineCannotReach": "Antumi 运行在另一台机器上，访问不到这台电脑上的文件",
     "wslCannotReach": "运行 Antumi 的 WSL 发行版访问不到这个位置",
+    "stopPageDialogs": "不再显示此网站的提示",
     "leave": "离开",
     "stay": "留下",
     "leaveSite": "离开此网站？",

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -291,5 +291,25 @@ describe('WebhookNotices', () => {
     service.remoteNotice({ event: 'queueTimedOut', side: 'initiator', workId: '22222222-2222-4222-8222-222222222222', peerId: null })
     await tick()
     expect(posts).toHaveLength(0)
+  })
+
+  it('turns remote notices on for version 1 hooks once, then keeps a later opt-out across restarts', async () => {
+    const id = '33333333-3333-4333-8333-333333333333'
+    await service.stop()
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      hooks: [{
+        id, name: 'Team', platform: 'feishu', enabled: true, kinds: ['waiting', 'finishedAsking', 'workFailed', 'crashed'],
+        content: 'title', paused: false, last: null, failures: 0
+      }]
+    }))
+    await start()
+    expect(first().kinds).toEqual(['waiting', 'finishedAsking', 'workFailed', 'crashed', 'remoteWork'])
+    await service.save({ ...input, id, kinds: ['waiting'] })
+    expect(first().kinds).toEqual(['waiting'])
+    await service.stop()
+    await start()
+    expect(first().kinds).toEqual(['waiting'])
+    expect(JSON.parse(readFileSync(file, 'utf8')).version).toBe(2)
   })
 })

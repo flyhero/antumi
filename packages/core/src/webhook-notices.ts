@@ -13,7 +13,7 @@ import { webhookGap, webhookRequest, webhookResult, webhookUrl } from './webhook
 
 const Settings = Webhook.omit({ hasUrl: true, hasSecret: true }).extend({ failures: z.number().int().nonnegative() })
 type Settings = z.infer<typeof Settings>
-const File = z.object({ version: z.literal(1), hooks: z.array(Settings).max(MAX_WEBHOOKS) })
+const File = z.object({ version: z.union([z.literal(1), z.literal(2)]), hooks: z.array(Settings).max(MAX_WEBHOOKS) })
 
 type Pending = {
   kind: WebhookKind | 'test'
@@ -68,10 +68,14 @@ export class WebhookNotices {
   async load(): Promise<void> {
     const raw = await readJsonIfExists(this.file)
     if (raw === undefined) return
-    for (const settings of File.parse(raw).hooks) {
-      // Hooks saved before cross-host notices existed already opted into every alert except
-      // `finished`; carry that choice forward so a configured channel receives remote timeouts.
-      const kinds: WebhookKind[] = settings.kinds.includes('remoteWork') ? settings.kinds : [...settings.kinds, 'remoteWork']
+    const file = File.parse(raw)
+    for (const settings of file.hooks) {
+      // Version 1 hooks were saved before cross-host notices existed and opted into every alert
+      // except `finished`; carry that choice forward once. Later saves write version 2, so a user
+      // who turns remoteWork off keeps it off across restarts.
+      const kinds: WebhookKind[] = file.version === 1 && !settings.kinds.includes('remoteWork')
+        ? [...settings.kinds, 'remoteWork']
+        : settings.kinds
       this.hooks.set(settings.id, new Destination({ ...settings, kinds }))
     }
     this.enabled = [...this.hooks.values()].some((hook) => hook.active)
@@ -112,7 +116,7 @@ export class WebhookNotices {
     const hooks = Array.from(this.hooks.values(), (hook) => hook.settings)
     const index = hooks.findIndex((entry) => entry.id === id)
     hooks.splice(index < 0 ? hooks.length : index, 1, ...(replacement ? [replacement] : []))
-    return writePrivateJson(this.file, { version: 1, hooks })
+    return writePrivateJson(this.file, { version: 2, hooks })
   }
 
   private changed(): void {

@@ -8,10 +8,14 @@ import { CLAUDE_MODE_NAMES, ClaudeStream } from './claude-stream'
 import { claudeTranscripts } from './claude-transcripts'
 import { claudeAuthentication, claudeSignedIn, readClaudeUsage } from './claude-usage'
 
+// The stable feed, not latest: `claude update` on the stable channel never reaches latest, which would
+// leave the update badge lit for good; one on latest lands at or past stable.
+const CLAUDE_STABLE_URL = 'https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable'
+
 export const claude: AgentAdapter = {
   usageTranscripts: { format: 'claude', home: (home) => home ?? claudeDefaultHome() },
   kind: 'claude',
-  maintenance: { packageName: '@anthropic-ai/claude-code', brew: { name: 'claude-code', cask: true }, native: { roots: { darwin: ['.local/share/claude', '.claude/bin'], linux: ['.local/share/claude', '.claude/bin'] }, args: ['update'] } },
+  maintenance: { packageName: '@anthropic-ai/claude-code', brew: { name: 'claude-code', cask: true }, native: { roots: { darwin: ['.local/share/claude', '.claude/bin'], linux: ['.local/share/claude', '.claude/bin'] }, args: ['update'], latestUrl: CLAUDE_STABLE_URL } },
   createDriver: (stageId, options) => new ClaudeStream(stageId, options),
   discoversCommands: true,
   command: claudeCommand,
@@ -21,6 +25,7 @@ export const claude: AgentAdapter = {
   session: { preassignedId: true, folderBound: true, nativeFork: 'any' },
   // Claude Code asks for MCP tools itself, under whatever mode the user set.
   mcpApproval: 'agent',
+  turns: { denialInReply: true },
   signedIn: claudeSignedIn,
   authentication: claudeAuthentication,
   usage: readClaudeUsage,

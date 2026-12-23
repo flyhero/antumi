@@ -37,6 +37,9 @@ export function codexCommand(launch: AgentLaunch): AgentCommand {
   const { mcp, userMcp = [], knowledgeBase, instructions, todos = true, provider, preferred, account } = launch
   const note = startNote({ knowledgeBase, instructions, todos: Boolean(mcp) && todos })
   const onProvider = provider ? codexProviderLaunch(provider, preferred?.model) : null
+  // A provider's models bring their own windows. An account shares the user's config.toml, so it
+  // takes these as the user's own sign-in does.
+  const context = provider ? undefined : launch.codexContext
   // A provider is reached with a key, not an account: it takes the place of one.
   const env = { ...codexThreadEnv(), ...(onProvider ? onProvider.env : (account?.env ?? {})) }
   return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), args: [
@@ -45,6 +48,8 @@ export function codexCommand(launch: AgentLaunch): AgentCommand {
     ...userMcp.flatMap((server) => ['-c', `mcp_servers.${server.name}=${codexServer(server)}`]),
     ...(note ? ['-c', `developer_instructions=${JSON.stringify(note)}`] : []),
     ...(launch.nativeMemory === 'off' ? NO_CODEX_MEMORIES : []),
+    ...(context?.window ? ['-c', `model_context_window=${context.window}`] : []),
+    ...(context?.compactLimit ? ['-c', `model_auto_compact_token_limit=${context.compactLimit}`] : []),
     ...(onProvider?.args ?? [])
   ] }
 }

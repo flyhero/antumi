@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BridgeAdmission, readBridgeState, readHello, writeBridgeFile, type ParsedHello } from './bridge-admission'
-import { signInvitation, signPass } from './bridge-pass'
+import { signInvitation } from './bridge-invitation'
 import { BRIDGE_CLOSE, base64url, bridgeCodeKey, bridgeCodeProof, bridgeSignedText } from './bridge-protocol'
 import { bridgeIdentity, type BridgeIdentity } from './fake-bridge-computer'
 
@@ -40,6 +40,22 @@ describe('the bridge\'s admission', () => {
     expect(invites).toEqual({})
   })
 
+  it('takes over from a bridge that let computers in by a pass without keeping them, or trusting its issuer to invite', () => {
+    const dir = dataDir()
+    const issuer = bridgeIdentity()
+    const [passed, removed, invited] = [bridgeIdentity(), bridgeIdentity(), bridgeIdentity()]
+    const by = { source: 'pass', label: 'u-abcdef', issuer: issuer.key, passExp: NOW + DAY, seenAt: NOW }
+    writeFileSync(path.join(dir, 'computers.json'), JSON.stringify({
+      [passed.id]: { key: passed.key, ...by }, [removed.id]: { key: removed.key, ...by, removed: NOW }, [invited.id]: { key: invited.key, label: 'alice', source: 'token', seenAt: NOW }
+    }))
+    writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ mode: 'token', issuers: [{ key: issuer.key, name: 'owner' }] }))
+    const admission = new BridgeAdmission({ ...readBridgeState(dir, NOW), now: () => NOW })
+    expect(admission.admit(passed.id, hello(passed, 'computer'), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenRequired })
+    expect(admission.admit(removed.id, hello(removed, 'computer'), joining)).toEqual({ refusal: BRIDGE_CLOSE.removed })
+    expect(admission.admit(invited.id, hello(invited, 'computer'), joining)).toMatchObject({ record: { label: 'alice' } })
+    expect(admission.accepts()).toEqual([])
+  })
+
   it('keeps names unique among computers, and finds a computer by name or id', () => {
     const admission = new BridgeAdmission({
       now: () => NOW,
@@ -63,9 +79,7 @@ describe('the bridge\'s admission', () => {
     expect(readHello(JSON.stringify({ secret }))).toEqual({ version: 1, secret })
     const key = 'k'.repeat(43)
     const signature = 'g'.repeat(86)
-    expect(readHello(JSON.stringify({ type: 'hello', key, signature, token: 't', pass: 'p' }))).toEqual({ version: 2, key, signature, token: 't', pass: 'p' })
-    expect(readHello(JSON.stringify({ type: 'hello', key, signature, pass: 7 }))).toBeNull()
-    expect(readHello(JSON.stringify({ type: 'hello', key, signature, pass: 'p'.repeat(1025) }))).toBeNull()
+    expect(readHello(JSON.stringify({ type: 'hello', key, signature, token: 't', pass: 'p' }))).toEqual({ version: 2, key, signature, token: 't' })
     expect(readHello(JSON.stringify({ type: 'hello', key, signature, code: 'c'.repeat(43) }))).toEqual({ version: 2, key, signature, code: 'c'.repeat(43) })
     expect(readHello(JSON.stringify({ type: 'hello', key, signature, code: 7 }))).toBeNull()
     expect(readHello(JSON.stringify({ type: 'hello', key, signature, code: 'c'.repeat(65) }))).toBeNull()
@@ -73,9 +87,9 @@ describe('the bridge\'s admission', () => {
     expect(readHello('not json')).toBeNull()
   })
 
-  function hello(who: BridgeIdentity, purpose: string, pass?: string, token?: string): ParsedHello {
+  function hello(who: BridgeIdentity, purpose: string, token?: string): ParsedHello {
     const signature = base64url(sign(null, Buffer.from(bridgeSignedText('bridge', who.id, 'n', purpose)), who.privateKey))
-    return { version: 2, key: who.key, signature, ...(pass ? { pass } : {}), ...(token ? { token } : {}) }
+    return { version: 2, key: who.key, signature, ...(token ? { token } : {}) }
   }
 
   const joining = { host: 'bridge', nonce: 'n', purpose: 'computer' }
@@ -95,34 +109,31 @@ describe('the bridge\'s admission', () => {
       admission.addIssuer(issuer.key, undefined, true)
       const token = invitation(issuer)
       const who = bridgeIdentity()
-      expect(admission.admit(who.id, hello(who, 'computer', undefined, token), joining)).toEqual({
+      expect(admission.admit(who.id, hello(who, 'computer', token), joining)).toEqual({
         record: { key: who.key, label: 'studio', source: 'token', invite: 'Invitation_1', seenAt: NOW, addedAt: NOW }
       })
       const exp = (SECONDS + 7 * 86_400) * 1000
       expect(JSON.parse(readFileSync(path.join(dir, 'invites.json'), 'utf8'))).toEqual({ Invitation_1: exp })
       // Its key alone from then on, with or without the invitation.
-      expect(admission.admit(who.id, hello(who, 'computer', undefined, token), joining)).toHaveProperty('record')
+      expect(admission.admit(who.id, hello(who, 'computer', token), joining)).toHaveProperty('record')
       const other = bridgeIdentity()
-      expect(admission.admit(other.id, hello(other, 'computer', undefined, token), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
+      expect(admission.admit(other.id, hello(other, 'computer', token), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
       const state = readBridgeState(dir, NOW)
       expect(state.records[who.id]).toMatchObject({ label: 'studio', source: 'token', invite: 'Invitation_1' })
       const restarted = new BridgeAdmission({ ...state, now: () => NOW })
-      expect(restarted.admit(other.id, hello(other, 'computer', undefined, token), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
+      expect(restarted.admit(other.id, hello(other, 'computer', token), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
       expect(readBridgeState(dir, exp).invites).toEqual({})
     })
 
-    it('refuses one that ran out, one by an issuer that may not invite, and a pass in its place, spending nothing', () => {
+    it('refuses one that ran out, and one by an issuer that may not invite, spending nothing', () => {
       const inviting = bridgeIdentity()
-      const passing = bridgeIdentity()
-      const admission = new BridgeAdmission({ now: () => NOW, config: { mode: 'token', issuers: [{ key: inviting.key, invites: true }, { key: passing.key }] } })
+      const silent = bridgeIdentity()
+      const admission = new BridgeAdmission({ now: () => NOW, config: { mode: 'token', issuers: [{ key: inviting.key, invites: true }, { key: silent.key }] } })
       const who = bridgeIdentity()
-      const admit = (token: string) => admission.admit(who.id, hello(who, 'computer', undefined, token), joining)
+      const admit = (token: string) => admission.admit(who.id, hello(who, 'computer', token), joining)
       expect(admit(invitation(inviting, { iat: SECONDS - 8 * 86_400, exp: SECONDS - 86_400 }))).toEqual({ refusal: BRIDGE_CLOSE.tokenExpired })
-      expect(admit(invitation(passing))).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
-      expect(admit(signPass({ key: who.key, name: 'studio', iat: SECONDS, exp: SECONDS + 3600 }, inviting.privateKey))).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
+      expect(admit(invitation(silent))).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
       expect(admission.admit(who.id, hello(who, 'computer'), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenRequired })
-      // An invitation is no pass either.
-      expect(admission.admit(who.id, hello(who, 'computer', invitation(inviting)), joining)).toEqual({ refusal: BRIDGE_CLOSE.passInvalid })
       expect(admission.invites.size).toBe(0)
       expect(admission.records.size).toBe(0)
     })
@@ -131,24 +142,22 @@ describe('the bridge\'s admission', () => {
       const issuer = bridgeIdentity()
       const admission = new BridgeAdmission({ now: () => NOW, config: { mode: 'open', issuers: [{ key: issuer.key, invites: true }] } })
       const named = bridgeIdentity()
-      expect(admission.admit(named.id, hello(named, 'computer', undefined, invitation(issuer)), joining)).toMatchObject({ record: { label: 'studio', source: 'token', invite: 'Invitation_1' } })
+      expect(admission.admit(named.id, hello(named, 'computer', invitation(issuer)), joining)).toMatchObject({ record: { label: 'studio', source: 'token', invite: 'Invitation_1' } })
       const stale = bridgeIdentity()
-      expect(admission.admit(stale.id, hello(stale, 'computer', undefined, invitation(issuer)), joining)).toEqual({ record: { key: stale.key, source: 'open', seenAt: NOW, addedAt: NOW } })
+      expect(admission.admit(stale.id, hello(stale, 'computer', invitation(issuer)), joining)).toEqual({ record: { key: stale.key, source: 'open', seenAt: NOW, addedAt: NOW } })
       const garbled = bridgeIdentity()
-      expect(admission.admit(garbled.id, hello(garbled, 'computer', undefined, 'garbled'), joining)).toMatchObject({ record: { source: 'open' } })
+      expect(admission.admit(garbled.id, hello(garbled, 'computer', 'garbled'), joining)).toMatchObject({ record: { source: 'open' } })
     })
 
-    it('in token mode with no issuer that may invite, refuses newcomers but a pass, and offers no invitations', () => {
+    it('in token mode with no issuer that may invite, refuses newcomers and offers no invitations', () => {
       const issuer = bridgeIdentity()
       const admission = new BridgeAdmission({ now: () => NOW, config: { mode: 'token', issuers: [{ key: issuer.key }] } })
-      expect(admission.accepts()).toEqual(['pass'])
+      expect(admission.accepts()).toEqual([])
       const who = bridgeIdentity()
-      expect(admission.admit(who.id, hello(who, 'computer', undefined, invitation(issuer)), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
+      expect(admission.admit(who.id, hello(who, 'computer', invitation(issuer)), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
       expect(admission.admit(who.id, hello(who, 'computer'), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenRequired })
-      const pass = signPass({ key: who.key, name: 'u-abcdef', iat: SECONDS, exp: SECONDS + 3600 }, issuer.privateKey)
-      expect(admission.admit(who.id, hello(who, 'computer', pass), joining)).toMatchObject({ record: { source: 'pass' } })
       admission.addIssuer(issuer.key, undefined, true)
-      expect(admission.accepts()).toEqual(['token', 'pass'])
+      expect(admission.accepts()).toEqual(['token'])
     })
 
     it('revokes one not used yet, but not one a computer joined with', () => {
@@ -157,8 +166,8 @@ describe('the bridge\'s admission', () => {
       const exp = NOW + 7 * DAY
       expect(admission.revokeInvite('Invitation_2', exp)).toEqual({ id: 'Invitation_2' })
       const who = bridgeIdentity()
-      expect(admission.admit(who.id, hello(who, 'computer', undefined, invitation(issuer, { id: 'Invitation_2' })), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
-      admission.admit(who.id, hello(who, 'computer', undefined, invitation(issuer)), joining)
+      expect(admission.admit(who.id, hello(who, 'computer', invitation(issuer, { id: 'Invitation_2' })), joining)).toEqual({ refusal: BRIDGE_CLOSE.tokenInvalid })
+      admission.admit(who.id, hello(who, 'computer', invitation(issuer)), joining)
       expect(() => admission.revokeInvite('Invitation_1', exp)).toThrow(expect.objectContaining({ code: 'conflict', message: expect.stringContaining(`studio (${who.id})`) }))
       for (const [id, until] of [['short', exp], ['Invitation_3', NOW], ['Invitation_3', NOW + 31 * DAY], ['Invitation_3', 'soon']] as const) {
         expect(() => admission.revokeInvite(id, until)).toThrow(expect.objectContaining({ code: 'invalid' }))
@@ -181,40 +190,18 @@ describe('the bridge\'s admission', () => {
     })
   })
 
-  it('lets a computer in by a pass, holds its other sockets to the pass\'s time, and keeps issuers and pass fields on disk', () => {
-    const dir = dataDir()
-    let now = NOW
-    const issuer = bridgeIdentity()
-    const who = bridgeIdentity()
-    const persist = (file: Parameters<typeof writeBridgeFile>[1], state: Parameters<typeof writeBridgeFile>[2]) => writeBridgeFile(dir, file, state)
-    const admission = new BridgeAdmission({ now: () => now, persist })
-    expect(admission.accepts()).toEqual([])
-    admission.addIssuer(issuer.key, 'owner')
-    expect(admission.accepts()).toEqual(['pass'])
-    const pass = signPass({ key: who.key, name: 'u-abcdef', iat: NOW / 1000, exp: NOW / 1000 + 3600 }, issuer.privateKey)
-    expect(admission.admit(who.id, hello(who, 'computer', pass), { host: 'bridge', nonce: 'n', purpose: 'computer' })).toMatchObject({ record: { source: 'pass' } })
-    expect(admission.admit(who.id, hello(who, 'accept/AAAAAAAAAAAAAAAA'), { host: 'bridge', nonce: 'n', purpose: 'accept/AAAAAAAAAAAAAAAA' })).toHaveProperty('record')
-    now += 3_600_000
-    expect(admission.admit(who.id, hello(who, 'accept/AAAAAAAAAAAAAAAA'), { host: 'bridge', nonce: 'n', purpose: 'accept/AAAAAAAAAAAAAAAA' })).toEqual({ refusal: BRIDGE_CLOSE.passExpired })
-    const state = readBridgeState(dir, now)
-    expect(state.config.issuers).toEqual([{ key: issuer.key, name: 'owner' }])
-    expect(state.records[who.id]).toMatchObject({ key: who.key, label: 'u-abcdef', source: 'pass', issuer: issuer.key, passExp: NOW + 3_600_000 })
-    // Its name is the issuer's, not the owner's: forgotten after half a year like an unnamed computer.
-    expect(readBridgeState(dir, now + 200 * DAY).records).toEqual({})
-  })
-
   it('trusts at most eight issuers, renames a known one, and removes one by key or name', () => {
     const admission = new BridgeAdmission({ now: () => NOW })
     const keys = Array.from({ length: 9 }, () => bridgeIdentity().key)
     expect(() => admission.addIssuer('short')).toThrow(expect.objectContaining({ code: 'invalid' }))
     expect(() => admission.addIssuer(keys[0]!, ' padded')).toThrow(expect.objectContaining({ code: 'invalid' }))
-    for (const key of keys.slice(0, 8)) admission.addIssuer(key)
-    expect(() => admission.addIssuer(keys[8]!)).toThrow(expect.objectContaining({ code: 'invalid' }))
+    for (const key of keys.slice(0, 8)) admission.addIssuer(key, undefined, true)
+    expect(() => admission.addIssuer(keys[8]!, undefined, true)).toThrow(expect.objectContaining({ code: 'invalid' }))
     admission.addIssuer(keys[0]!, 'first')
     admission.addIssuer(keys[0]!)
-    expect(admission.issuers()[0]).toEqual({ key: keys[0], name: 'first' })
-    expect(admission.removeIssuer('first')).toBe(keys[0])
-    expect(admission.removeIssuer(keys[1]!)).toBe(keys[1])
+    expect(admission.issuers()[0]).toEqual({ key: keys[0], name: 'first', invites: true })
+    admission.removeIssuer('first')
+    admission.removeIssuer(keys[1]!)
     expect(() => admission.removeIssuer('first')).toThrow(expect.objectContaining({ code: 'not-found' }))
     expect(admission.issuers()).toHaveLength(6)
   })
@@ -288,16 +275,6 @@ describe('the bridge\'s admission', () => {
       expect(open.accepts()).toEqual([])
       const other = bridgeIdentity()
       expect(open.admit(other.id, coded(other, { code: 'Wrong_code-0123456789' }), check())).toMatchObject({ record: { source: 'open' } })
-    })
-
-    it('lets a pass win over the code', () => {
-      const issuer = bridgeIdentity()
-      const admission = codeBridge('code')
-      admission.addIssuer(issuer.key)
-      expect(admission.accepts()).toEqual(['code', 'pass'])
-      const who = bridgeIdentity()
-      const pass = signPass({ key: who.key, name: 'u-abcdef', iat: NOW / 1000, exp: NOW / 1000 + 3600 }, issuer.privateKey)
-      expect(admission.admit(who.id, { ...coded(who, { code: 'Wrong_code-0123456789' }), pass }, check())).toMatchObject({ record: { source: 'pass' } })
     })
 
     it('moves a version 1 computer to its key in code mode only with the code', () => {

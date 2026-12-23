@@ -77,7 +77,7 @@ export function sourceToolsOverCore(withCore: WithCore, conversationId: string, 
       },
       run: async (raw: Record<string, unknown>): Promise<Result> => {
         const args = z.object({ agent: AgentKind, modelProvider: z.string().min(1).max(100).optional() }).safeParse(raw)
-        if (!args.success) return text('请选择有效的 Agent 和服务商', true)
+        if (!args.success) return text('请选择有效的 Agent 和模型服务商', true)
         try { return await withCore(async (rpc) => text(JSON.stringify(await rpc.call('conversations.chatCatalog', args.data)))) }
         catch (error) { return text(error instanceof Error ? error.message : String(error), true) }
       }

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AGENT_KINDS, ChatItem as ProtocolChatItem, Conversation as ProtocolConversation, agentDescriptor, waitingCount as protocolWaitingCount, appendChatText as protocolAppend, mergeChatItems as protocolMerge, prependChatItems as protocolPrepend, replaceChatStage as protocolReplace } from '@antumi/protocol'
-import { appendChatText, chatItemKey, latestState, mergeChatItems, openRequest, parseCachedChatItem, parseChatItems, prependChatItems, replaceChatStage, shownOptions } from '../entry/src/main/ets/model/chat'
+import { appendChatText, chatItemKey, collectQuestionAnswers, latestState, mergeChatItems, openRequest, parseCachedChatItem, parseChatItems, prependChatItems, replaceChatStage, shownOptions } from '../entry/src/main/ets/model/chat'
 import { chatRows } from '../entry/src/main/ets/model/chat-rows'
 import { diffCounts, modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
 import { backgroundCount, backgroundLabel, backgroundWork, bareCommand, canStop, limitText } from '../entry/src/main/ets/model/background'
@@ -55,12 +55,28 @@ describe('the HarmonyOS chat model', () => {
     expect(items.map((item) => [item.id, item.kind, item.text])).toEqual([['x', 'notice', '这条内容请在电脑上查看。'], ['p', 'notice', '这条内容请在电脑上查看。']])
   })
 
-  it('keeps the native answer field for an OMP question with no fixed options', () => {
+  it('keeps free-text permissions and answer fields for omitted, named and disabled questions', () => {
     const [item] = parseChatItems([{ ...at, id: 'q', kind: 'question', requestId: 'request', questions: [
       { id: 'q0__other', question: 'What else?', freeTextField: 'q0__other', options: [] },
-      { id: 'q1', question: 'Which?', freeTextField: false, options: [{ label: 'A' }] }
+      { id: 'q1', question: 'Which?', freeTextField: false, options: [{ label: 'A' }] },
+      { id: 'q2', question: 'Pick or write', options: [{ label: 'A' }] }
     ] }])
-    expect(item?.question?.questions.map(({ freeTextField }) => freeTextField)).toEqual(['q0__other', null])
+    expect(item?.question?.questions.map(({ freeTextAllowed, freeTextField }) => ({ freeTextAllowed, freeTextField }))).toEqual([
+      { freeTextAllowed: true, freeTextField: 'q0__other' },
+      { freeTextAllowed: false, freeTextField: null },
+      { freeTextAllowed: true, freeTextField: null }
+    ])
+    expect(parseCachedChatItem(JSON.parse(JSON.stringify(item)))).toEqual(item)
+    const answers = collectQuestionAnswers(
+      item!.question!.questions,
+      new Map<string, string[]>([['q1', ['A']], ['q2', ['A']]]),
+      new Map<string, string>([['q0__other', 'Extra'], ['q1', 'Ignored'], ['q2', 'Custom']])
+    )
+    expect(Object.fromEntries(answers)).toEqual({
+      q0__other: ['Extra'],
+      q1: ['A'],
+      q2: ['A', 'Custom']
+    })
   })
 
   it('draws runs of calls as one row, a call with changes alone, and docks the open question', () => {
@@ -70,6 +86,13 @@ describe('the HarmonyOS chat model', () => {
     const rows = chatRows(items, true, docked)
     expect(rows.map((row) => row.kind === 'tools' ? `tools:${row.tools.length}` : row.kind)).toEqual(['item', 'turn', 'item', 'tools:3', 'tools:1', 'item', 'item', 'working'])
     expect(runSummary(rows[3]!.tools)).toBe('读取 1 个文件，搜索 1 次，运行 1 个命令')
+  })
+
+  it('gives a call that showed pages a row of its own, where the computer lets a phone open them', () => {
+    const shown = { ...at, kind: 'tool', name: 'mcp__antumi__show_preview', title: '/p/a.html', input: null, status: 'done', output: null, diffs: [] }
+    const items = parseChatItems([raw[2], { ...shown, id: 'p1' }, raw[3], { ...shown, id: 'p2', status: 'running' }, raw[4]])
+    expect(chatRows(items, false, null, true).map((row) => `${row.kind}:${row.tools.length}`)).toEqual(['turn:0', 'tools:1', 'previews:1', 'tools:3'])
+    expect(chatRows(items, false, null).map((row) => `${row.kind}:${row.tools.length}`)).toEqual(['turn:0', 'tools:5'])
   })
 
   it('words calls, turns and limits as the Android app does', () => {
@@ -172,11 +195,11 @@ describe('the HarmonyOS chat model', () => {
       { ...base, id: `c${id(1).slice(1)}`, channel: { channelId: id(2), platform: 'slack', asker: 'U1', place: 'C1', open: true }, chat: { turn: 'awaiting', request: question('j') } }
     ]
     const phone = all.map((each) => parseConversation(each)!)
-    expect(waitingCount(phone, new Map())).toBe(6)
-    expect(waitingCount(phone, new Map())).toBe(protocolWaitingCount(all.map((each) => ProtocolConversation.parse(each))))
+    expect(waitingCount(phone, new Map(), new Map())).toBe(6)
+    expect(waitingCount(phone, new Map(), new Map())).toBe(protocolWaitingCount(all.map((each) => ProtocolConversation.parse(each))))
     // Through the offline cache, the same.
     const cached = phone.map((each) => parseCachedConversation(JSON.parse(JSON.stringify(each)))!)
-    expect(waitingCount(cached, new Map())).toBe(6)
+    expect(waitingCount(cached, new Map(), new Map())).toBe(6)
   })
 
   it('shows the options a stopped agent starts with next, as the desktop does', () => {
@@ -250,7 +273,7 @@ describe('the HarmonyOS chat model', () => {
       starting: true,
       providerChangePending: true,
       taskId: 'task-1',
-      chatOptions: { permissionMode: 'plan', model: 'opus', effort: 'high' },
+      chatOptions: { permissionMode: 'plan', model: 'opus', effort: 'high', account: 'work' },
       discussionId: 'discussion-1',
       channel: { channelId: 'channel-1', platform: 'slack', asker: 'U1', place: 'C1' },
       projectGroupPath: '/repo',
@@ -287,6 +310,7 @@ describe('the HarmonyOS chat model', () => {
       nextModel: null,
       nextEffort: null,
       nextServiceTier: null,
+      nextAccount: null,
       turnStartedAt: null,
       lastTurnState: null,
       profileId: null,

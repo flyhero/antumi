@@ -1,29 +1,35 @@
 import { useId, useRef, useState } from 'react'
 import type { PetMetadata, PluginContribution, PluginInfo } from '@antumi/protocol'
 import { setSettingsOpen as openSettings, useCore, usePluginPagesSupported, type perform } from '../core-store'
-import { contentText, t } from '../i18n'
+import { contentText, t, translation } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
 import { pluginRunsLines } from '../plugin-events-view'
+import { PLUGIN_CHECKINS_FEATURE } from '../plugin-checkins'
+import { PLUGIN_QUOTAS_FEATURE } from '../plugin-quotas'
 import { usePluginLooks } from '../plugin-looks'
 import type { PluginPalette } from '../plugin-palettes'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { pluginDescription, pluginName } from '../plugin-name'
 import { hasPluginSettings, pluginSettingsParts } from '../plugin-settings-form'
+import { hasPluginButtons } from '../plugin-buttons'
+import { setPreference, usePreferences } from '../preferences'
 import { settingsSectionOf } from '../source-settings-route'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
 import { PluginIconMark } from './PluginIconMark'
 import { PluginAccessDetails } from './PluginAccessList'
 import { rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
+import { PluginRunsDialog } from './PluginRunsDialog'
 import { PluginSettingsDialog } from './PluginSettingsDialog'
 import { Toggle } from './SettingsControls'
 
-// A pet shows under the name the library has for it; a skill needs none (its folder is its name).
+// A pet shows under the name the library has for it, a tool under its title; a skill needs none (its folder is its name).
 function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[], looks: { themes: readonly MarkdownThemeChoice[]; palettes: readonly PluginPalette[] }): (item: PluginContribution) => string | undefined {
   return (item) => {
     if (item.kind === 'markdownTheme') return looks.themes.find((theme) => theme.plugin?.id === plugin.id && theme.id === item.name)?.name
     if (item.kind === 'palette') return looks.palettes.find((palette) => palette.plugin === plugin.id && palette.path === item.name)?.name
+    if (item.kind === 'tool') { const tool = plugin.tools?.find((each) => each.name === item.name); return translation(tool?.translations)?.title ?? tool?.title }
     if (item.kind !== 'pet') return undefined
     const pet = pets.find((each) => each.plugin?.id === plugin.id && each.plugin.path === item.name)
     return pet ? contentText(pet.name) : undefined
@@ -56,18 +62,24 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   // Neither is preselected: deleting a plugin's data is the user's call, so they must make it.
   const [data, setData] = useState<'keep' | 'delete' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [runsOpen, setRunsOpen] = useState(false)
+  const runsServed = useCore((state) => state.rpc?.features.includes('plugin-runs') ?? false)
   const settingsServed = useCore((state) => state.rpc?.features.includes('plugin-settings') ?? false)
   const settingsParts = pluginSettingsParts(plugin, { settings: settingsServed, pages: usePluginPagesSupported() })
   // Nothing left to set (its only part a page, and the plugin turned off): the dialog goes.
   if (settingsOpen && !hasPluginSettings(settingsParts)) setSettingsOpen(false)
   const eventsOn = useCore((state) => state.rpc?.features.includes('plugin-events') ?? false)
   const looks = usePluginLooks((state) => state)
+  const buttonsHidden = usePreferences((state) => state.hiddenPluginButtons.includes(plugin.id))
   // Its sources core lists (none while it is off), each opening its row under 任务来源.
   const sources = useCore((state) => state.sources)?.filter((source) => plugin.sources.some((own) => own.id === source.provider)) ?? []
   const asksAboutData = plugin.hasData === true
   const promptContextOn = useCore((state) => state.rpc?.features.includes('plugin-prompt-context') ?? false)
+  const beforeToolOn = useCore((state) => state.rpc?.features.includes('plugin-before-tool') ?? false)
   const mentionsOn = useCore((state) => state.rpc?.features.includes('plugin-mentions') ?? false)
-  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, mentions: mentionsOn })
+  const quotasOn = useCore((state) => state.rpc?.features.includes(PLUGIN_QUOTAS_FEATURE) ?? false)
+  const checkinsOn = useCore((state) => state.rpc?.features.includes(PLUGIN_CHECKINS_FEATURE) ?? false)
+  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, beforeTool: beforeToolOn, mentions: mentionsOn, quotas: quotasOn, checkins: checkinsOn })
   const at = { pluginId: plugin.id }
   const name = pluginName(plugin)
   const description = pluginDescription(plugin)
@@ -119,6 +131,10 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           <span className="update-error">{t('PluginPromptContext.paused', { error: plugin.promptContextPaused.error })}</span>
           <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumePromptContext', { id: plugin.id }), t('PluginPromptContext.resumed'), at)}>{t('PluginEvents.resume')}</button>
         </div>}
+        {beforeToolOn && plugin.beforeToolPaused && <div className="plugin-paused" role="status">
+          <span className="update-error">{t('PluginBeforeTool.paused', { error: plugin.beforeToolPaused.error })}</span>
+          <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumeBeforeTool', { id: plugin.id }), t('PluginBeforeTool.resumed'), at)}>{t('PluginEvents.resume')}</button>
+        </div>}
         {updating && <p className="plugin-updating" role="status"><span className="chat-spinner" aria-hidden="true" />{t('PluginSettings.checkingAndUpdating')}</p>}
         {status && <p className="settings-status plugin-update-status" role="status" data-ok>{status}</p>}
         {removing && <div className="plugin-row-confirm">
@@ -151,12 +167,19 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
               if (version !== plugin.version) void run((connection) => rollbackAfterReview(connection, plugin, version), t('PluginSettings.pluginVersionSwitched'), at)
             }} />)}
           </MenuSubmenu>}
+          {hasPluginButtons(plugin) && <MenuItem label={buttonsHidden ? t('PluginButtons.show') : t('PluginButtons.hide')} onSelect={() => {
+            closeMenu()
+            const others = usePreferences.getState().hiddenPluginButtons.filter((id) => id !== plugin.id)
+            setPreference('hiddenPluginButtons', buttonsHidden ? others : [...others, plugin.id])
+          }} />}
+          {runsServed && plugin.code !== false && <MenuItem label={t('PluginRuns.menu')} onSelect={() => { closeMenu(); setRunsOpen(true) }} />}
           {repository && <MenuItem label={t('PluginSettings.openRepository')} onSelect={() => { closeMenu(); window.open(`https://github.com/${repository}`, '_blank', 'noreferrer') }} />}
           <MenuItem danger label={plugin.dev ? t('PluginDev.remove') : t('PluginSettings.uninstall')} onSelect={() => { closeMenu(); setData(null); setRemoving(true) }} />
         </ContextMenu>}
-        <Toggle labelId={`${ids}-name`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
+        <Toggle labelId={`${ids}-name`} checked={plugin.ownEnabled ?? plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
       </div>
     </div>
     {settingsOpen && <PluginSettingsDialog plugin={plugin} parts={settingsParts} onClose={() => setSettingsOpen(false)} />}
+    {runsOpen && <PluginRunsDialog plugin={plugin} onClose={() => setRunsOpen(false)} />}
   </div>
 }

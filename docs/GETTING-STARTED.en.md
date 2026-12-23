@@ -25,6 +25,7 @@ When reading it:
 | Permission modes, is unattended work safe | Permissions and safety |
 | Pull tasks from GitHub, Jira, Linear, ZenTao | Task sources |
 | Phone, WeChat, away from the Wi‑Fi | On your phone |
+| Use it in a browser, or from another computer | In a browser |
 | Let colleagues ask on Slack, Feishu or DingTalk | Let colleagues ask on Slack, Feishu or DingTalk |
 | Scheduling, routines, split view, helper, handoff, export | Features |
 | Can't find a setting; keep conversations out of the original client; language, close behavior, launch at login, proxy, auto-archive | Settings reference |
@@ -87,6 +88,8 @@ It is the same CLI underneath. An agent adds a fixed identity: its instructions,
 
 ## Where things are
 
+It starts by itself the first time Antumi is opened, walking you through the overview, conversations (one agent and group chat), tasks, routines, agents and the workbench panels in the status bar, ringing each one and saying what it is and what clicking it does. The setup check begins once it is finished or closed. To see it again, open **Feature tour** in the Help menu at the bottom left.
+
 ### Overview: look here first each day
 
 The home page. A row of five counts across the top: Waiting on me, To-dos, Running, Up next, Unread (the To-dos count is absent when the to-do feature is off). Below is **Needs me**, listing conversations waiting for your reply and conversations or tasks that exited abnormally, each with a **Respond** button that opens it directly. Questions and approvals from delegated members and team members also collect here.
@@ -107,7 +110,7 @@ Entries from top to bottom:
 
 ### The status bar at the bottom
 
-- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Check your setup**, **Ask AI about Antumi**), and “N updates available”.
+- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), Usage statistics (bar chart, opens **Overview → Statistics** directly), and “N updates available”.
 - Middle: the current account's quota, for example the 5-hour and weekly windows, so you see how long it can still run; accounts can be switched here.
 - Right: entries for the Files, Git, Browser, Terminal and Ports panels (Files, Terminal and Browser can each be dragged into their own window); the coffee cup is **Keep computer awake**; “N schedules” opens the list to view, reschedule or cancel.
 
@@ -189,7 +192,7 @@ If you work inside WSL and your agents are installed only in the distro, run Ant
 - The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says what and how to fix it, and this machine's backend is used for the time being.
 - Each place has its own tasks, conversations and settings, separate from the other's; switching back brings the earlier ones back.
 - Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake.
-- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
+- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. To have Antumi start again after the server restarts, turn on Start with the server on the same page (Linux only). See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
 
 ## Model providers
 
@@ -282,7 +285,7 @@ A task that has run has **Create PR** in its header, opening the branch as a pul
 
 ### Cleaning up a worktree
 
-A worktree may hold the only copy of an agent's work, so Antumi removes one only when you clean it, or when it is sure nothing is in it: no changes, no commit that no branch contains, and no ignored files that would need rebuilding. Removal is without force and the branch is kept. The worktree cleanup page shows each worktree's state, and a cleanup can also delete the branches already merged.
+A worktree may hold the only copy of an agent's work, so Antumi removes one only when you clean it, or when it is sure nothing is in it: no changes, no commit that no branch contains, and no ignored files that would need rebuilding. Removal is without force and the branch is kept. Worktrees of archived conversations, and of completed tasks and delegations whose changes are merged, are cleaned by that standard after 7 days by default. The worktree cleanup page shows each worktree's state, including those agents made elsewhere on their own (cleaned only by hand), and a cleanup can also delete the branches already merged.
 
 ### Running several tasks at once
 
@@ -403,9 +406,28 @@ Available modes depend on the version, backend and model. Check **Settings → E
 | Linear | Personal API key |
 | ZenTao | RESTful API v1 URL (such as `https://zentao.company.com/zentao/api.php/v1`), token and product ID |
 
-For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
+For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [Writing a plugin](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.en.md).
 
 Going further, “item automation” can hand each new item to an agent you pick to analyze first; whether it gives only a conclusion or creates a task to fix it, and whether it writes the result back to the original item, is yours to decide; see [item automation](https://github.com/flyhero/antumi/blob/main/docs/SOURCE-AUTO-INVESTIGATION.md) (Chinese). A task source's token is kept in a file with mode 600, given only to its own source, and never returned to the interface or handed to an agent.
+
+## In a browser
+
+**Optional, off by default.** Turned on, a browser can use the Antumi on this computer (or server) with the same interface as the desktop app: conversations, tasks, approvals, Git, files, the terminal and settings. The built-in browser, the pet and voice input need the desktop app. Pages are laid out for a computer's width; on a phone, use the app.
+
+1. In the desktop app's [**Settings → Web access**](antumi:settings/web-access), turn on **Allow web access**.
+2. Click **Create sign-in link** and open the link in the browser you want to sign in. It lasts 5 minutes and signs in one browser, once.
+
+With the phone app paired to this computer and allowed to operate it, you need no link: open the web address in the browser, scan the code on its sign-in page with **Me → Sign in to a web page** in the app, and tap **Allow**. Allow it only while you are looking at that page yourself.
+
+A signed-in browser has full control, including opening a terminal, so sign in only on browsers you trust. Under **Signed-in browsers** you can **Revoke** each one, which disconnects it at once; one not used for 30 days expires by itself.
+
+From another computer, use one of these (Antumi never opens itself to the local network, so `http://IP` does not work):
+
+- **An SSH tunnel:** on the other computer, run `ssh -N -L 7840:127.0.0.1:7840 user@host`, keep it running, then open the sign-in link.
+- **Tailscale:** on the machine running Antumi, run `tailscale serve --bg 7840`, put the `https://….ts.net` address it gives under **External addresses**, then create a link.
+- **Your own reverse proxy:** forward an HTTPS domain to `127.0.0.1:7840`, with WebSocket support and the `Host` header kept, and put the domain under **External addresses** too. If the proxy or tunnel runs on another machine of the local network, also turn on **Allow a proxy on the local network** and forward to this machine's local address, such as `192.168.1.3:7840`. That stretch is not encrypted, so use it only on a network you trust.
+
+Do not put it on the public internet, with `tailscale funnel` for example.
 
 ## On your phone
 
@@ -458,18 +480,36 @@ Off your Wi‑Fi, the phone reaches the computer through [Tailscale](https://tai
 
 If it cannot connect, check that Tailscale and Antumi are both running on the computer, that MagicDNS is on (the default), and, if you changed Tailscale's access controls, that the phone may reach the computer's port 7820 (or the port you set in **Settings → Phone**). Android runs one VPN at a time: another VPN turns Tailscale off.
 
-### Away from home: an Antumi bridge on your own server
+### Away from home: an Antumi bridge
 
-With a Linux server that has a public IP, you can install an Antumi bridge on it: the computer stays connected to it, and the phone reaches the computer through it when you are out. Nothing else to install on the phone; it runs over plain TCP and leaves the phone's VPN free. Everything stays encrypted end to end, so the bridge only passes on data it cannot read.
+The computer stays connected to a bridge, and the phone reaches the computer through it when you are out. Nothing else to install on the phone; it runs over plain TCP and leaves the phone's VPN free. The **Antumi bridge** tab in **Settings → Phone → How phones connect** offers two, of which you use one:
 
-1. In **Settings → Phone → How phones connect**, open the **Antumi bridge** tab and, in step 1, click **Copy install script**.
+| | Official Antumi bridge | Your own server |
+|---|---|---|
+| What you need | An invitation | A Linux server with a public IP |
+| Speed | Limited per computer, on shared bandwidth | No limit by default; depends on your server |
+| Upkeep | Run by the author; may not always be up | You install and upgrade it |
+| Cost | Free | The bridge is free; bring your own server |
+| Where data passes | The author's bridge, and possibly others it recommends | Only your own machine |
+
+Both are encrypted end to end, and the app does the same with either. A bridge cannot read your conversations; its owner can see the IP addresses of the computer and phone, when they connect and how much traffic they use.
+
+**With the official bridge**
+
+1. Add the author on WeChat, `Wang_hero2014` (mention Antumi), for an invitation. Each one works once, for one computer.
+2. Paste the whole `address#invitation` into **Enter the invitation** on the **Official Antumi bridge** card and save. It works once it says “Connected to the bridge”.
+
+**With your own server**
+
+1. Open **Use your own server** and click **Copy install script**.
 2. Paste it into a root shell on the server (Debian, Ubuntu, CentOS, Alibaba Cloud Linux and the like). It uses the server's Node.js if it is 14 or later and installs one if there is none; the bridge then starts at boot. Allow TCP 7830 in your cloud provider's firewall or security group.
-3. Back in Settings, step 2 is **Enter an invitation or bridge address**: enter the server's public IP or host name (as `address#invitation` in one piece when you have an invitation) and save. Step 3, **Connection status**, says “Connected to the bridge” once it works.
-4. Phones paired from now on use the bridge from their QR code; one paired before picks it up the next time it connects at home.
+3. Back there, enter the server's public IP or host name under **Enter the server address** and save. For a bridge someone else runs, enter the whole string with a “#” they gave you here. **Connection status** says “Connected to the bridge” once it works.
+
+To upgrade later, open **Install or upgrade your own bridge** on the same page, copy the script and run it on the server again; the computers it knows are not affected.
+
+With either one, phones paired from now on use the bridge from their QR code; one paired before picks it up the next time it connects at home.
 
 On a 3 Mbps cloud server, a 2 MB picture takes about 5 to 7 seconds through the bridge.
-
-No server? Add the author on WeChat, `Wang_hero2014` (mention Antumi), to use the author's bridge: once you have an invitation, skip the install in step 1 and paste the whole `address#invitation` into step 2. It is shared by everyone who uses it, has limited bandwidth, and may not always be up.
 
 ### Away from home: your own server (WireGuard)
 
@@ -637,7 +677,7 @@ Before your first message to the helper, you can tick **Include main conversatio
 | Chat commands | Save instructions you use often as commands; pin up to 3 above the input box and send with one click |
 | Files, terminal, browser | Edit files, watch dev servers and check pages in the workbench; agents can also open a page and read the console themselves |
 | Import sessions | The **Import sessions** entry at the top right of [Settings → Chats](antumi:settings/conversation): bring a half-finished CLI session from the terminal into Antumi and carry on |
-| Usage | [Settings → Usage quota](antumi:settings/usage): usage over a period, and an estimate of when quota runs out |
+| Usage | **Overview → Statistics** shows tokens and cost by time, model, account and project; [Settings → Quota](antumi:settings/usage) shows what each account has left |
 | Skills and MCP | [Settings → Skills](antumi:settings/skills) manages the skills library; Settings → MCP connects your own MCP servers |
 
 ## Settings reference
@@ -664,7 +704,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | System notifications, the island at the top of the screen (Off / When needed / Always), danmaku | [Settings → Notifications](antumi:settings/notifications) |
 | Send “needs you”, “turn finished” and “work failed” alerts to a DingTalk, Feishu, Lark, WeCom or Slack group | Settings → Notifications → Webhook; up to 5, each set to say only that something happened, or to include the title or an excerpt |
 | Desktop pet: switch pet, size, opacity, do-not-disturb, status panel, permission bubbles; import Antumi or Codex format pets | [Settings → Pet](antumi:settings/pet) |
-| Show usage in the status bar or not, which agents it covers, and whether the percentage means “Used” or “Remaining” | [Settings → Usage quota](antumi:settings/usage) |
+| Show usage in the status bar or not, which agents it covers, and whether the percentage means “Used” or “Remaining” | [Settings → Quota](antumi:settings/usage) |
 | Change keyboard shortcuts | [Settings → Keyboard shortcuts](antumi:settings/keyboard-shortcuts) |
 
 ### Agents
@@ -690,6 +730,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Look through archived conversations and delete several for good | Settings → Chats → “Archived” |
 | Save frequently used prompts as chat commands | Settings → Chats → “Chat commands” |
 | Bring in a half-finished terminal session | “Import sessions” at the top right of the Chats page |
+| Bring in projects and sessions from Orca or T3 Code | “Import from other tools” at the top right of the Projects page |
 | Dictate with the microphone: local offline model or an OpenAI-compatible API, hold to talk or toggle, which microphone | [Settings → Voice input](antumi:settings/voice) |
 | On Windows, run the backend inside WSL, or on a Linux server or a Mac | [Settings → Runtime location](antumi:settings/backend-location) |
 
@@ -702,6 +743,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Let agents read a Markdown folder or Obsidian vault and take notes when asked; it can be read-only | [Settings → Knowledge base](antumi:settings/knowledge) |
 | Whether the browser shows itself when an agent opens a page; which sites are always allowed | [Settings → Browser](antumi:settings/browser) |
 | Pair a phone, reach the computer from outside, personal WeChat, phone push | [Settings → Phone](antumi:settings/mobile) |
+| Open Antumi in a browser, revoke a signed-in browser | [Settings → Web access](antumi:settings/web-access) |
 | Install, update or turn off skills | [Settings → Skills](antumi:settings/skills) |
 | Connect MCP servers and choose which agents may use them | Settings → MCP |
 | Move to another computer: export agents, teams, group-chat setups, chat commands, providers and MCP to a file, preview it on the other computer, then import | Settings → Transfer settings |

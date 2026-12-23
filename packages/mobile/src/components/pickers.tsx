@@ -5,6 +5,7 @@ import { permissionModesForClient, startModes, agentDescriptor, providerEndpoint
 import { AgentMark } from './agent-mark'
 import { ChoiceList, Sheet } from './sheet'
 import { Button, Chip, ListGroup, ListRow, Muted, SectionLabel, tap } from './ui'
+import { accountChoices } from '../account-choice'
 import { providerChoiceShown, servingProviders } from '../provider-choice'
 import { requestFailure } from '../request-failure'
 import { t } from '../i18n'
@@ -145,27 +146,34 @@ type StartPick = { model?: string; effort?: string; mode?: ChatPermissionMode; s
 // picked, and an effort only once picked (the model's own otherwise). Picks are kept per agent, so
 // switching back finds them; a mode or effort the picked model does not take falls back. A handoff
 // passes the chat's provider, and its mode, which an agent offering it takes over in unless picked.
-export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null } = {}) {
+// accounts: whether what is started may keep an account of its own, as a new conversation does.
+export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null; accounts?: boolean } = {}) {
   const defaults = useSession((state) => state.settings.defaultProviders?.[state.current ?? ''] ?? EMPTY_PROVIDER_DEFAULTS)
   const providers = useSession((state) => state.providers)
   const [providerPicks, setProviderPicks] = useState<Partial<Record<AgentKind, string | null>>>({})
   const providerId = agent ? providerPicks[agent] !== undefined ? providerPicks[agent] : from.modelProvider !== undefined ? from.modelProvider : defaults[agent] ?? null : null
   const selected = providers.find((provider) => provider.id === providerId)
+  const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentKind, string>>>({})
+  const signedIn = useSession((state) => state.accounts)
+  const offeredAccounts = agent && from.accounts && !providerId ? accountChoices(signedIn, agent, accountPicks[agent]) : null
+  const account = offeredAccounts?.current || null
   const key = `${agent}|${providerId ?? ''}|${selected?.revision ?? ''}`
+  // Accounts differ in the models they list; a pick stays the user's across them.
+  const catalogKey = `${key}|${account ?? (agent && !providerId ? signedIn?.active[agent] : null) ?? ''}`
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const [picks, setPicks] = useState<Record<string, StartPick>>({})
   const features = useSession((state) => state.welcome?.features ?? EMPTY_FEATURES)
   useEffect(() => {
-    if (!agent || key in catalogs) return
+    if (!agent || catalogKey in catalogs) return
     let live = true
-    void agentCatalog(agent, providerId).then((catalog) => {
-      if (live) setCatalogs((current) => ({ ...current, [key]: catalog }))
+    void agentCatalog(agent, providerId, account).then((catalog) => {
+      if (live) setCatalogs((current) => ({ ...current, [catalogKey]: catalog }))
     })
     return () => { live = false }
-  }, [agent, catalogs, providerId, key])
+  }, [agent, catalogs, providerId, account, catalogKey])
   if (!agent) return null
   const pick = picks[key] ?? {}
-  const models = catalogs[key]?.models ?? []
+  const models = catalogs[catalogKey]?.models ?? []
   const model = models.find((each) => each.id === pick.model) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
   const onProvider = Boolean(selected && providerEndpoint(selected, agent))
   const nativeModes = features.includes('codebuddy-native-permission-modes')
@@ -175,7 +183,7 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   // The agent's speed tiers on its own account; unpicked, the computer starts at the agent's default.
   const serviceTiers = serviceTierChoices(features, agent, Boolean(providerId), model)
   const serviceTier = serviceTiers ? keptStartTier(model, pick.serviceTier) ?? null : null
-  const loading = !(key in catalogs)
+  const loading = !(catalogKey in catalogs)
   const resolvedMode = resolveStartPermissionMode({
     agent,
     offeredModes: modes,
@@ -190,7 +198,12 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   return {
     modelProvider: providerId ?? null,
     pickProvider: (value: string | null) => { setProviderPicks((current) => ({ ...current, [agent]: value })); void rememberProvider(agent, value) },
+    accounts: offeredAccounts,
+    account,
+    pickAccount: (value: string | null) => setAccountPicks((current) => ({ ...current, [agent]: value ?? undefined })),
     loading,
+    // A pick made before the list it is checked against came: starting now would leave it out.
+    unsettled: loading && Boolean(pick.model || pick.effort || pick.serviceTier),
     models,
     model,
     modes,
@@ -250,7 +263,7 @@ export function ProviderChoice({ agent, value, onChange, disabled = false, chip 
 }
 
 export type StartOptions = NonNullable<ReturnType<typeof useStartOptions>>
-export type StartOptionKind = 'mode' | 'model' | 'effort' | 'serviceTier'
+export type StartOptionKind = 'mode' | 'model' | 'effort' | 'serviceTier' | 'account'
 
 // What the picked mode means, and a warning when the default one could not be had or it lets the
 // agent do anything.
@@ -274,6 +287,11 @@ export function StartOptionSheet({ agent, options, picking, onClose, modes = opt
       {picking === 'mode' ? (
         <ChoiceList choices={modes.map((mode) => ({ value: mode, label: modeName(agent, mode), detail: modeDescription(agent, mode) }))} current={options.mode} detailLines={3}
           onPick={(mode) => { pickMode(modes, mode, options.pickMode); onClose() }} />
+      ) : picking === 'account' ? (
+        <>
+          <ChoiceList choices={options.accounts?.choices ?? []} current={options.account ?? ''} onPick={(id) => { options.pickAccount(id || null); onClose() }} />
+          <Muted>{t('accountKeptHint')}</Muted>
+        </>
       ) : picking === 'model' ? (
         <ChoiceList choices={options.models.map((each) => ({ value: each.id, label: each.label, detail: each.description }))} current={options.model?.id ?? null}
           onPick={(id) => { options.pickModel(id); onClose() }} />

@@ -8,6 +8,7 @@ import {
   ConfigTransferBundle,
   DiscussionPreset,
   DiscussionPresetFields,
+  PLUGIN_TOOLS_TRANSPORT,
   SquadFields,
   type AgentProfile as Profile,
   type ModelProvider,
@@ -184,6 +185,15 @@ describe('portable config transfer', () => {
     expect(content).not.toContain(MCP_TOKEN)
     expect(content).not.toContain(HEADER_VALUE)
     expect(content).not.toContain('user:pass@')
+  })
+
+  it("leaves out the record of a plugin's tools, which means nothing without the plugin", async () => {
+    const source = harness()
+    await seedSource(source)
+    await source.mcp.applyPlugin('acme.tracker', [{ name: 'acme_tracker', transport: PLUGIN_TOOLS_TRANSPORT }])
+
+    expect(source.mcp.list().map((server) => server.name)).toContain('acme_tracker')
+    expect(source.service.export(['mcpServers']).mcpServers.map((server) => server.name)).toEqual(['github', 'remote'])
   })
 
   it('imports under the same ids, keeps every reference, and updates on a second import', async () => {

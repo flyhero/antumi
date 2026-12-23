@@ -39,7 +39,7 @@ export async function checkMaintenanceUpdates(refresh = false): Promise<void> {
       rpc.features.includes('agent-cli-maintenance') ? rpc.call('system.agentCliStatus', { refresh }).then((statuses) => {
         if (useCore.getState().rpc === rpc) useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, statuses) }))
       }) : undefined,
-      rpc.features.includes('plugin-update-check') ? rpc.call('plugins.checkUpdates', { refresh }).then((plugins) => {
+      rpc.features.includes('plugin-update-check') && !useCore.getState().pluginsState?.unreadable ? rpc.call('plugins.checkUpdates', { refresh }).then((plugins) => {
         if (useCore.getState().rpc === rpc) receivePlugins(plugins)
       }) : undefined
     ])

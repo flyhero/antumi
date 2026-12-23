@@ -16,7 +16,7 @@ import { TaskChat } from './components/TaskChat'
 import { ConversationList } from './components/ConversationList'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
-import { compactTitleBar } from './desktop-bridge'
+import { canShowPet, compactTitleBar } from './desktop-bridge'
 import { COLLAPSED_NAVIGATION_WIDTH } from './sidebar-width'
 import { ConversationView } from './components/ConversationView'
 import { ConversationSplit } from './components/ConversationSplit'
@@ -45,6 +45,7 @@ import { SetupGuide } from './components/SetupGuide'
 import { useFirstRunSetup } from './setup-controller'
 import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
+import { FeatureTour } from './components/FeatureTour'
 import { PluginCommandNotice } from './components/PluginCommandNotice'
 import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { usePreferences } from './preferences'
@@ -232,7 +233,8 @@ export function App() {
       {error && !newTaskOpen && !taskLaunchId && !saveDiscussionPresetTarget && <ErrorToast message={error} />}
       <PluginCommandNotice />
       <BackendLocationOverlay />
-      <AppPet />
+      <FeatureTour />
+      {canShowPet() && <AppPet />}
       <AppDanmaku />
     </div>
   )

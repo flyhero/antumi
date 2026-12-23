@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import {
-  BRIDGE_CLOSE, BRIDGE_OFFLINE, BRIDGE_VERSION, BRIDGE_VERSION_HEADER, base64url, bridgePassMessage, isBridgeId, isBridgeStream,
+  BRIDGE_CLOSE, BRIDGE_OFFLINE, BRIDGE_VERSION, BRIDGE_VERSION_HEADER, base64url, isBridgeId, isBridgeStream,
   parsedBridgeMessage, type BridgeChallenge, type BridgeControl, type BridgeRefusal
 } from './bridge-protocol'
 import { BridgeOffline } from './bridge-offline'
@@ -39,7 +39,6 @@ const LIMITS = {
   phonesPerComputerPerMinute: 20,
   // Past this much queued toward a slow side, the faster side is paused.
   highWater: 1024 * 1024,
-  // Also when a pass that has run out ends its computer's control socket.
   pingMs: 30_000
 }
 const HELLO_MS = 5_000
@@ -196,19 +195,13 @@ export class BridgeServer {
       const ready: BridgeControl = {
         type: 'ready',
         ...(this.offline.supported ? { features: [BRIDGE_OFFLINE], outage } : {}),
-        // A pass computer's name is its issuer's, not one this bridge's owner gave it.
-        ...(record.label && record.source !== 'pass' ? { label: record.label } : {}),
+        ...(record.label ? { label: record.label } : {}),
         draining: this.meter.draining()
       }
       ws.send(JSON.stringify(ready))
-      const grant = this.admission.grantMessage(id)
-      if (grant) ws.send(JSON.stringify(grant))
       ws.on('message', (data, binary) => {
         if (binary || this.computers.get(id) !== ws) return
-        const text = rawText(data)
-        const pass = bridgePassMessage(text)
-        if (pass !== null) this.admission.renew(id, pass)
-        else this.offline.arm(id, parsedBridgeMessage(text))
+        this.offline.arm(id, parsedBridgeMessage(rawText(data)))
       })
       ws.on('close', () => {
         if (this.computers.get(id) !== ws) return
@@ -309,33 +302,6 @@ export class BridgeServer {
     return removed
   }
 
-  // Stored, and handed to the computer now if it is connected.
-  grant(target: string, grant: { pass: unknown; exp: unknown; nodes: unknown }): { id: string; exp: number } {
-    const granted = this.admission.setGrant(target, grant)
-    this.tellGrant(granted.id)
-    return granted
-  }
-
-  clearGrant(target: string): { id: string } {
-    const cleared = this.admission.clearGrant(target)
-    const socket = this.computers.get(cleared.id)
-    if (socket) this.tell({ type: 'grant', nodes: [] }, [socket])
-    return cleared
-  }
-
-  private tellGrant(id: string): void {
-    const socket = this.computers.get(id)
-    const grant = this.admission.grantMessage(id)
-    if (socket && grant) this.tell(grant, [socket])
-  }
-
-  // No longer trusting an issuer, the bridge cuts off the computers its passes let in.
-  removeIssuer(target: string): string {
-    const key = this.admission.removeIssuer(target)
-    for (const [id, record] of this.admission.records) if (record.issuer === key) this.cut(id, BRIDGE_CLOSE.passInvalid)
-    return key
-  }
-
   private cut(id: string, { code, reason }: BridgeRefusal): void {
     this.computers.get(id)?.close(code, reason)
     for (const pair of this.streams.get(id) ?? []) for (const socket of pair) socket.close(code, reason)
@@ -375,11 +341,6 @@ export class BridgeServer {
   }
 
   private ping(): void {
-    // Its phones are left to end on their own.
-    for (const [id, socket] of this.computers) {
-      const record = this.admission.records.get(id)
-      if (record && this.admission.passExpired(record)) socket.close(BRIDGE_CLOSE.passExpired.code, BRIDGE_CLOSE.passExpired.reason)
-    }
     for (const socket of this.sockets.clients) {
       if (!this.alive.has(socket)) {
         socket.terminate()

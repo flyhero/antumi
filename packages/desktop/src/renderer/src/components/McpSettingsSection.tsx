@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
-import { localized, t, tr } from '../i18n'
+import { localized, t, tr, translation } from '../i18n'
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { AGENT_KINDS, agentDescriptor, McpServerName, type AgentKind, type McpImportCandidate, type McpProbe, type McpServer, type McpServerInput } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, isPluginToolsServer, McpServerName, type AgentKind, type McpImportCandidate, type McpProbe, type McpServer, type McpServerInput } from '@antumi/protocol'
 import { beginMcpSignIn, mcpSignInState, perform, showError, signOutMcpServer, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
@@ -284,6 +284,10 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
   const [busy, setBusy] = useState(false)
   const remote = server.transport.type === 'http'
   const needsSignIn = probe !== undefined && probe !== 'running' && probe !== 'unavailable' && probe.signInRequired === true
+  // A plugin's tools are saved as a command nothing runs: the row names the tools instead.
+  const pluginTools = isPluginToolsServer(server)
+  const plugins = useCore((state) => state.plugins)
+  const toolNames = pluginTools ? (plugins?.find((plugin) => plugin.id === server.pluginId)?.tools ?? []).map((tool) => translation(tool.translations)?.title ?? tool.title).join(t('labels.listSeparator')) : ''
   const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -294,12 +298,12 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
       <div className="settings-row">
         <div className="settings-row-text">
           <div className="settings-entry-title"><span id={labelId} className="settings-row-label mono">{server.name}</span>
-            <span className="settings-state-pill">{server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
+            <span className="settings-state-pill">{pluginTools ? t('McpSettingsSection.pluginTools') : server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
             <span className="settings-state-pill">{server.enabled ? t('McpSettingsSection.enabled') : t('McpSettingsSection.disabled')}</span>
             {server.signedIn && <span className="settings-state-pill">{t('McpSettingsSection.signedIn')}</span>}
             {server.pluginId && <PluginOriginPill pluginId={server.pluginId} />}
           </div>
-          <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>
+          {pluginTools ? toolNames && <p className="settings-row-description">{toolNames}</p> : <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>}
           <p className="settings-row-description">
             {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent')}
             {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join(t('labels.listSeparator'))}`}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale } from './i18n'
-import { pluginRunsLines, pluginRunsWhen, promptContextText, scheduleText } from './plugin-events-view'
+import { beforeToolText, pluginRunsLines, pluginRunsWhen, promptContextText, scheduleText } from './plugin-events-view'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -39,9 +39,33 @@ describe('what a plugin adds to a message, in words', () => {
   })
 
   it('is listed with the events and the @ sources, each only where core understands it', () => {
-    const plugin = { events: ['turn.ended' as const], promptContext: declaration, mentions: [{ id: 'issues', label: '工单' }, { id: 'docs', label: '文档' }] }
-    expect(pluginRunsLines(plugin)).toEqual(['一轮对话结束时', promptContextText(declaration), '可在输入框用 @ 引用：工单、文档'])
-    expect(pluginRunsLines(plugin, { events: false, promptContext: false, mentions: true })).toEqual(['可在输入框用 @ 引用：工单、文档'])
-    expect(pluginRunsLines(plugin, { events: true, promptContext: false, mentions: false })).toEqual(['一轮对话结束时'])
+    const guard = { label: '推送', match: { kinds: ['command' as const], keywords: ['git push'] } }
+    const plugin = { events: ['turn.ended' as const], promptContext: declaration, beforeTool: guard, mentions: [{ id: 'issues', label: '工单' }, { id: 'docs', label: '文档' }] }
+    expect(pluginRunsLines(plugin)).toEqual(['一轮对话结束时', promptContextText(declaration), beforeToolText(guard), '可在输入框用 @ 引用：工单、文档'])
+    expect(pluginRunsLines(plugin, { events: false, promptContext: false, beforeTool: false, mentions: true, quotas: false, checkins: false })).toEqual(['可在输入框用 @ 引用：工单、文档'])
+    expect(pluginRunsLines(plugin, { events: true, promptContext: false, beforeTool: false, mentions: false, quotas: false, checkins: false })).toEqual(['一轮对话结束时'])
+  })
+
+  it('says a check-in is made when the user asks, never on its own', () => {
+    const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }], checkins: [{ id: 'daily', target: { quota: 'plan' } }] }
+    expect(pluginRunsLines(plugin)).toEqual(['每 15 分钟读取一次额度（网关套餐、余额）', '启用签到后，在你点「签到」时提交（网关套餐）'])
+  })
+
+  it('says it reads quotas every 15 minutes, in one line', () => {
+    const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }] }
+    expect(pluginRunsLines(plugin)).toEqual(['每 15 分钟读取一次额度（网关套餐、余额）'])
+    expect(pluginRunsLines(plugin, { events: true, promptContext: true, beforeTool: true, mentions: true, quotas: false, checkins: false })).toEqual([])
+  })
+})
+
+describe('what a plugin is asked about before an agent acts, in words', () => {
+  it('says the kinds of action, and what they must contain or match', () => {
+    const all = { label: '审计', translations: { en: { label: 'Audit' } }, match: { kinds: ['command' as const, 'edit' as const] } }
+    const pushes = { label: '推送', translations: { en: { label: 'Pushes' } }, match: { kinds: ['command' as const], keywords: ['git push'], pattern: '--force' } }
+    expect(beforeToolText(all)).toBe('智能体运行命令或改动文件前会先问它，它可以拦下（审计）')
+    expect(beforeToolText(pushes)).toBe('智能体运行命令、内容包含「git push」或匹配「--force」时会先问它，它可以拦下（推送）')
+    setLocale('en')
+    expect(beforeToolText(all)).toBe('Asked before an agent runs a command or changes files, and can stop it (Audit)')
+    expect(beforeToolText(pushes)).toBe('Asked before an agent runs a command containing “git push” or matching “--force”, and can stop it (Pushes)')
   })
 })

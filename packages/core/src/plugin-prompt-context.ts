@@ -3,6 +3,7 @@ import {
   type ChatReference, type PluginPromptContextAnswer, type PromptMatcher
 } from '@antumi/protocol'
 import { EventBreaker } from './plugin-event-queue'
+import { PluginNeverRan } from './plugin-process-slots'
 import { pluginContextBlocker, type PluginSendTarget } from './plugin-conversations'
 import type { PluginRateLimits } from './plugin-rate-limits'
 import type { PluginPromptContextTarget } from './plugin-service'
@@ -151,9 +152,10 @@ export class PluginPromptContext {
     let breaker = this.breakers.get(entry.id)
     if (!breaker) this.breakers.set(entry.id, breaker = new EventBreaker())
     const signal = AbortSignal.timeout(PROMPT_CONTEXT_MS)
-    // However the call goes, the send waits no longer than the signal.
+    // However the call goes, the send waits no longer than the signal, give or take what a call
+    // still waiting for its turn takes to say so.
     let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`没有在 ${PROMPT_CONTEXT_MS / 1000} 秒内补充上下文`)), PROMPT_CONTEXT_MS) })
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`没有在 ${PROMPT_CONTEXT_MS / 1000} 秒内补充上下文`)), PROMPT_CONTEXT_MS + 20) })
     try {
       const answer = await Promise.race([this.deps.ask(entry.id, conversationId, text, signal), late])
       breaker.success()
@@ -161,7 +163,7 @@ export class PluginPromptContext {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       this.log(`plugin ${entry.id} failed prompt context: ${message}`)
-      if (breaker.failure(message, this.now())) {
+      if (!(error instanceof PluginNeverRan) && breaker.failure(message, this.now())) {
         this.log(`plugin ${entry.id}: prompt context paused after repeated failures`)
         this.deps.changed()
       }

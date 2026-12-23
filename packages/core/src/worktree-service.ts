@@ -7,7 +7,9 @@ import { Rejection } from './rejection'
 import { originDefault } from './task-start'
 import { worktreeOwner } from './worktree-owner'
 import { keptLeftovers } from './worktree-leftovers'
-import { removeGitWorktree } from './git-workspaces'
+import { gitWorkspaces, removeGitWorktree } from './git-workspaces'
+import { externalWorktrees, systemTempDirs, type ExternalWorktree } from './external-worktrees'
+import { within } from './delegation-scope'
 import { gitTopLevel } from './workspace'
 import { deleteProvenWorktreeBranch, proveWorktreeBranch, sameWorktreePath } from './worktree-branch-clean'
 import type { CleanedWorktree } from './conversation-store'
@@ -16,6 +18,10 @@ import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './wo
 
 // Sizes are counted again once this old: a worktree grows as its task builds and installs.
 const SIZE_TTL_MS = 10 * 60 * 1000
+// Ones Antumi did not lay out mostly lie untouched, and there may be dozens: hours will do.
+const EXTERNAL_SIZE_TTL_MS = 6 * 60 * 60 * 1000
+// How often a long count says what it has so far.
+const SIZE_NOTICE_MS = 10 * 1000
 const PLANNING = '.planning'
 
 // What cleaning needs of the tasks: who owns a worktree, and letting go of it.
@@ -35,20 +41,26 @@ export type WorktreeTasks = {
 export type WorktreeConversations = {
   list(): Pick<Conversation, 'id' | 'taskId' | 'projectPaths' | 'chat' | 'agentCallId' | 'parentConversationId' | 'archivedAt' | 'updatedAt'>[]
   // Each delegation's worktree as the call records it: the member's conversation may not exist yet.
-  callWorktrees?(): { dir: string; id: string; parentId: string; conversationId: string; open: boolean }[]
+  callWorktrees?(): CallWorktree[]
   // Refuses, in the call's own order, if it was taken up since the list was read.
   confirmCallClosed?(callId: string): Promise<void>
   // Told once the folder is actually gone, never before.
   worktreeRemoved?(callId: string): Promise<void>
   // Every conversation, group members and squads' included, by the folders it works in.
-  all?(): Pick<Conversation, 'projectPaths' | 'archivedAt'>[]
+  all?(): Pick<Conversation, 'id' | 'taskId' | 'agentCallId' | 'squadRunId' | 'projectPaths' | 'archivedAt'>[]
   // An archived conversation's worktree is gone; taking a conversation that worked there out lays it out again.
   worktreeCleaned?(worktree: CleanedWorktree): void
   // Whether an archived conversation would lay a worktree out again on this branch of `repo`.
   archivedWorktrees?(repo: string, branch: string): boolean
 }
 
-type Folder = { dir: string; shortId: string; planning: boolean }
+// endedAt: when the call last changed, once it is over.
+export type CallWorktree = { dir: string; id: string; parentId: string; conversationId: string; open: boolean; endedAt: number }
+
+// The projects whose repositories are looked through for worktrees Antumi did not lay out.
+export type WorktreeProjects = { recent(): readonly string[]; tempDirs?: readonly string[] }
+
+type Folder = { dir: string; shortId: string; planning: boolean; external?: ExternalWorktree }
 
 // A linked worktree has a .git file pointing into its repo, where a repo has a .git folder.
 async function isWorktree(dir: string): Promise<boolean> {
@@ -184,6 +196,13 @@ async function diskUsage(root: string): Promise<number | null> {
   return Number(total)
 }
 
+// Whether a branch other than the worktree's own, here or on a remote, has the commit it has out:
+// the caller merged it, or there was nothing to merge.
+async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<boolean> {
+  const refs = await gitOrNull(dir, ['for-each-ref', '--contains', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes'])
+  return refs?.split('\n').some((ref) => !branch || (ref !== `refs/heads/${branch}` && ref.replace(/^refs\/remotes\/[^/]+\//, '') !== branch)) ?? false
+}
+
 export class WorktreeService {
   private readonly sizes = new Map<string, { bytes: number; at: number }>()
   private counting = false
@@ -199,7 +218,8 @@ export class WorktreeService {
     private readonly conversations: WorktreeConversations = { list: () => [] },
     private readonly now: () => number = Date.now,
     // The task's pull requests, for a worktree whose branch was merged on the host.
-    private readonly pullRequests: (taskId: string) => readonly PullRequestLink[] = () => []
+    private readonly pullRequests: (taskId: string) => readonly PullRequestLink[] = () => [],
+    private readonly projects: WorktreeProjects = { recent: () => [] }
   ) {
     this.roots = worktreeRoots(root)
   }
@@ -211,13 +231,15 @@ export class WorktreeService {
 
   // What git says of each worktree now; sizes are the last counted, and any missing or stale are
   // counted in the background, which says when it is done. With `conversationIds`, only theirs,
-  // and no count is started: that is a quick look before archiving or deleting them.
-  async list(conversationIds?: readonly string[]): Promise<ManagedWorktree[]> {
+  // and no count is started: that is a quick look before archiving or deleting them. With
+  // `external`, those of the user's projects that Antumi did not lay out as well.
+  async list(conversationIds?: readonly string[], external = false): Promise<ManagedWorktree[]> {
     if (conversationIds) {
       const ids = new Set(conversationIds)
       return this.inspectAll((each) => each.conversationId !== null && ids.has(each.conversationId))
     }
-    const worktrees = await this.inspectAll()
+    const own = await this.allFolders()
+    const worktrees = await this.inspectAll(undefined, external ? [...own, ...await this.externalFolders(own)] : own)
     // A squash changes commit IDs. Compare snapshots only for display, once per repo per list.
     const histories = new Map<string, Promise<string | null>>()
     await Promise.all(worktrees.map(async (worktree) => {
@@ -233,20 +255,24 @@ export class WorktreeService {
       const match = (await history)?.split('\n').find((line) => line.startsWith(tree + ' '))
       if (match) unmerged.matchingCommit = match.slice(tree.length + 1)
     }))
-    this.countSizes(worktrees.map((worktree) => worktree.path))
+    this.countSizes(worktrees)
     return worktrees
   }
 
   // Each is looked at again as it stands, so nothing that changed since the list was read goes.
   async clean(paths: readonly string[], deleteBranch = false): Promise<WorktreeCleanResult[]> {
     const asked = new Set([...paths.map((each) => path.normalize(each)), ...await Promise.all(paths.map((each) => realpath(each).catch(() => path.normalize(each))))])
-    const current = new Map((await this.inspectAll((each) => asked.has(each.dir) || asked.has(each.real))).map((worktree) => [worktree.path, worktree]))
+    const wanted = (each: { dir: string; real: string }) => asked.has(each.dir) || asked.has(each.real)
+    const own = await this.allFolders()
+    const found = await this.inspectAll(wanted, own)
+    if (found.length < paths.length) found.push(...await this.inspectAll(wanted, await this.externalFolders(own)))
+    const current = new Map(found.map((worktree) => [worktree.path, worktree]))
     // A folder as git lists it may go by its real path, through a link in the worktrees root's.
     const byReal = new Map(await Promise.all([...current.values()].map(async (worktree) => [await realpath(worktree.path).catch(() => worktree.path), worktree] as const)))
     const tasks = new Map(this.tasks.list().map((task) => [task.id, task]))
     const results: WorktreeCleanResult[] = []
     for (const requested of paths) {
-      // Only a worktree Antumi laid out, as the list found it, is ever removed.
+      // Only a linked worktree the list gives, Antumi's or one of the user's projects', is ever removed.
       const worktree = current.get(path.normalize(requested)) ?? byReal.get(await realpath(requested).catch(() => path.normalize(requested)))
       if (!worktree) {
         results.push({ path: requested, removed: false, reason: 'worktree-not-found' })
@@ -333,49 +359,93 @@ export class WorktreeService {
     return head ? { dir: await realpath(worktree.path).catch(() => worktree.path), repo, branch: worktree.branch, head } : null
   }
 
-  // The worktrees to clean of Antumi's own accord: no task's, planning checkout's or delegation's, but
-  // an archived conversation's put away before `before`, or one left by a deleted task or
-  // conversation untouched since then; and only if it provably holds nothing, ignored files included.
+  // The worktrees to clean of Antumi's own accord, untouched since `before`: an archived
+  // conversation's, one left by a deleted task or conversation, and a finished task's or an ended
+  // delegation's once its work is merged. Only if it provably holds nothing, ignored files included;
+  // never a planning checkout, nor one Antumi did not lay out.
   async idle(before: number): Promise<string[]> {
     const archivedAt = new Map(this.conversations.list().map((conversation) => [conversation.id, conversation.archivedAt]))
-    const all = this.conversations.all?.() ?? this.conversations.list()
+    const all = this.conversations.all?.() ?? this.conversations.list().map((conversation) => ({ ...conversation, squadRunId: null }))
+    const tasks = this.tasks.list()
+    const calls = new Map((this.conversations.callWorktrees?.() ?? []).map((call) => [call.id, call]))
     const idle: string[] = []
     for (const worktree of await this.inspectAll()) {
-      if (worktree.taskId || worktree.planning || worktree.agentCall) continue
-      const since = worktree.conversationId ? (worktree.conversationArchived ? archivedAt.get(worktree.conversationId) : null) : worktree.touchedAt
-      if (since == null || since > before || checkCleanWorktree(worktree, null)) continue
-      // Nor one a conversation the list leaves out still works in.
+      if (worktree.planning) continue
+      const task = worktree.taskId ? tasks.find((each) => each.id === worktree.taskId) ?? null : null
+      const call = worktree.agentCall ? calls.get(worktree.agentCall.id) : undefined
+      if ((worktree.taskId && !task) || (worktree.agentCall && !call)) continue
+      const since = task || call ? Math.max(task?.updatedAt ?? 0, call?.endedAt ?? 0, worktree.touchedAt)
+        : worktree.conversationId ? (worktree.conversationArchived ? archivedAt.get(worktree.conversationId) : null) : worktree.touchedAt
+      if (since == null || since > before || checkCleanWorktree(worktree, task)) continue
+      // Nor one a conversation the list leaves out still works in. The finished work's own does not
+      // count, nor does a member another conversation manages: cleaning refuses while either is at work.
       const real = await realpath(worktree.path).catch(() => worktree.path)
-      if (all.some((conversation) => conversation.archivedAt == null && conversation.projectPaths.includes(real))) continue
+      const finished = (conversation: (typeof all)[number]) => call ? conversation.id === call.conversationId
+        : task !== null && (conversation.taskId === task.id || Boolean(conversation.agentCallId || conversation.squadRunId))
+      if (all.some((conversation) => conversation.archivedAt == null && conversation.projectPaths.includes(real) && !finished(conversation))) continue
+      if (task && !(await this.taskMerged(worktree, task, tasks))) continue
+      if (call && !(await heldElsewhere(worktree))) continue
       if ((await keptLeftovers(worktree.path, worktree.repo))?.length !== 0) continue
       idle.push(worktree.path)
     }
     return idle
   }
 
+  // Whether a finished task's work in this worktree went in: into the branch it started from, by its
+  // pull request, or into origin's default branch. Not while a pull request of it is open, or a task
+  // still to do builds on it.
+  private async taskMerged(worktree: ManagedWorktree, task: Task, tasks: readonly Task[]): Promise<boolean> {
+    const { branch } = worktree
+    const project = task.repos.find((repo) => !repo.reference && repo.branch === branch && repo.worktreePath && sameWorktreePath(repo.worktreePath, worktree.path))
+    if (!branch || !project) return false
+    if (tasks.some((each) => each.status !== 'done' && each.status !== 'abandoned' && each.dependsOn.includes(task.id))) return false
+    const links = this.pullRequests(task.id).filter((link) => sameWorktreePath(link.repoPath, project.path) && link.headBranch === branch)
+    if (links.some((link) => link.status?.state !== 'merged' && link.status?.state !== 'closed')) return false
+    if (worktree.unmerged?.count === 0) return true
+    return !('deleted' in await proveWorktreeBranch(worktree.path, branch, project.start, project.startRef, links))
+  }
+
   // `wanted` picks by what is known before git is asked, as asking git of every worktree is slow.
-  private async inspectAll(wanted?: (owned: { dir: string; real: string; conversationId: string | null }) => boolean): Promise<ManagedWorktree[]> {
+  private async inspectAll(wanted?: (owned: { dir: string; real: string; conversationId: string | null }) => boolean, folders?: readonly Folder[]): Promise<ManagedWorktree[]> {
     const tasks = this.tasks.list()
     const listing = new Map(tasks.flatMap((task) => task.repos.flatMap((repo) => (repo.worktreePath ? [[repo.worktreePath, { taskId: task.id, repoPath: repo.path }] as const] : []))))
     const byShortId = new Map(tasks.map((task) => [shortTaskId(task.id), task.id]))
     // Conversations keep their projects by real path, and so do delegations their worktrees.
     const conversations = this.conversations.list()
     const calls = this.conversations.callWorktrees?.() ?? []
-    const [found, busy] = await Promise.all([this.allFolders(), this.tasks.inUse()])
+    const [found, busy] = await Promise.all([folders ?? this.allFolders(), this.tasks.inUse()])
     const owned = await Promise.all(found.map(async (folder) => {
-      const real = await realpath(folder.dir).catch(() => folder.dir)
+      const real = folder.external?.real ?? await realpath(folder.dir).catch(() => folder.dir)
       const entry = listing.get(folder.dir)
       const taskId = entry?.taskId ?? byShortId.get(folder.shortId) ?? null
       const call = taskId ? undefined : calls.find((each) => each.dir === real)
-      const conversation = taskId ? undefined : worktreeOwner(conversations.filter((each) => each.projectPaths.includes(real)), folder.shortId) ?? (call ? conversations.find((each) => each.id === call.conversationId) : undefined)
+      const conversation = taskId ? undefined : worktreeOwner(conversations.filter((each) => folder.external ? each.projectPaths.some((project) => within(real, project)) : each.projectPaths.includes(real)), folder.shortId) ?? (call ? conversations.find((each) => each.id === call.conversationId) : undefined)
       const agentCall = call ? { id: call.id, parentId: call.parentId, open: call.open } : null
       // A member's worktree is in use for as long as its call is open: its setup may be running there.
       const inUse = taskId !== null ? busy.has(taskId) : agentCall ? agentCall.open : conversation?.chat?.turn === 'running'
       const conversationArchived = !agentCall && conversation?.archivedAt != null
       return { folder, taskId, repoPath: entry?.repoPath, real, owner: { conversationId: conversation?.id ?? call?.conversationId ?? null, conversationArchived, agentCall, inUse } }
     }))
+    // The worktrees there are of each repository, asked once for them all.
+    const listed = new Map<string, Promise<string[]>>()
+    const linked = (repo: string) => {
+      const known = listed.get(repo) ?? gitWorkspaces(repo).then((entries) =>
+        Promise.all(entries.slice(1).filter((entry) => !entry.missing).map((entry) => realpath(entry.path).catch(() => entry.path))), () => [])
+      listed.set(repo, known)
+      return known
+    }
     return Promise.all(owned.filter(({ folder, real, owner }) => !wanted || wanted({ dir: folder.dir, real, conversationId: owner.conversationId }))
-      .map(async ({ folder, taskId, repoPath, owner }) => ({ ...(await this.inspect(folder, taskId, repoPath)), ...owner })))
+      .map(async ({ folder, real, taskId, repoPath, owner }) => {
+        const worktree = await this.inspect(folder, taskId, repoPath)
+        const nested = worktree.repo ? (await linked(worktree.repo)).filter((dir) => dir !== real && within(real, dir)).length : 0
+        return { ...worktree, ...(nested ? { nested } : {}), ...owner }
+      }))
+  }
+
+  private async externalFolders(own: readonly Folder[]): Promise<Folder[]> {
+    const known = new Set(await Promise.all(own.map(({ dir }) => realpath(dir).catch(() => dir))))
+    const found = await externalWorktrees(this.projects.recent(), known, this.roots.all(), this.projects.tempDirs ?? await systemTempDirs())
+    return found.map((external) => ({ dir: external.dir, shortId: '', planning: false, external }))
   }
 
   // Every root's, each looked in once however it is reached; one that is missing or unreadable, as
@@ -392,7 +462,7 @@ export class WorktreeService {
     return found
   }
 
-  private async inspect({ dir, planning }: Folder, taskId: string | null, repoPath: string | undefined): Promise<ManagedWorktree> {
+  private async inspect({ dir, planning, external }: Folder, taskId: string | null, repoPath: string | undefined): Promise<ManagedWorktree> {
     const [status, commonDir, gitDir] = await Promise.all([
       gitOrNull(dir, ['status', '--porcelain=v2', '--branch']),
       gitOrNull(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
@@ -416,6 +486,7 @@ export class WorktreeService {
       (link.status.state !== 'merged' || link.status.headSha === oid)) : undefined
     return {
       path: dir,
+      ...(external ? { place: external.place } : {}),
       repo,
       branch,
       taskId,
@@ -432,17 +503,21 @@ export class WorktreeService {
   }
 
   // One count at a time; a list read meanwhile gets the sizes known so far.
-  private countSizes(paths: readonly string[]): void {
-    const stale = paths.filter((dir) => {
+  private countSizes(worktrees: readonly Pick<ManagedWorktree, 'path' | 'place'>[]): void {
+    const stale = worktrees.filter(({ path: dir, place }) => {
       const known = this.sizes.get(dir)
-      return !known || this.now() - known.at > SIZE_TTL_MS
+      return !known || this.now() - known.at > (place ? EXTERNAL_SIZE_TTL_MS : SIZE_TTL_MS)
     })
     if (this.counting || stale.length === 0) return
     this.counting = true
     void (async () => {
-      for (const dir of stale) {
+      let told = Date.now()
+      for (const { path: dir } of stale) {
         const bytes = await diskUsage(dir)
         if (bytes !== null) this.sizes.set(dir, { bytes, at: this.now() })
+        if (Date.now() - told < SIZE_NOTICE_MS) continue
+        told = Date.now()
+        this.changed()
       }
     })().finally(() => {
       this.counting = false

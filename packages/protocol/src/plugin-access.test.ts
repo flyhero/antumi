@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { accessAdded, accessCovered, PLUGIN_ACCESS_SCOPES, PluginAccess, pluginAccessAdded, type PluginAccessAdded } from './plugin-access'
+import { accessAdded, accessCovered, PLUGIN_ACCESS_SCOPES, PluginAccess, pluginAccessAdded, withFirstScopes, type PluginAccessAdded } from './plugin-access'
+import { PluginInfo } from './plugin'
 
 const access = (value: unknown) => PluginAccess.parse(value)
 
 describe('plugin access lists', () => {
   it('defaults every list to empty and keeps the scope vocabulary fixed', () => {
     expect(access({})).toEqual({ antumi: [], network: [], files: [], processes: [] })
-    expect(PLUGIN_ACCESS_SCOPES).toEqual(['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify'])
+    expect(PLUGIN_ACCESS_SCOPES).toEqual(['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify', 'conversations:manage', 'tasks:edit', 'tools:refuse'])
   })
 
   it('accepts reasons with translations and refuses unknown or repeated scopes', () => {
@@ -63,6 +64,7 @@ describe('plugin access lists', () => {
 
   const empty = { antumi: [], network: [], files: [], processes: [] }
   const pack = (fields: { access?: unknown; entry?: boolean; mcpServers?: Array<{ name: string; main: string } | { name: string; url: string }> } = {}) => ({
+    id: 'acme.pack',
     ...(fields.access === undefined ? {} : { access: access(fields.access) }),
     ...(fields.entry ? { entry: { runtime: 'node', main: 'main.mjs' } } : {}),
     contributes: { ...(fields.mcpServers ? { mcpServers: fields.mcpServers } : {}) }
@@ -89,5 +91,29 @@ describe('plugin access lists', () => {
     expect(accessCovered(added, { ...added, network: [] })).toBe(false)
     expect(accessCovered(added, { ...added, mcpServers: [{ name: 'docs', url: 'https://b.example.com/mcp' }] })).toBe(false)
     expect(accessCovered({ ...empty, files: [{ path: '~/notes', mode: 'read' }] }, { ...empty, files: [{ path: '~/notes', mode: 'write' }] })).toBe(true)
+  })
+})
+
+describe('scopes across versions', () => {
+  const access = { antumi: [{ scope: 'tasks:read' as const }, { scope: 'tasks:edit' as const }], network: [], files: [], processes: [] }
+  const info = {
+    id: 'acme.board', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' as const }, problem: null, access,
+    update: { availability: 'available' as const, latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: { ...access, code: true as const } }
+  }
+
+  it('leaves a scope from a newer core out of a listing, never failing it', () => {
+    const later = { ...access, antumi: [...access.antumi, { scope: 'later:scope' }] }
+    const read = PluginInfo.parse({ ...info, access: later, update: { ...info.update, accessAdded: later } })
+    expect(read.access).toEqual(access)
+    expect(read.update?.accessAdded?.antumi).toEqual(access.antumi)
+    // A manifest stays strict: what is installed is what the user can be shown.
+    expect(PluginAccess.safeParse(later).success).toBe(false)
+  })
+
+  it('sends a client from before the later scopes only those it knows', () => {
+    const told = withFirstScopes(info)
+    expect(told.access.antumi).toEqual([{ scope: 'tasks:read' }])
+    expect(told.update.accessAdded).toMatchObject({ antumi: [{ scope: 'tasks:read' }], code: true })
+    expect(withFirstScopes({ access: undefined })).toEqual({ access: undefined })
   })
 })

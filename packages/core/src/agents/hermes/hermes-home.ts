@@ -188,9 +188,9 @@ export async function prepareHermesHome(stage: AgentStage, userHome = path.join(
   // on the new key waits until it is proved gone.
   const stale = provider ? await gatewayStaleState(home) : 'absent'
   if (stale !== 'absent') {
-    if (stale === 'unknown') throw new Rejection('provider-route-busy', '无法确认上一个服务商的网关是否已退出，请稍后再试')
+    if (stale === 'unknown') throw new Rejection('provider-route-busy', '无法确认上一个模型服务商的网关是否已退出，请稍后再试')
     if ((await stopPrivateGateway(home)) === 'kept') {
-      throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+      throw new Rejection('provider-route-busy', '上一个模型服务商的网关还没退出，请稍后再试')
     }
     await clearGatewayStale(home)
   }

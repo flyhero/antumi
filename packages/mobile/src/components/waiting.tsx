@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { ChevronUp, Shield } from 'lucide-react-native'
 import type { Conversation } from '@antumi/protocol'
+import { conversationRoute, useDiscussions } from '../discussions'
 import { t } from '../i18n'
 import { where } from '../labels'
 import { push } from '../navigation'
@@ -20,7 +21,8 @@ import { AgentTile, Button, confirmTap, tap } from './ui'
 export function useWaitingConversations(): Conversation[] {
   const conversations = useSession((s) => s.conversations)
   const tasks = useSession((s) => s.tasks)
-  return useMemo(() => waitingConversations(conversations, tasks), [conversations, tasks])
+  const discussions = useDiscussions((s) => s.discussions)
+  return useMemo(() => waitingConversations(conversations, tasks, discussions), [conversations, tasks, discussions])
 }
 
 // Allow or deny a plain approval in place, as the chat would; room: how many characters of a
@@ -44,13 +46,21 @@ function useCaller(conversation: Conversation): Conversation | undefined {
   return useSession((s) => conversation.parentConversationId ? s.conversations[conversation.parentConversationId] : undefined)
 }
 
-const open = (conversation: Conversation) => push({ name: 'chat', id: conversation.id })
+// A group chat's member is told by the group's title and its own name, and opens the group.
+function useGroup(conversation: Conversation | undefined): { title: string; member: string } | null {
+  const group = useDiscussions((s) => conversation?.discussionId ? s.discussions[conversation.discussionId] : undefined)
+  const member = group?.members.find((each) => each.conversationId === conversation?.id)
+  return group && member ? { title: group.title || t('untitled'), member: member.name } : null
+}
+
+const open = (conversation: Conversation) => push(conversationRoute(conversation.id))
 
 // One waiting conversation in the needs-you sheet.
 function NeedsYouCard({ conversation, onOpen }: { conversation: Conversation; onOpen: () => void }) {
   const theme = useTheme()
   const { quick, opens, busy, answer } = useQuickAnswer(conversation)
   const caller = useCaller(conversation)
+  const group = useGroup(conversation)
   const question = conversation.chat?.request?.kind === 'question'
   const command = requestIsCommand(conversation)
   const face = useSavedFace(conversation.profile?.id)
@@ -61,10 +71,10 @@ function NeedsYouCard({ conversation, onOpen }: { conversation: Conversation; on
         <Text style={[type.sectionLabel, { color: theme.waiting }]}>{question ? t('asksYou') : t('needsApproval')}</Text>
       </View>
       <View style={styles.titles}>
-        <Text style={[type.rowTitle, styles.strong, { color: theme.text }]} numberOfLines={1}>{conversation.title || t('untitled')}</Text>
+        <Text style={[type.rowTitle, styles.strong, { color: theme.text }]} numberOfLines={1}>{group?.title ?? (conversation.title || t('untitled'))}</Text>
         <View style={styles.meta}>
           <AgentTile agent={conversation.agent} face={face} />
-          <Text style={[type.meta, styles.flex, { color: theme.text3 }]} numberOfLines={1}>{caller ? waitingContext(conversation, caller) : where(conversation)}</Text>
+          <Text style={[type.meta, styles.flex, { color: theme.text3 }]} numberOfLines={1}>{group ? `${group.member} · ${waitingContext(conversation, undefined)}` : caller ? waitingContext(conversation, caller) : where(conversation)}</Text>
         </View>
       </View>
       {command ? (
@@ -84,7 +94,7 @@ function NeedsYouCard({ conversation, onOpen }: { conversation: Conversation; on
       ) : null}
       {quick || !(question && canOperate()) && !opens ? (
         <Pressable accessibilityRole="link" hitSlop={8} onPress={() => { tap(); onOpen() }} style={styles.link}>
-          <Text style={[type.rowSub, styles.strong, { color: theme.accent }]}>{t('openConversation')}</Text>
+          <Text style={[type.rowSub, styles.strong, { color: theme.accent }]}>{t(group ? 'openGroupChat' : 'openConversation')}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -100,6 +110,7 @@ export function NeedsYouBar({ bottom }: { bottom: number }) {
   // Answered the last one: nothing left to show.
   useEffect(() => { if (waiting.length === 0) setOpened(false) }, [waiting.length])
   const first = waiting[0]
+  const group = useGroup(first)
   if (!first) return null
   return (
     <>
@@ -107,7 +118,7 @@ export function NeedsYouBar({ bottom }: { bottom: number }) {
         style={({ pressed }) => [styles.bar, { bottom, backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadow, opacity: pressed ? 0.9 : 1 }]}>
         <StatusGlyph status="waiting" size={16} />
         <Text style={[type.rowSub, styles.strong, { color: theme.text }]}>{t('waitingOnYou', { count: waiting.length })}</Text>
-        <Text style={[type.rowSub, styles.flex, { color: theme.textMuted }]} numberOfLines={1}>{first.title || t('untitled')} · {requestText(first)}</Text>
+        <Text style={[type.rowSub, styles.flex, { color: theme.textMuted }]} numberOfLines={1}>{group ? `${group.title} · ${t('groupMemberSaid', { name: group.member, text: requestText(first) })}` : `${first.title || t('untitled')} · ${requestText(first)}`}</Text>
         <ChevronUp size={16} color={theme.text3} />
       </Pressable>
       {opened ? <NeedsYouSheet waiting={waiting} onClose={() => setOpened(false)} /> : null}

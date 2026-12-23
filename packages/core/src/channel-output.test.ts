@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_CHANNEL_ANSWER_CHARS } from '@antumi/protocol'
-import { channelMessages, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
+import { buildFeishuReplyCard, channelMessages, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
 
 describe('what is posted for an agent', () => {
   it('hides what looks like a secret, and the values it is told to', () => {
@@ -78,5 +78,63 @@ describe('what is posted for an agent', () => {
 
   it('reports that it hid something', () => {
     expect(channelMessages('slack', 'key ghp_abcdefghijklmnopqrstuvwxyz0123', { home: '/h', roots: [], hide: [] })).toEqual({ messages: ['key [已隐藏]'], redacted: true })
+  })
+
+  it('keeps a Feishu/Lark reply card to the answer alone unless execution stats are on', () => {
+    const card = buildFeishuReplyCard({
+      body: '这条链接复测正常。',
+      durationMs: 54_200,
+      usage: { input: 100_000, output: 1_500 },
+      metering: null,
+      totalTokens: 101_500,
+      toolCalls: 2,
+      toolSteps: [{ name: 'Read', title: 'src/auth.ts', status: 'done' }]
+    })
+    expect(card).toMatchObject({
+      schema: '2.0',
+      body: {
+        elements: [{ tag: 'markdown', content: '这条链接复测正常。' }]
+      }
+    })
+  })
+
+  it('builds a single Feishu/Lark reply card with collapsible tool process and context footer', () => {
+    const card = buildFeishuReplyCard({
+      body: '这条链接复测正常。',
+      durationMs: 54_200,
+      usage: { input: 100_000, output: 1_500 },
+      metering: {
+        models: [{ model: 'gemini', input: 100_000, output: 1_500, cacheRead: 98_000, cacheWrite: 0, cacheWrite1h: null, costUsd: null }],
+        calls: null,
+        callsEstimated: false,
+        reportedCostUsd: null
+      },
+      totalTokens: 101_500,
+      toolCalls: 2,
+      toolSteps: [
+        { name: 'Read', title: 'src/auth.ts', status: 'done' },
+        { name: 'Bash', title: 'pnpm test', status: 'done' }
+      ],
+      context: { used: 117_800, window: 1_000_000 },
+      cumulativeUsage: { input: 4_400_000, output: 34_800 },
+      showExecutionStats: true
+    })
+    expect(card).toMatchObject({
+      schema: '2.0',
+      config: { wide_screen_mode: true },
+      body: {
+        elements: [
+          { tag: 'markdown', content: '✅ **已完成 · 54.2s**' },
+          { tag: 'markdown', content: '这条链接复测正常。' },
+          {
+            tag: 'collapsible_panel',
+            expanded: false,
+            header: { title: { tag: 'plain_text', content: '📋 执行过程（2 次工具调用）' } },
+            elements: [{ tag: 'markdown', content: '1. **Read** `src/auth.ts` ✓\n2. **Bash** `pnpm test` ✓' }]
+          },
+          { tag: 'markdown', content: '上下文 117.8K/1M (12%) · 累计 ↑4.4M ↓34.8K · 缓存命中 98%', text_size: 'notation' }
+        ]
+      }
+    })
   })
 })

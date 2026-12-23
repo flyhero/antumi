@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Task, type ManagedWorktree } from '@antumi/protocol'
-import { formatBytes, groupWorktrees, worktreeRows, worktreeState, worktreeSummary } from './worktree-groups'
+import { externalPicked, formatBytes, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary } from './worktree-groups'
 
 const worktree = (name: string, overrides: Partial<ManagedWorktree> = {}): ManagedWorktree => ({
   path: `/antumi/worktrees/${name}/app`, repo: '/code/app', branch: `antumi/${name}`, taskId: null, planning: false,
@@ -71,5 +71,23 @@ describe('worktree groups', () => {
       ['cleanable', ['antumi/done']],
       ['attention', ['antumi/dirty']]
     ])
+  })
+
+  it('keeps what Antumi did not lay out in groups by place, never picked until the user does', () => {
+    const now = 100 * 24 * 60 * 60 * 1000
+    const outside = worktreeRows([
+      worktree('done', { taskId: 'done' }),
+      worktree('temp', { place: 'temp', touchedAt: now - 1000 }),
+      worktree('agent', { place: 'agent', locked: true }),
+      worktree('beside', { place: 'elsewhere' })
+    ], tasks)
+    expect(groupWorktrees(outside).map((group) => [group.id, group.rows.length])).toEqual([['cleanable', 1], ['elsewhere', 1], ['agent', 1], ['temp', 1]])
+    expect(outside.filter(pickedAtFirst).map((row) => row.worktree.branch)).toEqual(['antumi/done'])
+    expect(externalPicked(outside.filter((row) => row.blocker === null), now)).toEqual({ count: 2, recent: 1 })
+  })
+
+  it('says a worktree with others inside is kept for them', () => {
+    const [outer] = worktreeRows([worktree('outer', { nested: 2 })], {})
+    expect(outer && worktreeState(outer)).toEqual({ text: '里面还有 2 个 worktree', warn: true })
   })
 })

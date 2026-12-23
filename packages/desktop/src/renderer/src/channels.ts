@@ -38,6 +38,11 @@ export function useChannelOpenSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channel-connection-open') ?? false)
 }
 
+// Whether the owner can pair their account and be set apart from everyone else (Channel.owner, ChannelFields.ownerOpen).
+export function useChannelOwnerSupported(): boolean {
+  return useCore((state) => state.rpc?.features.includes('channel-owner') ?? false)
+}
+
 export function useChannelTaskProfileSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channel-task-profile') ?? false)
 }

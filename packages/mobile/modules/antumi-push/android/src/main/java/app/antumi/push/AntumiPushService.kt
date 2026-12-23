@@ -37,7 +37,7 @@ class AntumiPushService : PushService() {
     }
     val conversation = payload.optString("id")
     if (conversation.isEmpty()) return
-    if (version < 3 && PushStore.onScreen == conversation) return
+    if (version < 3 && conversation in PushStore.onScreen) return
     when (version) {
       1 -> PushNotifications.show(this, computer, conversation, payload.optString("alert"), payload.optString("title"))
       2 -> if (PushStore.read(this, computer)?.containsKey("endpoint") == true) {

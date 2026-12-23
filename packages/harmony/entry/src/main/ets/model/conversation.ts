@@ -51,6 +51,8 @@ export interface Conversation {
   nextEffort: string | null
   // The speed tier chosen for it ('default' is Standard); null for Codex's own default.
   nextServiceTier: string | null
+  // The account chosen for it; null follows the agent's active one.
+  nextAccount: string | null
   // When the turn under way began, for the list's timer; null when the core does not say.
   turnStartedAt: number | null
   // How the last turn this core saw ended ('completed', 'failed', …); null for none seen.
@@ -134,6 +136,7 @@ export function parseConversation(value: JsonValue | undefined): Conversation | 
     nextModel: chatOptions === null ? null : textOrNull(chatOptions['model']),
     nextEffort: chatOptions === null ? null : textOrNull(chatOptions['effort']),
     nextServiceTier: chatOptions === null ? null : textOrNull(chatOptions['serviceTier']),
+    nextAccount: chatOptions === null ? null : textOrNull(chatOptions['account']),
     turnStartedAt: chat === null ? null : numberOrNull(chat['turnStartedAt']),
     lastTurnState: lastTurn === null ? null : textOrNull(lastTurn['state']),
     profileId: profile === null ? null : textOrNull(profile['id']),
@@ -185,6 +188,7 @@ export function parseCachedConversation(value: JsonValue | undefined): Conversat
     nextModel: textOrNull(record['nextModel']),
     nextEffort: textOrNull(record['nextEffort']),
     nextServiceTier: textOrNull(record['nextServiceTier']),
+    nextAccount: textOrNull(record['nextAccount']),
     turnStartedAt: numberOrNull(record['turnStartedAt']),
     lastTurnState: textOrNull(record['lastTurnState']),
     profileId: textOrNull(record['profileId']),

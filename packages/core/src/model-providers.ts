@@ -33,6 +33,7 @@ const Saved = z.object({
   agents: z.array(AgentKind),
   // Absent in files written before them: none, and small jobs on the provider.
   headers: ProviderHeaders.optional(),
+  codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional(),
   newApiThreshold: NewApiThreshold.optional(),
   keyRef: z.string().nullable(),
@@ -200,7 +201,7 @@ export class ModelProviderStore {
   async probe(id: string): Promise<ModelProviderProbe> {
     this.require(id)
     const resolved = this.resolve(id)
-    if (!resolved) throw new Rejection('model-provider-key-missing', '这个服务商还没有填 API Key')
+    if (!resolved) throw new Rejection('model-provider-key-missing', '这个模型服务商还没有填 API Key')
     return probeModelProvider(resolved.provider, resolved.apiKey)
   }
 
@@ -219,7 +220,7 @@ export class ModelProviderStore {
   save(input: ModelProviderInput, options: { allowMissingKey?: boolean; id?: string } = {}): Promise<ModelProvider> {
     return this.serially(async () => {
       // Saving would write the file over with what was read of it, nothing: the providers in it, and their keys, gone.
-      if (this.unreadable) throw new Rejection('model-providers-unreadable', `读不了服务商配置文件 ${this.file}，为了不覆盖里面的服务商，暂时不能保存。修好或删除这个文件后重启 Antumi 再试`)
+      if (this.unreadable) throw new Rejection('model-providers-unreadable', `读不了模型服务商配置文件 ${this.file}，为了不覆盖里面的模型服务商，暂时不能保存。修好或删除这个文件后重启 Antumi 再试`)
       const previous = input.id === null ? null : this.require(input.id)
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)
@@ -232,7 +233,7 @@ export class ModelProviderStore {
       }
       const agents = [...new Set(input.agents)]
       for (const agent of agents) {
-        if (!providerWireFor(endpoints, agent)) throw new Rejection('model-provider-agent-unsupported', `${agentDescriptor(agent).label} 用不了这个服务商的接口`)
+        if (!providerWireFor(endpoints, agent)) throw new Rejection('model-provider-agent-unsupported', `${agentDescriptor(agent).label} 用不了这个模型服务商的接口`)
       }
       if (input.apiKey === null && !keyKept && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
       const now = Date.now()
@@ -254,9 +255,10 @@ export class ModelProviderStore {
         defaultModel: follows && input.defaultModel === preset.defaultModel ? null : input.defaultModel,
         smallModel: follows && input.smallModel === preset.smallModel ? null : input.smallModel,
         agents,
-        // An older client sends neither: what was saved stays.
+        // An older client omits these: what was saved stays.
         newApiThreshold: input.newApiThreshold === undefined ? previous?.newApiThreshold : input.newApiThreshold,
         headers: input.headers ?? previous?.headers ?? {},
+        codexWebSocket: Boolean(endpoints.openai?.responsesUrl && (input.codexWebSocket ?? previous?.codexWebSocket)),
         smallJobs: input.smallJobs ?? previous?.smallJobs ?? 'provider',
         keyRef, revision, createdAt: previous?.createdAt ?? now, updatedAt: now
       }
@@ -329,7 +331,7 @@ export class ModelProviderStore {
 
   private require(id: string): Saved {
     const saved = this.providers.find((each) => each.id === id)
-    if (!saved) throw new Rejection('model-provider-unknown', '没有这个服务商')
+    if (!saved) throw new Rejection('model-provider-unknown', '没有这个模型服务商')
     return saved
   }
 

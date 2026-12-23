@@ -11,11 +11,38 @@ export type TabProxy = {
 
 type Frame = { id?: number; method?: string; params?: unknown; sessionId?: string }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Chromium applies Emulation.setDeviceMetricsOverride's scale to CDP pointer coordinates too,
+// so Playwright's CSS-space coordinates need scaling down to match the shrunk view.
+export function scaleCdpInputParams(method: string, params: unknown, scale: number): unknown {
+  if (!(scale > 0 && scale < 1) || !isRecord(params)) return params
+  if (method === 'Input.dispatchMouseEvent' || method === 'Input.dispatchDragEvent') {
+    if (typeof params.x === 'number' && typeof params.y === 'number') {
+      return { ...params, x: params.x * scale, y: params.y * scale }
+    }
+    return params
+  }
+  if (method === 'Input.dispatchTouchEvent' && Array.isArray(params.touchPoints)) {
+    return {
+      ...params,
+      touchPoints: params.touchPoints.map((point) =>
+        isRecord(point) && typeof point.x === 'number' && typeof point.y === 'number'
+          ? { ...point, x: point.x * scale, y: point.y * scale }
+          : point
+      )
+    }
+  }
+  return params
+}
+
 // A CDP endpoint for one tab: Playwright sees a browser holding exactly that page, so it can
 // drive the tab with its own protocol while the app's windows and other tabs stay out of reach.
 // Browser-level methods are answered here; page-level ones go to the tab's debugger, child
 // sessions (a cross-site frame) included. The app itself opens no debugging port.
-export async function startTabProxy(webContents: WebContents): Promise<TabProxy> {
+export async function startTabProxy(webContents: WebContents, inputScale: () => number = () => 1): Promise<TabProxy> {
   const debug = webContents.debugger
   if (!debug.isAttached()) debug.attach('1.3')
   // Playwright takes a page's target to be its main frame, so the id must be Chromium's own.
@@ -101,7 +128,8 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
           browserLevel(id, method)
           return
         }
-        debug.sendCommand(method, params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
+        const forwarded = sessionId === rootSession ? scaleCdpInputParams(method, params ?? {}, inputScale()) : (params ?? {})
+        debug.sendCommand(method, forwarded, sessionId === rootSession ? undefined : sessionId).then(
           (result) => send({ id, sessionId, result }),
           (error: unknown) => send({ id, sessionId, error: { code: -32000, message: error instanceof Error ? error.message : String(error) } })
         )

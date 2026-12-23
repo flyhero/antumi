@@ -8,9 +8,8 @@ import { spawn } from 'node:child_process'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type OpenDialogOptions, type WebContents } from 'electron'
 import { z } from 'zod'
-import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, type CoreEndpoint } from '@antumi/protocol'
+import { agentDescriptor, AgentPreviewRef, connectRpc, coreUrl, decodePreviewRequestPath, PLUGIN_PAGE_SCHEME, PluginPageFiles, PREVIEW_MAX_BYTES, PREVIEW_TYPES, previewHtml, previewPolicy, isAgentKind, VISUALIZATION_SCHEME, type CoreEndpoint } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
-import { decodePreviewRequestPath } from '../shared/preview-path'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
@@ -26,6 +25,8 @@ import { BackendLocation, SaveBackendServer, sameLocation } from '../shared/back
 import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type WatchedBackendRef } from './watched-backends'
 import { popupWindowOptions, RequestPopup } from './request-popup'
 import { defaultIslandMode, islandDisplay } from './popup-placement'
+import { keepActualSize } from './fixed-zoom'
+import { trafficLights } from './traffic-lights'
 import { PanelWindows, parseDockPayload, parseHandoff, parsePanelCommands, parsePanelKind } from './panel-windows'
 import { panelWindowBounds, panelWindowHash, type PanelKind } from '../shared/panel-window'
 import { PanelBrowserContext, PanelQuote, PanelReceipt } from '../shared/panel-window'
@@ -34,6 +35,7 @@ import { WindowSlot } from './browser/window-slot'
 import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPlaces } from './browser/bookmark-import'
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
+import { openRegisteredApp } from './checkin-app'
 import { AppUpdater, InstallBlocked } from './app-update'
 import { bundleOf, leftovers, relaunchBundle, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
@@ -41,10 +43,9 @@ import { replaceMacBundle } from './mac-update-backend'
 import { VisualizationPages } from './visualization-pages'
 import { AgentPreviewPages } from './agent-preview-pages'
 import { PluginPageBundles } from './plugin-page-bundles'
+import { putWebFiles, rendererFolder } from './web-files'
 import { WallpaperStore } from './wallpaper-store'
 import { WALLPAPER_DIALOG_EXTENSIONS, WALLPAPER_SCHEME, MAX_WALLPAPER_BYTES } from '../shared/wallpaper'
-import { VISUALIZATION_SCHEME } from '../shared/visualization-policy'
-import { previewHtml } from './preview-html'
 import { VoiceApiKeySaveRequest, VoiceApiPreset, VoiceDownloadRequest, VoiceQuotaQueryRequest, VoiceTestApiRequest, VoiceTranscribeRequest } from '../shared/voice'
 import { VoiceService, isMainVoicePermissionAllowed } from './voice/voice-service'
 import { trashNativeRuleFile } from './native-rule-trash'
@@ -251,24 +252,6 @@ const voiceService = new VoiceService({
   }
 })
 
-const PREVIEW_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
-  '.avif': 'image/avif', '.bmp': 'image/bmp',
-  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'
-}
-// The page may style itself and run its own scripts, but reach nothing else: no network, no other
-// frames, no forms, no parent. The renderer's sandbox on the frame keeps it off the app too. The
-// frame has no origin of its own (sandboxed), so its files are named by scheme rather than 'self'.
-const previewPolicy = (source: string) => [
-  "default-src 'none'", `style-src ${source} 'unsafe-inline'`, `img-src ${source} data: blob:`, `font-src ${source} data:`,
-  `script-src ${source} 'unsafe-inline'`, `media-src ${source} data: blob:`, "connect-src 'none'", "frame-src 'none'",
-  "base-uri 'none'", "form-action 'none'"
-].join('; ')
-
-const PREVIEW_MAX_BYTES = 32 * 1024 * 1024
-
 function previewResponse(real: string, body: Buffer, source = `${PREVIEW_SCHEME}:`): Response {
   const type = PREVIEW_TYPES[extname(real).toLowerCase()] ?? 'application/octet-stream'
   const content = type.startsWith('text/html') ? previewHtml(body.toString('utf8')) : body
@@ -304,11 +287,6 @@ async function servePreview(request: Request): Promise<Response> {
 // Main stays thin: tasks, git and PTYs live in core/daemon, so the window
 // can close or crash without touching running agents. Browser tabs are the one exception, and
 // they are kept apart from the window for the same reason.
-// The lights sit in the middle of the title bar's row: the pane headers' height, or the lower title
-// bar of its own the renderer shows with the menu collapsed to icons (styles.css, window-frame.css).
-const TRAFFIC_LIGHTS = { x: 20, y: 19 }
-const COMPACT_TRAFFIC_LIGHTS = { x: 20, y: 13 }
-
 function createWindow(): void {
   // On macOS the sidebar and pane headers take the title bar's place; the renderer
   // mirrors this check (desktop-bridge applyTitleBar) to lay out around the lights.
@@ -321,7 +299,7 @@ function createWindow(): void {
     minHeight: 600,
     title: 'Antumi',
     titleBarStyle: insetTitleBar ? 'hidden' : 'default',
-    trafficLightPosition: insetTitleBar ? TRAFFIC_LIGHTS : undefined,
+    trafficLightPosition: insetTitleBar ? trafficLights(false, 1) : undefined,
     // Elsewhere the frame stays the system's, without Electron's stock menu bar: Antumi has no menu
     // of its own, and Alt still shows that one.
     autoHideMenuBar: !insetTitleBar,
@@ -371,6 +349,8 @@ function createWindow(): void {
   })
 }
 
+const interfaceFolder = (): string => rendererFolder({ packaged: app.isPackaged, resources: process.resourcesPath, main: __dirname })
+
 function loadRenderer(win: BrowserWindow, hash?: string): void {
   const owner = win.webContents.id
   // A visualization or a plugin page may run scripts, but cannot replace its sandbox with a remote
@@ -401,7 +381,7 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
   if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(hash ? `${process.env.ELECTRON_RENDERER_URL}#${hash}` : process.env.ELECTRON_RENDERER_URL)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})
+    void win.loadFile(join(interfaceFolder(), 'index.html'), hash ? { hash } : {})
   }
 }
 
@@ -478,6 +458,7 @@ function startWatchedBackend(): Promise<void> {
 
 const requestPopup = new RequestPopup(() => {
   const win = new BrowserWindow(popupWindowOptions(PRELOAD))
+  keepActualSize(win.webContents)
   loadRenderer(win, 'request-popup')
   return win
 })
@@ -485,6 +466,7 @@ const requestPopup = new RequestPopup(() => {
 const desktopPet = new DesktopPetWindow({
   create: () => {
     const win = new BrowserWindow(desktopPetWindowOptions(PRELOAD))
+    keepActualSize(win.webContents)
     loadRenderer(win, 'desktop-pet')
     return win
   },
@@ -547,7 +529,7 @@ const Bounds = z.object({ x: z.number().finite(), y: z.number().finite(), width:
 ipcMain.on('antumi:compact-title-bar', (event, compact: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender)
   if (!owner || process.platform !== 'darwin' || typeof compact !== 'boolean') return
-  owner.setWindowButtonPosition(compact ? COMPACT_TRAFFIC_LIGHTS : TRAFFIC_LIGHTS)
+  owner.setWindowButtonPosition(trafficLights(compact, event.sender.getZoomFactor()))
 })
 ipcMain.on('antumi:panel-shortcuts', (event, settings: unknown) => {
   if (event.sender !== mainWindow?.webContents) return
@@ -775,6 +757,15 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
   return true
 })
 
+// Opens the app the user checks in in, by the link its descriptor names (Windows only): the page never gives a link.
+// An empty scheme link only starts the client in the background or opens a web page, so the executable registered
+// for that scheme is launched directly first.
+ipcMain.handle('antumi:open-checkin-app', async (event, agent: unknown) => {
+  const url = typeof agent === 'string' && isAgentKind(agent) ? agentDescriptor(agent).nativeCheckin?.appUrl : undefined
+  if (!validVoiceSender(event) || process.platform !== 'win32' || !url) return false
+  return await openRegisteredApp(url, { openExternal: (target) => shell.openExternal(target) })
+})
+
 ipcMain.handle('antumi:core-endpoint', () => {
   // Not while an update stops core to replace its files.
   if (updater?.current().status !== 'installing') backend.restoreCore()
@@ -818,6 +809,17 @@ ipcMain.handle('antumi:put-dropped', async (_event, local: unknown) => {
   if (done.kind === 'ok') return { path: done.path }
   if (done.kind === 'too-large') return { error: uiText('Native.tooLargeToPut') }
   return { error: uiText('Native.couldNotPut', { detail: done.detail }) }
+})
+
+// The interface files of this app for a backend elsewhere to serve to browsers: their path there, what
+// went wrong as { error }, or null where the backend has its own.
+ipcMain.handle('antumi:web-files-put', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return null
+  await backend.start()
+  const done = await putWebFiles(backend, interfaceFolder())
+  if (!done) return null
+  if (done.kind === 'ok') return { path: done.path }
+  return { error: done.kind === 'too-large' ? uiText('Native.tooLargeToPut') : uiText('Native.couldNotPut', { detail: done.detail }) }
 })
 
 // A file dropped on the window, named as core reads it. Synchronous, as the drop's handler is.

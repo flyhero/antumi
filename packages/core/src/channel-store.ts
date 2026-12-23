@@ -12,7 +12,9 @@ const StoredData = ChannelFields.omit({ profileId: true, platform: true }).exten
   taskCards: TaskCards.nullable().optional().catch(null),
   tenant: z.string().nullable().catch(null),
   tenantName: z.string().nullable().catch(null),
-  botUserId: z.string().nullable().catch(null)
+  botUserId: z.string().nullable().catch(null),
+  // The paired owner, and the workspace and bot they paired with (channel-askers.ts).
+  owner: z.object({ user: z.string(), pairedAt: z.number(), tenant: z.string().nullable(), botUserId: z.string().nullable() }).nullable().optional().catch(null)
 })
 export type StoredChannel = z.infer<typeof StoredData> & { id: string; profileId: string; platform: ChannelPlatform; createdAt: number; updatedAt: number }
 
@@ -206,13 +208,15 @@ export class ChannelStore {
   }
 
   // Takes the question if the day still has room for it, counting and adding in one step so two at
-  // once cannot both take the last place. What was turned away does not count.
-  reserve(row: StoredRequest, limits: { perUser: number; total: number }, onAccepted: () => void = () => {}): 'ok' | 'user' | 'total' {
+  // once cannot both take the last place. What was turned away does not count, nor does what the
+  // owner asks, which no limit holds.
+  reserve(row: StoredRequest, limits: { perUser: number; total: number; owner?: string | null }, onAccepted: () => void = () => {}): 'ok' | 'user' | 'total' {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const count = (asker: string | null) => Number(this.db.prepare(`SELECT COUNT(*) AS n FROM channel_requests WHERE channel_id = ? AND day = ? AND state != 'refused' ${asker === null ? '' : 'AND asker = ?'}`)
         .get(...(asker === null ? [row.channelId, row.day] : [row.channelId, row.day, asker]))?.n ?? 0)
-      const verdict = count(row.asker) >= limits.perUser ? 'user' : count(null) >= limits.total ? 'total' : 'ok'
+      const verdict = row.asker === limits.owner ? 'ok'
+        : count(row.asker) >= limits.perUser ? 'user' : count(null) - (limits.owner ? count(limits.owner) : 0) >= limits.total ? 'total' : 'ok'
       this.insertRequest(verdict === 'ok' ? row : { ...row, state: 'refused', refusal: 'quota' })
       if (verdict === 'ok') onAccepted()
       this.db.exec('COMMIT')
@@ -280,7 +284,8 @@ export class ChannelStore {
 
   private delivery(id: string): ChannelRequest['delivery'] {
     const rows = this.db.prepare(`SELECT state, delivery_error FROM channel_outbox WHERE request_id = ?
-      AND op = 'post' AND COALESCE(json_extract(payload, '$.wecom.phase'), 'final') IN ('final', 'extra', 'notice') ORDER BY rowid`).all(id)
+      AND (op = 'post' OR (op = 'card' AND json_extract(payload, '$.cardId') IS NULL))
+      AND COALESCE(json_extract(payload, '$.wecom.phase'), 'final') IN ('final', 'extra', 'notice') ORDER BY rowid`).all(id)
     if (!rows.length) return undefined
     const sent = rows.filter((row) => row.state === 'sent').length
     const total = rows.length
@@ -363,6 +368,18 @@ export class ChannelStore {
 
   outboxSent(id: string, platformId: string | null): void {
     this.db.prepare('UPDATE channel_outbox SET state = \'sent\', platform_id = ? WHERE id = ?').run(platformId, id)
+  }
+
+  // Whether all of an answer was taken: what was queued as the question ended, not notices before it.
+  answerSent(request: StoredRequest): boolean {
+    return !this.db.prepare("SELECT 1 FROM channel_outbox WHERE request_id = ? AND op IN ('post', 'card') AND state != 'sent' AND created_at >= ? LIMIT 1").get(request.id, request.endedAt)
+  }
+
+  // The reaction a question's message now has from the bot, with the platform's id where it gives one.
+  lastReaction(requestId: string): { emoji: string; id: string | null } | null {
+    const row = this.db.prepare("SELECT * FROM channel_outbox WHERE request_id = ? AND op = 'react' AND state = 'sent' ORDER BY rowid DESC LIMIT 1").get(requestId)
+    const emoji = row ? this.outboxRow(row)?.payload.emoji : null
+    return row && emoji ? { emoji, id: row.platform_id == null ? null : String(row.platform_id) } : null
   }
 
   // Tried again at nextAt, or given up on.

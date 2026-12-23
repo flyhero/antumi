@@ -422,6 +422,8 @@ export function LinkBanner({ inset = false }: { inset?: boolean }) {
   const theme = useTheme()
   const status = useSession((s) => s.status)
   const computer = useSession(computerOf)
+  // Beside the keyboard the full help would leave a page no room for its content.
+  const tight = useKeyboardCovers() && inset
   if (!computer || status === 'online' || status === 'idle') return null
   const connecting = status === 'connecting'
   const text = connecting ? t('connecting') : status === 'revoked' ? t('revoked') : status === 'disconnected' ? t('disconnected')
@@ -434,8 +436,8 @@ export function LinkBanner({ inset = false }: { inset?: boolean }) {
       </View>
       {status === 'offline' ? (
         <>
-          <Text style={[type.caption, { color: theme.textMuted }]}>{t('offlineHint')}</Text>
-          <NetworkPermissionHelp />
+          {tight ? null : <Text style={[type.caption, { color: theme.textMuted }]}>{t('offlineHint')}</Text>}
+          {tight ? null : <NetworkPermissionHelp />}
           <Button label={t('retry')} onPress={() => void connect(computer.key)} style={styles.bannerButton} />
         </>
       ) : status === 'disconnected' ? <Button label={t('reconnect')} onPress={() => void connect(computer.key)} style={styles.bannerButton} />

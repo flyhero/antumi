@@ -316,7 +316,7 @@ core：ChannelService ─ 入站、提问、发件队列（已有）
 
 > 状态：已实现（2026-11-27），只对本地的假飞书验证过，没有在真实飞书上联调（见「待验证」3、6）。实现在 `core/src/channel-task-cards.ts`（`ChannelTaskCards`：投哪、画成什么样、每个按钮做什么）、`channel-cards.ts`（与平台无关的卡片和飞书卡片 JSON 2.0）、`channel-feishu.ts`（回调和发卡）。
 
-前提：接入开了 `taskCards` 并填了 `ownerUsers`，进展回报开着，平台描述的 `features.cards` 为真（飞书、Lark），core 有 `channel-task-cards`，开放平台订阅了卡片回调。不满足时只有第一节的文字回报，开始、验收都在 Antumi 里。
+前提：接入开了 `taskCards`，绑定了主人或填了 `ownerUsers`，进展回报开着，平台描述的 `features.cards` 为真（飞书、Lark），core 有 `channel-task-cards`，开放平台订阅了卡片回调。不满足时只有第一节的文字回报，开始、验收都在 Antumi 里。
 
 `taskCards` 有两个独立的部分：`start`（卡片上开始执行，带执行用的 Agent 和模型）和 `review`（卡片上验收和退回，谁能点）。两个都为空时，任务卡只显示状态，没有按钮。
 
@@ -349,7 +349,7 @@ core：ChannelService ─ 入站、提问、发件队列（已有）
 
 - 只信平台推来的操作人（飞书 `operator.open_id`、`tenant_key`），和接入的 `tenant` 比对。不是有权的人：回一个只给点击人看的提示（「只有主人能开始」），任务不动。
 - 令牌 30 天过期（飞书卡片发出 30 天后不能再交互）；任务状态已经变了（比如在 Antumi 里开始了），旧令牌一律作废，回「已经处理过了」。
-- `ownerUsers` 的 ID 取法和白名单一样：主人 @ 一次机器人，「没有权限」的回复或提问记录里有它。
+- 绑定过的主人（CHANNELS.md「认出主人」）不用填，和 `ownerUsers` 里的人一样能点。`ownerUsers` 的 ID 取法和白名单一样：主人 @ 一次机器人，「没有权限」的回复或提问记录里有它。
 
 ### 回调怎么走
 
@@ -370,7 +370,7 @@ core：ChannelService ─ 入站、提问、发件队列（已有）
 
 ### 开始执行
 
-- 执行设置就是任务自己的：Agent、模型、推理强度、服务商都在 Antumi 的任务详情里，卡片上的「开始执行」按任务当时的设置开跑，和在 Antumi 里点开始一样。接入里不另设：只能选 Agent 的设置既不完整，又和任务的重复。
+- 执行设置就是任务自己的：Agent、模型、推理强度、模型服务商都在 Antumi 的任务详情里，卡片上的「开始执行」按任务当时的设置开跑，和在 Antumi 里点开始一样。接入里不另设：只能选 Agent 的设置既不完整，又和任务的重复。
 - 从消息建的任务，`createChannelTask` 时就填上 Agent：取 `latestStartedAgent`（你最近一次开工用的 Agent，和桌面端新建任务的默认值同一条规则，只认本机检测到的），主人可以先在任务详情里改。不让聊天里的智能体选：它被同事的话驱动，用哪个 Agent、花谁的额度是主人的事。
 - 权限模式按本机的「无人值守」设置（`conversations.unattendedStartMode`，见 `main.ts` 的 `validateSourceTaskProposal`）。主人不在电脑前，Agent 若要审批就会等着，所以界面上说明这一点。不像自动开的任务那样要求项目配好交付检查：主人点了开始，和在 Antumi 里点一样。
 - 动作：任务没有 Agent 时（旧任务）先补上默认的，再 `TaskService.start`。开不了（Agent 没装、依赖没完成、项目不在了）：卡片上写「没能开始：<本地化的原因>，请在 Antumi 里处理」，只给原因代码，不给本机诊断。

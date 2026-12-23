@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Task, type PullRequestLink, type PullRequestStatus, type TaskStatus } from '@antumi/protocol'
-import { WorktreeService, type WorktreeTasks } from './worktree-service'
+import { WorktreeService, type WorktreeConversations, type WorktreeTasks } from './worktree-service'
 import { deleteProvenWorktreeBranch } from './worktree-branch-clean'
 import { WorktreeRoots } from './worktree-roots'
 
@@ -444,7 +444,7 @@ describe('WorktreeService', () => {
     ]
     // A group chat member the list leaves out still works in the one left behind by its own name.
     let memberArchivedAt: number | null = null
-    const all = () => [...conversations, { projectPaths: [realpathSync(kept)], archivedAt: memberArchivedAt }]
+    const all = () => [...conversations, { id: id('9'), projectPaths: [realpathSync(kept)], archivedAt: memberArchivedAt }]
     const worktrees = new WorktreeService(root, hooks, () => {}, { list: () => conversations, all })
     expect(await worktrees.idle(500)).toEqual([old])
     expect((await worktrees.idle(Date.now() + 60_000)).sort()).toEqual([old, orphan, recent].sort())
@@ -459,7 +459,7 @@ describe('WorktreeService', () => {
     const confirmed: string[] = []
     const removed: string[] = []
     // The call records its worktree before the member's conversation exists: attribution needs no conversation.
-    const source = { list: () => [], callWorktrees: () => [{ dir: realpathSync(member), id: 'call-m', parentId: id('p'), conversationId: id('m'), open }],
+    const source = { list: () => [], callWorktrees: () => [{ dir: realpathSync(member), id: 'call-m', parentId: id('p'), conversationId: id('m'), open, endedAt: 1 }],
       confirmCallClosed: async (callId: string) => { confirmed.push(callId) }, worktreeRemoved: async (callId: string) => { removed.push(callId) } }
     const worktrees = new WorktreeService(root, hooks, () => {}, source)
     expect((await worktrees.list()).find((each) => each.path === member)).toMatchObject({ conversationId: id('m'), agentCall: { id: 'call-m', parentId: id('p'), open: true }, inUse: true })
@@ -498,12 +498,122 @@ describe('WorktreeService', () => {
 
     const worktrees = new WorktreeService(roots, hooks, () => {})
     expect((await worktrees.list()).map((each) => each.path).sort()).toEqual([before, after].sort())
-    expect(await worktrees.idle(Date.now() + 60_000)).toEqual([after])
+    expect((await worktrees.idle(Date.now() + 60_000)).sort()).toEqual([after, before].sort())
     expect((await worktrees.clean([after, before, mine])).map((result) => [result.path, result.removed, result.reason])).toEqual([
       [after, true, null], [before, true, null], [mine, false, 'worktree-not-found']
     ])
     expect([path.dirname(after), path.dirname(before)].map(existsSync)).toEqual([false, false])
     expect([picked, root, mine].map(existsSync)).toEqual([true, true, true])
     expect(existsSync(unmounted)).toBe(false)
+  })
+
+  const commit = (at: string, name: string) => {
+    writeFileSync(path.join(at, name), name)
+    git(at, 'add', name)
+    git(at, 'commit', '-qm', name)
+  }
+  const later = () => Date.now() + 60_000
+
+  it('finds a finished task\'s worktree idle once its work is merged, and nothing still depends on it', async () => {
+    const merged = completed('a1')
+    const open = completed('a2')
+    const inReview = task('a3', 'review', worktree('a3'))
+    commit(merged.at, 'merged')
+    commit(open.at, 'open')
+    const worktrees = service()
+    expect(await worktrees.idle(later())).toEqual([])
+    git(app, 'merge', '-q', '--ff-only', 'antumi/a1')
+    git(app, 'push', '-q', 'origin', 'main')
+    expect(await worktrees.idle(later())).toEqual([merged.at])
+    // Finished, or last touched, since then.
+    expect(await worktrees.idle(Date.now() - 60_000)).toEqual([])
+    inReview.dependsOn.push(merged.done.id)
+    expect(await worktrees.idle(later())).toEqual([])
+    inReview.status = 'done'
+    expect(await worktrees.idle(later())).toContain(merged.at)
+    writeFileSync(path.join(merged.at, 'left'), 'mine')
+    expect(await worktrees.idle(later())).not.toContain(merged.at)
+  })
+
+  it('goes by a finished task\'s pull request, and by who else works in its worktree', async () => {
+    const { at, done } = completed('a1')
+    commit(at, 'work')
+    const status: PullRequestStatus = { state: 'open', headSha: git(at, 'rev-parse', 'HEAD'), base: 'main', draft: false, title: 'work', mergeable: 'unknown',
+      checks: [], reviews: [], comments: [], mergedAt: null, updatedAt: 1 }
+    const link: PullRequestLink = { taskId: done.id, repoPath: app, repo: { host: 'github', owner: 'o', name: 'r' }, headBranch: 'antumi/a1', base: 'main', number: 7,
+      url: 'https://github.com/o/r/pull/7', status, problem: null, fetchedAt: 1, refreshing: false }
+    const conversation = { projectPaths: [realpathSync(at)], archivedAt: null }
+    let all: ReturnType<NonNullable<WorktreeConversations['all']>> = [
+      { id: id('c1'), taskId: done.id, ...conversation }, { id: id('c2'), taskId: null, agentCallId: id('ca'), ...conversation }
+    ]
+    const worktrees = new WorktreeService(root, hooks, () => {}, { list: () => [], all: () => all }, undefined, () => [link])
+    expect(await worktrees.idle(later())).toEqual([])
+    link.status = null
+    expect(await worktrees.idle(later())).toEqual([])
+    // Squashed on the host: no branch here has the commit.
+    link.status = { ...status, state: 'merged', mergedAt: 1 }
+    expect(await worktrees.idle(later())).toEqual([at])
+    all = [...all, { id: id('c3'), taskId: null, ...conversation }]
+    expect(await worktrees.idle(later())).toEqual([])
+  })
+
+  it('finds an ended delegation\'s worktree idle once another branch has its commits', async () => {
+    const member = worktree('b1')
+    commit(member, 'work')
+    const call = { dir: realpathSync(member), id: 'call', parentId: id('p'), conversationId: id('b1'), open: true, endedAt: 1 }
+    const all = [{ id: id('b1'), taskId: null, projectPaths: [realpathSync(member)], archivedAt: null }]
+    const worktrees = new WorktreeService(root, hooks, () => {}, { list: () => [], all: () => all, callWorktrees: () => [call] })
+    git(app, 'merge', '-q', '--ff-only', 'antumi/b1')
+    expect(await worktrees.idle(later())).toEqual([])
+    call.open = false
+    expect(await worktrees.idle(later())).toEqual([member])
+    // Its own branch pushed as it is says nothing of a merge.
+    commit(member, 'more')
+    git(member, 'push', '-q', 'origin', 'antumi/b1')
+    expect(await worktrees.idle(later())).toEqual([])
+  })
+
+  it('lists the projects\' other worktrees only when asked, by where they are, and cleans one asked for', async () => {
+    const own = worktree('d')
+    const temp = path.join(dir, 'temp')
+    const add = (at: string, branch: string) => {
+      git(app, 'worktree', 'add', '-q', '-b', branch, at, 'origin/main')
+      return realpathSync(at)
+    }
+    const agent = add(path.join(app, '.claude', 'worktrees', 'agent-1'), 'agent')
+    const thrown = add(path.join(temp, 'check', 'app'), 'check')
+    const beside = add(path.join(dir, 'app-fix'), 'fix')
+    const dirty = add(path.join(dir, 'app-dirty'), 'dirty')
+    writeFileSync(path.join(dirty, 'new'), 'mine')
+    const gone = add(path.join(dir, 'app-gone'), 'gone')
+    rmSync(gone, { recursive: true })
+    const held = { id: id('c'), projectPaths: [path.join(realpathSync(dirty), 'packages')], archivedAt: null, updatedAt: 1 }
+    const worktrees = new WorktreeService(root, hooks, () => {}, { list: () => [held] }, undefined, undefined,
+      // The same repository by two of its folders, and one git cannot read.
+      { recent: () => [app, beside, path.join(dir, 'nowhere')], tempDirs: [realpathSync(temp)] })
+    expect((await worktrees.list()).map((each) => [each.path, each.place])).toEqual([[own, undefined]])
+    expect(new Map((await worktrees.list(undefined, true)).map((each) => [realpathSync(each.path), each.place]))).toEqual(new Map([
+      [realpathSync(own), undefined], [agent, 'agent'], [thrown, 'temp'], [beside, 'elsewhere'], [dirty, 'elsewhere']
+    ]))
+    expect((await worktrees.list(undefined, true)).find((each) => realpathSync(each.path) === dirty)).toMatchObject({ conversationId: held.id, changes: 1 })
+    // Never of Antumi's own accord.
+    expect(await worktrees.idle(later())).toEqual([own])
+    expect((await worktrees.clean([beside, dirty, app])).map((result) => [result.removed, result.reason])).toEqual([
+      [true, null], [false, 'conversation-open'], [false, 'worktree-not-found']
+    ])
+    expect([beside, dirty, app].map(existsSync)).toEqual([false, true, true])
+    expect(git(app, 'branch', '--list', 'fix')).toContain('fix')
+  })
+
+  it('keeps a worktree with another inside it, which git would delete with the ignored folder it is in', async () => {
+    const outer = worktree('d')
+    writeFileSync(path.join(app, '.git', 'info', 'exclude'), '.claude/worktrees/\n')
+    const inner = path.join(outer, '.claude', 'worktrees', 'agent-1')
+    git(outer, 'worktree', 'add', '-q', '-b', 'agent', inner, 'origin/main')
+    writeFileSync(path.join(inner, 'new'), 'mine')
+    const worktrees = service()
+    expect((await worktrees.list())[0]).toMatchObject({ path: outer, changes: 0, nested: 1 })
+    expect(await worktrees.clean([outer])).toEqual([{ path: outer, removed: false, reason: 'worktree-nested' }])
+    expect(existsSync(path.join(inner, 'new'))).toBe(true)
   })
 })

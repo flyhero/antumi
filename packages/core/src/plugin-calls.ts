@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
+import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCheckinClaim, type PluginCheckinInspection, type PluginCheckinReceipt, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginQuotaReading, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -8,7 +8,10 @@ import type { PluginData } from './plugin-data'
 import type { PluginEventTarget } from './plugin-events'
 import type { PluginHost } from './plugin-host'
 import { packagePath } from './plugin-package'
-import type { PluginHostCall, PluginProcess } from './plugin-process'
+import { masked } from './plugin-runs'
+import type { PluginCheckinTarget } from './plugin-checkins'
+import type { PluginHostAccess, PluginProcess, PluginSendGate } from './plugin-process'
+import type { PluginQuotaTarget } from './plugin-quotas'
 import type { PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
 import { readStyleFiles } from './plugin-style-files'
@@ -20,10 +23,16 @@ const VIEW_CALL_MS = 20_000
 // An `@` search answers as the user types: a call, waiting included, ends within this.
 const MENTION_CALL_MS = 5000
 const MAX_PLUGIN_MENTION_CALLS = 2
+// An agent waits on a tool: a call, waiting for its turn included, ends within this.
+const TOOL_CALL_MS = 60_000
+const MAX_PLUGIN_TOOL_CALLS = 2
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
-export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'record' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
+// An enabled plugin asked before agents act, as PluginBeforeTool matches it.
+export type PluginBeforeToolTarget = { id: string; name: string; declaration: PluginBeforeToolDeclaration }
+
+export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
 // host, data and settings: the host channel, each plugin's data and its settings (features
 // plugin-host and plugin-settings). Without them calls carry no context and offer no host.
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
@@ -31,13 +40,13 @@ export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'r
 export type PluginCallsOptions = {
   host?: PluginHost
   data?: Pick<PluginData, 'refresh' | 'filesDirectory'>
-  settings?: Pick<PluginSettingsStore, 'values' | 'secrets'>
+  settings?: Pick<PluginSettingsStore, 'values' | 'secrets' | 'missing'>
   targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null
   browser?: Pick<BrowserService, 'pluginSession'>
 }
 
 // What runs in an enabled plugin's files once loaded: its pages and their calls, its style files,
-// and its backend's views, commands, mentions, prompt context, events and schedules, each checked
+// and its backend's views, commands, mentions, tools, prompt context, quotas, check-ins, events and schedules, each checked
 // against its manifest and bounded per plugin. It only reads the registry, but for the last
 // interface language a client used.
 export class PluginCalls {
@@ -46,6 +55,7 @@ export class PluginCalls {
   // View calls in flight per plugin, by what they fetch: an identical request joins the one running.
   private readonly viewCalls = new Map<string, Map<string, Promise<{ view: PluginView }>>>()
   private readonly mentionCalls = new Map<string, PluginCallSlots>()
+  private readonly toolCalls = new Map<string, PluginCallSlots>()
   private readonly host?: PluginHost
   private readonly data?: PluginCallsOptions['data']
   private readonly settings?: PluginCallsOptions['settings']
@@ -62,8 +72,7 @@ export class PluginCalls {
 
   private page(id: string, page: string) {
     if (this.registry.closing) throw new Error('插件服务正在关闭')
-    const record = this.registry.record(id)
-    if (!record.enabled) throw new Error('插件已停用')
+    const record = this.registry.onRecord(id)
     // A frame view is framed as a page is, by its id.
     const frame = record.manifest.contributes.views?.find((view) => view.id === page && view.render === 'frame')
     const declaration = record.manifest.contributes.pages.find((entry) => entry.id === page) ?? (frame?.entry ? { entry: frame.entry } : undefined)
@@ -76,9 +85,8 @@ export class PluginCalls {
   // The themes and palettes the plugin declares, for a client to take in (feature plugin-styles).
   async styleFiles(id: string): Promise<PluginStyleFiles> {
     try {
-      const record = this.registry.record(id)
       // Held off while it is off or refused, as its other contributions are.
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       const problem = this.registry.problem(id)
       if (problem) throw new Error(problem)
       return await readStyleFiles(this.registry.directoryOf(record), record.manifest.contributes)
@@ -168,16 +176,16 @@ export class PluginCalls {
   }
 
   // The host channel for one plugin's call, checked against its installed manifest.
-  private hostFor(manifest: PluginManifest): PluginHostCall | undefined {
+  private hostFor(manifest: PluginManifest): PluginHostAccess | undefined {
     const host = this.host
-    return host ? (method, params, signal) => host.call({ manifest, signal }, method, params) : undefined
+    return host ? { methods: host.methods, call: (method, params, signal) => host.call({ manifest, signal }, method, params) } : undefined
   }
 
   // The enabled plugins with a process to call, and what each SDK announced it answers: what
   // PluginEvents works out its subscriptions and schedules from.
   eventTargets(): PluginEventTarget[] {
     return this.registry.plugins.flatMap((record) => {
-      const process = record.enabled ? this.registry.process(record.manifest.id) : undefined
+      const process = this.registry.isOn(record) ? this.registry.process(record.manifest.id) : undefined
       return process ? [{ id: record.manifest.id, manifest: record.manifest, features: process.announced, ...(process.handledEvents ? { events: process.handledEvents } : {}) }] : []
     })
   }
@@ -185,7 +193,7 @@ export class PluginCalls {
   // An enabled plugin's manifest, started or not.
   enabledManifest(id: string): PluginManifest | null {
     const record = this.registry.find(id)
-    return record?.enabled ? record.manifest : null
+    return record && this.registry.isOn(record) ? record.manifest : null
   }
 
   // The enabled plugins declaring promptContext with a process to ask, less one whose SDK said it
@@ -193,7 +201,7 @@ export class PluginCalls {
   promptContextTargets(): PluginPromptContextTarget[] {
     return this.registry.plugins.flatMap((record) => {
       const declaration = record.manifest.contributes.promptContext
-      const process = record.enabled && declaration ? this.registry.process(record.manifest.id) : undefined
+      const process = this.registry.isOn(record) && declaration ? this.registry.process(record.manifest.id) : undefined
       if (!declaration || !process || (process.announced && !process.announced.includes('context'))) return []
       return [{ id: record.manifest.id, name: record.manifest.name ?? record.manifest.id, declaration }]
     })
@@ -204,14 +212,28 @@ export class PluginCalls {
     return this.backendCall(id, (runtime, context, host) => runtime.call('context', { conversationId, text, context }, signal, undefined, undefined, host))
   }
 
+  // The enabled plugins to ask before an agent acts, told apart as promptContextTargets does.
+  beforeToolTargets(): PluginBeforeToolTarget[] {
+    return this.registry.plugins.flatMap((record) => {
+      const declaration = record.manifest.contributes.beforeTool
+      const process = this.registry.isOn(record) && declaration ? this.registry.process(record.manifest.id) : undefined
+      if (!declaration || !process || (process.announced && !process.announced.includes('beforeTool'))) return []
+      return [{ id: record.manifest.id, name: record.manifest.name ?? record.manifest.id, declaration }]
+    })
+  }
+
+  // Something an agent is about to do; PluginBeforeTool bounds it with signal.
+  askBeforeTool(id: string, call: PluginToolCall, signal: AbortSignal): Promise<PluginBeforeToolAnswer> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('beforeTool', { ...call, context }, signal, undefined, undefined, host))
+  }
+
   // An `@` source searched, or the item picked from it: one the plugin declares, about a
   // conversation it can read when one is named. Two run per plugin; the rest wait, a newer search
   // of a source replacing one of it still waiting. Waiting included, it ends within MENTION_CALL_MS.
   async mention(id: string, request: PluginMentionRequest, locale?: InterfaceLanguage): Promise<PluginMentionAnswer> {
     let release: (() => void) | undefined
     try {
-      const record = this.registry.record(id)
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       if (!record.manifest.contributes.mentions?.some((source) => source.id === request.source)) throw new Error('插件没有声明这个引用来源')
       // Unknown until core first starts it; its handshake then refuses what it does not answer.
       const announced = this.registry.process(id)?.announced
@@ -239,6 +261,96 @@ export class PluginCalls {
     }
   }
 
+  // The tools an enabled, loaded plugin gives agents, less those of one whose SDK said it answers
+  // none (unknown until its first start, which counts as might).
+  toolsOf(id: string): readonly PluginTool[] {
+    const process = this.registry.process(id)
+    if (!process || (process.announced && !process.announced.includes('tool'))) return []
+    return this.enabledManifest(id)?.contributes.tools ?? []
+  }
+
+  // One of those an agent called (PluginTools checks the conversation may use it). Two run per
+  // plugin and the rest wait, all within TOOL_CALL_MS. The plugin is told the conversation only when
+  // it may read it. What it throws goes to the agent, so the secrets it was given are masked in it.
+  async tool(id: string, name: string, args: PluginToolArgs, conversationId: string, ended?: AbortSignal): Promise<PluginToolResult> {
+    let release: (() => void) | undefined
+    try {
+      const { manifest } = this.registry.onRecord(id)
+      if (!manifest.contributes.tools?.some((tool) => tool.name === name)) throw new Error('插件没有声明这个工具')
+      const readable = this.targets?.(manifest, { kind: 'conversation', id: conversationId }) === null
+      const signal = AbortSignal.any([AbortSignal.timeout(TOOL_CALL_MS), ...(ended ? [ended] : [])])
+      const slots = this.toolCalls.get(id) ?? new PluginCallSlots(MAX_PLUGIN_TOOL_CALLS)
+      this.toolCalls.set(id, slots)
+      try { release = await slots.acquire(null, signal) }
+      finally { if (!release && slots.idle) this.toolCalls.delete(id) }
+      return await this.backendCall(id, async (runtime, context, host) => {
+        try { return await runtime.call('tool', { name, args, ...(readable ? { conversationId } : {}), context }, signal, undefined, undefined, host) }
+        catch (error) { throw new Error(masked(error instanceof Error ? error.message : String(error), Object.values(context.secrets))) }
+      })
+    } finally {
+      if (release) {
+        release()
+        if (this.toolCalls.get(id)?.idle) this.toolCalls.delete(id)
+      }
+    }
+  }
+
+  // The quotas of the enabled plugins, told apart as promptContextTargets does, less those of one
+  // that still lacks a setting it requires.
+  quotaTargets(): PluginQuotaTarget[] {
+    const store = this.settings
+    return this.registry.plugins.flatMap(({ manifest }) => {
+      const { quotas = [], settings = [] } = manifest.contributes
+      const process = quotas.length > 0 && this.enabledManifest(manifest.id) ? this.registry.process(manifest.id) : undefined
+      if (!store || !process || (process.announced && !process.announced.includes('quota')) || store.missing(manifest.id, settings)) return []
+      const given = JSON.stringify([store.values(manifest.id, settings), store.secrets(manifest.id)])
+      return quotas.map(({ id }) => ({ plugin: manifest.id, id, process, settings: given }))
+    })
+  }
+
+  // One of those read; PluginQuotas bounds it with signal.
+  readQuota(id: string, quota: string, signal: AbortSignal): Promise<PluginQuotaReading> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('quota', { id: quota, context }, signal, undefined, undefined, host))
+  }
+
+  // The check-ins of the plugins whose quotas are read, told apart as those are. The declaration is
+  // everything the user's consent rests on beyond the account and the settings: a version that
+  // differs in any of it is asked about again.
+  checkinTargets(): PluginCheckinTarget[] {
+    const quotas = this.quotaTargets()
+    return this.registry.plugins.flatMap(({ manifest }) => {
+      const { checkins = [], settings = [] } = manifest.contributes
+      return checkins.flatMap((checkin): PluginCheckinTarget[] => {
+        const read = quotas.find((quota) => quota.plugin === manifest.id && quota.id === checkin.target.quota)
+        const announced = this.registry.process(manifest.id)?.announced
+        if (!read || (announced && !(announced.includes('checkinInspect') && announced.includes('checkinClaim')))) return []
+        const { antumi, network, files, processes, networkFromSettings = false } = manifest.access ?? { antumi: [], network: [], files: [], processes: [] }
+        const declaration = JSON.stringify([
+          'manual', checkin.id, checkin.target.quota, checkin.timeZone, networkFromSettings,
+          antumi.map(({ scope }) => scope).sort(), [...network].sort(), files.map(({ path, mode }) => `${mode} ${path}`).sort(), [...processes].sort(), [...manifest.env].sort(),
+          settings.map(({ key, type }) => `${type} ${key}`).sort()
+        ])
+        return [{ plugin: manifest.id, id: checkin.id, quota: checkin.target.quota, timeZone: checkin.timeZone, process: read.process, settings: read.settings, declaration }]
+      })
+    })
+  }
+
+  // One of those looked up; PluginCheckins bounds it with signal.
+  inspectCheckin(id: string, checkin: string, signal: AbortSignal): Promise<PluginCheckinInspection> {
+    return this.backendCall(id, async (runtime, context, host) => {
+      const answer = await runtime.call('checkinInspect', { id: checkin, context }, signal, undefined, undefined, host)
+      return { ...answer, message: shownMessage(answer.message, [...Object.values(context.secrets), answer.subject ?? '']) }
+    })
+  }
+
+  // One of those claimed, sent only as gate lets it (PluginCheckins).
+  claimCheckin(id: string, checkin: string, claim: PluginCheckinClaim, gate: PluginSendGate, signal: AbortSignal): Promise<PluginCheckinReceipt> {
+    return this.backendCall(id, async (runtime, context, host) => {
+      const answer = await runtime.call('checkinClaim', { ...claim, id: checkin, context }, signal, undefined, undefined, host, gate)
+      return { ...answer, message: shownMessage(answer.message, [...Object.values(context.secrets), claim.expectedSubject, answer.subject ?? '']) }
+    })
+  }
+
   deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {
     return this.backendCall(id, async (runtime, context, host) => { await runtime.call('event', { events, context }, signal, undefined, undefined, host) })
   }
@@ -252,8 +364,7 @@ export class PluginCalls {
   async command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: InterfaceLanguage): Promise<PluginCommandResult> {
     let counted = false
     try {
-      const record = this.registry.record(id)
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       if (!record.manifest.contributes.commands?.some((each) => each.id === command)) throw new Error('插件没有声明这个命令')
       if (args?.view && !record.manifest.contributes.views?.some((each) => each.id === args.view?.id)) throw new Error('插件没有声明这个视图')
       // Unknown until core first starts it (startup defers that): then try, and the handshake refuses what it does not answer.
@@ -286,8 +397,7 @@ export class PluginCalls {
   // the same as one running joins it.
   async view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: InterfaceLanguage): Promise<{ view: PluginView }> {
     try {
-      const record = this.registry.record(id)
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       const declaration = record.manifest.contributes.views?.find((view) => view.id === viewId)
       if (!declaration) throw new Error('插件没有声明这个视图')
       if (declaration.render === 'frame') throw new Error('自绘视图的文件和调用请走插件页面的接口')
@@ -324,10 +434,9 @@ export class PluginCalls {
 
   // No client is involved, so the context's locale is the last one a client used (callContext). The call is
   // bounded by the process's own limit for backend calls.
-  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: InterfaceLanguage): Promise<T> {
+  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostAccess | undefined) => Promise<T>, locale?: InterfaceLanguage): Promise<T> {
     if (this.registry.closing) throw new Error('插件服务正在关闭')
-    const record = this.registry.record(id)
-    if (!record.enabled) throw new Error('插件已停用')
+    const record = this.registry.onRecord(id)
     const runtime = this.registry.process(id)
     if (!runtime) throw new Error(this.registry.problem(id) ?? '插件未加载')
     const context = await this.callContext(record.manifest, locale)
@@ -340,4 +449,9 @@ export class PluginCalls {
   hostReady(): boolean {
     return Boolean(this.host && this.data && this.settings)
   }
+}
+
+// A line a plugin has for the user, as plain text without the secrets and the account it is about.
+function shownMessage(message: string | undefined, secrets: readonly string[]): string | undefined {
+  return masked((message ?? '').replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]+/g, ' ').trim(), secrets).slice(0, 300) || undefined
 }

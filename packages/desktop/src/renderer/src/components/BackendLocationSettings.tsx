@@ -7,8 +7,9 @@ import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
 import { saveBackendServer } from '../desktop-bridge'
 import { t, tr } from '../i18n'
 import { setPreference, usePreferences } from '../preferences'
+import { BackendAutostartSettings } from './BackendAutostartSettings'
 import { ChatPicker, type PickerOption } from './ChatPicker'
-import { CopyButton } from './CopyButton'
+import { CopyableCommand } from './CopyableCommand'
 import { PlusIcon, WarningIcon } from './icons'
 import { SettingsRow, Toggle } from './SettingsControls'
 
@@ -85,15 +86,6 @@ export function backendLocationOptions(state: BackendLocationState, actions?: {
   ]
 }
 
-function Command({ command }: { command: string }) {
-  return (
-    <span className="backend-location-command">
-      <code>{command}</code>
-      <CopyButton text={command} label={t('InstalledAgentsSettings.copyCommand')} />
-    </span>
-  )
-}
-
 function Detail({ text }: { text: string }) {
   return text.trim() ? <pre className="backend-location-detail">{text.trim()}</pre> : null
 }
@@ -103,10 +95,10 @@ function NodeFix() {
     <>
       <p>{t('BackendLocation.problemNodeFix')}</p>
       <p>{t('BackendLocation.problemNodeNvm')}</p>
-      <Command command="nvm install 24 && nvm alias default 24" />
+      <CopyableCommand command="nvm install 24 && nvm alias default 24" />
       <p>{t('BackendLocation.problemNodeApt')}</p>
-      <Command command="curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -" />
-      <Command command="sudo apt-get install -y nodejs" />
+      <CopyableCommand command="curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -" />
+      <CopyableCommand command="sudo apt-get install -y nodejs" />
     </>
   )
 }
@@ -116,10 +108,10 @@ function SshNodeFix() {
     <>
       <p>{t('BackendLocation.problemNodeFixSsh')}</p>
       <p>{t('BackendLocation.problemNodeNvm')}</p>
-      <Command command="nvm install 24 && nvm alias default 24" />
+      <CopyableCommand command="nvm install 24 && nvm alias default 24" />
       <p>{t('BackendLocation.problemNodeApt')}</p>
-      <Command command="curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -" />
-      <Command command="sudo apt-get install -y nodejs" />
+      <CopyableCommand command="curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -" />
+      <CopyableCommand command="sudo apt-get install -y nodejs" />
     </>
   )
 }
@@ -132,7 +124,7 @@ function sshProblemContent(problem: BackendProblem, host: string, label = host):
     case 'ssh-unavailable':
       return { title: t('BackendLocation.problemSshUnavailable'), body: <p>{t('BackendLocation.problemSshUnavailableFix')}</p>, retry: true }
     case 'ssh-host-key':
-      return { title: t('BackendLocation.problemSshHostKey', { host: label }), body: <><p>{t('BackendLocation.problemSshHostKeyFix')}</p><Command command={`ssh ${host}`} /><Detail text={problem.detail} /></>, retry: true }
+      return { title: t('BackendLocation.problemSshHostKey', { host: label }), body: <><p>{t('BackendLocation.problemSshHostKeyFix')}</p><CopyableCommand command={`ssh ${host}`} /><Detail text={problem.detail} /></>, retry: true }
     case 'ssh-auth':
       return { title: t('BackendLocation.problemSshAuth', { host: label }), body: <><p>{t('BackendLocation.problemSshAuthFix')}</p><Detail text={problem.detail} /></>, retry: true }
     case 'ssh-unreachable':
@@ -150,9 +142,9 @@ function sshProblemContent(problem: BackendProblem, host: string, label = host):
     case 'arch':
       return { title: t('BackendLocation.problemArchSsh', { host: label, arch: problem.arch }), body: null, retry: false }
     case 'linger':
-      return { title: t('BackendLocation.problemLinger', { host: label }), body: <><p>{t('BackendLocation.problemLingerFix')}</p><Command command="sudo loginctl enable-linger $USER" /></>, retry: true }
+      return { title: t('BackendLocation.problemLinger', { host: label }), body: <><p>{t('BackendLocation.problemLingerFix')}</p><CopyableCommand command="sudo loginctl enable-linger $USER" /></>, retry: true }
     case 'login-environment':
-      return { title: t('BackendLocation.problemLoginSsh', { host: label }), body: <><p>{t('BackendLocation.problemLoginSshFix')}</p><Command command={`ssh ${host}`} /></>, retry: true }
+      return { title: t('BackendLocation.problemLoginSsh', { host: label }), body: <><p>{t('BackendLocation.problemLoginSshFix')}</p><CopyableCommand command={`ssh ${host}`} /></>, retry: true }
     case 'node-missing':
       return { title: t('BackendLocation.problemNodeMissingSsh', { host: label }), body: <SshNodeFix />, retry: true }
     case 'node-old':
@@ -177,17 +169,17 @@ function sshProblemContent(problem: BackendProblem, host: string, label = host):
 function wslProblemContent(problem: BackendProblem, distro: string): ProblemContent | null {
   switch (problem.kind) {
     case 'wsl-unavailable':
-      return { title: t('BackendLocation.problemWslUnavailable'), body: <><p>{t('BackendLocation.problemWslUnavailableFix')}</p><Command command="wsl --install" /></>, retry: true }
+      return { title: t('BackendLocation.problemWslUnavailable'), body: <><p>{t('BackendLocation.problemWslUnavailableFix')}</p><CopyableCommand command="wsl --install" /></>, retry: true }
     case 'wsl-unknown':
       return { title: t('BackendLocation.problemWslUnknown', { distro }), body: <><p>{t('BackendLocation.problemWslUnknownFix')}</p><Detail text={problem.detail} /></>, retry: true }
     case 'distro-missing':
       return { title: t('BackendLocation.problemDistroMissing', { distro: problem.distro }), body: <p>{t('BackendLocation.problemDistroMissingFix')}</p>, retry: false }
     case 'distro-wsl1':
-      return { title: t('BackendLocation.problemWsl1', { distro: problem.distro }), body: <><p>{t('BackendLocation.problemWsl1Fix')}</p><Command command={`wsl --set-version ${problem.distro} 2`} /></>, retry: true }
+      return { title: t('BackendLocation.problemWsl1', { distro: problem.distro }), body: <><p>{t('BackendLocation.problemWsl1Fix')}</p><CopyableCommand command={`wsl --set-version ${problem.distro} 2`} /></>, retry: true }
     case 'arch':
       return { title: t('BackendLocation.problemArch', { distro, arch: problem.arch }), body: null, retry: false }
     case 'login-environment':
-      return { title: t('BackendLocation.problemLogin', { distro }), body: <><p>{t('BackendLocation.problemLoginFix')}</p><Command command={`wsl -d ${distro}`} /></>, retry: true }
+      return { title: t('BackendLocation.problemLogin', { distro }), body: <><p>{t('BackendLocation.problemLoginFix')}</p><CopyableCommand command={`wsl -d ${distro}`} /></>, retry: true }
     case 'node-missing':
       return { title: t('BackendLocation.problemNodeMissing', { distro }), body: <NodeFix />, retry: true }
     case 'node-old':
@@ -614,11 +606,12 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
           )}
         />
       )}
+      {state.running === 'ssh' && <BackendAutostartSettings />}
       {showsWsl && state.distros === null && <div className="backend-location-block"><p>{t('BackendLocation.unlisted')}</p><div>{recheck}</div></div>}
       {showsWsl && state.distros?.length === 0 && (
         <div className="backend-location-block">
           <p>{t('BackendLocation.noDistros')}</p>
-          <Command command="wsl --install" />
+          <CopyableCommand command="wsl --install" />
           <div>{recheck}</div>
         </div>
       )}

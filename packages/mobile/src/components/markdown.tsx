@@ -38,7 +38,8 @@ function inline(tokens: readonly Token[] | undefined, theme: Theme, keyPrefix: s
       case 'del':
         return <Text key={key} style={styles.del}>{inline((token as Tokens.Del).tokens, theme, key)}</Text>
       case 'codespan':
-        return <Text key={key} style={[styles.codespan, { backgroundColor: theme.codeBg, color: theme.text }]}>{`\u2009${decode((token as Tokens.Codespan).text)}\u2009`}</Text>
+        // The space each side never breaks: iOS paints one left at a line's end across the rest of it.
+        return <Text key={key} style={[styles.codespan, { backgroundColor: theme.codeBg, color: theme.text }]}>{`\u202f${decode((token as Tokens.Codespan).text)}\u202f`}</Text>
       case 'link': {
         const link = token as Tokens.Link
         const href = safeMarkdownLink(link.href)

@@ -40,12 +40,12 @@ const pluginOf = (selection: string): string | null => /^plugin:([a-z][a-z0-9.-]
 
 // What a saved choice becomes once the plugins are known: a plugin's theme or palette whose plugin
 // is not on, or which an enabled plugin no longer has, goes back to the default. One whose plugin is
-// on but whose files are not here yet is kept, or every start would forget it.
+// on but whose files are not here is kept: not fetched yet, or every plugin is turned off for now.
 export function looksFallback(choice: Choice, plugins: readonly PluginInfo[], looks: { held: Looks['held']; themes: readonly { id: string; plugin?: { id: string } }[]; palettes: readonly { selection: string }[] }): { markdownTheme?: 'default'; pluginPalette?: null; palette?: 'terracotta' } {
   const gone = (selection: string, present: boolean) => {
     const plugin = pluginOf(selection)
     if (plugin === null) return false
-    const on = plugins.some((each) => each.id === plugin && each.enabled && !each.problem && declaresLooks(each))
+    const on = plugins.some((each) => each.id === plugin && (each.ownEnabled ?? each.enabled) && !each.problem && declaresLooks(each))
     return !on || (plugin in looks.held && !present)
   }
   const result: ReturnType<typeof looksFallback> = {}

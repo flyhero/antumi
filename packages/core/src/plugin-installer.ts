@@ -23,7 +23,7 @@ type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boole
 const UnreadRecord = z.object({ manifest: z.object({ id: z.string() }) })
 const STAGING = /^\.(?:install|inspect|check)-/
 
-export type InstallerRegistry = Pick<PluginRegistry, 'plugins' | 'unread' | 'find' | 'record' | 'closing' | 'serialize' | 'directoryOf' | 'prepare' | 'validateSettings' | 'checkOwners' | 'activate' | 'commit' | 'publish' | 'remove'>
+export type InstallerRegistry = Pick<PluginRegistry, 'plugins' | 'unread' | 'requireOn' | 'find' | 'record' | 'closing' | 'serialize' | 'directoryOf' | 'prepare' | 'validateSettings' | 'checkOwners' | 'activate' | 'commit' | 'publish' | 'remove'>
 // listing: the plugins as clients list them, and telling clients they changed. requireDevMode:
 // refuses unless the developer switch is on, which running a dev plugin's files again needs.
 // lifecycle, settings and data: told of an uninstall, and what of the plugin goes with it.
@@ -200,6 +200,7 @@ export class PluginInstaller {
   // Reads a package's manifest the way install would, without keeping it or running any of it.
   async inspect(source: PluginInstallSource): Promise<PluginInspection> {
     if (this.registry.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
+    this.registry.requireOn()
     const staging = await this.stagingDirectory('.inspect-')
     try {
       const { sha256 } = await stagePlugin(source, staging)
@@ -365,6 +366,8 @@ export class PluginInstaller {
   // pinned: the market's entry the package must be, byte for byte and in what its manifest says.
   // expectedId: an update of that plugin, from where it updates. consent: what the user agreed to.
   private async installInner(source: PluginInstallSource, expectedId?: string, consent: Consent = {}, pinned?: PinnedPluginEntry): Promise<PluginInfo> {
+    // Before downloading anything; prepare would refuse it too.
+    this.registry.requireOn()
     const origin: Installed['origin'] = source
     const staging = await this.stagingDirectory('.install-')
     let installedPath: string | undefined

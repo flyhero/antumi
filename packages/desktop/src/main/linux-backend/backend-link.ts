@@ -108,7 +108,9 @@ export class BackendLink {
 
   // A SOCKS5 proxy here whose connections are made from there, for as long as the link runs:
   // the same port across the helper's restarts, so what is set to use it need not change.
-  socksPort(): Promise<number> {
+  // Null where the helper makes no connections: it would reset every one the proxy handed it.
+  async socksPort(): Promise<number | null> {
+    if (!this.options.connects) return null
     this.socks ??= startSocksEntry((host, port, socket) => {
       if (this.link) this.link.connect(host, port, socket)
       else socket.destroy()

@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { decodePairingCode } from '../link/pairing';
+import { readWebScan } from '../link/web-scan';
 import { Session } from '../session/session';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
@@ -46,6 +47,11 @@ struct PairPage {
     tap();
     const read = await scanCode(this.getUIContext().getHostContext() as common.UIAbilityContext);
     if (read === null) return;
+    // A web page's sign-in code read here opens where it belongs.
+    if (readWebScan(read) !== null && this.pathStack !== null) {
+      this.pathStack.replacePathByName('webSignIn', read);
+      return;
+    }
     this.link = read.trim();
     if (decodePairingCode(this.link) === null) {
       this.error = say('not_a_pairing_code');
@@ -182,6 +188,8 @@ struct PairPage {
             .borderRadius(Radius.md)
             .border({ width: 1, color: this.colors.border })
             .onChange((value: string) => {
+              // Also called when the field comes back after the code, which is no edit.
+              if (value === this.link) return;
               this.link = value;
               this.error = '';
             })

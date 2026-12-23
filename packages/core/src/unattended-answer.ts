@@ -47,7 +47,7 @@ export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefine
 }
 
 // A plain no, rather than one that also rules the tool out for the rest of the session.
-function refusal(item: Extract<ChatItem, { kind: 'approval' }>, message: string): ChatAnswer {
+export function refusal(item: Extract<ChatItem, { kind: 'approval' }>, message: string): ChatAnswer {
   const choice = item.choices?.find((each) => each.decision === 'deny' && each.grants.length === 0) ?? item.choices?.find((each) => each.decision === 'deny')
   return { decision: 'deny', message, ...(choice ? { choice: choice.id } : {}) }
 }

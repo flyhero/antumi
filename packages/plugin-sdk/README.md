@@ -39,13 +39,36 @@ runSourcePlugin({ manifest, sources: [source] })
 
 stdout 专供协议使用；日志使用 stderr（例如 `console.error`），同样不得输出凭据。每个进程只执行握手及其后的一个操作，登录的所有问答共享这个进程；不要依赖跨操作的内存状态。
 
+## 测试插件：`@antumi/plugin-sdk/testing`
+
+需要 SDK 0.16.0。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里按真实的协议调用插件，不起子进程，也不依赖测试框架：
+
+```ts
+import { testPlugin } from '@antumi/plugin-sdk/testing'
+
+const plugin = testPlugin({
+  manifest, commands,
+  answers: { 'tasks.list': () => ({ tasks: [], total: 3 }) },
+  settings: { greeting: 'hi' }, locale: 'en'
+})
+await plugin.command('count')          // 返回 Antumi 会收下的结果，或抛出它会收到的错误
+plugin.calls                           // [{ method: 'tasks.list', params: { … } }]
+plugin.storage.get('lastRun')          // host.storage 存下的内容，测试也可以先填
+```
+
+- `answers` 按宿主方法写回答，类型来自协议的方法表，参数和结果都按真实的 schema 检查。抛出 `PluginHostError` 表示拒绝。插件用到却没有回答的方法，会让这次调用失败并指出方法名。
+- manifest 没有声明的范围、不存在的方法、一次调用里过多的请求，以和 Antumi 相同的 `PluginHostError` 拒绝；`storage.*` 自带内存实现，大小限制相同。
+- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`、`quota`。
+
+完整说明，包括它不检查什么，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「测试后台」。
+
 ## 独立构建和安装
 
-第一次开发可从 [完整开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 开始，包含模板引导、SDK 本地包、接口说明、本地联调、GitHub Release 和推荐申请。
+第一次开发从 [插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)（[English](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.en.md)）开始：选模板、开发模式调试、扫描自查、GitHub Release 和提交插件市场。字段和接口的完整说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
-参考主仓库 `templates/source-plugin`：使用 esbuild 把 SDK 和依赖一起打包。安装包根目录必须有 `manifest.json` 和入口文件，不包含 `node_modules`，安装时不执行脚本。
+参考主仓库 `templates/` 下的模板：使用 esbuild 把 SDK 和依赖一起打包。安装包根目录必须有 `manifest.json` 和入口文件，不包含 `node_modules`，安装时不执行脚本。
 
-在 Antumi「设置 → 插件」可以安装构建目录、ZIP 或 GitHub Release ZIP。目录安装会复制文件，修改源码后需要重新构建、增加插件版本并更新安装。
+在 Antumi「设置 → 插件」可以安装构建目录、ZIP 或 GitHub Release ZIP。目录安装会复制文件，改动后要重新构建、增加版本再装；开发时用「开发者模式」直接加载构建目录，重新构建后自动生效。
 
 ## 0.9.0 的 manifest 新字段
 
@@ -89,6 +112,132 @@ runPlugin({
 - **`PluginError`**：给用户看的错误。`new PluginError('webhook 返回了 404，请检查地址')`，可选第二个参数是 `SourceFailure` 的代码（默认 `request-failed`）。它是 `SourceError` 的子类，来源方法里和各种处理函数里都照 `SourceError` 的方式把消息原样送到用户面前，`SourceError` 继续可用。消息会被用户看到，所以绝不能包含密钥或第三方的原始响应；处理函数里捕获底层错误后，抛一个自己写的 `PluginError` 比直接抛出去更稳妥。
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
+
+## 0.18.0：每日签到
+
+`runPlugin` 多一个可选参数 `checkins`，对应 manifest 的 `contributes.checkins`，两边必须一一对应，每项都要有 `inspect` 和 `claim`；额度读数多一个可选的 `subject`。原有的不变，旧插件不用改。
+
+```ts
+runPlugin({
+  manifest,
+  quotas: { plan: async (context) => { const { id, balance } = await readAccount(context); return { subject: id, wallet: { balance } } } },
+  checkins: {
+    daily: {
+      inspect: async (context) => { const { id, day, checkedIn } = await readAccount(context); return { state: checkedIn ? 'done' : 'available', subject: id, serviceDay: day } },
+      claim: async ({ expectedSubject, expectedDay, attemptId, ...context }) => {
+        const { id, day } = await readAccount(context)
+        if (id !== expectedSubject || day !== expectedDay) return { state: 'failed', subject: id }
+        return submitOnce(context, attemptId)
+      }
+    }
+  }
+})
+```
+
+- `inspect` 只读，返回 `PluginCheckinInspection`；`claim` 最多提交一次，返回 `PluginCheckinReceipt`。`signal` 分别在 28 秒和 55 秒后取消。
+- `subject` 是服务自己的账号标识，不能是邮箱或写死的 `default`。
+- 请求发出后不知道结果就返回 `unconfirmed`，不要重试。从 `claim` 抛出的错误也按可能提交过处理。
+- 带签到的 manifest，`engines.antumi` 要从 `>=0.23.4-beta.3` 或更高写起，否则 `PluginManifest` 校验不通过。
+- 测试用 `await testPlugin({ … }).inspectCheckin('daily')` 和 `.claimCheckin('daily', { expectedSubject, expectedDay })`。它只跑插件这一侧，Antumi 的授权和防重不在里面。
+
+各状态的意思和 Antumi 的防重规则见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「每日签到」，完整例子见 [`templates/checkin-plugin`](https://github.com/flyhero/antumi/tree/main/templates/checkin-plugin)。
+
+## 0.17.0：套餐额度
+
+`runPlugin` 多一个可选参数 `quotas`，对应 manifest 的 `contributes.quotas`，两边必须一一对应；原有的不变，旧插件不用改。
+
+```ts
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  quotas: {
+    async plan({ secrets, signal }) {
+      const response = await fetch('https://gateway.example.com/api/quota', { headers: { authorization: `Bearer ${secrets.token}` }, signal })
+      if (!response.ok) throw new PluginError(`额度接口返回了 ${response.status}`)
+      const { used, limit, resetAt } = await response.json()
+      return { windows: [{ windowMinutes: 300, usedPercent: Math.min(100, used / limit * 100), resetsAt: Date.parse(resetAt) }] }
+    }
+  }
+})
+```
+
+- 返回 `{ plan?, windows?, wallet? }`（`PluginQuotaReading`），窗口和余额至少有一样。`resetsAt` 是 Unix 毫秒，写成秒会报错。
+- `signal` 在 28 秒后取消。读数不合格式时，这次调用以「额度读数无效：…」失败，并指出是哪一项。
+- 测试用 `await testPlugin({ … }).quota('plan')`。
+
+展示位置、读取时机和调用命令行的完整例子见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「套餐额度」。
+
+## 0.16.0：给智能体的工具
+
+`runPlugin` 多一个可选参数 `tools`，对应 manifest 的 `contributes.tools`，两边必须一一对应；原有的不变，旧插件不用改。
+
+```ts
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  tools: {
+    async find_ticket({ key }, { secrets, signal }) {
+      if (typeof key !== 'string') throw new PluginError('缺少 key')
+      const response = await fetch(`https://tracker.example.com/api/tickets/${encodeURIComponent(key)}`, { headers: { authorization: `Bearer ${secrets.token}` }, signal })
+      return response.ok ? await response.text() : { text: `查不到 ${key}`, isError: true }
+    }
+  }
+})
+```
+
+- 参数由模型填写，Antumi 不按 `inputSchema` 核对，处理函数要自己检查。返回文本或 `{ text, isError? }`，最多 50,000 个字符；抛出的错误，消息原样交给智能体，不能含凭据。
+- `context` 是命令也有的那些，多一个 `conversationId`（插件有 `conversations:read` 并看得到这个会话时才有）。一次调用最多 60 秒，`signal` 在 55 秒时触发。
+- 导出 `PluginTools`、`PluginToolHandler`、`PluginToolFields`、`PluginToolArgs`、`PluginToolResult` 类型；`testPlugin` 多了 `plugin.tool(name, args, conversationId?)`。
+- 旧 Antumi 不认识 `tools`，需要它的插件应把 `engines.antumi` 设为带这个功能的版本。
+
+manifest 的写法、审批和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「给智能体的工具」。
+
+## 0.16.0：在智能体动手前拦下
+
+`runPlugin` 多一个可选参数 `beforeTool`，对应 manifest 的 `contributes.beforeTool`，两边必须同时有或同时没有；原有的不变，旧插件不用改。
+
+```ts
+runPlugin({
+  manifest,
+  beforeTool({ kind, tool, title, command, paths, truncated, conversationId }) {
+    if (command?.includes('--force')) return { deny: '不要强制推送，改用新提交。' }
+    if (paths?.some((path) => path.endsWith('.env'))) return { note: '这个文件里有凭据。' }
+  }
+})
+```
+
+- 返回 `{ deny }` 拒绝这次操作，理由会给智能体和用户看；返回 `{ note }` 在审批卡片上给用户一行提示；什么都不返回就当没问过。文字最多 500 个字符。**没有批准这个答案**，返回别的内容算出错。
+- 一次询问最多 3 秒，`signal` 在 2.5 秒时触发。超时、出错都按没问过处理，连续 5 次后 Antumi 暂停询问。
+- Claude Code 的操作不请求批准时也会问到，所以会比其他智能体问得多；处理函数要快，`match` 要写窄。
+- 导出 `PluginBeforeToolHandler`、`PluginToolCall`、`PluginBeforeToolAnswer`、`BeforeToolKind` 类型；`testPlugin` 多了 `plugin.beforeTool(call)`。
+- 旧 Antumi 不认识它，也不认识范围 `tools:refuse`，用它的插件应把 `engines.antumi` 设为带这个功能的版本。
+
+哪些智能体会被问到、匹配怎么写，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「在智能体动手前拦下」。
+
+## 0.16.0：管理会话和修改任务
+
+`host.call` 多了四个方法：`conversations.archive`、`conversations.rename`、`conversations.interrupt`（要 `conversations:manage`）和 `tasks.update`（要 `tasks:edit`，只改还没开始的任务的标题和说明）。和其他写操作一样，Antumi 不肯做时返回 `{ ok: false, reason, message }`，不抛错：
+
+```ts
+const archived = await host.call('conversations.archive', { id })
+if (!archived.ok) return { notice: archived.message }
+```
+
+旧 Antumi 不认识这两个新范围，装不上声明了它们的插件，所以要把 `engines.antumi` 设为带这个功能的版本。
+
+## 0.16.0：按钮
+
+manifest 的 `contributes.menus` 多了 `titlebar` 和 `composer`，把命令放成标题栏和输入框的按钮；命令多了可选的 `icon`，写法同页面的图标。`commands` 的处理函数不变：从输入框按钮运行时 `args.target` 是那个会话，从标题栏按钮运行时没有目标。旧 Antumi 忽略这些。
+
+## 0.16.0：`host.has`
+
+`host.has('方法名')` 说这个 Antumi 有没有某个宿主方法，不用真的调用。Antumi 在握手里报它有哪些；不报的旧版本，SDK 按它们都有的那些方法回答；没有宿主接口时一律是 `false`。它不管范围：没声明范围的方法也可能是 `true`，调用时仍以 `access-denied` 拒绝。
+
+`testPlugin` 多了 `hostMethods`，用来换一个 Antumi 测：方法列表、`'unsaid'`（不报方法的旧版本）或 `'none'`（没有宿主接口）；不给就是全部方法。
 
 ## 0.15.1：市场扫描不再因 SDK 报告
 
@@ -166,13 +315,13 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.15.1.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.18.0.tgz
 pnpm verify:plugin-sdk
 ```
 
 构建从 `packages/protocol` 生成所需声明，并把运行时代码打包；发布包不依赖私有 workspace 包。协议定义只在 `packages/protocol` 修改，不编辑生成的 `dist`。
 
-`verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
+`verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试入口、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
 SDK 发布在 npm 的 `@antumi/plugin-sdk`，`@antumi` 这个 scope 属于 npm 上的 `antumi` 组织。发布前执行全仓库检查和独立包验证，再用 `pnpm --filter @antumi/plugin-sdk pack` 打包（它会把 `catalog:` 换成实际版本），用 `npm publish <tgz> --access public` 发布：npm 自己处理两步验证，在没有交互终端的环境里 `pnpm publish` 会在验证这一步失败。同一个版本号只能发布一次，改了内容就升版本。要在发布前试用改动，可以把 tgz 放进插件仓库的 `vendor/`，以 `file:vendor/<文件名>` 依赖它。
 

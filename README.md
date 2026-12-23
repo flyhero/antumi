@@ -76,9 +76,9 @@ Agent 仍在电脑上运行，手机断开也会继续。保持电脑开机且�
 
 ## 文档与开发
 
-任务、会话和设置默认保存在运行 Agent 的电脑上。模型请求会发给你选用的服务商。也可以通过 [SSH](docs/REMOTE.md) 把工作放到远程服务器上。
+任务、会话和设置默认保存在运行 Agent 的电脑上。模型请求会发给你选用的模型服务商。也可以通过 [SSH](docs/REMOTE.md) 把工作放到远程服务器上。
 
-[更新日志](CHANGELOG.md) · [数据存储](docs/GETTING-STARTED.md#数据在哪安全吗) · [常见问题](docs/GETTING-STARTED.md#常见问题) · [插件开发](docs/PLUGINS.md) · [接入新 Agent](docs/ADDING-AN-AGENT.md) · [技术架构](docs/ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md)
+[更新日志](CHANGELOG.md) · [数据存储](docs/GETTING-STARTED.md#数据在哪安全吗) · [常见问题](docs/GETTING-STARTED.md#常见问题) · [插件开发](docs/PLUGIN-DEVELOPMENT.md) · [接入新 Agent](docs/ADDING-AN-AGENT.md) · [技术架构](docs/ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md)
 
 <details>
 <summary><b>怎么从源码运行？</b></summary>

@@ -1,81 +1,82 @@
-import { PluginHostError, type PluginCallFields } from '@antumi/plugin-sdk'
+import { PluginHostError, type PluginHostResult } from '@antumi/plugin-sdk'
+import { testPlugin, type TestPluginOptions } from '@antumi/plugin-sdk/testing'
 import { describe, expect, it } from 'vitest'
+import manifest from '../manifest.json' with { type: 'json' }
 import { createHandlers } from './handlers.js'
 import { postJson } from './notify.js'
 
 const URL_SECRET = 'https://hooks.example.test/T000/secret-token'
 
-// A host that knows two tasks and answers tasks.get like Antumi does, not-found included.
-function context(overrides: Partial<Pick<PluginCallFields, 'settings' | 'secrets' | 'locale'>> = {}): PluginCallFields {
-  const tasks: Record<string, string> = { t1: 'Fix login', t2: 'Ship docs' }
-  const call = async (method: string, params: unknown) => {
-    if (method !== 'tasks.get') throw new PluginHostError('unknown-method', method)
-    const id = (params as { id: string }).id
-    const title = tasks[id]
-    if (title === undefined) throw new PluginHostError('not-found', 'no such task')
-    return { task: { id, title } }
-  }
-  return {
-    signal: new AbortController().signal,
-    host: { call, storage: {} } as unknown as PluginCallFields['host'],
-    settings: { alsoDone: false }, secrets: { webhookUrl: URL_SECRET }, locale: 'en', dataDir: '/tmp/none',
-    ...overrides
-  }
-}
+const task = (id: string, title: string): PluginHostResult<'tasks.get'>['task'] => ({
+  id, title, details: '', status: 'review', agent: null, profileName: null, projects: [], dependsOn: [],
+  source: null, conversationId: null, awaitingInput: false, createdAt: 1, updatedAt: 1
+})
+const tasks = [task('t1', 'Fix login'), task('t2', 'Ship docs')]
 
-const moved = (taskId: string, before: string, after: string) => ({ name: 'task.statusChanged' as const, at: 1, data: { taskId, before, after } })
-
-function setup() {
+// The plugin as Antumi runs it, with two tasks and a webhook set; what it would post lands in posts.
+function setup(options: Partial<TestPluginOptions> = {}) {
   const posts: { url: string; text: string }[] = []
-  const handlers = createHandlers(async (url, text) => { posts.push({ url, text }) })
-  return { posts, ...handlers }
+  const plugin = testPlugin({
+    manifest, ...createHandlers(async (url, text) => { posts.push({ url, text }) }),
+    answers: {
+      'tasks.get': ({ id }) => {
+        const found = tasks.find((each) => each.id === id)
+        if (!found) throw new PluginHostError('not-found', 'no such task')
+        return { task: found }
+      }
+    },
+    secrets: { webhookUrl: URL_SECRET }, locale: 'en', ...options
+  })
+  return { posts, plugin }
 }
 
 describe('review notice', () => {
   it('posts when a task moves to review, and not for other moves', async () => {
-    const { posts, events } = setup()
-    await events['task.statusChanged'](moved('t1', 'running', 'review'), context())
-    await events['task.statusChanged'](moved('t1', 'review', 'running'), context())
-    await events['task.statusChanged'](moved('t1', 'review', 'done'), context())
+    const { posts, plugin } = setup()
+    await plugin.event('task.statusChanged', { taskId: 't1', before: 'running', after: 'review' })
+    await plugin.event('task.statusChanged', { taskId: 't1', before: 'review', after: 'running' })
+    await plugin.event('task.statusChanged', { taskId: 't1', before: 'review', after: 'done' })
     expect(posts).toEqual([{ url: URL_SECRET, text: 'Task "Fix login" is waiting for review' }])
   })
 
   it('also posts for done when the setting is on, in the interface language', async () => {
-    const { posts, events } = setup()
-    await events['task.statusChanged'](moved('t2', 'review', 'done'), context({ settings: { alsoDone: true }, locale: 'zh-CN' }))
+    const { posts, plugin } = setup({ settings: { alsoDone: true }, locale: 'zh-CN' })
+    await plugin.event('task.statusChanged', { taskId: 't2', before: 'review', after: 'done' })
     expect(posts.map((post) => post.text)).toEqual(['任务「Ship docs」已完成'])
   })
 
   it('skips a deleted task and stays quiet without a webhook', async () => {
-    const { posts, events } = setup()
-    await events['task.statusChanged'](moved('gone', 'running', 'review'), context())
-    await events['task.statusChanged'](moved('t1', 'running', 'review'), context({ secrets: {} }))
-    expect(posts).toEqual([])
+    const deleted = setup()
+    await deleted.plugin.event('task.statusChanged', { taskId: 'gone', before: 'running', after: 'review' })
+    const unset = setup({ secrets: {} })
+    await unset.plugin.event('task.statusChanged', { taskId: 't1', before: 'running', after: 'review' })
+    expect([...deleted.posts, ...unset.posts]).toEqual([])
+    expect(unset.plugin.calls).toEqual([])
   })
 
   it('tests the webhook, and tells the user when none is set', async () => {
-    const { posts, commands } = setup()
-    expect(await commands.sendTest(undefined, context())).toEqual({ notice: 'Test message sent' })
+    const { posts, plugin } = setup()
+    expect(await plugin.command('sendTest')).toEqual({ notice: 'Test message sent' })
     expect(posts).toHaveLength(1)
-    await expect(commands.sendTest(undefined, context({ secrets: {} }))).rejects.toThrow('Set a webhook URL')
-    await expect(commands.sendTest(undefined, context({ secrets: { webhookUrl: 'http://insecure.test/x' } }))).rejects.toThrow('not accepted')
-    await expect(commands.sendTest(undefined, context({ secrets: { webhookUrl: 'not a url' } }))).rejects.toThrow('not accepted')
+    await expect(setup({ secrets: {} }).plugin.command('sendTest')).rejects.toThrow('Set a webhook URL')
+    await expect(setup({ secrets: { webhookUrl: 'http://insecure.test/x' } }).plugin.command('sendTest')).rejects.toThrow('not accepted')
+    await expect(setup({ secrets: { webhookUrl: 'not a url' } }).plugin.command('sendTest')).rejects.toThrow('not accepted')
   })
 
   it('accepts http only on this machine', async () => {
     for (const local of ['http://127.0.0.1:8787/hook', 'http://localhost:8787/hook', 'http://[::1]:8787/hook']) {
-      const { posts, commands } = setup()
-      await commands.sendTest(undefined, context({ secrets: { webhookUrl: local } }))
+      const { posts, plugin } = setup({ secrets: { webhookUrl: local } })
+      await plugin.command('sendTest')
       expect(posts.map((post) => post.url)).toEqual([local])
     }
   })
 
   it('notifies about the task a menu was opened on, and explains from the palette', async () => {
-    const { posts, commands } = setup()
-    expect(await commands.notifyTask({ target: { kind: 'task', id: 't2' } }, context())).toEqual({ notice: 'Notified' })
+    const { posts, plugin } = setup()
+    expect(await plugin.command('notifyTask', { target: { kind: 'task', id: 't2' } })).toEqual({ notice: 'Notified' })
     expect(posts[0]?.text).toBe('Reminder: task "Ship docs" needs a look')
-    expect(await commands.notifyTask(undefined, context())).toEqual({ notice: "Use this command from a task's menu" })
-    expect(await commands.notifyTask({ target: { kind: 'task', id: 'gone' } }, context())).toEqual({ notice: 'That task no longer exists' })
+    expect(await plugin.command('notifyTask')).toEqual({ notice: "Use this command from a task's menu" })
+    expect(await plugin.command('notifyTask', { target: { kind: 'task', id: 'gone' } })).toEqual({ notice: 'That task no longer exists' })
     expect(posts).toHaveLength(1)
   })
 })
@@ -93,10 +94,10 @@ describe('posting', () => {
   it('reports a refusal or a network failure without the address', async () => {
     const refusing: typeof fetch = async () => new Response('no', { status: 404 })
     const broken: typeof fetch = async (url) => { throw new TypeError(`fetch failed for ${String(url)}`) }
-    const refused = await postJson(refusing)(URL_SECRET, 'x', signal).catch((error: Error) => error)
-    const failed = await postJson(broken)(URL_SECRET, 'x', signal).catch((error: Error) => error)
+    const refused: unknown = await postJson(refusing)(URL_SECRET, 'x', signal).catch((error: unknown) => error)
+    const failed: unknown = await postJson(broken)(URL_SECRET, 'x', signal).catch((error: unknown) => error)
     expect(refused).toMatchObject({ name: 'PluginError', message: expect.stringContaining('404') })
     expect(failed).toMatchObject({ name: 'PluginError' })
-    for (const error of [refused, failed]) expect(String((error as Error).message)).not.toContain('secret-token')
+    for (const error of [refused, failed]) expect(String(error)).not.toContain('secret-token')
   })
 })

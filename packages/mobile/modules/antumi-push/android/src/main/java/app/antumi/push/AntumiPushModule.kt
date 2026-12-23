@@ -70,7 +70,8 @@ class AntumiPushModule : Module() {
 
     Function("supportsTaskReview") { true }
 
-    Function("setOnScreen") { conversation: String? -> PushStore.onScreen = conversation }
+    Function("setOnScreen") { conversation: String? -> PushStore.onScreen = setOfNotNull(conversation) }
+    Function("setAllOnScreen") { conversations: List<String> -> PushStore.onScreen = conversations.toSet() }
 
     Function("notificationsAllowed") { NotificationManagerCompat.from(context).areNotificationsEnabled() }
 

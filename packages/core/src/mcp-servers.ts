@@ -165,8 +165,12 @@ export class McpServerStore {
     return server
   }
 
+  private store(servers: McpServer[], held: McpServer[]): Promise<void> {
+    return writePrivateJson(this.file, { version: 1, servers, ...(held.length > 0 ? { held } : {}) })
+  }
+
   private async write(servers: McpServer[], held: McpServer[] = this.held): Promise<void> {
-    await writePrivateJson(this.file, { version: 1, servers, ...(held.length > 0 ? { held } : {}) })
+    await this.store(servers, held)
     this.servers = servers
     this.held = held
     this.announce()
@@ -314,7 +318,7 @@ export class McpServerStore {
       }
       const servers = previous ? this.servers.map((each) => each.name === previous.name ? server : each) : [...this.servers, server]
       try {
-        await writePrivateJson(this.file, { version: 1, servers })
+        await this.store(servers, this.held)
       } catch (error) {
         try {
           if (credentialsChanged && before) await this.credentials.set(PROVIDER, server.name, before)

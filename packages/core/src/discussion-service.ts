@@ -43,11 +43,16 @@ import type { ConversationService } from './conversation-service'
 import { draftPrompt, freeIntro, freePrompt, holdsPosition, openingPrompt, replyPrompt, reportPrompt, researchPrompt, reviewPrompt, reviewVerdict, speakerName, revisePrompt, roundPrompt, skipsTurn, splitPrompt, summaryPrompt, topicPrompt } from './discussion-prompt'
 import { nextResearchStep, researchAssignments, listedResearchers } from './discussion-research'
 import { nextReviewStep, reviewLastRound } from './discussion-review'
+import { noticeExcerpt } from './notice-excerpt'
 import { Rejection } from './rejection'
 
 const REF_PREFIX = 'discussion:'
 const TURN_PREFIX = `turn:${REF_PREFIX}`
 const UNSUPPORTED_IMAGES = /(?:chat-images-unsupported|unsupported image input|image inputs? (?:is|are) not supported|(?:does not|doesn't|do not) support (?:image|vision)|unsupported (?:input )?modality:? image|不支持图片输入)/i
+// How much of the last post a list shows, and how much of its text is read for that: what goes before
+// the words (a table's rules, a link's address) can be long.
+const LAST_POST_CHARS = 120
+const LAST_POST_READ = 2000
 const PLAN_DENIAL = '这是只读讨论，不执行计划。请不要提交计划，直接把你的看法作为文字回答写出来。'
 
 const DISCUSSION_SELECT = `SELECT id, title, topic, format, requirements, project_paths AS projectPaths, chair_id AS chairId, max_rounds AS maxRounds,
@@ -56,7 +61,7 @@ const DISCUSSION_SELECT = `SELECT id, title, topic, format, requirements, projec
 const MEMBER_SELECT = `SELECT id, discussion_id AS discussionId, conversation_id AS conversationId, agent, model_provider AS modelProvider, model, effort,
   permission_mode AS permissionMode, profile_id AS profileId, name, role, position, removed_at AS removedAt FROM discussion_members`
 const POST_SELECT = `SELECT id, discussion_id AS discussionId, sequence, round, member_id AS memberId, kind, text, mentions,
-  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings, skipped, error, stage, version, verdict,
+  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings, skipped, error, stage, version, verdict, ref,
   created_at AS createdAt, updated_at AS updatedAt FROM discussion_posts`
 
 type PostAttachments = Pick<DiscussionPost, 'images' | 'files'>
@@ -68,7 +73,7 @@ type Delivery = { text: string; sources: string[]; textOnly?: boolean }
 type PendingAsk = { post: DiscussionPost; member: DiscussionMember; delivery: Delivery }
 type StoredPost = DiscussionPost & { delivered: string[]; delivery: Delivery | null; replyTo: string | null; initial: boolean }
 type PostFields = Pick<DiscussionPost, 'round' | 'memberId' | 'kind' | 'text' | 'mentions' | 'state'>
-  & Partial<Pick<StoredPost, 'topic' | 'initial' | 'stage' | 'version' | 'verdict' | 'images' | 'files' | 'delivery' | 'replyTo' | 'modelSettings'>>
+  & Partial<Pick<StoredPost, 'topic' | 'initial' | 'stage' | 'version' | 'verdict' | 'images' | 'files' | 'delivery' | 'replyTo' | 'modelSettings' | 'ref'>>
 // What a turn is asked as: in a review, the stage and draft version it writes, and which of the
 // posts it has not seen it may see.
 type Ask = Pick<DiscussionPost, 'stage' | 'version'> & { visible?: (post: DiscussionPost) => boolean }
@@ -86,7 +91,7 @@ export type DiscussionEvents = {
 
 export type DiscussionDeps = {
   conversations: Pick<ConversationService,
-    'create' | 'get' | 'continue' | 'send' | 'messages' | 'chatPage' | 'replyOf' | 'interrupt' | 'respond' | 'delete' | 'stop' | 'validateStartOptions' | 'capacityAvailable' | 'setAdditionalProjects' | 'delegationReceipt' | 'supportsImageInput' | 'unattendedStartMode'>
+    'create' | 'get' | 'continue' | 'send' | 'messages' | 'chatPage' | 'replyOf' | 'interrupt' | 'respond' | 'delete' | 'stop' | 'validateStartOptions' | 'capacityAvailable' | 'bindDiscussionProjects' | 'setAdditionalProjects' | 'delegationReceipt' | 'supportsImageInput' | 'unattendedStartMode'>
   attachments: AttachmentStore
   sweeper?: AttachmentSweeper
   events: DiscussionEvents
@@ -96,6 +101,11 @@ export type DiscussionDeps = {
 
 function publicPost({ delivered: _delivered, delivery: _delivery, replyTo: _replyTo, initial: _initial, ...post }: StoredPost): DiscussionPost {
   return post
+}
+
+// A post as a list's one line; one that is only a code block reads as its code.
+function postLine(text: string): string {
+  return noticeExcerpt(text, LAST_POST_CHARS) || [...text.replace(/[`\s]+/g, ' ').trim()].slice(0, LAST_POST_CHARS).join('')
 }
 
 // The reason, and below it what went wrong in the agent's own words (its stderr, a refusal), which a
@@ -278,9 +288,16 @@ export class DiscussionService {
   }
 
   // The user's word: to the members it names, who answer it alone, or to all in the next round. In
-  // a free chat it cuts short the turns not yet begun; one that names no one goes round anew.
-  async post(id: string, text: string, mentions: readonly string[] = [], input: DiscussionAttachmentInput = {}): Promise<DiscussionPost> {
+  // a free chat it cuts short the turns not yet begun; one that names no one goes round anew. Sent
+  // again under the same ref, it is the post already in, whatever that one has set going since.
+  async post(id: string, text: string, mentions: readonly string[] = [], input: DiscussionAttachmentInput = {}, ref?: string): Promise<DiscussionPost> {
+    // Looked up before its place in the line, where the agent the first send started may still be
+    // starting, and again in it, for two sent at once.
+    const early = ref ? this.sentAs(id, ref) : null
+    if (early) return early
     const { said, next } = await this.serially(id, async () => {
+      const sent = ref ? this.sentAs(id, ref) : null
+      if (sent) return { said: sent, next: null }
       const discussion = this.writable(id)
       const named = [...new Set(mentions)].map((memberId) => {
         const member = discussion.members.find((each) => each.id === memberId)
@@ -296,7 +313,7 @@ export class DiscussionService {
       const pass = free && named.length === 0
       const nextRound = discussion.format === 'review' ? Math.max(discussion.round, 1) + 1 : discussion.round + 1
       const said = this.transaction(() => {
-        const post = this.insertPost(id, { round: pass ? nextRound : discussion.round, memberId: null, kind: 'user', text, mentions: named.map((member) => member.id), state: 'done', ...attachments })
+        const post = this.insertPost(id, { round: pass ? nextRound : discussion.round, memberId: null, kind: 'user', text, mentions: named.map((member) => member.id), state: 'done', ref, ...attachments })
         if (free) this.write(id, { state: 'running', step: 'round', ...(pass ? { round: nextRound, last_round: nextRound } : {}) })
         if (named.length === 0 && stopped && discussion.format === 'roundtable') {
           this.write(id, { state: 'running', step: 'round', round: nextRound, last_round: nextRound })
@@ -317,6 +334,11 @@ export class DiscussionService {
     })
     if (next) this.followUp(id, next)
     return this.postOf(id, said.id)
+  }
+
+  private sentAs(id: string, ref: string): DiscussionPost | null {
+    const row = this.db.prepare('SELECT id FROM discussion_posts WHERE discussion_id = ? AND ref = ?').get(id, ref)
+    return row ? this.postOf(id, String(row.id)) : null
   }
 
   // What a post sets going, after the post is answered: an agent can take seconds to start, and the
@@ -454,13 +476,20 @@ export class DiscussionService {
     return this.serially(id, async () => {
       const discussion = this.writable(id)
       const blocked = checkEditDiscussionProjects(discussion)
-      if (blocked) throw new Rejection(blocked === 'busy' ? 'discussion-member-busy' : 'discussion-no-projects')
+      if (blocked) throw new Rejection('discussion-member-busy')
       const [primary] = discussion.projectPaths
-      if (projectPaths[0] !== primary) throw new Rejection('primary-fixed', 'the first project stays')
       let settled: readonly string[] = discussion.projectPaths
-      for (const member of discussion.members) {
-        const conversation = await this.deps.conversations.setAdditionalProjects(member.conversationId, projectPaths.slice(1))
-        settled = conversation.projectPaths
+      if (!primary) {
+        for (const member of discussion.members) {
+          const conversation = await this.deps.conversations.bindDiscussionProjects(member.conversationId, projectPaths)
+          settled = conversation.projectPaths
+        }
+      } else {
+        if (projectPaths[0] !== primary) throw new Rejection('primary-fixed', 'the first project stays')
+        for (const member of discussion.members) {
+          const conversation = await this.deps.conversations.setAdditionalProjects(member.conversationId, projectPaths.slice(1))
+          settled = conversation.projectPaths
+        }
       }
       if (settled.join('\n') === discussion.projectPaths.join('\n')) return discussion
       this.write(id, { project_paths: JSON.stringify(settled) })
@@ -592,6 +621,8 @@ export class DiscussionService {
           if (member && conversation && post.delivery) {
             const receipt = this.deps.conversations.delegationReceipt(conversation.id, ref)
             if (receipt === null || receipt === 'undelivered') {
+              // Asked only now: core may have been away for days.
+              this.db.prepare('UPDATE discussion_posts SET updated_at = ? WHERE id = ?').run(this.now(), post.id)
               await this.deliver(publicPost(post), member, post.delivery)
               continue
             }
@@ -1027,11 +1058,11 @@ export class DiscussionService {
     const row = this.db.prepare('SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM discussion_posts WHERE discussion_id = ?').get(id)
     const { images, files, modelSettings } = post
     for (const { id } of [...images ?? [], ...files ?? []]) this.deps.attachments.assertStored(id)
-    this.db.prepare(`INSERT INTO discussion_posts (id, discussion_id, sequence, round, member_id, kind, text, mentions, topic, delivered, state, error, stage, version, verdict, created_at, updated_at, attachments, initial, delivery, reply_to, model_settings)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    this.db.prepare(`INSERT INTO discussion_posts (id, discussion_id, sequence, round, member_id, kind, text, mentions, topic, delivered, state, error, stage, version, verdict, created_at, updated_at, attachments, initial, delivery, reply_to, model_settings, ref)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(postId, id, Number(row?.next ?? 1), post.round, post.memberId, post.kind, post.text, JSON.stringify(post.mentions), Number(post.topic ?? false),
         post.state, post.stage ?? null, post.version ?? null, post.verdict ?? null, at, at, images || files ? JSON.stringify({ images, files }) : null,
-        Number(post.initial ?? false), post.delivery ? JSON.stringify(post.delivery) : null, post.replyTo ?? null, modelSettings ? JSON.stringify(modelSettings) : null)
+        Number(post.initial ?? false), post.delivery ? JSON.stringify(post.delivery) : null, post.replyTo ?? null, modelSettings ? JSON.stringify(modelSettings) : null, post.ref ?? null)
     this.write(id, {})
     return this.postOf(id, postId)
   }
@@ -1102,7 +1133,13 @@ export class DiscussionService {
     const formerMembers = rows.filter((row) => row.removedAt !== null).map((row) => ({ ...member(row), status: 'idle' }))
     const opening = this.db.prepare('SELECT id, attachments FROM discussion_posts WHERE discussion_id = ? AND initial = 1').get(id)
     const openingAttachments = opening ? { postId: opening.id, ...JSON.parse(String(opening.attachments)) } : undefined
-    return Discussion.parse({ ...row, ...(openingAttachments ? { openingAttachments } : {}), requirements: row.requirements ?? DEFAULT_DISCUSSION_REQUIREMENTS,
+    // Both read from an index, only as far as the first row that counts: this runs for every group
+    // chat on a list, and on each change of its members' conversations.
+    const last = this.db.prepare(`SELECT member_id AS memberId, substr(text, 1, ${LAST_POST_READ}) AS text, created_at AS createdAt FROM discussion_posts
+      WHERE discussion_id = ? AND state = 'done' AND skipped = 0 AND initial = 0 AND kind <> 'notice' AND text <> '' ORDER BY sequence DESC LIMIT 1`).get(id)
+    const waiting = this.db.prepare(`SELECT MIN(updated_at) AS since FROM discussion_posts WHERE discussion_id = ? AND state = 'pending'`).get(id)
+    return Discussion.parse({ ...row, ...(openingAttachments ? { openingAttachments } : {}),
+      lastPost: last ? { ...last, text: postLine(String(last.text)) } : null, workingSince: waiting?.since ?? null, requirements: row.requirements ?? DEFAULT_DISCUSSION_REQUIREMENTS,
       projectPaths: JSON.parse(String(row.projectPaths)), anonymous: Boolean(row.anonymous), members, formerMembers })
   }
 

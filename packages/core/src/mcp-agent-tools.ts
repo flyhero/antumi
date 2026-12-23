@@ -116,7 +116,7 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
   const serviceTier = ChatServiceTierId.optional()
   const dispatchWithSpeed = dispatchSchema.extend({ serviceTier })
   const describe = (kind: CallKind) => kind === 'dispatch' ? [descriptions.dispatch, worktrees && descriptions.workspace, scopes && descriptions.scope, modes && descriptions.permissionMode,
-    speed && '列出速度档的模型（含已启用 Fast 的 Codex 服务商模型）可用 serviceTier 指定这次委派的速度档（选 antumi_agent_list 返回的 serviceTiers 中的 id；default 为 Standard）。未传则跟随 Agent 默认。'].filter(Boolean).join(' ')
+    speed && '列出速度档的模型（含已启用 Fast 的 Codex 模型服务商模型）可用 serviceTier 指定这次委派的速度档（选 antumi_agent_list 返回的 serviceTiers 中的 id；default 为 Standard）。未传则跟随 Agent 默认。'].filter(Boolean).join(' ')
     : kind === 'list' && speed ? `${descriptions.list} 模型的 serviceTiers 是可用的速度档；存在时也可指定 default（Standard）。`
     : kind === 'steer' && redirects ? `${descriptions.steer}${descriptions.interrupt}` : descriptions[kind]
   const schema = (kind: CallKind) => kind === 'dispatch' ? speed ? dispatchWithSpeed : dispatchSchema

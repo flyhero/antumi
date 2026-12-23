@@ -42,6 +42,9 @@ export interface AcpDialect {
   // On session/load, the model catalog arrives in a follow-up config_option_update rather than the
   // load response itself; hold saved model/effort preferences (and readiness) until it arrives.
   readonly asyncLoadModels?: boolean
+  // The mode list a session opens with may still lack some, the rest following in a
+  // config_option_update: a start whose mode is not listed yet waits for it rather than fail.
+  readonly lateModes?: boolean
   // Send additionalDirectories on session open even when initialize omits the capability flag.
   readonly additionalDirectories?: boolean
   // Context usage reported on session_info_update where an agent does not emit standard usage_update.
@@ -117,6 +120,8 @@ export interface AcpDialect {
   readonly ownMcpOnCommand?: boolean
   // The auth method Antumi starts the agent with; an agent naming others is signed in elsewhere.
   readonly authMethod?: string
+  // Its own words for a failed authenticate, where the agent's say nothing to a user; null keeps them.
+  authError?(text: string): string | null
   // How to sign in, said when it answers auth_required, or exits with output `signedOut` matches
   // (one that will not start at all while signed out).
   readonly signIn?: { hint: string; signedOut?: RegExp }

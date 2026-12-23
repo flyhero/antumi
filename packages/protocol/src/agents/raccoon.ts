@@ -9,6 +9,7 @@ export const raccoon: AgentDescriptor = {
   label: '小浣熊',
   cli: 'box-agent-acp',
   setup: 'account',
+  desktopLoginPoints: true,
   modes: {
     ask: { label: '默认', description: '在项目里工作，访问项目以外的文件或执行危险命令前先询问' },
     auto: { label: '不限文件', description: '可访问任何文件，执行危险命令前仍先询问' },

@@ -87,7 +87,7 @@ export function ChatRequestLine({ item, tool }: { item: RequestItem; tool?: Tool
   const what = <>{toolLabel(antumi?.name ?? item.tool)}{subject && <> <span className="mono">{subject}</span></>}</>
   return item.resolution === null
     ? <div className="chat-request-line" data-waiting>{tr('ChatRequestCards.approvalNeededRespondBelow', { what: what })}</div>
-    : <div className="chat-request-line">{what} · {isHostApproval(item) ? (item.chosen === ALLOW_SITE_ALWAYS ? t('ChatRequestCards.allowedSiteAlways') : RESOLUTION_TEXT[item.resolution]) : chosenText(item) ?? RESOLUTION_TEXT[item.resolution]}</div>
+    : <div className="chat-request-line">{what} · {isHostApproval(item) ? (item.chosen === ALLOW_SITE_ALWAYS ? t('ChatRequestCards.allowedSiteAlways') : RESOLUTION_TEXT[item.resolution]) : item.resolution === 'denied' && item.refusedBy ? t('ChatRequestCards.pluginRefused', { name: item.refusedBy.name, reason: item.refusedBy.text }) : chosenText(item) ?? RESOLUTION_TEXT[item.resolution]}</div>
 }
 
 // A command in full, in a block of its own: three lines of it until opened, since one that chains
@@ -240,6 +240,7 @@ export function ChatApprovalCard({ conversationId, item, tool, singleApproval = 
       {detail && terminal === null && <p className="chat-request-detail muted">{what}</p>}
       {host && item.detail && <p className="chat-request-detail mono muted">{item.detail}</p>}
       {item.reason && <p className="chat-request-detail muted">{tr('ChatRequestCards.whyAgentIsAsking', { value1: item.reason })}</p>}
+      {item.notes?.map((note) => <p key={note.plugin} className="chat-request-detail">{t('ChatRequestCards.pluginNote', { name: note.name, text: note.text })}</p>)}
       {terminal !== null ? (
         <>
           <CommandBlock command={terminal} />

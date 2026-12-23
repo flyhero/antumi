@@ -104,12 +104,13 @@ describe('AgentAccountStore', () => {
     const accounts = store()
     await accounts.load()
     expect(accounts.list()).toMatchObject({
-      accounts: [{ id: 'default', agent: 'claude', signedIn: false }, { id: 'default', agent: 'codex', signedIn: false }, { id: 'default', agent: 'antigravity', signedIn: false }, { id: 'default', agent: 'codebuddy' }, { id: 'default', agent: 'trae' }, { id: 'default', agent: 'workbuddy', signedIn: false }, { id: 'default', agent: 'qoder', signedIn: false }, { id: 'default', agent: 'qodercn', signedIn: false }],
+      accounts: [{ id: 'default', agent: 'claude', signedIn: false }, { id: 'default', agent: 'codex', signedIn: false }, { id: 'default', agent: 'antigravity', signedIn: false }, { id: 'default', agent: 'codebuddy' }, { id: 'default', agent: 'trae' }, { id: 'default', agent: 'workbuddy', signedIn: false }, { id: 'default', agent: 'qoder', signedIn: false }, { id: 'default', agent: 'qodercn', signedIn: false }, { id: 'default', agent: 'doubao', signedIn: false }],
       active: { claude: 'default', codex: 'default', antigravity: 'default', codebuddy: 'default', trae: 'default', workbuddy: 'default', qoder: 'default', qodercn: 'default' },
       autoSwitch: true
     })
     expect(await accounts.launch('claude')).toEqual({ id: 'default', env: null })
     expect(await accounts.launch('cursor')).toBeNull()
+    expect(await accounts.launch('doubao')).toBeNull()
   })
 
   it('starts Cursor’s own sign-in through the verified CLI and refreshes after it exits', async () => {

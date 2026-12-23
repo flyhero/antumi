@@ -5,6 +5,8 @@ import { PluginDisplayIcon, PluginId, PluginVersion, RecommendedPlugin } from '.
 // The plugin market: an index in flyhero/antumi-plugins (market/plugins.json, checked by its
 // market/index.mjs) naming each listed plugin's scanned release, plus a snapshot shipped in the app.
 export const PLUGIN_MARKET_INDEX_URL = 'https://raw.githubusercontent.com/flyhero/antumi-plugins/main/market/plugins.json'
+// Download counts and release dates, written daily by the same repository's market/stats.mjs.
+export const PLUGIN_MARKET_STATS_URL = 'https://raw.githubusercontent.com/flyhero/antumi-plugins/market-stats/stats.json'
 export const PLUGIN_MARKET_OFFICIAL_REPOSITORY = 'flyhero/antumi-plugins'
 
 const Repository = RecommendedPlugin.shape.repository
@@ -55,6 +57,11 @@ export const isPinnedPluginEntry = (entry: PluginMarketEntry): entry is PinnedPl
 export const PluginFlag = z.object({ id: PluginId, versions: z.array(PluginVersion).min(1).max(100), reason: Text(400), reasonEn: Text(400) })
 export type PluginFlag = z.infer<typeof PluginFlag>
 
+// downloads: GitHub's count over every version's ZIP, so updates and reinstalls too: never call it
+// installs. releasedAt: when the version the index lists was published.
+export const PluginMarketStats = z.object({ downloads: z.number().int().nonnegative(), releasedAt: z.iso.datetime().optional().catch(undefined) })
+export type PluginMarketStats = z.infer<typeof PluginMarketStats>
+
 // from: where the index in use came from. fetchedAt: when the network last gave or confirmed it
 // (null when only the snapshot is known). error: the last fetch's failure, when it failed.
 export const PluginMarket = z.object({
@@ -62,6 +69,8 @@ export const PluginMarket = z.object({
   flagged: z.array(PluginFlag),
   from: z.enum(['network', 'cache', 'snapshot']),
   fetchedAt: z.number().nullable(),
-  error: z.string().nullable()
+  error: z.string().nullable(),
+  // By plugin ID; one with no entry has no known numbers. Absent when none could be read, or from an older core.
+  stats: z.record(z.string(), PluginMarketStats).optional()
 })
 export type PluginMarket = z.infer<typeof PluginMarket>

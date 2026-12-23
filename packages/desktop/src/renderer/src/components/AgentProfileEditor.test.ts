@@ -53,14 +53,46 @@ it('shows an agent being made as one form with its other settings folded, and a 
   expect(saved).not.toContain('用 Claude Code · 默认模型')
 })
 
+// What the folded settings hold is in the markup too, marked hidden: what is before them is on show.
+const folds = (markup: string) => { const at = markup.indexOf('class="profile-editor-more"'); return { shown: markup.slice(0, at), folded: markup.slice(at) } }
+const summary = (markup: string) => /class="profile-editor-more-summary"[^>]*>([^<]*)</.exec(markup)?.[1]
+
+it('shows a saved agent’s everyday settings at once and folds the rest under what was changed there', () => {
+  openAgentProfile(profile.id)
+  const untouched = folds(page())
+  for (const label of ['名称', '它做什么', '什么时候找它', '能不能改文件', '用哪个 AI 工具和模型', '技能', 'MCP']) expect(untouched.shown).toContain(label)
+  for (const label of ['执行时要不要问我', '找别人帮忙', '可以调用的智能体', '我不在时也可以找']) {
+    expect(untouched.shown).not.toContain(label)
+    expect(untouched.folded).toContain(label)
+  }
+  expect(page()).toContain('class="profile-editor-more-body" hidden=""')
+  expect(summary(page())).toBe('执行时要不要问我 · 找别人帮忙')
+
+  const helper = AgentProfile.parse({ ...profile, id: '33333333-3333-4333-8333-333333333333', name: '帮手' })
+  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, permissions: { mode: 'bypass', unattendedDelegation: true }, callableProfiles: [helper.id] }, [helper.id]: helper } })
+  openAgentProfile(profile.id)
+  expect(summary(page())).toBe('执行时：全部放行 · 找别人帮忙：1 个智能体')
+})
+
+it('heads a saved agent’s page with its face, its name and what it runs on', () => {
+  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, permissions: { mode: 'bypass' } } } })
+  openAgentProfile(profile.id)
+  const header = /<header class="worktrees-header agents-page-header">.*?<\/header>/.exec(page())?.[0] ?? ''
+  expect(header).toContain('agents-page-mark')
+  expect(header).toContain('<h2>值班</h2>')
+  expect(header).toContain('Claude Code · 全部放行')
+  expect(page().match(/agents-page-header/g)).toHaveLength(1)
+})
+
 it('warns an agent that only dispatches that it has no one to dispatch to', () => {
   useCore.setState({ rpc: { ...rpc, features: [...features, 'agent-coordinator'] }, agentProfiles: { [profile.id]: { ...profile, coordinator: true } } })
   openAgentProfile(profile.id)
-  expect(page()).toContain('还没有可调用的智能体或团队')
+  expect(page()).toContain('下面还没选智能体或团队')
+  expect(summary(page())).toBe('找别人帮忙：只分派给别人 · 还没选人')
   const helper = AgentProfile.parse({ ...profile, id: '33333333-3333-4333-8333-333333333333', name: '帮手', coordinator: false })
   useCore.setState({ agentProfiles: { [profile.id]: { ...profile, coordinator: true, callableProfiles: [helper.id] }, [helper.id]: helper } })
   openAgentProfile(profile.id)
-  expect(page()).not.toContain('还没有可调用的智能体或团队')
+  expect(page()).not.toContain('下面还没选智能体或团队')
 })
 
 it('keeps each permission with what it governs: the mode by the agent and model, delegating unattended by the agents it may call, saving to memory in memory', () => {
@@ -68,13 +100,13 @@ it('keeps each permission with what it governs: the mode by the agent and model,
   const markup = page()
   const at = (text: string) => markup.indexOf(text)
   expect(at('执行时要不要问我')).toBeGreaterThan(at('它做什么'))
-  expect(at('我不在时可以找其他智能体帮忙')).toBeGreaterThan(at('执行时要不要问我'))
+  expect(at('我不在时也可以找')).toBeGreaterThan(at('执行时要不要问我'))
   expect(markup).not.toContain('恢复默认')
   // Saving to memory sits among its memory's switches, shown once they are read; an agent being
   // made sets it after its first save, with its memory.
   editAgentProfile({ name: '新的', agent: 'claude' })
   const made = page()
-  expect(made).toContain('我不在时可以找其他智能体帮忙')
+  expect(made).toContain('我不在时也可以找')
   expect(made).not.toContain('记下的直接生效')
 })
 
@@ -96,7 +128,7 @@ it('keeps every section for an agent that only answers on chat platforms, pointi
   expect(markup).toContain('只在聊天平台上回答的智能体没有常驻会话。')
   expect(markup).toContain('去「平台接入」')
   // Who it is for is set among its chat platforms, not at the top of its configuration.
-  expect(markup.indexOf('这个智能体给谁用')).toBeGreaterThan(markup.indexOf('它做什么'))
+  expect(markup.indexOf('只在聊天平台上用')).toBeGreaterThan(markup.indexOf('它做什么'))
 })
 
 it('says an agent cannot take library skills rather than offer a picker that does nothing, and marks a picked skill that is gone', () => {

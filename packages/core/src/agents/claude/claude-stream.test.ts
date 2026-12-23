@@ -1355,3 +1355,26 @@ describe('ClaudeStream step_progress checklist', () => {
     expect(shown(replayed.items.list())).toEqual(shown(live.items.list()))
   })
 })
+
+describe('ClaudeStream hooks', () => {
+  const hooks = (watchedTools?: ChatStageOptions['watchedTools']) => {
+    const [init] = new ClaudeStream('stage-1', { ...OPTIONS, ...(watchedTools ? { watchedTools } : {}) }).due()
+    return init
+  }
+
+  it('asks to hear of calls before they are made only where plugins watch some, and of those kinds', () => {
+    const plain = { type: 'control_request', request_id: 'antumi-init', request: { subtype: 'initialize', perTaskStopAffordance: true } }
+    const watching = (matcher?: string) => ({ ...plain, request: { ...plain.request, hooks: { PreToolUse: [{ ...(matcher ? { matcher } : {}), hookCallbackIds: ['antumi-before-tool'], timeout: 600 }] } } })
+    expect(hooks()).toEqual(plain)
+    expect(hooks([])).toEqual(plain)
+    expect(hooks(['command'])).toEqual(watching('Bash|Monitor|mcp__antumi__terminal_run'))
+    expect(hooks(['command', 'edit'])).toEqual(watching('Bash|Monitor|mcp__antumi__terminal_run|Write|Edit|MultiEdit|NotebookEdit'))
+    expect(hooks(['edit', 'other'])).toEqual(watching())
+  })
+
+  it('still answers another hook as a request it does not handle', () => {
+    const driver = replay([{ dir: 'in', at: 1, frame: { type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', callback_id: 'someone-else', input: {} } } }])
+    expect(driver.heldCalls()).toEqual([])
+    expect(driver.due()).toContainEqual({ type: 'control_response', response: { subtype: 'error', request_id: 'h', error: 'Antumi does not handle this request' } })
+  })
+})

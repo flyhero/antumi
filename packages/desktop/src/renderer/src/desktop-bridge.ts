@@ -11,8 +11,10 @@ import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, S
 import { askServerFolder } from './server-folder-dialog'
 import type { PanelBrowserContext, PanelCommand, PanelDockPayload, PanelHandoff, PanelKind } from '../../shared/panel-window'
 import { NativeRuleTrashResult, type NativeRuleTrashRequest } from '../../shared/native-rule-trash'
+import type { WebClient } from './web/web-client'
 
-// What the Electron preload exposes; absent when the UI runs in a plain browser.
+// What the Electron preload exposes. In a browser signed in to the web gateway web/bridge.ts puts its own
+// here; absent when the UI runs in a plain browser.
 declare global {
   interface Window {
     antumi?: {
@@ -42,6 +44,8 @@ declare global {
       onCloseBehaviorChanged?(listener: (behavior: unknown) => void): () => void
       onCloseConfirmRequest?(listener: () => void): () => void
       platform: string
+      // What only the page in a browser answers for (docs/WEB.md); absent in the desktop.
+      web?: WebClient
       onFullScreenChange(listener: (fullScreen: boolean) => void): () => void
       getCoreEndpoint(): Promise<unknown>
       onCoreReady?(listener: (endpoint: unknown) => void): () => void
@@ -97,7 +101,10 @@ declare global {
       browserOccluded?(occluded: boolean): Promise<unknown>
       browserSnapshot?(): Promise<unknown>
       syncPanelShortcuts?(settings: ShortcutSettings): void
-      // Moves the traffic lights to the lower title bar; absent from a main older than the renderer.
+      // The page's zoom (View menu); absent from a main older than the renderer.
+      zoomFactor?(): number
+      // Puts the traffic lights in the middle of the title bar, the lower one or not, at the page's
+      // zoom; absent from a main older than the renderer.
       compactTitleBar?(compact: boolean): void
       // Bookmarks to import, read by main; absent from a main older than the renderer.
       bookmarkSources?(): Promise<unknown>
@@ -139,6 +146,9 @@ declare global {
       backendAccess?(): Promise<unknown>
       localPathForFile?(file: File): string
       putDropped?(path: string): Promise<unknown>
+      // Gives a backend elsewhere this app's interface files to serve to browsers; absent from a main
+      // older than the renderer.
+      putWebFiles?(): Promise<unknown>
       setBackendLocation?(location: unknown, target?: unknown): Promise<unknown>
       setBackendServerSaved?(request: unknown): Promise<unknown>
       // Built-in voice input (main/voice); absent from a main older than the renderer.
@@ -154,6 +164,8 @@ declare global {
       voiceEnsurePermission?(): Promise<unknown>
       voiceTranscribe?(request: unknown): Promise<unknown>
       voiceOpenExternal?(url: string): Promise<unknown>
+      // Opens the agent's own app where the user does its check-in; absent from a main older than the renderer.
+      openCheckinApp?(agent: string): Promise<unknown>
       onVoiceInstallState?(listener: (state: unknown) => void): () => void
     }
   }
@@ -173,6 +185,22 @@ export function applyTitleBar(): void {
       delete root.dataset.fullscreen
     }
   })
+  followZoom(root)
+}
+
+// The traffic lights keep their size and place as the page zooms: the stylesheet needs the zoom to
+// leave them their room, and main to keep them in the middle of the row. A zoom resizes the page.
+function followZoom(root: HTMLElement): void {
+  let zoom = 1
+  const update = () => {
+    const next = window.antumi?.zoomFactor?.() ?? 1
+    if (next === zoom) return
+    zoom = next
+    root.style.setProperty('--window-zoom', String(zoom))
+    compactTitleBar(compactBar)
+  }
+  update()
+  window.addEventListener('resize', update)
 }
 
 // The version of the app that runs; null outside Electron or from an older main.
@@ -236,7 +264,9 @@ const Dropped = z.union([z.object({ path: z.string() }), z.object({ error: z.str
 // A file or folder dropped on the window, put where the backend runs when this machine has no path
 // to its files: its path there, or why not. Null where it is read where it is (this machine, or
 // WSL through /mnt).
-export function putDropped(file: File): Promise<z.infer<typeof Dropped>> | null {
+export function putDropped(file: File, directory = false): Promise<z.infer<typeof Dropped>> | null {
+  // A browser gives a page a folder's name and none of what is in it.
+  if (directory && window.antumi?.web) return Promise.resolve({ error: t('desktopBridge.folderNeedsDesktop') })
   const local = filesHere() ? undefined : window.antumi?.localPathForFile?.(file)
   const put = window.antumi?.putDropped
   if (!local || !put) return null
@@ -244,6 +274,13 @@ export function putDropped(file: File): Promise<z.infer<typeof Dropped>> | null 
     const parsed = Dropped.safeParse(answer)
     return parsed.success ? parsed.data : { error: t('desktopBridge.putDroppedFailed') }
   }, () => ({ error: t('desktopBridge.putDroppedFailed') }))
+}
+
+// This app's interface files put where a backend elsewhere can serve them: their path there, or why
+// not. Null where there is nothing to put (a backend on this machine).
+export async function putWebFiles(): Promise<z.infer<typeof Dropped> | null> {
+  const parsed = Dropped.nullable().safeParse(await window.antumi?.putWebFiles?.().catch((error: unknown) => ({ error: String(error) })))
+  return parsed.success ? parsed.data : null
 }
 
 // Saves the choice and restarts the app, so a true answer is seldom seen.
@@ -259,6 +296,13 @@ export async function saveBackendServer(request: SaveBackendServer): Promise<Sav
   return parsed.success ? parsed.data : null
 }
 
+// Core's features as this client has them: a browser does without those that need the desktop, so
+// everything that asks for them hides as it does on a core too old for them.
+export function asOffered<T extends { features: readonly string[] }>(connection: T): T {
+  const lacks = window.antumi?.web?.lacks
+  return lacks ? { ...connection, features: connection.features.filter((feature) => !lacks.has(feature)) } : connection
+}
+
 export function canPickFolder(): boolean {
   return window.antumi !== undefined
 }
@@ -269,6 +313,21 @@ export async function pickFolder(defaultPath?: string, title?: string): Promise<
   if (!(await backendAccess()).filesHere) return askServerFolder({ ...(title ? { title } : {}), ...(defaultPath ? { start: defaultPath } : {}) })
   const picked = await window.antumi?.pickFolder(defaultPath, title)
   return typeof picked === 'string' && picked !== '' ? picked : null
+}
+
+// Whether a plugin folder or zip can be picked: with main's dialog, or in the backend's own folders.
+export function canPickPlugin(): boolean {
+  return window.antumi !== undefined && (window.antumi.pickPlugin !== undefined || !filesHere())
+}
+
+// Whether a picture on the backend's disk can be shown: read by main, or through the web gateway.
+export function canShowFileImages(): boolean {
+  return canRevealFile() || window.antumi?.web !== undefined
+}
+
+// The pet lives with the desktop app.
+export function canShowPet(): boolean {
+  return window.antumi?.web === undefined
 }
 
 // Files this machine has no path to are in no file manager here.
@@ -444,9 +503,10 @@ export function onRequestPopupWanted(listener: (wanted: boolean) => void): () =>
 }
 
 // From main: how the card is drawn where it came up. On macOS an island over the menu bar, grown
-// out of the notch when the display has one; elsewhere a plain card under the menu bar.
-export type PopupGeometry = { island: boolean; notch: { width: number; height: number } | null }
-const PopupGeometry = z.object({ island: z.boolean(), notch: z.object({ width: z.number(), height: z.number() }).nullable() })
+// out of the notch when the display has one; elsewhere a plain card under the menu bar. maxHeight
+// is the tallest the card may grow on that display, past which it scrolls inside.
+export type PopupGeometry = { island: boolean; notch: { width: number; height: number } | null; maxHeight: number }
+const PopupGeometry = z.object({ island: z.boolean(), notch: z.object({ width: z.number(), height: z.number() }).nullable(), maxHeight: z.number() })
 export function onRequestPopupGeometry(listener: (geometry: PopupGeometry) => void): () => void {
   return window.antumi?.onRequestPopupGeometry?.((geometry) => {
     const parsed = PopupGeometry.safeParse(geometry)
@@ -557,7 +617,10 @@ export function syncPanelShortcuts(settings: ShortcutSettings): void {
   window.antumi?.syncPanelShortcuts?.(settings)
 }
 
+let compactBar = false
+
 export function compactTitleBar(compact: boolean): void {
+  compactBar = compact
   window.antumi?.compactTitleBar?.(compact)
 }
 
@@ -827,4 +890,13 @@ export function onDesktopPetAction(listener: (value: DesktopPetAction) => void):
 
 export function onDesktopPetMainState(listener: (alive: boolean) => void): () => void {
   return window.antumi?.onDesktopPetMainState?.(listener) ?? (() => {})
+}
+
+export function canOpenCheckinApp(): boolean {
+  return window.antumi?.openCheckinApp !== undefined
+}
+
+// Opens the agent's own app (Windows only) where the user does the check-in themselves; false where it cannot.
+export async function openCheckinApp(agent: string): Promise<boolean> {
+  return (await window.antumi?.openCheckinApp?.(agent).catch(() => false)) === true
 }

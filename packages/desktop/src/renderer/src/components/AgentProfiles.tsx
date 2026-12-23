@@ -271,10 +271,11 @@ function ProfilesView() {
   // The card that starts a new agent, there even before the first one.
   const newCard = tab === 'active' && !searching && !selecting
   return <section className="worktrees-page agents-page agent-profiles-page" data-editing={editing || undefined} aria-label={t('AgentProfiles.roles')}>
-    <AgentsPageHeader title={editing ? t(profile ? 'AgentProfiles.configure' : 'AgentProfiles.create') : t('AgentProfiles.roles')}
-      description={editing && !profile ? t('AgentProfiles.createSubtitle') : undefined}
-      back={!editing ? undefined : profile || copyFrom ? { label: t('AgentProfiles.back'), onClick: leave } : { label: t('AgentProfiles.restart'), labelled: true, onClick: restart }}
-      actions={view === 'list' && <div className="agent-profiles-actions"><button type="button" className="button" onClick={openImport}><DocumentIcon />{t('AgentMarkdown.importButton')}</button><button type="button" className="button primary" onClick={create}><PlusIcon />{t('AgentProfiles.create')}</button></div>} />
+    {/* A saved agent's header is its own, drawn by the editor from what its form holds now. */}
+    {!(editing && profile) && <AgentsPageHeader title={t(editing ? 'AgentProfiles.create' : 'AgentProfiles.roles')}
+      description={editing ? t('AgentProfiles.createSubtitle') : undefined}
+      back={!editing ? undefined : copyFrom ? { label: t('AgentProfiles.back'), onClick: leave } : { label: t('AgentProfiles.restart'), labelled: true, onClick: restart }}
+      actions={view === 'list' && <div className="agent-profiles-actions"><button type="button" className="button" onClick={openImport}><DocumentIcon />{t('AgentMarkdown.importButton')}</button><button type="button" className="button primary" data-tour-target="new-agent" onClick={create}><PlusIcon />{t('AgentProfiles.create')}</button></div>} />}
     {editing ? <AgentProfileEditor key={editorKey} profile={profile} seed={seed} template={template} copyFrom={copyFrom} imported={imported} drafted={drafted} groupId={newGroupId} draftKey={imported ? PROFILE_IMPORT_DRAFT_KEY : drafted ? PROFILE_DRAFTED_KEY : undefined} initialSection={section} onCancel={leave} onSaved={showSaved} /> : <section className="agent-profiles-section" aria-label={t('AgentProfiles.roles')}>
       <div className="squads-tabs">
         <span id={tabsId} className="visually-hidden">{t('RoutinesSection.show')}</span>
@@ -301,7 +302,7 @@ function ProfilesView() {
             <span className="squad-card-members">{item.archivedAt !== null && <span className="squad-card-member">{t('ConversationList.archived')}</span>}{filter === ALL_GROUPS && groupOf(item, groups) && <span className="squad-card-member agent-profile-group"><FolderIcon />{groups.find((group) => group.id === item.groupId)?.name}</span>}{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
               {!forChannels(item) && agentMode(item) === 'bypass' && <span className="squad-card-member agent-profile-allowed">{t('ChatPlan.allowEverything')}</span>}
               {coordinates(item) && <span className="squad-card-member">{t('AgentCoordinator.coordinates')}</span>}
-              {allowsChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('AgentProfiles.audienceChannels')}</span>}
+              {forChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('ProfileEditor.platformOnly')}</span>}
               {channels.filter((channel) => channel.profileId === item.id).map((channel) => <span key={channel.id} className="squad-card-member agent-profile-channel" title={t('AgentChannels.onPlatform', { platform: channelPlatform(channel.platform).label, state: channelStateText(channel) })}>
                 <span className="agent-channel-dot" data-state={channel.enabled ? channel.state : 'off'} aria-hidden="true" /><ChannelPlatformIcon platform={channel.platform} />{channelPlatform(channel.platform).label}</span>)}</span>
             <span className="agent-profile-engine" title={[agentLabel(item.agent), item.model].filter(Boolean).join(' · ')}><AgentIcon agent={item.agent} /><span>{[agentLabel(item.agent), item.model].filter(Boolean).join(' · ')}</span></span>

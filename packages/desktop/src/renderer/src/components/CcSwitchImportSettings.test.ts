@@ -37,7 +37,7 @@ describe('CC Switch import entry', () => {
     const html = renderToStaticMarkup(createElement(CcSwitchImportSettings, { onDone() {} }))
     expect(html).toContain('一次性复制')
     expect(html).toContain('读取的是运行 Antumi 后端的电脑')
-    expect(html).toContain('读取服务商')
+    expect(html).toContain('读取模型服务商')
     expect(send).not.toHaveBeenCalled()
   })
 })

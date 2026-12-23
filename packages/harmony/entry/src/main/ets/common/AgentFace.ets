@@ -6,6 +6,7 @@ import { PALETTE_KEY, currentColors } from './Theme';
 import { MOTION_KEY } from './Motion';
 import { AgentTile, agentMark, markTint, hasAgentMark } from './Ui';
 import { AgentProfile } from '../model/agents';
+import { DiscussionMember } from '../model/discussion';
 
 // A saved agent's face, as the desktop and the Android app draw it (model/agent-mascots.ts), in a
 // ring saying what it does, as the Android app's ringed-avatar.tsx.
@@ -57,6 +58,19 @@ export function mascotOf(profile: AgentProfile | null): string {
 
 export function faceColorOf(profile: AgentProfile | null): string {
   return profile !== null && profile.avatar !== null ? profile.avatar.color : '';
+}
+
+// Whose face a group chat's member wears: its saved agent's, else its agent's mark.
+export interface MemberFace {
+  agent: string;
+  faceId: string;
+  mascot: string;
+  color: string;
+}
+
+export function memberFace(member: DiscussionMember, profiles: AgentProfile[] | null): MemberFace {
+  const profile = (profiles ?? []).find((each: AgentProfile) => each.id === member.profileId) ?? null;
+  return { agent: member.agent, faceId: faceIdOf(profile), mascot: mascotOf(profile), color: faceColorOf(profile) };
 }
 
 // An agent with a ring saying what it does: turning while it works, still in the waiting colour

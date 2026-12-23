@@ -1,6 +1,6 @@
 {
   "name": "@antumi/plugin-sdk",
-  "version": "0.15.1",
+  "version": "0.18.0",
   "description": "Build standalone Antumi plugins with sources and pages",
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,10 @@
     "./page": {
       "types": "./dist/types/plugin-sdk/src/page-bridge.d.ts",
       "import": "./dist/page.js"
+    },
+    "./testing": {
+      "types": "./dist/types/plugin-sdk/src/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "files": [

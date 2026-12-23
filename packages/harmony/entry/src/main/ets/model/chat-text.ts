@@ -25,7 +25,7 @@ const ANTUMI_TOOLS: Record<string, string> = {
 
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/
 
-function antumiToolName(name: string): string | null {
+export function antumiToolName(name: string): string | null {
   if (name.startsWith('mcp__antumi__')) return name.slice('mcp__antumi__'.length)
   if (name.startsWith('antumi.')) return name.slice('antumi.'.length)
   return null

@@ -7,9 +7,14 @@ directories:
 files:
   - out/**
   - '!out/backend/**'
+  - '!out/renderer/**'
 # node-pty is named directly: a from under a node_modules path sidesteps the matcher's
 # built-in node_modules exclusion, which silently dropped it from backend/.
 extraResources:
+  # The interface, for the window and for core, which serves it to browsers (docs/WEB.md) and reads no
+  # asar. Not asarUnpack: electron-builder makes one glob of every file named, and this many break it.
+  - from: out/renderer
+    to: renderer
   - from: build
     to: icons
     filter: ['icon-win.png', 'icon-win.ico']

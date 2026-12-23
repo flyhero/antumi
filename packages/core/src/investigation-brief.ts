@@ -25,7 +25,7 @@ export function investigationBrief(source: TaskSource, snapshot: SourceSnapshot,
 // agents the hub may give the task to (sourceExecutors); none for a bare hub.
 export function automaticInstructions(prompt: string, tasks: boolean, executors: readonly Pick<AgentProfile, 'id' | 'name' | 'description' | 'agent'>[] = [], squad?: Squad): string {
   const rules = tasks
-    ? `需要走任务流程时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 查已登记的项目、可用的执行 Agent 和服务商，用 ${SOURCE_TASK_READ_TOOLS[1]} 查模型和推理强度，再用 ${SOURCE_TASK_CREATE_TOOL} 提交执行方案。分析结束后，Antumi 会为任务创建 worktree，并在独立工作区继续使用这条会话。方案被退回时按错误修正后再试。`
+    ? `需要走任务流程时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 查已登记的项目、可用的执行 Agent 和模型服务商，用 ${SOURCE_TASK_READ_TOOLS[1]} 查模型和推理强度，再用 ${SOURCE_TASK_CREATE_TOOL} 提交执行方案。分析结束后，Antumi 会为任务创建 worktree，并在独立工作区继续使用这条会话。方案被退回时按错误修正后再试。`
     : `这个来源由用户在会话里确认后才开始执行。确认需要修复的 Bug 可以先用 ${SOURCE_TASK_READ_TOOLS[0]} 选项目和执行 Agent，再用 ${SOURCE_TASK_CREATE_TOOL} 保存执行方案。只有工具返回方案待确认时，才提示用户可在结论下点「开始执行」。`
   return [
     ...(squad ? [`你是团队「${squad.name}」的队长，先只读分析事项，按以下分工安排执行。\n${squadRoster(squad)}`] : []),
@@ -33,10 +33,10 @@ export function automaticInstructions(prompt: string, tasks: boolean, executors:
     '## 和 Antumi 的配合',
     'PR 类事项按用户授权在本会话审查、修复、验证和合并，无需新建任务。需要隔离时可以使用独立的 Git worktree，并在本会话继续。',
     '用户明确要求在本会话直接处理或不建任务时，按当前权限在本会话继续。不要提交建任务方案或要求用户点「开始执行」。',
-    squad ? `需要团队执行时，用 ${SOURCE_TASK_READ_TOOLS[0]} 查项目，用 ${SOURCE_TASK_CREATE_TOOL} 提交方案和成员分工。agent 填 ${hubLeader(squad).agent}，不要另选智能体、模型或服务商，也不要再调用团队。${tasks ? '分析结束后' : '用户确认方案后'}，你将在本会话带领上述团队执行，届时再派活。` : rules,
+    squad ? `需要团队执行时，用 ${SOURCE_TASK_READ_TOOLS[0]} 查项目，用 ${SOURCE_TASK_CREATE_TOOL} 提交方案和成员分工。agent 填 ${hubLeader(squad).agent}，不要另选智能体、模型或模型服务商，也不要再调用团队。${tasks ? '分析结束后' : '用户确认方案后'}，你将在本会话带领上述团队执行，届时再派活。` : rules,
     '走任务流程时，按最新要求区分要修改的仓库和仅供参考的仓库。用户直接接受已有方案时可以沿用。项目不清楚时先问用户。任务流程的代码修改在执行工作区进行。',
     ...(executors.length ? [[
-      `执行方案可以交给下面的智能体：在 ${SOURCE_TASK_CREATE_TOOL} 里 profileId 填它的 id，agent 填它所用的外部智能体，模型和服务商用它自己的，不用填。不填 profileId 就按 agent 执行。`,
+      `执行方案可以交给下面的智能体：在 ${SOURCE_TASK_CREATE_TOOL} 里 profileId 填它的 id，agent 填它所用的外部智能体，模型和模型服务商用它自己的，不用填。不填 profileId 就按 agent 执行。`,
       ...executors.map((each) => `- ${each.name}（profileId：${each.id}，agent：${each.agent}）${each.description ? `：${each.description}` : ''}`)
     ].join('\n')] : []),
     `事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论；仅需回答或审查时用 answered，缺少信息时用 needs_input。最终回复直接说明结论和用户需要关注的事项，省略工具调用和内部结果字段。`

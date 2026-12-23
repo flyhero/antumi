@@ -1,0 +1,61 @@
+{
+  "id": "example.daily-points",
+  "version": "0.1.0",
+  "name": "示例积分",
+  "description": "在「额度」页显示模拟服务的积分余额，并能手动领取每日签到积分。",
+  "translations": {
+    "en": {
+      "name": "Example points",
+      "description": "Shows a mock service's points among your usage limits, and claims its daily check-in when you ask."
+    }
+  },
+  "engines": {
+    "antumi": ">=0.23.4-beta.3 <1.0.0"
+  },
+  "contributes": {
+    "quotas": [
+      {
+        "id": "points",
+        "title": "示例积分",
+        "translations": { "en": { "title": "Example points" } },
+        "icon": { "path": "M10 3l2 5h5l-4 3.5 1.5 5.5L10 14l-4.5 3L7 11.5 3 8h5z" }
+      }
+    ],
+    "checkins": [
+      {
+        "id": "daily",
+        "target": { "quota": "points" },
+        "timeZone": "Asia/Shanghai"
+      }
+    ],
+    "settings": [
+      {
+        "key": "endpoint",
+        "type": "url",
+        "label": "服务地址",
+        "translations": { "en": { "label": "Service address" } },
+        "required": true,
+        "default": "http://127.0.0.1:8791"
+      },
+      {
+        "key": "token",
+        "type": "secret",
+        "label": "访问令牌",
+        "translations": { "en": { "label": "Access token" } },
+        "required": true
+      }
+    ]
+  },
+  "entry": {
+    "runtime": "node",
+    "main": "main.mjs"
+  },
+  "access": {
+    "antumi": [],
+    "network": [],
+    "files": [],
+    "processes": [],
+    "networkFromSettings": true
+  },
+  "env": []
+}

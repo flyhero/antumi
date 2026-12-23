@@ -10,6 +10,7 @@ import { committedHead, describeWorktreeOutcome, isGitCheckout, layOutDelegation
 import type { TrustedSetup } from './project-config'
 import { Rejection } from './rejection'
 import { gitTopLevel } from './workspace'
+import type { CallWorktree } from './worktree-service'
 import type { WorktreeSetup } from './worktree-setup'
 import { worktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 
@@ -287,9 +288,9 @@ export class AgentProfileService {
   }
   // Every call's worktree still on disk as far as it knows, for the cleanup page to attribute by
   // folder: a member's conversation may not exist yet, or may be gone.
-  worktreeCalls(): { dir: string; id: string; parentId: string; conversationId: string; open: boolean }[] {
+  worktreeCalls(): CallWorktree[] {
     return this.store.calls().flatMap((call) => call.worktree && !call.worktree.removed
-      ? [{ dir: call.worktree.dir, id: call.id, parentId: call.parentId, conversationId: call.conversationId, open: agentCallOpen(call) }] : [])
+      ? [{ dir: call.worktree.dir, id: call.id, parentId: call.parentId, conversationId: call.conversationId, open: agentCallOpen(call), endedAt: call.endedAt ?? call.updatedAt }] : [])
   }
   // Asked in the call's own order right before its worktree goes, in case it was taken up since.
   async confirmCallClosed(callId: string): Promise<void> {

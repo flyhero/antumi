@@ -11,16 +11,18 @@ import { DashboardKpis } from './DashboardKpis'
 import { SmallModelStats } from './SmallModelStats'
 import { UsageDays } from './UsageDays'
 import { AgentUsage, TokenMix } from './UsageRings'
-import { UsageAccounts, UsageModels, useAccountName } from './UsageTables'
+import { UsageAccounts, UsageModels, UsageProjects, projectLabel, useAccountName } from './UsageTables'
 import { agentLabel } from '../labels'
-import { agentShares, mergeAccountDrill, mergeModelDrill, sameDrill, useDashboardReport, type UsageDrill } from '../usage-report'
-import { AgentIcon, RefreshIcon } from './icons'
+import { usageCardKinds } from '../usage-card'
+import { agentShares, mergeAccountDrill, mergeModelDrill, sameDrill, usageTokens, useDashboardReport, type UsageDrill } from '../usage-report'
+import { AgentIcon, RefreshIcon, ShareIcon } from './icons'
 import { ModelBreakdown } from './ModelBreakdown'
 import { Segmented } from './SettingsControls'
 import { StatusIcon } from './StatusIcon'
 
 // Loaded when first drawn: it brings the Markdown renderer, which a page of figures need not.
 const PluginOverviewCards = lazy(() => import('./PluginOverviewCards').then((module) => ({ default: module.PluginOverviewCards })))
+const UsageShareDialog = lazy(() => import('./UsageShareDialog').then((module) => ({ default: module.UsageShareDialog })))
 
 const SOURCE_OPTIONS = localized(() => [
   { value: 'all', label: t('UsageAnalytics.all') }, { value: 'antumi', label: 'Antumi' }, { value: 'external', label: t('UsageAnalytics.external') }
@@ -62,11 +64,11 @@ function TaskStatuses() {
   )
 }
 
-// What an agent's page is narrowed to further: one of its models or accounts.
+// What the page is narrowed to beyond an agent: a project, or one of the agent's models or accounts.
 function DrillChip({ drill, onClear }: { drill: UsageDrill; onClear: () => void }) {
   const name = useAccountName()
-  if (drill.agent === undefined || (drill.account === undefined && drill.model === undefined)) return null
-  const parts = [...(drill.account !== undefined ? [name(drill.agent, drill.account, drill.identity)] : []), ...(drill.model !== undefined ? [drill.model ?? t('UsageAnalytics.unknownModel')] : [])]
+  const parts = [...(drill.project !== undefined ? [projectLabel(drill.project)] : []), ...(drill.agent !== undefined && drill.account !== undefined ? [name(drill.agent, drill.account, drill.identity)] : []), ...(drill.model !== undefined ? [drill.model ?? t('UsageAnalytics.unknownModel')] : [])]
+  if (parts.length === 0) return null
   return (
     <span className="dashboard-drill">
       {parts.join(' · ')}
@@ -97,7 +99,9 @@ export function DashboardPanel() {
   const [drill, setDrill] = useState<UsageDrill>({})
   const updateDrill = useCallback((next: UsageDrill) => setDrill((current) => (sameDrill(current, next) ? current : next)), [])
   const { usageSupported, snapshot, statsError, loading, scanning, refresh } = useDashboardReport(range, drill)
+  const [sharing, setSharing] = useState(false)
   const spent = snapshot?.usage ?? null
+  const shareable = snapshot !== null && usageCardKinds(snapshot).length > 0
   const days = snapshot ? snapshot.stats.days.slice(-snapshot.range) : []
   const empty = snapshot !== null && snapshot.stats.days.every((day) => day.runs === 0 && day.turns === 0 && (day.quickRequests ?? 0) === 0)
   const agents = useMemo(() => agentShares(spent?.models ?? []), [spent])
@@ -109,7 +113,7 @@ export function DashboardPanel() {
         <DrillChip drill={drill} onClear={() => updateDrill({ source: drill.source, agent: drill.agent })} />
         {usageSupported && (
           <>
-            <AgentSwitch agents={snapshot?.usedAgents ?? []} value={drill.agent} onChange={(agent) => updateDrill({ source: drill.source, agent })} />
+            <AgentSwitch agents={snapshot?.usedAgents ?? []} value={drill.agent} onChange={(agent) => updateDrill({ source: drill.source, project: drill.project, agent })} />
             <Segmented
               labelId="dashboard-source"
               value={drill.source ?? 'all'}
@@ -129,6 +133,9 @@ export function DashboardPanel() {
         <button type="button" className="tool-button" aria-label={t('DashboardPanel.scanAndRefresh')} data-tooltip={t('DashboardPanel.scanAndRefresh')} disabled={busy} onClick={() => void refresh()}>
           <span className="dashboard-refresh" data-loading={busy || undefined}><RefreshIcon /></span>
         </button>
+        {usageSupported && (
+          <button type="button" className="tool-button" aria-label={t('UsageShare.title')} data-tooltip={t('UsageShare.title')} data-tooltip-side="top-end" disabled={!shareable} onClick={() => setSharing(true)}><ShareIcon /></button>
+        )}
       </div>
       {snapshot === null ? (
         <p className="dashboard-empty muted" role="status">{t(statsError ? 'DashboardPanel.failed' : 'DashboardPanel.loading')}</p>
@@ -146,7 +153,7 @@ export function DashboardPanel() {
           {spent && (
             <div className="dashboard-row">
               <TokenMix totals={spent.totals} />
-              <AgentUsage agents={agents} totals={spent.totals} onPick={(agent) => updateDrill({ source: drill.source, agent })} />
+              <AgentUsage agents={agents} totals={spent.totals} onPick={(agent) => updateDrill({ source: drill.source, project: drill.project, agent })} />
             </div>
           )}
           <div className="dashboard-row dashboard-row-wide">
@@ -159,6 +166,7 @@ export function DashboardPanel() {
                 const merged = mergeModelDrill(current, next)
                 return sameDrill(current, merged) ? current : merged
               })} />
+              {spent.projects && <UsageProjects projects={spent.projects} total={usageTokens(spent.totals)} onPick={(project) => setDrill((current) => current.project === project ? current : { ...current, project })} />}
               <UsageAccounts report={spent} drill={snapshot.drill} onDrill={(next) => setDrill((current) => {
                 const merged = mergeAccountDrill(current, next)
                 return sameDrill(current, merged) ? current : merged
@@ -171,6 +179,7 @@ export function DashboardPanel() {
         </div>
       )}
       <Suspense fallback={null}><PluginOverviewCards /></Suspense>
+      {sharing && snapshot && shareable && <Suspense fallback={null}><UsageShareDialog snapshot={snapshot} onClose={() => setSharing(false)} /></Suspense>}
     </div>
   )
 }

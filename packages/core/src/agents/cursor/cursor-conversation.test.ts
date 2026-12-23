@@ -25,6 +25,8 @@ let daemon: ReturnType<typeof fakeChatDaemon>
 let answerPrompt: boolean
 // Sessions Cursor never saved: loading one fails as Cursor does.
 let unsaved: Set<string>
+// What each authenticate in turn fails with; once empty, they succeed.
+let authFailures: string[]
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 beforeEach(() => {
@@ -34,6 +36,7 @@ beforeEach(() => {
   mkdirSync(path.join(root, 'attachments'))
   answerPrompt = true
   unsaved = new Set()
+  authFailures = []
   daemon = fakeChatDaemon()
   service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')), (id) => ({ command: 'node', args: ['mcp', '--conversation', id] }))
   daemon.deliver = (event) => {
@@ -49,7 +52,12 @@ beforeEach(() => {
     for (const line of write.data.split('\n').filter(Boolean)) {
       const frame = Frame.parse(JSON.parse(line))
       const reply = (body: unknown) => queueMicrotask(() => daemon.emit(write.sessionId, { id: frame.id, result: body }))
-      if (frame.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+      if (frame.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [{ id: 'cursor_login' }] })
+      else if (frame.method === 'authenticate') {
+        const details = authFailures.shift()
+        if (details) queueMicrotask(() => daemon.emit(write.sessionId, { id: frame.id, error: { code: -32603, message: 'Internal error', data: { details } } }))
+        else reply({})
+      }
       else if (frame.method === 'cursor/list_available_models') reply({ models: [] })
       else if (frame.method === 'session/new' || frame.method === 'session/load') {
         const opened = z.object({ sessionId: z.string().optional(), mcpServers: z.array(z.object({ args: z.array(z.string()) })) }).parse(frame.params)
@@ -257,7 +265,7 @@ it('cancels a user-stopped Cursor turn before terminating its process', async ()
 
 it('uses conversation-bound MCP on new and load, preserves native resume and forks with visible history into a new session', async () => {
   const created = await service.create('cursor', [])
-  expect(daemon.spawns[0]).toMatchObject({ command: '/fake/cursor-agent', args: ['--add-dir', service.previewRoot(created.id).path, 'acp'], cwd: created.workspacePath })
+  expect(daemon.spawns[0]).toMatchObject({ command: '/fake/cursor-agent', args: ['--add-dir', service.previewRoot(created.id).path, '--trust', 'acp'], cwd: created.workspacePath })
   await service.send(created.id, 'remember this visible message'); await settle()
   const stage = service.stages(created.id).at(-1)!
   const assistant = service.chatPage(created.id).items.find((item) => item.kind === 'assistant')!
@@ -284,4 +292,62 @@ it('removes a never-started stage when Cursor preflight fails', async () => {
   expect(store.stages(conversation.id)).toEqual([])
   expect(conversation.sessionId).toBeNull()
   expect(daemon.spawns).toEqual([])
+})
+
+// The start's file work runs in real time, so only the timers are faked.
+const fakeDelays = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+// The nth attempt failed and its process was let go: what follows is the wait before the next.
+const attemptFailed = (attempt: number) => vi.waitFor(() => {
+  expect(daemon.spawns).toHaveLength(attempt)
+  expect(daemon.killed.some((kill) => kill.sessionId === `pipe-${attempt}`)).toBe(true)
+  expect(store.list()[0]?.sessionId).toBeNull()
+})
+
+it('starts Cursor again when its connection drops while signing in, and sends the message once', async () => {
+  fakeDelays()
+  authFailures = ['[aborted] socket hang up', '[unavailable] connect ECONNREFUSED']
+  const creating = service.create('cursor', [])
+  await attemptFailed(1)
+  await vi.advanceTimersByTimeAsync(500)
+  await attemptFailed(2)
+  await vi.advanceTimersByTimeAsync(2_000)
+  const created = await creating
+  expect(created.sessionId).toBe('pipe-3')
+  expect(service.stages(created.id)).toHaveLength(1)
+
+  await service.send(created.id, 'hello')
+  await vi.waitFor(() => expect(prompts('pipe-3')).toHaveLength(1))
+  expect([...prompts('pipe-1'), ...prompts('pipe-2')]).toEqual([])
+})
+
+it('gives up after two retries of a dropped connection, saying what to check', async () => {
+  fakeDelays()
+  authFailures = Array.from({ length: 5 }, () => '[aborted] socket hang up')
+  const failed = expect(service.create('cursor', [])).rejects.toMatchObject({
+    reason: 'chat-start-failed',
+    message: 'Cursor 连接服务时中断，请检查网络或代理后重试（[aborted] socket hang up）'
+  })
+  await attemptFailed(1)
+  await vi.advanceTimersByTimeAsync(500)
+  await attemptFailed(2)
+  await vi.advanceTimersByTimeAsync(2_000)
+  await failed
+  expect(daemon.spawns).toHaveLength(3)
+})
+
+it('does not retry a Cursor sign-in that failed for another reason', async () => {
+  authFailures = ['[unauthenticated] Not logged in']
+  await expect(service.create('cursor', [])).rejects.toMatchObject({ message: 'authenticate: [unauthenticated] Not logged in' })
+  expect(daemon.spawns).toHaveLength(1)
+})
+
+it('stops waiting to retry a dropped connection when the user stops the start', async () => {
+  const created = await service.create('cursor', [], false, { deferStart: true })
+  authFailures = ['[aborted] socket hang up']
+  fakeDelays()
+  const cancelled = expect(service.continue(created.id)).rejects.toMatchObject({ reason: 'chat-start-cancelled' })
+  await attemptFailed(1)
+  await service.stop(created.id)
+  await cancelled
+  expect(daemon.spawns).toHaveLength(1)
 })

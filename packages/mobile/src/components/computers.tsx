@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { Check, ChevronRight, Laptop, ScanLine, Terminal } from 'lucide-react-native'
+import { Check, ChevronRight, Globe, Laptop, ScanLine, Terminal, type LucideIcon } from 'lucide-react-native'
 import { ago, t } from '../i18n'
 import { push } from '../navigation'
 import { connect, useSession, type LinkStatus } from '../session'
@@ -61,27 +61,14 @@ function ComputerRow({ computer, checked, onPress }: { computer: Computer; check
   )
 }
 
-function PairRow({ onPress }: { onPress: () => void }) {
+function AddRow({ icon: Icon, title, onPress }: { icon: LucideIcon; title: string; onPress: () => void }) {
   const theme = useTheme()
   return (
     <Pressable accessibilityRole="button" onPress={() => { tap(); onPress() }}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.press : 'transparent' }]}>
       <RowDivider inset={TEXT_INSET} />
-      <View style={[styles.tile, { backgroundColor: theme.raised }]}><ScanLine size={20} color={theme.text} strokeWidth={1.8} /></View>
-      <Text style={[type.rowTitle, styles.flex, { color: theme.text }]}>{t('pairNewComputer')}</Text>
-      <ChevronRight size={16} color={theme.text3} />
-    </Pressable>
-  )
-}
-
-function SshRow({ onPress }: { onPress: () => void }) {
-  const theme = useTheme()
-  return (
-    <Pressable accessibilityRole="button" onPress={() => { tap(); onPress() }}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.press : 'transparent' }]}>
-      <RowDivider inset={TEXT_INSET} />
-      <View style={[styles.tile, { backgroundColor: theme.raised }]}><Terminal size={20} color={theme.text} strokeWidth={1.8} /></View>
-      <Text style={[type.rowTitle, styles.flex, { color: theme.text }]}>{t('addViaSsh')}</Text>
+      <View style={[styles.tile, { backgroundColor: theme.raised }]}><Icon size={20} color={theme.text} strokeWidth={1.8} /></View>
+      <Text style={[type.rowTitle, styles.flex, { color: theme.text }]}>{title}</Text>
       <ChevronRight size={16} color={theme.text3} />
     </Pressable>
   )
@@ -89,20 +76,22 @@ function SshRow({ onPress }: { onPress: () => void }) {
 
 // Every paired computer, the current one checked, then pairing or adding one over SSH. separatePair:
 // those rows in a card of their own, as the sheet has it, rather than under the computers.
-export function ComputerList({ onPick, onPair, onSsh = () => push({ name: 'sshPair' }), title, separatePair = false }: {
+export function ComputerList({ onPick, onPair, onSsh = () => push({ name: 'sshPair' }), title, separatePair = false, webSignIn = false }: {
   onPick: (computer: Computer) => void
   onPair: () => void
   onSsh?: () => void
   title?: string
   separatePair?: boolean
+  webSignIn?: boolean
 }) {
   const computers = useSession((s) => s.computers)
   const current = useSession((s) => s.current)
   const rows = computers.map((computer) => <ComputerRow key={computer.key} computer={computer} checked={computer.key === current} onPress={() => onPick(computer)} />)
   const add = (
     <>
-      <PairRow onPress={onPair} />
-      {sshAvailable ? <SshRow onPress={onSsh} /> : null}
+      <AddRow icon={ScanLine} title={t('pairNewComputer')} onPress={onPair} />
+      {sshAvailable ? <AddRow icon={Terminal} title={t('addViaSsh')} onPress={onSsh} /> : null}
+      {webSignIn ? <AddRow icon={Globe} title={t('webSignIn')} onPress={() => push({ name: 'webSignIn' })} /> : null}
     </>
   )
   if (!separatePair) return <ListGroup title={title}>{rows}{add}</ListGroup>

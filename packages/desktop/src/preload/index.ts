@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils, type IpcRendererEvent } from 'electron'
 
 declare const location: { readonly hash: string } | undefined
 
@@ -108,6 +108,7 @@ contextBridge.exposeInMainWorld('antumi', {
   },
   // Where a dropped file is on this machine, for main to put on the server when core runs there.
   localPathForFile: (file: File): string => webUtils.getPathForFile(file),
+  putWebFiles: (): Promise<unknown> => ipcRenderer.invoke('antumi:web-files-put'),
   putDropped: (path: string): Promise<unknown> => ipcRenderer.invoke('antumi:put-dropped', path),
   backendLocation: (): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location'),
   sshStartup: (): Promise<unknown> => ipcRenderer.invoke('antumi:ssh-startup'),
@@ -167,6 +168,7 @@ contextBridge.exposeInMainWorld('antumi', {
   browserOccluded: (occluded: boolean): Promise<unknown> => ipcRenderer.invoke('antumi:browser-occluded', occluded),
   browserSnapshot: (): Promise<unknown> => ipcRenderer.invoke('antumi:browser-snapshot'),
   syncPanelShortcuts: (settings: unknown): void => ipcRenderer.send('antumi:panel-shortcuts', settings),
+  zoomFactor: (): number => webFrame.getZoomFactor(),
   compactTitleBar: (compact: boolean): void => ipcRenderer.send('antumi:compact-title-bar', compact),
   bookmarkSources: (): Promise<unknown> => ipcRenderer.invoke('antumi:bookmark-sources'),
   readBookmarks: (id: string): Promise<unknown> => ipcRenderer.invoke('antumi:bookmark-read', id),
@@ -242,6 +244,7 @@ contextBridge.exposeInMainWorld('antumi', {
   voiceEnsurePermission: (): Promise<unknown> => ipcRenderer.invoke('antumi:voice-permission'),
   voiceTranscribe: (request: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:voice-transcribe', request),
   voiceOpenExternal: (url: string): Promise<unknown> => ipcRenderer.invoke('antumi:voice-open-external', url),
+  openCheckinApp: (agent: string): Promise<unknown> => ipcRenderer.invoke('antumi:open-checkin-app', agent),
   onVoiceInstallState: (listener: (state: unknown) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, state: unknown) => listener(state)
     ipcRenderer.on('antumi:voice-install-state', handler)

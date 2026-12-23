@@ -19,7 +19,6 @@ import {
   type AgentKind,
   type AgentUsage,
   type GlobalResets,
-  type ModelProvider,
   type ProviderPlanUsage,
   type QuotaAdvice,
   type QuotaReading,
@@ -36,7 +35,10 @@ import { agentLabel } from '../labels'
 import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, lighterWorkStep, paceText, spacedText } from '../quota-advice-text'
 import { clearsText, elapsedPercent, formatClock, formatDuration, globalResetText, percentText, resetText, shownPercent, SPEND_OUTCOME_TEXT, spendNote, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
+import { ACCOUNT_UNCONFIRMED, shownPluginQuotas, usePluginQuotas, type ShownPluginQuota } from '../plugin-quotas'
 import { AgentIcon, CheckIcon, InfoIcon, WarningIcon } from './icons'
+import { ignoreHeldKey, PluginCheckinRow, useQuotaCheckin } from './PluginCheckinRow'
+import { PluginIconMark } from './PluginIconMark'
 import { ProviderMark } from './ProviderMark'
 import { Spinner } from './Spinner'
 import { forecastRunsOut, useQuotaForecasts } from '../quota-forecast'
@@ -49,7 +51,7 @@ function errorText(usage: AgentUsage): string {
 
 // A plan's key is the user's to update under the provider, not a CLI's to refresh.
 export function planErrorText(usage: Pick<ProviderPlanUsage, 'error'>): string {
-  return usage.error === 'auth-expired' ? t('UsageBar.providerKeyRejected') : t('UsageBar.failedToLoadRetriesAutomatically')
+  return usage.error === 'auth-expired' ? t('UsageBar.providerKeyRejected') : usage.error === ACCOUNT_UNCONFIRMED ? t('UsageBar.accountUnconfirmed') : t('UsageBar.failedToLoadRetriesAutomatically')
 }
 
 // A credit this close to expiring is worth a nudge.
@@ -340,8 +342,9 @@ const CARD_DELAY_MS = 300
 const CARD_HIDE_DELAY_MS = 200
 
 // A segment's card: opened by hover after a delay, pinned by a click, closed by Escape or a click
-// elsewhere. While `holding`, it stays put however the pointer wanders.
-function useUsageCard(holding: boolean) {
+// elsewhere. While `holding`, it stays put however the pointer wanders. focusCard: opening it puts
+// the focus on the card itself, for one whose first button does something outside Antumi.
+function useUsageCard(holding: boolean, focusCard = false) {
   const cardId = useId()
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [pinned, setPinned] = useState(false)
@@ -389,8 +392,12 @@ function useUsageCard(holding: boolean) {
     }
   }, [anchor, close])
   useEffect(() => {
+    if (!pinned) return
+    if (focusCard) card.current?.focus()
     // Past the info buttons: focused, one would open its tooltip over the card unasked.
-    if (pinned) card.current?.querySelector<HTMLButtonElement>('button:not(.usage-card-meter-info, .usage-card-global-info)')?.focus()
+    else card.current?.querySelector<HTMLButtonElement>('button:not(.usage-card-meter-info, .usage-card-global-info)')?.focus()
+    // Only on being pinned: what the card turns out to hold later moves no focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pinned])
   const triggerProps = {
     ref: trigger,
@@ -399,9 +406,10 @@ function useUsageCard(holding: boolean) {
     'aria-controls': anchor ? cardId : undefined,
     onMouseEnter: (event: ReactMouseEvent<HTMLButtonElement>) => show(event.currentTarget, CARD_DELAY_MS),
     onMouseLeave: hide,
+    onKeyDown: ignoreHeldKey,
     onClick: () => (pinned ? close() : open())
   }
-  return { anchor, cardId, card, open, keepOpen, hide, triggerProps }
+  return { anchor, pinned, cardId, card, open, close, keepOpen, hide, triggerProps }
 }
 
 function useRefreshing(): [boolean, () => void] {
@@ -449,6 +457,7 @@ function UsageCardFrame({ label, title, timed, frame, footer, children }: {
       id={id}
       ref={cardRef}
       role="dialog"
+      tabIndex={-1}
       data-non-modal=""
       aria-label={label}
       className="usage-card"
@@ -522,7 +531,7 @@ function UsageCard({ usage, accounts, accountLabel, now, advice, alternative, sh
       {usage.subscription && <UsageFact label={t('AgentAccounts.subscription')} value={subscriptionText(usage.subscription)} />}
       {usage.windows.map((window) => (
         <UsageWindowRow
-          key={`${window.kind}-${window.model}`}
+          key={`${window.kind}-${window.windowMinutes}-${window.model}`}
           window={window}
           now={now}
           display={display}
@@ -560,7 +569,7 @@ function SegmentWindows({ windows }: { windows: readonly UsageWindow[] }) {
         </span>
       )}
       {windows.map((window, index) => (
-        <span key={`${window.kind}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
+        <span key={`${window.kind}-${window.windowMinutes}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
           {index > 0 && <span className="usage-separator">·</span>}
           {windowLabel(window)} {percentText(window, display)}
         </span>
@@ -651,24 +660,26 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
   )
 }
 
-// A model provider's plan, read with its key: the same segment and card, without an account's extras.
-function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvider; usage: ProviderPlanUsage; now: number }) {
+// A model provider's plan, read with its key, or a quota a plugin reads: the same segment and card,
+// without an account's extras.
+function PlanUsageSegment({ name, mark, usage, now, quota }: { name: string; mark: ReactNode; usage: ProviderPlanUsage; now: number; quota?: ShownPluginQuota }) {
+  const checkin = useQuotaCheckin(quota)
   const display = usePreferences((s) => s.usageDisplay)
   const showPace = usePreferences((s) => s.quotaAdvice)
   const [refreshing, refresh] = useRefreshing()
-  const { anchor, cardId, card, keepOpen, hide, triggerProps } = useUsageCard(false)
+  const { anchor, pinned, cardId, card, close, keepOpen, hide, triggerProps } = useUsageCard(false, checkin !== undefined)
   const error = planErrorText(usage)
   const title = (
     <>
-      {provider.name}
+      {name}
       {usage.plan && <span className="muted"> · {usage.plan}</span>}
     </>
   )
   return (
     <>
       <button type="button" className="usage-segment" data-stale={usage.status === 'error' || undefined} {...triggerProps}>
-        <span className="usage-agent" role="img" aria-label={provider.name}>
-          <ProviderMark preset={provider.preset} />
+        <span className="usage-agent" role="img" aria-label={name}>
+          {mark}
         </span>
         <SegmentWindows windows={inlineWindows(usage.windows)} />
         {usage.wallet && <span className="usage-window">{walletText(usage.wallet)}</span>}
@@ -680,7 +691,7 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
       </button>
       {anchor && createPortal(
         <UsageCardFrame
-          label={t('UsageBar.usageQuota', { value1: provider.name })}
+          label={t('UsageBar.usageQuota', { value1: name })}
           title={title}
           timed={timedWindows(usage.windows, now)}
           frame={{ anchor, id: cardId, cardRef: card, onEnter: keepOpen, onLeave: hide, onRefresh: refresh, refreshing }}
@@ -690,8 +701,9 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
           {usage.wallet?.toppedUp && <UsageFact label={t('UsageBar.toppedUpBalance')} value={usage.wallet.toppedUp} />}
           {usage.wallet?.granted && <UsageFact label={t('UsageBar.grantedBalance')} value={usage.wallet.granted} />}
           {usage.windows.map((window) => (
-            <UsageWindowRow key={`${window.kind}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
+            <UsageWindowRow key={`${window.kind}-${window.windowMinutes}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
           ))}
+          {quota && checkin && <PluginCheckinRow quota={quota} checkin={checkin} place="card" actions={pinned} onManage={close} />}
         </UsageCardFrame>,
         document.body
       )}
@@ -704,7 +716,11 @@ export function UsageBar() {
   const providers = useCore((s) => s.modelProviders)
   const visible = usePreferences((s) => s.showUsage)
   const hidden = usePreferences((s) => s.hiddenUsageAgents)
+  const disabled = usePreferences((s) => s.disabledAgents)
   const hiddenProviders = usePreferences((s) => s.hiddenUsageProviders)
+  const readings = usePluginQuotas((s) => s.quotas)
+  const plugins = useCore((s) => s.plugins)
+  const hiddenQuotas = usePreferences((s) => s.hiddenUsagePluginQuotas)
   const now = useNow(60_000)
 
   if (!visible) {
@@ -715,17 +731,19 @@ export function UsageBar() {
     const plan = provider.planUsage
     return plan && !hiddenProviders.includes(provider.id) && (plan.status === 'error' || usagePresentable(plan)) ? [{ provider, plan }] : []
   })
+  const quotas = shownPluginQuotas(readings, plugins).filter(({ key }) => !hiddenQuotas.includes(key))
   // An older core has no usage methods: no agent segment rather than a dead one.
   const known = usage === null ? [] : AGENT_KINDS.map((agent) => usage[agent]).filter((entry) => entry !== undefined)
-  const selected = known.filter((entry) => !hidden.includes(entry.agent))
+  const selected = known.filter((entry) => !hidden.includes(entry.agent) && !disabled.includes(entry.agent))
   // Only a reading with something to show gets a segment; an empty one (an older CLI, no answer) is
   // not a sign-in failure, so it is not named in the hint either. A failed read keeps its segment
   // even with nothing read yet: its warning is what tells the user to sign in again.
   const shown = selected.filter((entry) => entry.status === 'error' || usagePresentable(entry))
   const signedOut = selected.filter((entry) => entry.status === 'signed-out')
-  const loading = usage !== null && known.length === 0 && plans.length === 0
-  const signInHint = shown.length === 0 && signedOut.length > 0
-  if (!loading && !signInHint && shown.length === 0 && plans.length === 0) return null
+  const loading = usage !== null && known.length === 0 && plans.length === 0 && quotas.length === 0
+  // Its long text would push the quotas there are out of the bar.
+  const signInHint = shown.length === 0 && plans.length === 0 && quotas.length === 0 && signedOut.length > 0
+  if (!loading && !signInHint && shown.length === 0 && plans.length === 0 && quotas.length === 0) return null
 
   return (
     <div className="statusbar-group" aria-label={t('UsageBar.agentUsageQuota')}>
@@ -737,7 +755,10 @@ export function UsageBar() {
         <UsageSegment key={entry.agent} usage={entry} now={now} />
       ))}
       {plans.map(({ provider, plan }) => (
-        <ProviderUsageSegment key={provider.id} provider={provider} usage={plan} now={now} />
+        <PlanUsageSegment key={provider.id} name={provider.name} mark={<ProviderMark preset={provider.preset} />} usage={plan} now={now} />
+      ))}
+      {quotas.map((quota) => (
+        <PlanUsageSegment key={quota.key} name={quota.name} mark={<PluginIconMark icon={quota.icon} />} usage={quota.usage} now={now} quota={quota} />
       ))}
     </div>
   )

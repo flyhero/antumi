@@ -358,6 +358,16 @@ export class MobileService {
     return this.notify()
   }
 
+  // This computer as its phones know it, while one of them could let a browser in (docs/WEB.md).
+  approvingComputerId(): string | null {
+    const able = this.state === 'running' && this.store.devices().some((device) => device.access === 'operate')
+    return able && this.key ? mobileDeviceId(this.key.publicKey) : null
+  }
+
+  deviceName(deviceId: string): string | undefined {
+    return this.store.devices().find((device) => device.id === deviceId)?.name
+  }
+
   // `by` is the connection asking; a phone may remove only its own device.
   revoke(deviceId: string, by?: Connection): MobileStatus {
     if (by?.mobile && by.mobile.deviceId !== deviceId) throw new Rejection('mobile-self-only', 'A phone can only remove its own pairing')

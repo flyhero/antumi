@@ -34,6 +34,7 @@ import { followDismissedPetFailures } from './pet-dismissed-failures'
 import { startUnsavedEditRetries } from './unsaved-edits'
 import { startUiLanguage } from './language'
 import { languageReady } from './i18n'
+import { startWebFiles } from './web-files'
 import { startWorktreeUpdates } from './worktree-store'
 
 // The card of waiting requests (main's request-popup.ts) is this page too, with only what it needs:
@@ -84,6 +85,7 @@ if (playground) {
   applyTitleBar()
   startUnsavedEditRetries()
   startWorktreeUpdates()
+  startWebFiles()
   startNotifications()
   startWatchedNotifications()
   const stopDesktopPetHost = startDesktopPetHost()

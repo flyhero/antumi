@@ -20,7 +20,7 @@ import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { TaskStore } from './task-store'
 import { createHash } from 'node:crypto'
-import { PetManifest, PLUGIN_MARKET_INDEX_URL, PluginAccess } from '@antumi/protocol'
+import { PetManifest, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginAccess } from '@antumi/protocol'
 import clayManifest from '../../desktop/src/renderer/src/assets/pets/clay-manifest.json'
 import { PetLibrary } from './pet-library'
 import { PluginPets } from './plugin-pets'
@@ -231,8 +231,8 @@ describe('plugin installation and activation', () => {
     await plugins.checkUpdates()
     expect(fetch).toHaveBeenCalledTimes(2)
     await plugins.checkUpdates(true)
-    // The market's index, then the release feed: the index lists nothing, so the plugin stays on its feed.
-    expect(fetch).toHaveBeenCalledTimes(5)
+    // The market's index and its numbers, then the release feed: the index lists nothing, so the plugin stays on its feed.
+    expect(fetch).toHaveBeenCalledTimes(6)
     expect((await plugins.update('antumi.github')).update).toBeUndefined()
     expect((await plugins.checkUpdates())[0]?.update?.availability).toBe('current')
   })
@@ -890,6 +890,7 @@ describe('plugin installation and activation', () => {
   const serveMarket = (entries: MarketRelease['entry'][], releases: MarketRelease[], flagged: unknown[] = [], other: (input: string) => Response | undefined = () => undefined) => {
     const fetch = vi.fn(async (input: string) => {
       if (input === PLUGIN_MARKET_INDEX_URL) return new Response(JSON.stringify({ version: 1, plugins: entries, flagged }))
+      if (input === PLUGIN_MARKET_STATS_URL) return new Response('', { status: 404 })
       const found = releases.find((item) => item.url === input)
       if (found) return new Response(new Uint8Array(found.archive))
       const answer = other(input)
@@ -956,7 +957,7 @@ describe('plugin installation and activation', () => {
     const info = await plugins.installMarket('antumi.github')
     expect(info).toMatchObject({ id: 'antumi.github', version: '1.0.0', problem: null, scanned: { version: '1.0.0', at: '2026-12-12' }, origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v' } })
     expect(info.flagged).toBeUndefined()
-    expect(fetch.mock.calls.map(([input]) => input)).toEqual([PLUGIN_MARKET_INDEX_URL, one.url])
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, one.url])
     expect(JSON.parse(await readFile(pointerFile(), 'utf8')).plugins[0].verified).toEqual([{ version: '1.0.0', sha256: one.entry.sha256, scanned: one.entry.scanned }])
     await restart()
     expect(plugins.list()[0]?.scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
@@ -1011,7 +1012,7 @@ describe('plugin installation and activation', () => {
     newer.mockClear()
     const fetch = serveMarket([two.entry], [two])
     expect((await plugins.checkUpdates(true))[0]?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0', accessAdded: { antumi: [{ scope: 'notify', why: '通知你' }], network: [] } })
-    expect(fetch.mock.calls.map(([input]) => input)).toEqual([PLUGIN_MARKET_INDEX_URL])
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL])
     await expect(plugins.update('antumi.github')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
     expect(plugins.list()[0]?.version).toBe('1.0.0')
     expect(await plugins.update('antumi.github', true)).toMatchObject({ version: '1.1.0', scanned: { version: '1.1.0' }, versions: ['1.1.0', '1.0.0'] })

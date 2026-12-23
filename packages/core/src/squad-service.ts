@@ -61,7 +61,7 @@ export class SquadService {
   worktreeCalls() {
     return this.store.runs().flatMap((run) => run.works.flatMap((work) =>
       work.worktree && !work.worktree.removed && work.conversationId && run.leaderConversationId
-        ? [{ id: work.id, parentId: run.leaderConversationId, conversationId: work.conversationId, dir: work.worktree.dir, open: squadWorkOpen(work) }] : []))
+        ? [{ id: work.id, parentId: run.leaderConversationId, conversationId: work.conversationId, dir: work.worktree.dir, open: squadWorkOpen(work), endedAt: work.updatedAt }] : []))
   }
   // A retry gets a new work id and checkout. A closed member never reopens this folder.
   confirmWorktreeClosed(id: string): boolean {

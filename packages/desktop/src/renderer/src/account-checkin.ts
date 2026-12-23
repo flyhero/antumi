@@ -17,8 +17,9 @@ function withErrorCodes(message: string, status: AccountCheckin): string {
   return codes.length ? t('AgentAccounts.checkinErrorDetails', { value1: message, value2: codes.join(' · ') }) : message
 }
 
-// An agent whose accounts read their check-in with their own sign-in (descriptor accountCheckin), not a token the user gives.
-const withSignIn = (agent: AgentKind | undefined): boolean => Boolean(agent && agentDescriptor(agent).accountCheckin)
+// An agent whose check-in is read with its own sign-in: accounts' own check-in (descriptor accountCheckin) or a
+// single-account agent's read-only status (descriptor nativeCheckin), not a token the user gives.
+const withSignIn = (agent: AgentKind | undefined): boolean => Boolean(agent && (agentDescriptor(agent).accountCheckin || agentDescriptor(agent).nativeCheckin))
 
 // Why this computer cannot claim an open day: none of the device ids the service takes, said as its agent says it, or one already
 // used today on another account.
@@ -36,8 +37,10 @@ export function checkinStatusText(status: AccountCheckin | null | undefined, now
         : `${t('AgentAccounts.checkinCheckedIn')} · ${t('AgentAccounts.checkinStreak', { value1: status.streakDays })}`
     case 'available': return status.blocked ? `${t('AgentAccounts.checkinAvailable')} · ${blockedText(status.blocked, agent)}` : t('AgentAccounts.checkinAvailable')
     case 'not-eligible': return t('AgentAccounts.checkinNotEligible')
-    case 'ended': return t('AgentAccounts.checkinEnded')
-    case 'unsupported': return (status.unsupported === 'sign-in' && agent && agentDescriptor(agent, getLocale()).accountCheckin?.signInUnsupported) || t('AgentAccounts.checkinUnsupported')
+    case 'ended': return (agent && agentDescriptor(agent, getLocale()).nativeCheckin?.ended) || t('AgentAccounts.checkinEnded')
+    case 'unsupported':
+      if (status.blocked === 'device-missing') return (agent && agentDescriptor(agent, getLocale()).nativeCheckin?.deviceMissing) || t('AgentAccounts.checkinUnsupported')
+      return (status.unsupported === 'sign-in' && agent && (agentDescriptor(agent, getLocale()).accountCheckin?.signInUnsupported ?? agentDescriptor(agent, getLocale()).nativeCheckin?.signInUnsupported)) || t('AgentAccounts.checkinUnsupported')
     case 'missing': return t(withSignIn(agent) ? 'AgentAccounts.checkinSignInMissing' : 'AgentAccounts.checkinMissing')
     case 'error': return withErrorCodes(t(status.error !== 'auth-expired' ? 'AgentAccounts.checkinFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInExpired' : 'AgentAccounts.checkinAuthExpired'), status)
   }

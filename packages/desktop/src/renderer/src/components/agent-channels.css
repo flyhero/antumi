@@ -84,6 +84,24 @@
 .agent-channel-run-choice strong { font-size: 13px; font-weight: 500; }
 .agent-channel-run-choice[data-checked] { border-color: var(--accent); background: var(--accent-bg); }
 .agent-channel-run-choice[data-disabled] { cursor: default; opacity: 0.6; }
+/* The same choice made apart for the owner and everyone else: a row each, its meaning under it. */
+.agent-channel-askers { border: 1px solid var(--border); border-radius: var(--radius); }
+.agent-channel-asker { display: flex; flex-direction: column; gap: 4px; padding: 12px; font-size: 12px; line-height: 1.6; }
+.agent-channel-asker + .agent-channel-asker { border-top: 1px solid var(--border); }
+.agent-channel-asker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-channel-asker-head strong { font-size: 13px; font-weight: 500; }
+.agent-channel-asker > p { margin: 0; color: var(--text-muted); }
+.agent-channel-asker > .agent-channel-asker-refused { color: var(--warning); }
+/* Whose connection it is, under the connection's own row. */
+.agent-channel-owner { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.6; }
+.agent-channel-owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.agent-channel-owner-row > p { flex: 1; min-width: 160px; margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.agent-channel-owner-row strong { color: var(--text); font-weight: 500; }
+.agent-channel-pairing { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--radius); background: var(--fill); }
+.agent-channel-pairing > p { margin: 0; }
+.agent-channel-pairing-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.agent-channel-pairing-code output { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 0.2em; }
+.agent-channel-pairing-code > span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 /* An open connection stands out in its row: allowed people's words drive the agent there. */
 .agent-channel-chips span[data-open] { border-color: color-mix(in srgb, var(--warning) 40%, transparent); color: var(--warning); }
 .agent-channel-detail + .agent-channel-actions { padding-bottom: 12px; }

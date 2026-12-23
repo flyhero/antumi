@@ -278,9 +278,9 @@ describe('Cursor ACP', () => {
 
   it('passes Cursor CLI --auto-review or --force for process-flag starts', () => {
     const base = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] as const }
-    expect(cursorAdapter.command({ ...base }).args).toEqual(['acp'])
-    expect(cursorAdapter.command({ ...base, preferred: { permissionMode: 'auto' } }).args).toEqual(['--auto-review', 'acp'])
-    expect(cursorAdapter.command({ ...base, allowBypass: true, preferred: { permissionMode: 'bypass' } }).args).toEqual(['--force', 'acp'])
+    expect(cursorAdapter.command({ ...base }).args).toEqual(['--trust', 'acp'])
+    expect(cursorAdapter.command({ ...base, preferred: { permissionMode: 'auto' } }).args).toEqual(['--auto-review', '--trust', 'acp'])
+    expect(cursorAdapter.command({ ...base, allowBypass: true, preferred: { permissionMode: 'bypass' } }).args).toEqual(['--force', '--trust', 'acp'])
     expect(cursorAdapter.command({ ...base, allowBypass: false, preferred: { permissionMode: 'bypass' } }).args).not.toContain('--force')
     expect(cursorAdapter.command({ ...base, preferred: { permissionMode: 'auto' }, planOnly: { dirs: ['/x'] } }).args).not.toContain('--auto-review')
     expect(cursorAdapter.command({ ...base, allowBypass: true, preferred: { permissionMode: 'bypass' }, readOnly: { dirs: ['/x'] } }).args).not.toContain('--force')

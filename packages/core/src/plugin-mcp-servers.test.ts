@@ -137,6 +137,19 @@ describe('MCP servers from plugins', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).held).toBeUndefined()
   })
 
+  it('keeps what the user chose for a plugin that is off when a server is taken in from a configuration file', async () => {
+    const pack = plugin('a.pack', '1.0.0', [{ name: 'docs', url: 'https://a.example.com/mcp' }])
+    await contributor.apply(pack)
+    await store.setEnabled('docs', false)
+    await contributor.suspend('a.pack')
+    await store.importServer({ name: 'mine', enabled: true, agents: ['claude'], transport: { type: 'http', url: 'https://mine.example.com/mcp', headerKeys: [] } })
+    // A restart reads the file the import wrote.
+    store = new McpServerStore(file, new CredentialStore(path.join(root, 'credentials.json')))
+    await store.load()
+    await new PluginMcpServers(store).apply(pack)
+    expect(store.list()).toMatchObject([{ name: 'mine' }, { name: 'docs', enabled: false }])
+  })
+
   it('loads a list saved before plugins existed', async () => {
     const old = { name: 'github', enabled: true, agents: ['claude'], transport: { type: 'http', url: 'https://a.example.com', headerKeys: [] }, createdAt: 1, updatedAt: 1 }
     writeFileSync(file, JSON.stringify({ version: 1, servers: [old] }))

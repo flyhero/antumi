@@ -1,6 +1,6 @@
 import { getLanguage, localized, t } from './i18n'
 import { useEffect, useState } from 'react'
-import { tightestWindow, type AgentUsage, type GlobalResets, type ResetCreditOutcome, type UsageSubscription, type UsageWallet, type UsageWindow } from '@antumi/protocol'
+import { USUAL_WINDOW_MINUTES, tightestWindow, type AgentUsage, type GlobalResets, type ResetCreditOutcome, type UsageSubscription, type UsageWallet, type UsageWindow } from '@antumi/protocol'
 import type { Preferences } from './preferences'
 import { labelValue } from './text-punctuation'
 
@@ -39,11 +39,18 @@ export function formatClock(at: number, now: number): string {
   return `${date.toLocaleDateString(getLanguage(), { weekday: 'short' })} ${time}`
 }
 
+// Of a window known only by its length, that length where it is not its kind's (90 minutes is no
+// "5h"); a month's 28 to 31 days are.
+function oddLength({ kind, kindFromLength, windowMinutes }: UsageWindow): string | null {
+  const usual = USUAL_WINDOW_MINUTES[kind]
+  return kindFromLength && Math.abs(windowMinutes - usual) > usual / 10 ? formatDuration(windowMinutes * 60_000) : null
+}
+
 export function windowLabel(window: UsageWindow): string {
-  if (window.kind === 'session') {
+  if (window.kind === 'session' && !window.kindFromLength) {
     return '5h'
   }
-  const period = window.kind === 'daily' ? t('usageFormat.thisDay') : window.kind === 'monthly' ? t('usageFormat.thisMonth') : t('usageFormat.thisWeek')
+  const period = oddLength(window) ?? (window.kind === 'session' ? '5h' : window.kind === 'daily' ? t('usageFormat.thisDay') : window.kind === 'monthly' ? t('usageFormat.thisMonth') : t('usageFormat.thisWeek'))
   return window.model ? `${window.model} ${period}` : period
 }
 

@@ -748,6 +748,30 @@ export function SparkIcon() {
   )
 }
 
+// A magic wand with sparkles: rewriting what the composer holds.
+export function MagicWandIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M2.9 14.5 11.5 5.9a1.6 1.6 0 0 1 2.3 0l.3.3a1.6 1.6 0 0 1 0 2.3l-8.6 8.6a1.6 1.6 0 0 1-2.3 0l-.3-.3a1.6 1.6 0 0 1 0-2.3z" />
+      <path d="M9.4 8l2.6 2.6" />
+      <path d="M5.8 2.6v3.6M4 4.4h3.6M16.2 12.4V16M14.4 14.2H18M17.4 2.6v.01" />
+    </svg>
+  )
+}
+
+// The wand struck out: what it rewrote goes back to the original. The wand breaks where the slash
+// crosses, so both read at the composer's size.
+export function MagicWandOffIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M7 10.4l-4.1 4.1a1.6 1.6 0 0 0 0 2.3l.3.3a1.6 1.6 0 0 0 2.3 0L9.6 13" />
+      <path d="M10.4 7l1.1-1.1a1.6 1.6 0 0 1 2.3 0l.3.3a1.6 1.6 0 0 1 0 2.3L13 9.6" />
+      <path d="M8 1.9v2.8M6.6 3.3h2.8M17 10.8v2.8M15.6 12.2h2.8" />
+      <path d="M3 3l14 14" />
+    </svg>
+  )
+}
+
 // A robot: the agents installed on this computer.
 export function RobotIcon() {
   return (
@@ -935,6 +959,16 @@ export function CopyIcon() {
     <svg {...stroked}>
       <rect x="7" y="7" width="9.5" height="9.5" rx="2" />
       <path d="M13 7V5.2A1.7 1.7 0 0 0 11.3 3.5H5.2A1.7 1.7 0 0 0 3.5 5.2v6.1A1.7 1.7 0 0 0 5.2 13H7" />
+    </svg>
+  )
+}
+
+// Sharing: an arrow up out of a tray.
+export function ShareIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M6.6 8.6H5.2a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h9.6a1.4 1.4 0 0 0 1.4-1.4V10a1.4 1.4 0 0 0-1.4-1.4h-1.4" />
+      <path d="M10 12.4V3.4M6.9 6.4 10 3.3l3.1 3.1" />
     </svg>
   )
 }

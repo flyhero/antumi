@@ -36,13 +36,13 @@ export function shownChoices(choices: readonly ConversationChoice[], count: numb
   return { shown: keep ? [...shown, keep] : shown, more: Math.max(0, choices.length - count - (keep ? 1 : 0)) }
 }
 
-export function browserContextText(context: BrowserPageContext, tabId: string): string {
+export function browserContextText(context: BrowserPageContext, tabId: string, options?: { includeStyles?: boolean }): string {
   return [
     `${t('BrowserActions.page')}: ${context.title || context.url}\n${context.url}\n${t('BrowserActions.tab')}: ${tabId}`,
     context.text && `${t('BrowserActions.selectedText')}:\n${context.text}`,
     context.selector && `${t('BrowserActions.element')}: ${context.selector}`,
     context.html && `HTML:\n${context.html}`,
-    Object.keys(context.styles).length > 0 && `CSS:\n${Object.entries(context.styles).map(([key, value]) => `${key}: ${value};`).join('\n')}`
+    options?.includeStyles && Object.keys(context.styles).length > 0 && `CSS:\n${Object.entries(context.styles).map(([key, value]) => `${key}: ${value};`).join('\n')}`
   ].filter(Boolean).join('\n\n')
 }
 

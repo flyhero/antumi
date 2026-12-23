@@ -16,6 +16,7 @@ export const claude: AgentDescriptor = {
   } },
   label: 'Claude Code',
   cli: 'claude',
+  worktreeDir: '.claude/worktrees',
   instructionDelivery: 'system-append',
   setup: 'account',
   modes: {

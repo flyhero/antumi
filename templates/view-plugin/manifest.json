@@ -52,6 +52,11 @@
         "scope": "tasks:read",
         "why": "统计评审中的任务，并在任务上显示徽标",
         "translations": { "en": { "why": "Counts tasks in review and badges a task" } }
+      },
+      {
+        "scope": "conversations:read",
+        "why": "面板跟随你打开的对话",
+        "translations": { "en": { "why": "The panel follows the conversation you have open" } }
       }
     ],
     "network": [],

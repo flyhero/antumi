@@ -1162,7 +1162,31 @@
     },
     {
       "name": "provider",
-      "value": "服务商"
+      "value": "模型服务商"
+    },
+    {
+      "name": "account",
+      "value": "账号"
+    },
+    {
+      "name": "active_account",
+      "value": "当前账号"
+    },
+    {
+      "name": "active_account_detail",
+      "value": "跟随电脑的当前账号（%s）"
+    },
+    {
+      "name": "own_account",
+      "value": "本机账号"
+    },
+    {
+      "name": "account_signed_out",
+      "value": "未登录"
+    },
+    {
+      "name": "account_kept_hint",
+      "value": "选定账号后，这个会话只用它，额度用完也不会自动换到别的账号。"
     },
     {
       "name": "own_configuration",
@@ -1170,19 +1194,19 @@
     },
     {
       "name": "provider_unavailable",
-      "value": "服务商不可用，请检查电脑端设置"
+      "value": "模型服务商不可用，请检查电脑端设置"
     },
     {
       "name": "configure_providers_on_computer",
-      "value": "可在电脑端的「设置 → 服务商」中添加或管理服务商。"
+      "value": "可在电脑端的「设置 → 模型服务商」中添加或管理模型服务商。"
     },
     {
       "name": "provider_switch_confirm",
-      "value": "更换服务商将重新启动 Agent 并接续聊天记录，是否继续？"
+      "value": "更换模型服务商将重新启动 Agent 并接续聊天记录，是否继续？"
     },
     {
       "name": "switch_provider",
-      "value": "更换服务商"
+      "value": "更换模型服务商"
     },
     {
       "name": "permission_mode",
@@ -1214,7 +1238,7 @@
     },
     {
       "name": "options_busy",
-      "value": "回合进行中，结束后才能更换服务商。"
+      "value": "回合进行中，结束后才能更换模型服务商。"
     },
     {
       "name": "back",
@@ -2075,6 +2099,94 @@
     {
       "name": "pair_new_computer",
       "value": "配对新电脑"
+    },
+    {
+      "name": "web_sign_in",
+      "value": "扫码登录网页"
+    },
+    {
+      "name": "web_sign_in_hint",
+      "value": "在浏览器里打开 Antumi 的网页，扫描登录页上的二维码。"
+    },
+    {
+      "name": "web_sign_in_scan",
+      "value": "扫码"
+    },
+    {
+      "name": "web_sign_in_or_type",
+      "value": "或输入登录页上的 8 位数字"
+    },
+    {
+      "name": "web_sign_in_type",
+      "value": "输入登录页上的 8 位数字"
+    },
+    {
+      "name": "web_sign_in_digits",
+      "value": "8 位数字"
+    },
+    {
+      "name": "web_sign_in_wrong_code",
+      "value": "这不是网页登录的二维码。"
+    },
+    {
+      "name": "web_sign_in_not_paired",
+      "value": "这个网页所在的电脑没有和这台手机配对。请先配对那台电脑。"
+    },
+    {
+      "name": "web_sign_in_connecting",
+      "value": "正在连接「%s」…"
+    },
+    {
+      "name": "web_sign_in_offline",
+      "value": "连不上「%s」，暂时不能登录。"
+    },
+    {
+      "name": "web_sign_in_view_only",
+      "value": "这台手机在「%s」上只能查看，不能同意网页登录。可以在电脑的 设置 → 手机 里改成可操作。"
+    },
+    {
+      "name": "web_sign_in_old_core",
+      "value": "「%s」上的 Antumi 版本较旧，还不能扫码登录网页。请先更新。"
+    },
+    {
+      "name": "web_sign_in_unknown",
+      "value": "没有找到这个登录请求，可能已经失效。请在网页上换一个二维码。"
+    },
+    {
+      "name": "web_sign_in_ask",
+      "value": "允许这个浏览器登录？"
+    },
+    {
+      "name": "web_sign_in_browser",
+      "value": "浏览器"
+    },
+    {
+      "name": "web_sign_in_address",
+      "value": "网址"
+    },
+    {
+      "name": "web_sign_in_computer",
+      "value": "电脑"
+    },
+    {
+      "name": "web_sign_in_warning",
+      "value": "登录后，它能完全控制这台电脑上的 Antumi，包括打开终端。只在你自己正看着这个网页时允许。"
+    },
+    {
+      "name": "web_sign_in_allow",
+      "value": "允许登录"
+    },
+    {
+      "name": "web_sign_in_refuse",
+      "value": "拒绝"
+    },
+    {
+      "name": "web_sign_in_done",
+      "value": "网页已登录。以后可以在电脑的 设置 → 网页访问 里撤销。"
+    },
+    {
+      "name": "web_sign_in_again",
+      "value": "重新扫码"
     },
     {
       "name": "waiting_on_you",
@@ -3115,6 +3227,490 @@
     {
       "name": "draft_files_full",
       "value": "一条消息最多添加 %d 个文件。"
+    },
+    {
+      "name": "preview_open",
+      "value": "查看"
+    },
+    {
+      "name": "preview_open_named",
+      "value": "查看 %s"
+    },
+    {
+      "name": "preview_loading",
+      "value": "正在打开…"
+    },
+    {
+      "name": "preview_reload",
+      "value": "重新加载"
+    },
+    {
+      "name": "preview_omitted",
+      "value": "有 %d 个文件没有加载：手机预览不联网，也不读取项目外的文件"
+    },
+    {
+      "name": "preview_outside",
+      "value": "这个文件在项目外，请先在电脑的预览卡片上允许"
+    },
+    {
+      "name": "preview_too_large",
+      "value": "页面太大，请在电脑上查看"
+    },
+    {
+      "name": "preview_unreadable",
+      "value": "找不到这个文件，可能已被移动或删除"
+    },
+    {
+      "name": "preview_offline",
+      "value": "没有连上电脑，连上后再试"
+    },
+    {
+      "name": "preview_broken",
+      "value": "页面没有传完，请重试"
+    },
+    {
+      "name": "preview_stopped",
+      "value": "页面停止运行了，请重试"
+    },
+    {
+      "name": "group_chat",
+      "value": "群聊"
+    },
+    {
+      "name": "group_members",
+      "value": "群聊 · %d 位成员"
+    },
+    {
+      "name": "group_member_said",
+      "value": "%1$s：%2$s"
+    },
+    {
+      "name": "you",
+      "value": "你"
+    },
+    {
+      "name": "format_roundtable",
+      "value": "圆桌讨论"
+    },
+    {
+      "name": "format_review",
+      "value": "起草评审"
+    },
+    {
+      "name": "format_research",
+      "value": "分工调研"
+    },
+    {
+      "name": "format_free",
+      "value": "自由模式"
+    },
+    {
+      "name": "discussing",
+      "value": "讨论中"
+    },
+    {
+      "name": "discussion_paused",
+      "value": "已暂停"
+    },
+    {
+      "name": "discussion_pausing",
+      "value": "本轮结束后暂停"
+    },
+    {
+      "name": "discussion_summarized",
+      "value": "已总结"
+    },
+    {
+      "name": "discussion_preparing",
+      "value": "准备中"
+    },
+    {
+      "name": "discussion_round_of",
+      "value": "第 %1$d/%2$d 轮"
+    },
+    {
+      "name": "review_done",
+      "value": "已定稿"
+    },
+    {
+      "name": "review_finishing",
+      "value": "整理定稿"
+    },
+    {
+      "name": "review_drafting",
+      "value": "起草中"
+    },
+    {
+      "name": "review_reviewing",
+      "value": "第 %d 版评审中"
+    },
+    {
+      "name": "review_revising",
+      "value": "修订第 %d 版"
+    },
+    {
+      "name": "research_done",
+      "value": "已出报告"
+    },
+    {
+      "name": "research_splitting",
+      "value": "拆题中"
+    },
+    {
+      "name": "research_researching",
+      "value": "调研中"
+    },
+    {
+      "name": "research_reporting",
+      "value": "汇总中"
+    },
+    {
+      "name": "free_answering",
+      "value": "依次回答中"
+    },
+    {
+      "name": "free_summing",
+      "value": "总结中"
+    },
+    {
+      "name": "free_idle",
+      "value": "等你发言"
+    },
+    {
+      "name": "speaking",
+      "value": "正在发言"
+    },
+    {
+      "name": "speaking_names",
+      "value": "%s 正在发言"
+    },
+    {
+      "name": "spoken",
+      "value": "已发言"
+    },
+    {
+      "name": "seat_chair",
+      "value": "主持人"
+    },
+    {
+      "name": "seat_author",
+      "value": "作者"
+    },
+    {
+      "name": "seat_reviewer",
+      "value": "评审"
+    },
+    {
+      "name": "seat_researcher",
+      "value": "调研员"
+    },
+    {
+      "name": "members",
+      "value": "成员"
+    },
+    {
+      "name": "former_member",
+      "value": "已离开"
+    },
+    {
+      "name": "removed_member",
+      "value": "已移除的成员"
+    },
+    {
+      "name": "member_code",
+      "value": "成员 %s"
+    },
+    {
+      "name": "anonymous_review",
+      "value": "匿名互评"
+    },
+    {
+      "name": "anonymous_review_hint",
+      "value": "成员之间互相看不到名字和模型，只看到编号。"
+    },
+    {
+      "name": "discussion_round",
+      "value": "第 %d 轮"
+    },
+    {
+      "name": "independent_answers",
+      "value": "各自独立回答"
+    },
+    {
+      "name": "mutual_responses",
+      "value": "互相回应"
+    },
+    {
+      "name": "answer_to_you",
+      "value": "回答你"
+    },
+    {
+      "name": "discussion_new_topic",
+      "value": "新议题"
+    },
+    {
+      "name": "discussion_ended",
+      "value": "讨论结束 · %s 总结"
+    },
+    {
+      "name": "discussion_summary",
+      "value": "总结"
+    },
+    {
+      "name": "member_skipped",
+      "value": "%s 跳过"
+    },
+    {
+      "name": "stage_draft",
+      "value": "第 %d 版 · 起草"
+    },
+    {
+      "name": "stage_review",
+      "value": "第 %d 版 · 评审"
+    },
+    {
+      "name": "stage_revise",
+      "value": "第 %d 版 · 修订"
+    },
+    {
+      "name": "stage_final",
+      "value": "定稿 · 第 %d 版"
+    },
+    {
+      "name": "stage_final_todo",
+      "value": "定稿"
+    },
+    {
+      "name": "reviewed_alone",
+      "value": "互不可见"
+    },
+    {
+      "name": "verdict_pass",
+      "value": "通过"
+    },
+    {
+      "name": "verdict_change",
+      "value": "需修改"
+    },
+    {
+      "name": "passed_all",
+      "value": "评审通过 %1$d/%1$d"
+    },
+    {
+      "name": "not_passed_all",
+      "value": "未全部通过评审"
+    },
+    {
+      "name": "passed_count",
+      "value": "通过 %1$d/%2$d"
+    },
+    {
+      "name": "change_count",
+      "value": "需修改 %1$d/%2$d"
+    },
+    {
+      "name": "all_passed_final",
+      "value": "评审全部通过，第 %d 版定稿"
+    },
+    {
+      "name": "final_without_pass",
+      "value": "第 %d 版作为定稿，未全部通过评审"
+    },
+    {
+      "name": "research_split",
+      "value": "拆题"
+    },
+    {
+      "name": "research_look",
+      "value": "各自调研"
+    },
+    {
+      "name": "research_report",
+      "value": "汇总报告"
+    },
+    {
+      "name": "research_report_title",
+      "value": "调研报告"
+    },
+    {
+      "name": "awaiting_below",
+      "value": "在等你确认，在下方处理"
+    },
+    {
+      "name": "post_failed",
+      "value": "这次没有发言成功：%s"
+    },
+    {
+      "name": "unknown_reason",
+      "value": "未知原因"
+    },
+    {
+      "name": "post_reason_interrupted",
+      "value": "被打断了"
+    },
+    {
+      "name": "post_reason_lost",
+      "value": "Agent 已退出，没有留下结果"
+    },
+    {
+      "name": "post_reason_no_reply",
+      "value": "Agent 没有给出文字回答"
+    },
+    {
+      "name": "post_reason_start",
+      "value": "Agent 没能启动"
+    },
+    {
+      "name": "show_full_text",
+      "value": "展开全文"
+    },
+    {
+      "name": "fold_text",
+      "value": "收起"
+    },
+    {
+      "name": "discussion_pause",
+      "value": "暂停"
+    },
+    {
+      "name": "discussion_resume",
+      "value": "继续"
+    },
+    {
+      "name": "discussion_next_round",
+      "value": "再来一轮"
+    },
+    {
+      "name": "discussion_conclude",
+      "value": "立即总结"
+    },
+    {
+      "name": "review_again",
+      "value": "再改一版"
+    },
+    {
+      "name": "review_conclude",
+      "value": "结束并整理已有结果"
+    },
+    {
+      "name": "research_conclude",
+      "value": "现在汇总"
+    },
+    {
+      "name": "free_placeholder",
+      "value": "说点什么，@ 谁就只有谁回答"
+    },
+    {
+      "name": "discussion_placeholder_running",
+      "value": "补充一句，下一轮都会看到"
+    },
+    {
+      "name": "discussion_placeholder_stopped",
+      "value": "发言会再开一轮讨论"
+    },
+    {
+      "name": "step_placeholder_running",
+      "value": "补充的内容会在下一步交给成员"
+    },
+    {
+      "name": "review_placeholder_stopped",
+      "value": "补充意见，作者会再改一版"
+    },
+    {
+      "name": "research_placeholder_stopped",
+      "value": "@ 成员，追问查到的内容"
+    },
+    {
+      "name": "member_still_speaking",
+      "value": "%s 还在发言，等说完再问"
+    },
+    {
+      "name": "names_wait_for_step",
+      "value": "这一步还在进行，点名要等它结束"
+    },
+    {
+      "name": "ask_everyone",
+      "value": "每位成员现在都回答"
+    },
+    {
+      "name": "discussion_send_unsure",
+      "value": "没收到电脑的确认，重试不会重复发言"
+    },
+    {
+      "name": "put_back",
+      "value": "放回输入框"
+    },
+    {
+      "name": "discussion_loading",
+      "value": "正在读取发言…"
+    },
+    {
+      "name": "discussion_load_failed",
+      "value": "没能读取发言"
+    },
+    {
+      "name": "discussion_gone",
+      "value": "找不到这个群聊，可能已在电脑上删除。"
+    },
+    {
+      "name": "discussion_deleted",
+      "value": "这个群聊已被删除"
+    },
+    {
+      "name": "discussion_archived",
+      "value": "这个群聊已归档，只能查看。在电脑上取消归档后可以继续。"
+    },
+    {
+      "name": "archive_discussion",
+      "value": "归档群聊"
+    },
+    {
+      "name": "archive_discussion_busy",
+      "value": "等成员说完，或先暂停，才能归档"
+    },
+    {
+      "name": "delete_discussion",
+      "value": "删除群聊"
+    },
+    {
+      "name": "delete_discussion_confirm",
+      "value": "删除群聊「%s」？各成员的会话和发言记录会一起删除，项目文件不会改动。此操作无法撤销。"
+    },
+    {
+      "name": "open_group_chat",
+      "value": "打开群聊"
+    },
+    {
+      "name": "text_file",
+      "value": "文本文件"
+    },
+    {
+      "name": "text_file_failed",
+      "value": "没能读取这个文件"
+    },
+    {
+      "name": "text_file_cut",
+      "value": "文件较长，这里只显示开头部分。"
+    },
+    {
+      "name": "discussion_text_limit",
+      "value": "一次发言最多 %d 个字"
+    },
+    {
+      "name": "restore_images_full",
+      "value": "图片超过 %d 张，先删掉几张再放回"
+    },
+    {
+      "name": "discussion_busy_reason",
+      "value": "成员还在发言，等说完再试"
+    },
+    {
+      "name": "discussion_member_gone",
+      "value": "这位成员已不在群聊里"
+    },
+    {
+      "name": "discussion_state_changed",
+      "value": "群聊的状态已经变了，请看最新进度"
     }
   ]
 }

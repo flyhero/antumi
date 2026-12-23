@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
 import { tidyProjectConfig, type ProjectConfig } from '@antumi/protocol'
 import { gitTopLevel } from './workspace'
@@ -13,6 +14,8 @@ export type ProjectConfigSuggestion = { config: ProjectConfig; from: string[] }
 const MAX_READ_BYTES = 256 * 1024
 // Files that hold the user's local settings and stay out of git: what a new worktree lacks.
 const LOCAL_FILES = ['.env', '.env.local', '.env.development.local', '.env.test.local']
+// Where other worktree tools keep a setup in the project.
+const TOOL_FILES = ['.superset/config.json', 'conductor.json', 'orca.yaml', 't3.json']
 // npm's placeholder for a project with no tests.
 const NO_TEST = /no test specified/
 
@@ -26,6 +29,27 @@ const json = (text: string | null): unknown => {
 const Scripts = z.object({ scripts: z.record(z.string(), z.unknown()).catch({}) }).catch({ scripts: {} })
 const SupersetConfig = z.object({ setup: z.union([z.string(), z.array(z.string())]).nullish() })
 const ConductorConfig = z.object({ scripts: z.object({ setup: z.string().nullish() }).nullish() })
+
+const OrcaConfig = z.object({ scripts: z.object({ setup: z.string().nullish() }).nullish() })
+const T3Scripts = z.array(z.object({ command: z.string(), runOnWorktreeCreate: z.boolean().nullish() }))
+const T3Config = z.object({ scripts: T3Scripts })
+
+export function orcaYamlSetup(text: string | null): string | null {
+  if (text === null) return null
+  try {
+    return OrcaConfig.safeParse(parseYaml(text)).data?.scripts?.setup?.trim() || null
+  } catch {
+    return null
+  }
+}
+
+// T3 Code runs the first script marked for new worktrees, and no other.
+export function t3ScriptsSetup(scripts: unknown): string | null {
+  return T3Scripts.safeParse(scripts).data?.find((script) => script.runOnWorktreeCreate)?.command.trim() || null
+}
+export function t3FileSetup(text: string | null): string | null {
+  return t3ScriptsSetup(T3Config.safeParse(json(text)).data?.scripts)
+}
 
 type Part = { from: string; setup?: string; check?: string }
 
@@ -78,7 +102,11 @@ function imported(files: ProjectFiles): Part | null {
   if (lines.length > 0) return { from: 'Superset', setup: lines.join('\n') }
   const conductor = ConductorConfig.safeParse(json(files.read('conductor.json')))
   const script = conductor.success ? conductor.data.scripts?.setup?.trim() : null
-  return script ? { from: 'Conductor', setup: script } : null
+  if (script) return { from: 'Conductor', setup: script }
+  const orca = orcaYamlSetup(files.read('orca.yaml'))
+  if (orca) return { from: 'Orca', setup: orca }
+  const t3 = t3FileSetup(files.read('t3.json'))
+  return t3 ? { from: 'T3 Code', setup: t3 } : null
 }
 
 // What to fill the form with: the local files a worktree would lack, a setup imported from another
@@ -103,7 +131,7 @@ export async function suggestForProject(repoPath: string): Promise<ProjectConfig
   const names = [
     'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json', 'go.mod', 'Cargo.toml', 'uv.lock',
     'poetry.lock', 'requirements.txt', 'pom.xml', 'mvnw', 'build.gradle', 'build.gradle.kts', 'gradlew', 'Gemfile', 'spec',
-    'composer.json', 'phpunit.xml', 'phpunit.xml.dist', '.superset/config.json', 'conductor.json', ...LOCAL_FILES
+    'composer.json', 'phpunit.xml', 'phpunit.xml.dist', ...TOOL_FILES, ...LOCAL_FILES
   ]
   const found = new Map<string, number>()
   await Promise.all(names.map(async (name) => {
@@ -111,7 +139,7 @@ export async function suggestForProject(repoPath: string): Promise<ProjectConfig
     if (info) found.set(name, info.isFile() ? info.size : -1)
   }))
   const texts = new Map<string, string | null>()
-  for (const name of ['package.json', '.superset/config.json', 'conductor.json']) {
+  for (const name of ['package.json', ...TOOL_FILES]) {
     const size = found.get(name)
     if (size !== undefined && size >= 0 && size <= MAX_READ_BYTES) texts.set(name, await readFile(path.join(topLevel, name), 'utf8').catch(() => null))
   }

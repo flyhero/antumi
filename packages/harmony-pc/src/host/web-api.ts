@@ -1,4 +1,5 @@
 import { extname } from 'node:path'
+import { PREVIEW_MAX_BYTES, PREVIEW_TYPES } from '@antumi/protocol'
 import type { BackendFiles } from '../../../desktop/src/main/linux-backend/backend-elsewhere'
 import {
   BackendLocation,
@@ -12,17 +13,6 @@ import type { WebApi, WebApiRequest, WebApiResponse } from './static-server'
 // The routes the renderer's desktop bridge reaches over IPC on the desktop; here the same origin
 // the page came from carries them, so the settings pages work unchanged. What needs a desktop of
 // its own (restarting the app after a switch, the ssh startup's progress) stays off.
-
-// Mirrors desktop main's PREVIEW_TYPES, so a preview shows the same whatever answers it.
-const PREVIEW_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
-  '.avif': 'image/avif', '.bmp': 'image/bmp',
-  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'
-}
-
-const PREVIEW_MAX_BYTES = 32 * 1024 * 1024
 
 function json(body: unknown, status = 200): WebApiResponse {
   return { status, body: JSON.stringify(body), type: 'application/json; charset=utf-8' }

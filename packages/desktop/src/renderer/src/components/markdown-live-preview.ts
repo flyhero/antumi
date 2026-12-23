@@ -309,7 +309,7 @@ const clicks = EditorView.domEventHandlers({
       if (url) {
         event.preventDefault()
         // Main's window-open handler decides what may leave the app (https only).
-        window.open(url, '_blank')
+        window.open(url, '_blank', 'noopener')
         return true
       }
     }

@@ -1,15 +1,15 @@
-import { ClaudeTokenUsage, claudeMetering, withoutCost } from '../../model-metering'
+import { ClaudeTokenUsage, ClaudeTurnMeter, withoutCost } from '../../model-metering'
 import type { ChatModelRequest, FileRewind, ModelMetering } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordOutput, recordToolOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, offersServiceTier, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, offersServiceTier, RESERVED_MCP_SERVER_NAME, takeImageMarkers, terminalToolName, toolImagePath, type BeforeToolKind, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { offeredCommand } from '../../agent-commands'
 import { claudeBashRules, claudeChoices, claudeGrants } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
 import { AntumiRequests } from '../../antumi-requests'
-import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
+import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type HeldCall, type StageMessage } from '../../chat-driver'
 import { ChatItems, clip, type UsageLimitHit } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
@@ -39,6 +39,16 @@ const OPTION_PREFIX = 'antumi-option-'
 const STOP_PREFIX = 'antumi-stop-'
 const REWIND_PREFIX = 'antumi-rewind-'
 const MAX_PATCH = 50_000
+// The PreToolUse hook Antumi registers where plugins watch what agents do: the CLI then asks before
+// each call it matches, in every permission mode, subagents' calls included (seen with 2.1.354).
+const HOOK_ID = 'antumi-before-tool'
+// Core answers within seconds. This is for a core that is away: past it the CLI refuses the call,
+// where without a limit it would wait for good.
+const HOOK_TIMEOUT_S = 600
+const HOOKED_TOOLS: Record<Exclude<BeforeToolKind, 'other'>, readonly string[]> = {
+  command: ['Bash', 'Monitor', `mcp__${RESERVED_MCP_SERVER_NAME}__${terminalToolName('run')}`],
+  edit: ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
+}
 // The API's limit for one image; the store takes twice that.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 // Calls that are Claude Code's own machinery, or that another item already shows: no tool card.
@@ -47,6 +57,8 @@ const PLAN_SAVED = 'The plan is saved to the task for later: the tasks it builds
 // A plan sent back carries the user's note after this; without one, the default asks for a revision.
 const KEEP_PLANNING = 'Keep planning. '
 const REVISE_PLAN = 'Keep planning: revise the plan and present it again.'
+// What the CLI puts before a hook's reason.
+const HOOK_ERROR = /^PreToolUse:\S+ hook error: /
 const DECLINED_CALL = 'The user declined this tool call.'
 export const HIDDEN_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'ToolSearch', ...CLAUDE_TASK_TOOLS])
 const FILE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit'])
@@ -220,6 +232,8 @@ const ControlRequest = z.looseObject({
   request_id: z.string(),
   request: z.looseObject({
     subtype: z.string(),
+    // On a hook_callback, the hook it is for; its input is then a HookCall.
+    callback_id: z.string().optional(),
     tool_name: z.string().optional(),
     input: Input.optional(),
     tool_use_id: z.string().optional(),
@@ -240,6 +254,8 @@ const ControlResponse = z.looseObject({
     response: z.unknown().optional()
   })
 })
+const HookCall = z.looseObject({ tool_name: z.string(), tool_input: Input, tool_use_id: z.string().optional() })
+const HookAnswer = z.looseObject({ hookSpecificOutput: z.looseObject({ permissionDecision: z.string() }) })
 const ControlCancel = z.looseObject({ request_id: z.string() })
 const Answered = z.looseObject({
   behavior: z.string(),
@@ -418,6 +434,26 @@ function resultText(content: unknown): string {
   return toolResult(content).text
 }
 
+// The hook for the kinds of call plugins watch; for any other tool, before every call.
+function toolHooks(kinds: readonly BeforeToolKind[] | undefined): { hooks?: unknown } {
+  if (!kinds?.length) return {}
+  const named = kinds.flatMap((kind) => kind === 'other' ? [] : HOOKED_TOOLS[kind])
+  return { hooks: { PreToolUse: [{ ...(kinds.includes('other') ? {} : { matcher: named.join('|') }), hookCallbackIds: [HOOK_ID], timeout: HOOK_TIMEOUT_S }] } }
+}
+
+// A held call as the log keeps it: what the call is, without the contents an edit writes, which the
+// call itself has already logged.
+function loggedHook(frame: unknown): unknown {
+  const parsed = ControlRequest.safeParse(frame)
+  if (!parsed.success || parsed.data.request.subtype !== 'hook_callback') return frame
+  const { request_id, request: { subtype, callback_id, input } } = parsed.data
+  const call = HookCall.safeParse(input).data
+  if (!call) return { type: 'control_request', request_id, request: { subtype, callback_id } }
+  const { tool_name, tool_use_id, tool_input } = call
+  const kept = HOOKED_TOOLS.edit.includes(tool_name) ? { file_path: tool_input.file_path, notebook_path: tool_input.notebook_path } : tool_input
+  return { type: 'control_request', request_id, request: { subtype, callback_id, input: { tool_name, tool_use_id, tool_input: kept } } }
+}
+
 export class ClaudeStream implements ChatDriver {
   readonly items: ChatItems
   private readonly antumi: AntumiRequests
@@ -447,6 +483,7 @@ export class ClaudeStream implements ChatDriver {
   // Output tokens of the running turn's messages so far, for the working line.
   private turnOutput = 0
   private readonly modelRequests = new Map<string, { model: string | null; input: number }>()
+  private readonly meter = new ClaudeTurnMeter()
   private turnMetering: ModelMetering | undefined
   // Subagents settled as finished, whether by their own report or by the CLI's count, and the last
   // thing each said while it worked (its frames come with parent_tool_use_id), which stands as its
@@ -457,6 +494,10 @@ export class ClaudeStream implements ChatDriver {
   // Control requests Antumi does not handle, still owed an error reply.
   private readonly unanswered = new Set<string>()
   private readonly denied = new Set<string>()
+  // Calls the CLI holds at Antumi's hook, by request, and those that are none of a plugin's business
+  // (a question, a plan, its own bookkeeping), let go as they come.
+  private readonly held = new Map<string, HeldCall>()
+  private readonly unwatched = new Set<string>()
   // Calls with no tool card of their own (see HIDDEN_TOOLS), and plan mode's drafts of its plan,
   // which the plan it proposes shows in full.
   private readonly hiddenCalls = new Set<string>()
@@ -567,11 +608,12 @@ export class ClaudeStream implements ChatDriver {
       const suggestions = this.options.promptSuggestions ? { promptSuggestions: true } : {}
       // The chat stops each background task on its own (stopBackground), so stopping the turn
       // leaves the subagents it sent off at work, as the CLI does for a client that says so.
-      frames.push({ type: 'control_request', request_id: INIT_ID, request: { subtype: 'initialize', perTaskStopAffordance: true, ...suggestions } })
+      frames.push({ type: 'control_request', request_id: INIT_ID, request: { subtype: 'initialize', perTaskStopAffordance: true, ...suggestions, ...toolHooks(this.options.watchedTools) } })
     }
     for (const requestId of this.unanswered) {
       frames.push({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'Antumi does not handle this request' } })
     }
+    for (const requestId of this.unwatched) frames.push(this.settleCall(requestId, null))
     // The effort is the one setting nothing else reports.
     if (this.initialized && !this.settingsSent) {
       frames.push({ type: 'control_request', request_id: SETTINGS_ID, request: { subtype: 'get_settings' } })
@@ -581,6 +623,17 @@ export class ClaudeStream implements ChatDriver {
       frames.push({ type: 'control_request', request_id: FAST_MODE_ID, request: { subtype: 'apply_flag_settings', settings: { fastMode: this.fastModeOwed } } })
     }
     return frames
+  }
+
+  heldCalls(): readonly HeldCall[] {
+    return [...this.held.values()]
+  }
+
+  // An empty answer leaves the call to the CLI's own permissions. There is no way to say yes here:
+  // the hook could, and Antumi never does.
+  settleCall(requestId: string, refusal: string | null): unknown {
+    const response = refusal === null ? {} : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }
+    return { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }
   }
 
   // A message waits for the start to leave fast mode as chosen: opted in to check, a turn would run fast.
@@ -761,6 +814,8 @@ export class ClaudeStream implements ChatDriver {
         return null
       case 'rate_limit_event':
         return loggedRefusal(frame)
+      case 'control_request':
+        return loggedHook(frame)
       case 'system': {
         const system = SystemFrame.safeParse(frame)
         if (!system.success) return null
@@ -1024,7 +1079,10 @@ export class ClaudeStream implements ChatDriver {
       }
       case 'control_cancel_request': {
         const cancel = ControlCancel.safeParse(frame)
-        if (cancel.success) this.resolve(cancel.data.request_id, 'cancelled', null, at)
+        if (!cancel.success) return
+        this.held.delete(cancel.data.request_id)
+        this.unwatched.delete(cancel.data.request_id)
+        this.resolve(cancel.data.request_id, 'cancelled', null, at)
         return
       }
       case 'rate_limit_event': {
@@ -1313,7 +1371,8 @@ export class ClaudeStream implements ChatDriver {
       const status = !block.is_error ? 'done' : this.denied.has(id) ? 'denied' : this.stopping ? 'interrupted' : 'failed'
       const report = subagent?.success && subagent.data.content ? resultText(subagent.data.content) : null
       const result = toolResult(block.content, this.keepImages(block.tool_use_id, tool, block.content))
-      const output = report ?? result.text.replace(HAND_BACK, '').replace(/^ {2}/gm, '')
+      const said = status === 'denied' ? result.text.replace(HOOK_ERROR, '') : result.text
+      const output = report ?? said.replace(HAND_BACK, '').replace(/^ {2}/gm, '')
       const images = result.images.length ? result.images : 'images' in tool ? tool.images : undefined
       const metrics = subagent?.success && subagent.data.status === 'completed'
         ? { tools: subagent.data.totalToolUseCount ?? 0, tokens: subagent.data.totalTokens ?? 0, durationMs: subagent.data.totalDurationMs ?? 0 }
@@ -1416,7 +1475,7 @@ export class ClaudeStream implements ChatDriver {
     // notification and ends it at once, the report already taken: no request, nothing said. That
     // one is left out, rather than shown as a turn of its own.
     const empty = state === 'completed' && this.turn?.resumed === true && !this.turn.assistant && result.num_turns === 0
-    const metering = claudeMetering(frame, this.currentModel()?.resolvedModel ?? this.reportedModel, [...this.modelRequests.values()])
+    const metering = this.meter.turn(frame, this.currentModel()?.resolvedModel ?? this.reportedModel, [...this.modelRequests.values()])
     this.turnMetering = metering && this.options.providerModels ? withoutCost(metering) : metering
     this.endTurn(state, error, result.duration_ms ?? null, at, usage, limit, empty)
   }
@@ -1509,6 +1568,15 @@ export class ClaudeStream implements ChatDriver {
     const parsed = ControlRequest.safeParse(frame)
     if (!parsed.success) return
     const { request_id: requestId, request } = parsed.data
+    if (request.subtype === 'hook_callback' && request.callback_id === HOOK_ID) {
+      const call = HookCall.safeParse(request.input).data
+      if (!call || HIDDEN_TOOLS.has(call.tool_name) || call.tool_name === 'ExitPlanMode') this.unwatched.add(requestId)
+      else this.held.set(requestId, {
+        requestId, toolItemId: call.tool_use_id ? `t:${call.tool_use_id}` : null,
+        tool: call.tool_name, title: describeClaudeTool(call.tool_name, call.tool_input), input: call.tool_input
+      })
+      return
+    }
     if (request.subtype !== 'can_use_tool') {
       this.unanswered.add(requestId)
       return
@@ -1691,6 +1759,12 @@ export class ClaudeStream implements ChatDriver {
       this.unanswered.delete(requestId)
       return
     }
+    const held = this.held.get(requestId)
+    if (held || this.unwatched.delete(requestId)) {
+      this.held.delete(requestId)
+      if (held?.toolItemId && HookAnswer.safeParse(response.data.response.response).data?.hookSpecificOutput.permissionDecision === 'deny') this.denied.add(held.toolItemId)
+      return
+    }
     const answered = Answered.safeParse(response.data.response.response)
     if (!answered.success) return
     const pending = this.pending.get(requestId)
@@ -1717,8 +1791,9 @@ export class ClaudeStream implements ChatDriver {
       if (pending?.toolItemId) this.denied.add(pending.toolItemId)
       this.resolve(requestId, 'denied', null, at)
       // What the user wrote with the denial reaches the agent inside the answer; shown as their
-      // message, as for the agents that take it as one.
-      const note = pending ? denialNote(pending.tool, answered.data.message) : null
+      // message, as for the agents that take it as one. A plugin's shows on the request itself.
+      const request = pending ? this.items.get(pending.itemId) : undefined
+      const note = pending && !(request?.kind === 'approval' && request.refusedBy) ? denialNote(pending.tool, answered.data.message) : null
       if (note) this.items.put({ id: `deny:${requestId}`, kind: 'user', text: note, images: [] }, at)
     }
   }
@@ -1752,6 +1827,8 @@ export class ClaudeStream implements ChatDriver {
     this.items.settleTools('interrupted', at)
     this.finishStreaming(at)
     for (const requestId of [...this.pending.keys()]) this.resolve(requestId, 'cancelled', null, at)
+    this.held.clear()
+    this.unwatched.clear()
     this.antumi.cancelAll(at)
     this.exited = true
     const tail = stderr.trim().split('\n').slice(-20).join('\n')

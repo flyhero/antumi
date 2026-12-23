@@ -9,6 +9,13 @@ describe('windowLabel', () => {
     expect([window('session'), window('weekly'), window('weekly', 'Opus'), window('monthly'), window('monthly', 'API')].map(windowLabel)).toEqual(['5h', '本周', 'Opus 本周', '本月', 'API 本月'])
     expect([window('daily'), window('daily', 'Gemini Pro')].map(windowLabel)).toEqual(['今天', 'Gemini Pro 今天'])
   })
+
+  it('gives a window known only by its length that length, where it is not the usual one of its kind', () => {
+    const known = (kind: UsageWindow['kind'], windowMinutes: number, model: string | null = null) => windowLabel({ ...window(kind, model), windowMinutes, kindFromLength: true })
+    expect([known('session', 300), known('session', 300, 'Large'), known('session', 90), known('session', 90, 'Large'), known('session', 180)]).toEqual(['5h', 'Large 5h', '1 小时 30 分', 'Large 1 小时 30 分', '3 小时'])
+    expect([known('daily', 1440), known('daily', 4320), known('weekly', 10_080), known('weekly', 20_160)]).toEqual(['今天', '3 天', '本周', '14 天'])
+    expect([28, 30, 31].map((days) => known('monthly', days * 1440))).toEqual(['本月', '本月', '本月'])
+  })
 })
 
 describe('spendNote', () => {

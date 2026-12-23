@@ -2,8 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PLUGIN_MARKET_INDEX_URL, type PinnedPluginEntry, PluginAccess, type PluginFlag, type PluginMarketEntry } from '@antumi/protocol'
-import { flagFor, marketEntryFor, marketUpdate, mergeMarket, parseMarketIndex, parseMarketSnapshot, PluginMarketIndex, sameMarketAccess } from './plugin-market'
+import { PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, type PinnedPluginEntry, PluginAccess, type PluginFlag, type PluginMarketEntry } from '@antumi/protocol'
+import { flagFor, marketEntryFor, marketUpdate, mergeMarket, parseMarketIndex, parseMarketSnapshot, parseMarketStats, PluginMarketIndex, sameMarketAccess } from './plugin-market'
 import snapshot from './plugins-market-snapshot.json' with { type: 'json' }
 
 const access = (value: Partial<PluginAccess> = {}): PluginAccess => PluginAccess.parse(value)
@@ -143,12 +143,13 @@ describe('fetching the plugin market', () => {
   afterEach(async () => { vi.useRealTimers(); vi.unstubAllGlobals(); await rm(root, { recursive: true, force: true }) })
 
   const index = { version: 1, plugins: [indexEntry()], flagged: [] }
-  const serve = (respond: (init: RequestInit) => Response | Promise<Response>) => {
+  // The numbers are asked for apart from the index, whose requests are what these tests count.
+  const serve = (respond: (init: RequestInit) => Response | Promise<Response>, stats: () => Response = () => new Response('', { status: 404 })) => {
     const fetch = vi.fn(async (input: string, init: RequestInit) => {
       if (input !== PLUGIN_MARKET_INDEX_URL) throw new Error(`Unexpected request: ${input}`)
       return respond(init)
     })
-    vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('fetch', (input: string, init: RequestInit) => input === PLUGIN_MARKET_STATS_URL ? Promise.resolve(stats()) : fetch(input, init))
     return fetch
   }
   const header = (init: RequestInit | undefined, name: string) => new Headers(init?.headers).get(name)
@@ -168,8 +169,7 @@ describe('fetching the plugin market', () => {
 
     await market.market()
     expect(fetch).toHaveBeenCalledTimes(1)
-    serve(() => new Response(null, { status: 304 }))
-    const again = vi.mocked(globalThis.fetch)
+    const again = serve(() => new Response(null, { status: 304 }))
     expect((await market.market(true)).entries[0]).toMatchObject({ id: 'antumi.github', sha256: 'a'.repeat(64) })
     expect(header(again.mock.calls[0]?.[1], 'If-None-Match')).toBe('"one"')
     expect(changed).toHaveBeenCalledTimes(1)
@@ -202,13 +202,32 @@ describe('fetching the plugin market', () => {
     const market = new PluginMarketIndex(root, snapshot)
     expect((await market.market()).entries.map((entry) => entry.id)).not.toContain('acme.future')
     vi.setSystemTime(Date.now() + 2 * 60 * 60_000)
-    serve(() => new Response(null, { status: 304 }))
+    const later = serve(() => new Response(null, { status: 304 }))
     await market.market()
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1)
+    expect(later).toHaveBeenCalledTimes(1)
     const cached = JSON.parse(await readFile(path.join(root, '.market.json'), 'utf8'))
     expect(cached).toMatchObject({ etag: '"one"', fetchedAt: Date.now() })
     expect(cached.index.plugins.map((entry: { id: string }) => entry.id)).toEqual(['antumi.github', 'acme.future'])
+  })
+
+  it('reads the numbers with the index, keeps the last ones when they fail, and never reports that', async () => {
+    const numbers = { version: 1, at: '2026-12-23T00:00:00Z', plugins: { 'antumi.github': { downloads: 1200, releasedAt: '2026-12-18T02:39:59Z' } } }
+    serve(() => new Response(JSON.stringify(index)), () => new Response(JSON.stringify(numbers)))
+    let market = new PluginMarketIndex(root, snapshot)
+    expect((await market.market()).stats).toEqual(numbers.plugins)
+    serve(() => new Response(JSON.stringify(index)), () => new Response('not json'))
+    market = new PluginMarketIndex(root, snapshot)
+    expect(await market.market(true)).toMatchObject({ from: 'network', error: null, stats: numbers.plugins })
+    await rm(path.join(root, '.market.json'))
+    const bare = await new PluginMarketIndex(root, snapshot).market()
+    expect(bare).toMatchObject({ from: 'network', error: null })
+    expect(bare).not.toHaveProperty('stats')
+  })
+
+  it('drops numbers it cannot read one plugin at a time, and a date without the count', () => {
+    expect(parseMarketStats({ version: 1, plugins: { 'a.good': { downloads: 3, extra: 1 }, 'a.bad': { downloads: -1 }, 'a.date': { downloads: 5, releasedAt: 'yesterday' } } })).toEqual({ 'a.good': { downloads: 3 }, 'a.date': { downloads: 5 } })
+    expect(() => parseMarketStats({ version: 2, plugins: {} })).toThrow()
   })
 
   it.each([

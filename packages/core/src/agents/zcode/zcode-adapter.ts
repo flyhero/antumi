@@ -32,6 +32,7 @@ export const zcode: AgentAdapter = {
   startTimeoutMs: 60_000,
   // It asks before any MCP tool runs, Antumi's among them; the driver lets the read-only ones through.
   mcpApproval: 'agent',
+  turns: { denialInReply: true },
   catalog: zcodeCatalog,
   // The desktop app puts no zcode on PATH; its own runtime is found inside it.
   detect: detectZCode,

@@ -2,7 +2,7 @@ import { ANTUMI_TOOL_DEFAULTS, AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS,
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
-import { AgentDefaultModel, type AgentKind, ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
+import { AgentDefaultModel, type AgentKind, AgentStartTimeoutSeconds, ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
@@ -28,8 +28,11 @@ const DEFAULTS = {
   agentDefaultModels: {},
   maxConcurrentAgents: 20,
   agentConcurrency: {},
+  agentStartTimeoutSeconds: {},
   wireLog: false,
   claudeAutoCompactWindow: null,
+  codexContextWindow: null,
+  codexAutoCompactLimit: null,
   userBrowser: true,
   readHistory: true,
   isolatedHistory: false,
@@ -78,8 +81,19 @@ const Saved = z.object({
   }).catch(DEFAULTS.agentDefaultModels),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
+  agentStartTimeoutSeconds: z.record(z.string(), z.unknown()).transform((timeouts) => {
+    const out: Partial<Record<AgentKind, number>> = {}
+    for (const [kind, value] of Object.entries(timeouts)) {
+      if (!isAgentKind(kind)) continue
+      const parsed = AgentStartTimeoutSeconds.safeParse(value)
+      if (parsed.success) out[kind] = parsed.data
+    }
+    return out
+  }).catch(DEFAULTS.agentStartTimeoutSeconds),
   wireLog: z.boolean().catch(DEFAULTS.wireLog),
   claudeAutoCompactWindow: ChatSettings.shape.claudeAutoCompactWindow.unwrap().catch(DEFAULTS.claudeAutoCompactWindow),
+  codexContextWindow: ChatSettings.shape.codexContextWindow.unwrap().catch(DEFAULTS.codexContextWindow),
+  codexAutoCompactLimit: ChatSettings.shape.codexAutoCompactLimit.unwrap().catch(DEFAULTS.codexAutoCompactLimit),
   userBrowser: z.boolean().catch(DEFAULTS.userBrowser),
   readHistory: z.boolean().catch(DEFAULTS.readHistory),
   isolatedHistory: z.boolean().catch(DEFAULTS.isolatedHistory),
@@ -196,6 +210,12 @@ export class ChatSettingsStore {
       ...(patch.promptSuggestions !== undefined ? { claude: patch.promptSuggestions } : {}),
       ...patch.promptSuggestionsByAgent
     }
+    const agentStartTimeoutSeconds = { ...this.settings.agentStartTimeoutSeconds }
+    for (const [kind, value] of Object.entries(patch.agentStartTimeoutSeconds ?? {})) {
+      if (!isAgentKind(kind)) continue
+      if (value === null) delete agentStartTimeoutSeconds[kind]
+      else if (value !== undefined) agentStartTimeoutSeconds[kind] = AgentStartTimeoutSeconds.parse(value)
+    }
     const next: Required<ChatSettings> = {
       agentProxy: patch.agentProxy === undefined ? this.settings.agentProxy : AgentProxySettings.parse(patch.agentProxy),
       promptSuggestions: promptSuggestionsByAgent.claude ?? DEFAULTS.promptSuggestions,
@@ -211,8 +231,11 @@ export class ChatSettingsStore {
       agentDefaultModels: mergeDefaultModels(this.settings.agentDefaultModels, patch.agentDefaultModels),
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
       agentConcurrency: changedLimits({ ...this.settings.agentConcurrency, ...patch.agentConcurrency }),
+      agentStartTimeoutSeconds,
       wireLog: patch.wireLog ?? this.settings.wireLog,
       claudeAutoCompactWindow: patch.claudeAutoCompactWindow === undefined ? this.settings.claudeAutoCompactWindow : patch.claudeAutoCompactWindow,
+      codexContextWindow: patch.codexContextWindow === undefined ? this.settings.codexContextWindow : patch.codexContextWindow,
+      codexAutoCompactLimit: patch.codexAutoCompactLimit === undefined ? this.settings.codexAutoCompactLimit : patch.codexAutoCompactLimit,
       userBrowser: patch.userBrowser ?? this.settings.userBrowser,
       readHistory: patch.readHistory ?? this.settings.readHistory,
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,

@@ -26,6 +26,8 @@
 .chat-delegation-preview > svg { width: 14px; height: 14px; margin-top: 2px; flex-shrink: 0; color: var(--delegation-tone); }
 .chat-delegation-preview p { margin: 0; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .chat-delegation-hint, .chat-delegation-error { margin: 0 16px 12px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }
+/* One line, so the card keeps its height as the work changes; the title has the rest. */
+.chat-delegation-doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-delegation-error { color: var(--danger); }
 .chat-delegation-waiting-note { color: var(--warning-text); }
 .chat-delegation-waiting { align-items: center; gap: 8px; }

@@ -10,6 +10,7 @@ import { ProjectColors } from './project-color'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
 import { PluginViewShown } from './plugin-views'
+import { PluginRemark } from './plugin-before-tool'
 
 // idle: the agent waits for a message · running: a turn is under way · awaiting: the turn waits
 // on the user to approve or answer something
@@ -61,6 +62,16 @@ export const AgentConcurrency = z.record(z.string(), z.unknown())
   .transform((limits) => Object.fromEntries(Object.entries(limits).filter(([kind]) => isAgentKind(kind))))
   .pipe(z.partialRecord(AgentKind, z.number().int().min(1).max(50)))
 
+// Per-agent startup timeout in seconds, only those the user set: a kind left out keeps its adapter's
+// default. Null clears a setting through a partial update. Any key is taken and kinds this build
+// does not know are dropped, so a core with agents added later never makes settings unreadable.
+export const AGENT_START_TIMEOUT_MIN = 10
+export const AGENT_START_TIMEOUT_MAX = 3600
+export const AgentStartTimeoutSeconds = z.number().int().min(AGENT_START_TIMEOUT_MIN).max(AGENT_START_TIMEOUT_MAX)
+export const AgentStartTimeouts = z.record(z.string(), z.unknown())
+  .transform((timeouts) => Object.fromEntries(Object.entries(timeouts).filter(([kind]) => isAgentKind(kind))))
+  .pipe(z.partialRecord(AgentKind, AgentStartTimeoutSeconds.nullable()))
+
 // ChatSettings.disabledAgents as a phone is told it: kinds its build does not know are dropped, so a
 // computer with agents added later never makes its chat defaults unreadable.
 export const DisabledAgents = z.array(z.string()).transform((agents) => agents.filter(isAgentKind))
@@ -71,6 +82,8 @@ export const DisabledAgents = z.array(z.string()).transform((agents) => agents.f
 // and left out by older cores.
 export const CLAUDE_AUTO_COMPACT_MIN = 100_000
 export const CLAUDE_AUTO_COMPACT_MAX = 10_000_000
+export const CODEX_CONTEXT_MIN = 50_000
+export const CODEX_CONTEXT_MAX = 10_000_000
 
 export const ChatSettings = z.object({
   agentProxy: AgentProxySettings.optional(),
@@ -100,10 +113,18 @@ export const ChatSettings = z.object({
   // omit both limits, and send every agent's limit; this one only those the user changed.
   maxConcurrentAgents: z.number().int().min(1).max(50).optional(),
   agentConcurrency: AgentConcurrency.optional(),
+  // How long an agent's start may take, by agent, in seconds; unset keeps its adapter's default.
+  // Null clears a setting through a partial update. Older cores omit it.
+  agentStartTimeoutSeconds: AgentStartTimeouts.optional(),
   // Whether core records the raw traffic with chat agents (see WireEntry); older cores omit it.
   wireLog: z.boolean().optional(),
   // For conversations using Claude Code's local configuration. Null leaves the CLI in charge.
   claudeAutoCompactWindow: z.number().int().min(CLAUDE_AUTO_COMPACT_MIN).max(CLAUDE_AUTO_COMPACT_MAX).nullable().optional(),
+  // Codex's model_context_window and model_auto_compact_token_limit, for conversations on no
+  // provider. Codex holds the window to the model's largest, and the limit to 90% of the window.
+  // Null leaves the user's config.toml in charge. Older cores omit both.
+  codexContextWindow: z.number().int().min(CODEX_CONTEXT_MIN).max(CODEX_CONTEXT_MAX).nullable().optional(),
+  codexAutoCompactLimit: z.number().int().min(CODEX_CONTEXT_MIN).max(CODEX_CONTEXT_MAX).nullable().optional(),
   // Whether an agent that can may drive the user's own browser, signed in as they are (Claude Code
   // through Claude in Chrome), from its next start. Older cores omit it.
   userBrowser: z.boolean().optional(),
@@ -127,9 +148,9 @@ export const ChatSettings = z.object({
   // Free conversations idle this many days are archived; null is off, the default. Nullable so a
   // client can turn it off through a partial update. Older cores omit it.
   autoArchiveDays: z.number().int().min(1).max(365).nullable().optional(),
-  // The worktrees of archived and deleted conversations, and of deleted tasks, are cleaned this many
-  // days on when they provably hold nothing: no change, no commit only they hold, no ignored file
-  // setup would not make again. Branches stay. null is off. Older cores omit it.
+  // The worktrees of archived and deleted conversations, of deleted tasks, and of finished tasks and
+  // delegations whose work is merged, are cleaned this many days on when they provably hold nothing:
+  // no change, no commit only they hold, no ignored file setup would not make again. Branches stay. null is off. Older cores omit it.
   worktreeCleanDays: z.number().int().min(1).max(365).nullable().optional(),
   // The folder new worktrees are laid out under; null is the default under Antumi's home
   // (system.hello's worktreesDefault). Ones laid out before a change stay where they are. Nullable
@@ -445,7 +466,11 @@ export const ChatItem = z.discriminatedUnion('kind', [
     // A plan carried out: the permission mode it was carried out in. Older cores leave it out.
     mode: ChatPermissionMode.nullable().catch(null).optional(),
     // A native plan review may resume in only some of the stage's permission modes.
-    runModes: z.array(ChatPermissionMode).optional()
+    runModes: z.array(ChatPermissionMode).optional(),
+    // Denied by a plugin and not by the user (feature plugin-before-tool); what plugins noted for
+    // the user on it.
+    refusedBy: PluginRemark.optional().catch(undefined),
+    notes: z.array(PluginRemark).optional().catch(undefined)
   }),
   Base.extend({
     kind: z.literal('question'),

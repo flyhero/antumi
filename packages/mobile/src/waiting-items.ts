@@ -1,4 +1,4 @@
-import { conversationAsking, conversationWaiting, type Conversation, type ConversationRequest, type Task } from '@antumi/protocol'
+import { conversationAsking, conversationWaiting, type Conversation, type ConversationRequest, type Discussion, type Task } from '@antumi/protocol'
 import { t } from './i18n'
 import { folderName, isCommandRequest, relativePath, where } from './labels'
 import { isListedMobileConversation } from './listed-conversations'
@@ -11,10 +11,16 @@ export function waitsOnUser(conversation: Conversation): boolean {
   return conversationWaiting(conversation) || conversationAsking(conversation)
 }
 
-// Listed conversations waiting on the user, latest first.
-export function waitingConversations(conversations: Readonly<Record<string, Conversation>>, tasks: Readonly<Record<string, Pick<Task, 'status'>>>): Conversation[] {
+// Listed conversations waiting on the user, latest first; each waiting member of a group chat counts,
+// though the group's one row stands for them. A group put away, or a member that has left, waits
+// on nobody.
+export function waitingConversations(conversations: Readonly<Record<string, Conversation>>, tasks: Readonly<Record<string, Pick<Task, 'status'>>>, discussions: Readonly<Record<string, Pick<Discussion, 'archivedAt' | 'members'>>> = {}): Conversation[] {
+  const outOfGroup = ({ id, discussionId }: Conversation) => {
+    const group = discussionId ? discussions[discussionId] : undefined
+    return group !== undefined && (group.archivedAt !== null || !group.members.some((member) => member.conversationId === id))
+  }
   return Object.values(conversations)
-    .filter((conversation) => waitsOnUser(conversation) && isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined))
+    .filter((conversation) => waitsOnUser(conversation) && !outOfGroup(conversation) && isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined))
     .sort((a, b) => b.updatedAt - a.updatedAt)
 }
 

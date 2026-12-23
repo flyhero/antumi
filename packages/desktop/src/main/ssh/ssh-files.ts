@@ -52,6 +52,9 @@ export const MAX_DROP_BYTES = 100 * 1024 * 1024
 // tar of it.
 const PUT_FILE_SCRIPT = 'umask 077 && mkdir -p -- "$1" && cat > "$1/$2"'
 const PUT_FOLDER_SCRIPT = 'umask 077 && mkdir -p -- "$1" && tar -xf - -C "$1"'
+const PUT_GZIP_FOLDER_SCRIPT = 'umask 077 && mkdir -p -- "$1" && tar -xzf - -C "$1"'
+// The interface files go compressed, 9MB instead of 32, and still take minutes on a slow uplink.
+const PUT_WEB_FILES_TIMEOUT_MS = 10 * 60_000
 
 // The system's tar by its absolute path: bsdtar on macOS, Windows' own since 10 1803.
 function tarExecutable(host: SshHost): string {
@@ -72,11 +75,11 @@ async function folderSize(folder: string, limit: number): Promise<number> {
   return total
 }
 
-function tarOf(host: SshHost, folder: string, limit: number): Promise<Buffer | null> {
+function tarOf(host: SshHost, folder: string, limit: number, gzip: boolean): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
-    const child = spawn(tarExecutable(host), ['-cf', '-', '-C', path.dirname(folder), path.basename(folder)], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn(tarExecutable(host), [gzip ? '-czf' : '-cf', '-', '-C', path.dirname(folder), path.basename(folder)], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let said = ''
     child.stderr.on('data', (chunk: Buffer) => { said += chunk.toString() })
     child.stdout.on('data', (chunk: Buffer) => {
@@ -94,8 +97,8 @@ function tarOf(host: SshHost, folder: string, limit: number): Promise<Buffer | n
 }
 
 // Puts a file or folder of this machine on the server under ~/.antumi/<area>/<id>/ (what was
-// dropped into the composer, what the built-in browser downloaded), for the agent to read by the
-// path this answers. Each gets a folder of its own, so two of the same name do not collide.
+// dropped into the composer, what the built-in browser downloaded, the interface files for browsers),
+// to be read by the path this answers. Each gets a folder of its own, so two of the same name do not collide.
 export async function putOnServer(host: SshHost, destination: string, home: string, local: string, area: PutArea = 'drops'): Promise<BackendFilePut> {
   const name = path.basename(local)
   const folder = `${home}/.antumi/${area}/${randomUUID()}`
@@ -108,9 +111,10 @@ export async function putOnServer(host: SshHost, destination: string, home: stri
     }
     if (!info.isDirectory()) return { kind: 'failed', detail: 'not a file or folder' }
     if (await folderSize(local, MAX_DROP_BYTES) > MAX_DROP_BYTES) return { kind: 'too-large' }
-    const archive = await tarOf(host, local, MAX_DROP_BYTES * 2)
+    const gzip = area === 'web-files'
+    const archive = await tarOf(host, local, MAX_DROP_BYTES * 2, gzip)
     if (!archive) return { kind: 'too-large' }
-    const done = await runOverSsh(host, destination, ['/bin/sh', '-c', PUT_FOLDER_SCRIPT, 'sh', folder], { input: archive, timeoutMs: READ_TIMEOUT_MS })
+    const done = await runOverSsh(host, destination, ['/bin/sh', '-c', gzip ? PUT_GZIP_FOLDER_SCRIPT : PUT_FOLDER_SCRIPT, 'sh', folder], { input: archive, timeoutMs: gzip ? PUT_WEB_FILES_TIMEOUT_MS : READ_TIMEOUT_MS })
     return done.code === 0 ? { kind: 'ok', path: `${folder}/${name}` } : { kind: 'failed', detail: done.stderr.trim() || `exit ${String(done.code)}` }
   } catch (error) {
     return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) }

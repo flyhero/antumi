@@ -23,6 +23,7 @@ const DYNAMIC_KEYS = [
   'AutoInvestigation.status.*',
   'CcSwitchImport.busy.*',
   'CcSwitchImport.issue.*',
+  'WorkbenchImport.setupProblem.*',
   'ProjectColor.color.*',
   'Readiness.state.*',
   'SourceAutomation.group.*',

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { PLUGIN_BADGES_READ, agentReadiness, quotaTarget, type AgentKind, type AgentUsage, type ChatItem, type Conversation, type PluginInfo, type PullRequestLink, type QuotaAlert, type Task } from '@antumi/protocol'
+import { PLUGIN_BADGES_READ, PLUGIN_CHECKINS_READ, PLUGIN_QUOTAS_READ, agentReadiness, quotaTarget, type AgentKind, type AgentUsage, type ChatItem, type Conversation, type PluginInfo, type PullRequestLink, type QuotaAlert, type Task } from '@antumi/protocol'
 import type { AgentAccountStore } from './agent-accounts'
 import type { AgentProfileService } from './agent-profile-service'
 import type { AttachmentStore } from './attachment-store'
@@ -11,15 +11,19 @@ import type { EnvironmentService } from './environment-check'
 import type { ModelProviderStore } from './model-providers'
 import { pluginAgentMethods } from './plugin-agents'
 import { PluginBadges, pluginBadgeMethods } from './plugin-badges'
+import { PluginCheckinRecords } from './plugin-checkin-records'
+import { PluginCheckins } from './plugin-checkins'
 import { pluginCardMethods } from './plugin-chat-cards'
-import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
+import { archiveQuestion, pluginChatItem, pluginConversationMethods } from './plugin-conversations'
 import { PluginData } from './plugin-data'
 import { PluginEvents } from './plugin-events'
 import { PluginHost } from './plugin-host'
 import { pluginModelMethods } from './plugin-model'
 import { pluginNotifyMethods, pluginReaders } from './plugin-notify'
 import type { PluginOrigins } from './plugin-origins'
+import { PluginBeforeTool } from './plugin-before-tool'
 import { PluginPromptContext } from './plugin-prompt-context'
+import { PluginQuotas } from './plugin-quotas'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginRoutineMethods } from './plugin-routines'
 import type { PluginRpcParts } from './plugin-rpc-handlers'
@@ -27,7 +31,7 @@ import { PluginService } from './plugin-service'
 import { PluginSettingsStore } from './plugin-settings'
 import { pluginSourceMethods } from './plugin-sources'
 import { pluginStorageMethods } from './plugin-storage'
-import { pluginTargetRefusal } from './plugin-targets'
+import { pluginTargetRefusal, pluginVisible } from './plugin-targets'
 import { pluginTaskMethods } from './plugin-tasks'
 import { pluginUsageMethods } from './plugin-usage'
 import { pluginRefreshMethods } from './plugin-view-refresh'
@@ -44,7 +48,10 @@ import type { SourceUpdates } from './source-updates'
 import type { SquadService } from './squad-service'
 import { taskUserActs, type TaskUserActDeps } from './task-user-acts'
 import type { TaskService } from './task-service'
+import type { TerminalService } from './terminal-service'
+import { stopTurn } from './turn-stop'
 import type { UsageAnalytics } from './usage-analytics'
+import type { WorktreeService } from './worktree-service'
 
 // What the plugin system reads of core when it starts. Main's own stores, passed narrow.
 export type PluginStartDeps = {
@@ -67,13 +74,15 @@ export type PluginStartDeps = {
 
 // What the host's later method groups read, once the services they call exist.
 export type PluginHostDeps = {
-  tasks: Pick<TaskService, 'list' | 'find' | 'create' | 'changes' | 'diff'> & TaskUserActDeps['tasks']
-  automatic: TaskUserActDeps['automatic']
-  squads: Pick<SquadService, 'complete' | 'list'>
-  profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list'>
+  tasks: Pick<TaskService, 'list' | 'find' | 'create' | 'update' | 'changes' | 'diff'> & TaskUserActDeps['tasks']
+  automatic(): { takeover(id: string): void; cancelRepairReply(id: string): void } | null | undefined
+  squads: Pick<SquadService, 'complete' | 'list' | 'busy' | 'roster' | 'control'>
+  profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list' | 'cancel' | 'cancelForParent'>
   projects: Pick<ProjectRegistry, 'recent'>
   chatSettings: Pick<ChatSettingsStore, 'current'>
-  conversations: Pick<ConversationService, 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog'>
+  conversations: Pick<ConversationService, 'setBeforeTool' | 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'rename' | 'setArchived' | 'interrupt' | 'delegatesOf' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog'>
+  terminals: Pick<TerminalService, 'list'>
+  worktrees: Pick<WorktreeService, 'list'>
   sources: Pick<SourceService, 'list' | 'inbox'>
   pullRequests: Pick<PullRequestStore, 'list'>
   environment: Pick<EnvironmentService, 'current'>
@@ -89,6 +98,9 @@ export type PluginHostDeps = {
 
 export type PluginSystem = {
   readonly service: PluginService
+  // Read from start on, which main calls once core listens.
+  readonly quotas: Pick<PluginQuotas, 'start' | 'refresh'>
+  readonly checkins: Pick<PluginCheckins, 'list' | 'set' | 'inspect' | 'claim'>
   // Second phase: the host's method groups that call services made after the plugins load, and
   // prompt context. Returns what the RPC layer reads.
   attachHost(deps: PluginHostDeps): PluginRpcParts
@@ -110,6 +122,9 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
   // Events and schedules on their way to plugins (plugin-events.ts); made once the plugin service is.
   let events: PluginEvents | undefined
   let promptContext: PluginPromptContext | undefined
+  let beforeTool: PluginBeforeTool | undefined
+  let quotas: PluginQuotas | undefined
+  let checkins: PluginCheckins | undefined
   const data = new PluginData(path.join(home, 'plugin-data'))
   const settings = new PluginSettingsStore(path.join(home, 'plugin-settings.json'), deps.credentials)
   await settings.load()
@@ -117,6 +132,8 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
     for (const client of pluginReaders(deps.clients(), PLUGIN_BADGES_READ)) client.notify('plugins.badgesChanged', change)
   })
   await badges.load()
+  const checkinRecords = new PluginCheckinRecords(path.join(home, 'plugin-checkins.json'))
+  await checkinRecords.load()
   // What a plugin's backend may call back into (plugin-host.ts): each group of methods registers here.
   const host = new PluginHost()
   // Each plugin's hourly limits on what it writes (plugin-rate-limits.ts), shared by every group.
@@ -129,8 +146,14 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       deps.listChanged(list)
       events?.rebuild()
       promptContext?.rebuild()
-      // A plugin turned off or removed takes its badges with it.
-      badges.retain(new Set(list.filter((plugin) => plugin.enabled).map((plugin) => plugin.id)))
+      beforeTool?.rebuild()
+      quotas?.sync()
+      checkins?.sync()
+      // Uninstalled, a plugin is no longer allowed to check in; what it claimed is remembered.
+      void checkinRecords.retain(new Set(list.map((plugin) => plugin.id))).catch((error: unknown) => console.error(`[plugins] could not forget an uninstalled plugin's check-ins: ${error instanceof Error ? error.message : String(error)}`))
+      // A plugin turned off or removed takes its badges with it; all of them turned off together only
+      // hides them, as clients show those of plugins that are on.
+      badges.retain(new Set(list.filter((plugin) => plugin.ownEnabled ?? plugin.enabled).map((plugin) => plugin.id)))
     }, deps.browser, {
       host, data, settings,
       targets: (manifest, target) => pluginTargetRefusal(targets, manifest, target),
@@ -143,9 +166,13 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         learned: () => {
           events?.rebuild()
           promptContext?.rebuild()
+          beforeTool?.rebuild()
+          quotas?.sync()
+          checkins?.sync()
         }
       },
-      promptContext: { paused: (id) => promptContext?.paused(id) ?? null, reset: (id) => promptContext?.reset(id) }
+      promptContext: { paused: (id) => promptContext?.paused(id) ?? null, reset: (id) => promptContext?.reset(id) },
+      beforeTool: { paused: (id) => beforeTool?.paused(id) ?? null, reset: (id) => beforeTool?.reset(id) }
     })
   await plugins.load()
   const started = new PluginEvents({
@@ -154,6 +181,21 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
   })
   events = started
   started.rebuild()
+  const quotaReads = new PluginQuotas({
+    targets: () => plugins.quotaTargets(), read: (id, quota, signal) => plugins.readQuota(id, quota, signal),
+    // First, so no client is shown a new account's numbers beside the old one's check-in.
+    identified: () => checkins?.publish(),
+    changed: (list) => { for (const client of pluginReaders(deps.clients(), PLUGIN_QUOTAS_READ)) client.notify('plugins.quotasChanged', { quotas: list }) }
+  })
+  quotas = quotaReads
+  const dailyCheckins = new PluginCheckins({
+    targets: () => plugins.checkinTargets(), inspect: (id, checkin, signal) => plugins.inspectCheckin(id, checkin, signal),
+    claim: (id, checkin, claim, gate, signal) => plugins.claimCheckin(id, checkin, claim, gate, signal),
+    quotas: quotaReads, records: checkinRecords,
+    changed: (list) => { for (const client of pluginReaders(deps.clients(), PLUGIN_CHECKINS_READ)) client.notify('plugins.checkinsChanged', { checkins: list }) }
+  })
+  checkins = dailyCheckins
+  dailyCheckins.sync()
   // Listeners that raise nothing until the events exist, so they are set only now.
   sources.setArrivals({
     listening: () => started.listening('source.itemArrived'),
@@ -173,6 +215,8 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
 
   return {
     service: plugins,
+    quotas: quotaReads,
+    checkins: dailyCheckins,
     attachHost(core: PluginHostDeps): PluginRpcParts {
       const { chatSettings, profiles } = core
       // A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
@@ -185,9 +229,19 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         create: (fields, plugin) => core.tasks.create(fields, undefined, undefined, plugin),
         start: (id) => taskActs.start(id, false),
         complete: (id) => taskActs.move(id, 'done'),
+        update: async (id, fields) => taskActs.takeover(id, () => core.tasks.update({ id, ...fields })),
+        started: (task) => core.tasks.isLaunching(task.id) || core.squads.busy(task.id),
         limits
       }))
-      host.register(pluginConversationMethods({ chats: core.conversations, origins, profiles, settings: () => chatSettings.current(), recentProjects: () => core.projects.recent(), limits }))
+      host.register(pluginConversationMethods({
+        chats: core.conversations, origins, profiles, settings: () => chatSettings.current(), recentProjects: () => core.projects.recent(), limits,
+        // As rpc-handlers' conversations.interrupt.
+        interrupt: async (id) => {
+          core.automatic()?.cancelRepairReply(id)
+          await stopTurn({ conversations: core.conversations, profiles, squads: core.squads }, id)
+        },
+        archiveQuestion: (id) => archiveQuestion({ delegatesOf: (ids) => core.conversations.delegatesOf(ids), terminals: () => core.terminals.list(), worktrees: (ids) => core.worktrees.list(ids) }, id)
+      }))
       host.register(pluginWorkspaceMethods({
         task: (id) => core.tasks.find(id), conversation: (id) => core.conversations.get(id),
         taskChanges: (id) => core.tasks.changes(id), taskDiff: (id, project, file) => core.tasks.diff(id, project, file),
@@ -218,7 +272,22 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       })
       promptContext = context
       context.rebuild()
-      return { origins, badges, pages: started, promptContext: context }
+      // Plugins asked before an agent acts, in the conversations they may know of.
+      const hook = new PluginBeforeTool({
+        targets: () => plugins.beforeToolTargets(),
+        ask: (id, call, signal) => plugins.askBeforeTool(id, call, signal),
+        visible: (id) => { const conversation = deps.storedConversation(id); return conversation !== null && pluginVisible(conversation) },
+        limits, changed: () => plugins.refresh()
+      })
+      beforeTool = hook
+      hook.rebuild()
+      core.conversations.setBeforeTool({
+        get size() { return hook.size },
+        kinds: (conversation) => pluginVisible(conversation) ? hook.kinds() : [],
+        ask: (call) => hook.ask(call),
+        sending: (plugin, conversationId, ref) => origins.recordMessage(plugin, conversationId, ref)
+      })
+      return { origins, badges, quotas: quotaReads, checkins: dailyCheckins, pages: started, promptContext: context, beforeTool: hook }
     },
     // A turn that ended and a request that waits, as plugins hear of them. Neither reaches the plugin
     // whose own message started the turn. Looked at only where some plugin listens.
@@ -271,6 +340,8 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
     },
     async close() {
       started.close()
+      await dailyCheckins.stop()
+      await quotaReads.stop()
       await plugins.close()
       await badges.close()
     }

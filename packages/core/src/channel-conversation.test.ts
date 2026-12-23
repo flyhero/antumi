@@ -74,6 +74,13 @@ describe('a channel conversation', () => {
     for (const kept of ['user-mcp', '/skills/bundle', '/vault', '--add-dir', '--plugin-dir', '--append-system-prompt', '--full', 'dangerously']) expect(said, kept).not.toContain(kept)
   })
 
+  it('has none of the plugins\' tools, at its start or by asking', async () => {
+    service.setPluginTools({ server: () => ({ name: 'antumiPlugins', type: 'stdio', command: 'plugin-tools', args: [] }), recordNames: () => [] })
+    const conversation = await open()
+    expect(JSON.stringify(daemon.spawns[0])).not.toContain('plugin-tools')
+    expect(service.pluginToolUse(conversation.id)).toBeNull()
+  })
+
   it('makes the rules and the agent\'s own instructions its whole system prompt', async () => {
     await open()
     const { args } = daemon.spawns[0]!
@@ -205,6 +212,12 @@ describe('a channel conversation', () => {
     expect(openChannelNote(channel, null, false, true)).toContain(handed)
     expect(openChannelNote(channel, null, false, false)).not.toContain(handed)
     expect(openChannelNote(channel)).not.toContain(handed)
+  })
+
+  it('names the thread it is in, to the owner too', () => {
+    expect(openChannelNote({ ...channel, thread: 'om_root' })).toContain('话题根消息 ID 是 `om_root`')
+    expect(openChannelNote({ ...channel, owner: true, thread: 'om_root' })).toContain('话题根消息 ID 是 `om_root`')
+    expect(openChannelNote(channel)).not.toContain('消息 ID')
   })
 
   it('gives the answer to the message sent with a ref', async () => {

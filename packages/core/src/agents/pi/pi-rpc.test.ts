@@ -245,7 +245,7 @@ describe('Pi over RPC', () => {
     driver.due().forEach((frame) => driver.apply({ dir: 'out', at: 3, frame }))
     receive(driver, { id: 'pi-initial-model', type: 'response', command: 'set_model', success: false, error: 'Model not found: antumi-glm/glm-5' })
     expect(driver.ready()).toBe(false)
-    expect(driver.failure()).toMatch(/服务商的模型/)
+    expect(driver.failure()).toMatch(/模型服务商的模型/)
   })
 
   it('shows an item another record brought, as an imported session does', () => {

@@ -10,7 +10,6 @@ const OUTSIDE = 'visualization-outside-workspace'
 const HOST = /^[a-f0-9-]{36}$/
 
 export const previewOutside = (error: unknown): boolean => error instanceof RpcError && error.reason === OUTSIDE
-export const previewCanRetry = (output: string | null): boolean => Boolean(output?.includes(OUTSIDE))
 
 export async function authorizePreview(reference: AgentPreviewRef): Promise<boolean> {
   const connection = useCore.getState().rpc
@@ -40,7 +39,8 @@ export function useAgentPreviews(conversationId: string, paths: string[], genera
         if (typeof host !== 'string' || !HOST.test(host)) return [path, { status: 'unavailable' }]
         if (canceled) close(host)
         else hosts.add(host)
-        return [path, { status: 'ready', url: `${AGENT_PREVIEW_SCHEME}://${host}${urlPath(path)}`, external }]
+        const url = window.antumi?.web ? window.antumi.web.frameUrl(host) : `${AGENT_PREVIEW_SCHEME}://${host}${urlPath(path)}`
+        return [path, url ? { status: 'ready', url, external } : { status: 'unavailable' }]
       } catch (error) {
         return [path, { status: previewOutside(error) ? 'blocked' : 'unavailable' }]
       }

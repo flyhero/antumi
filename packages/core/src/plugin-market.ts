@@ -1,9 +1,9 @@
 import path from 'node:path'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, pluginHasCode, type PinnedPluginEntry, PinnedPluginEntry as PinnedSchema, type PluginAccess, PluginFlag, PluginIndexEntry, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginUpdate, UnpinnedPluginEntry } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, pluginHasCode, type PinnedPluginEntry, PinnedPluginEntry as PinnedSchema, type PluginAccess, PluginFlag, PluginIndexEntry, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketStats, type PluginUpdate, UnpinnedPluginEntry } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
-import { fetchMarketIndex } from './plugin-package'
+import { fetchMarketIndex, fetchMarketStats } from './plugin-package'
 
 export type MarketIndex = { entries: PinnedPluginEntry[]; flagged: PluginFlag[] }
 
@@ -12,6 +12,15 @@ export type MarketIndex = { entries: PinnedPluginEntry[]; flagged: PluginFlag[] 
 export function parseMarketIndex(raw: unknown): MarketIndex {
   const index = z.object({ version: z.literal(1), plugins: z.array(z.unknown()), flagged: z.array(z.unknown()).default([]) }).parse(raw)
   return { entries: distinct(index.plugins.flatMap((entry) => PluginIndexEntry.safeParse(entry).data ?? [])), flagged: distinct(index.flagged.flatMap((flag) => PluginFlag.safeParse(flag).data ?? [])) }
+}
+
+// Each plugin's numbers on their own, as with the index: one that cannot be read shows none.
+export function parseMarketStats(raw: unknown): Record<string, PluginMarketStats> {
+  const { plugins } = z.object({ version: z.literal(1), plugins: z.record(z.string(), z.unknown()) }).parse(raw)
+  return Object.fromEntries(Object.entries(plugins).flatMap(([id, value]) => {
+    const stats = PluginMarketStats.safeParse(value).data
+    return stats ? [[id, stats]] : []
+  }))
 }
 
 // The app's own copy: the same shape, except that an entry may be unpinned (no scanned release yet).
@@ -81,7 +90,7 @@ export function sameAccess(a: PluginAccess | undefined, b: PluginAccess | undefi
 
 const FRESH = 60 * 60_000
 const RETRY_AFTER_FAILURE = 5 * 60_000
-const Cache = z.object({ etag: z.string().max(1000).nullable(), fetchedAt: z.number(), index: z.unknown() })
+const Cache = z.object({ etag: z.string().max(1000).nullable(), fetchedAt: z.number(), index: z.unknown(), stats: z.record(z.string(), PluginMarketStats).optional().catch(undefined) })
 
 // The index as last fetched, kept on disk with its ETag. Read only when something asks for the
 // market, fetched only when a client does: nothing at startup and no timer.
@@ -90,6 +99,7 @@ export class PluginMarketIndex {
   // The index as served, so a cache rewritten after a 304 keeps entries this version drops.
   private raw: unknown = null
   private etag: string | null = null
+  private stats: Record<string, PluginMarketStats> | undefined
   private fetchedAt: number | null = null
   private from: PluginMarket['from'] = 'snapshot'
   private error: string | null = null
@@ -117,6 +127,7 @@ export class PluginMarketIndex {
       this.remote = parseMarketIndex(cache.index)
       this.raw = cache.index
       this.etag = cache.etag
+      this.stats = cache.stats
       this.fetchedAt = cache.fetchedAt
       this.from = 'cache'
       this.onChange()
@@ -132,13 +143,15 @@ export class PluginMarketIndex {
     const fresh = this.fetchedAt !== null && now - this.fetchedAt < FRESH
     const failedRecently = this.error !== null && now - this.failedAt < RETRY_AFTER_FAILURE
     if (refresh || (!fresh && !failedRecently)) await this.fetch()
-    return { ...this.current(), from: this.from, fetchedAt: this.fetchedAt, error: this.error }
+    return { ...this.current(), from: this.from, fetchedAt: this.fetchedAt, error: this.error, ...(this.stats ? { stats: this.stats } : {}) }
   }
 
   private fetch(): Promise<void> {
     this.fetching ??= (async () => {
       try {
-        const result = await fetchMarketIndex(this.remote ? this.etag : null)
+        // Without the numbers the market is whole: a failure keeps the last ones and is not reported.
+        const [result, stats] = await Promise.all([fetchMarketIndex(this.remote ? this.etag : null), fetchMarketStats().then(parseMarketStats).catch(() => undefined)])
+        if (stats) this.stats = stats
         const fetchedAt = Date.now()
         if (!result.unchanged) {
           this.remote = parseMarketIndex(result.body)
@@ -149,7 +162,7 @@ export class PluginMarketIndex {
         this.from = 'network'
         this.error = null
         // A copy that cannot be saved costs only a fetch at the next start.
-        await writePrivateJson(this.file, { etag: this.etag, fetchedAt, index: this.raw }).catch((error: unknown) => console.error(`[plugins] the market index could not be cached: ${error instanceof Error ? error.message : String(error)}`))
+        await writePrivateJson(this.file, { etag: this.etag, fetchedAt, index: this.raw, ...(this.stats ? { stats: this.stats } : {}) }).catch((error: unknown) => console.error(`[plugins] the market index could not be cached: ${error instanceof Error ? error.message : String(error)}`))
         if (!result.unchanged) this.onChange()
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error)

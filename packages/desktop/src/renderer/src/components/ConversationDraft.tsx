@@ -26,6 +26,8 @@ import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
+import { usePromptEnhance } from '../prompt-enhance'
+import { PromptEnhanceButton, PromptEnhanceNotice } from './PromptEnhanceButton'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
 import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeIcon, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker, modelMeta } from './ChatPicker'
@@ -401,6 +403,7 @@ export function ConversationDraft() {
   // The agent will work in the first project picked.
   const mentionMenu = useChatMentionMenu({ value, setText, setValue, roots: projectPaths, cwd: projectPaths[0] ?? null, agent, draft: { profileId: profile?.id, permissionMode: mode ?? undefined, ...startOptions() } })
   const voice = useVoiceInput({ input: mentionMenu.inputProps.input, setText, disabled: busy })
+  const enhance = usePromptEnhance({ value, setValue, input: mentionMenu.inputProps.input, agent, modelProvider: providerId, disabled: busy || voice.active })
   const discoveredCommands = useAgentCommands(agent ? {
     agent, projectPaths, ...(profile ? { profileId: profile.id } : {}),
     ...(providerId ? { modelProvider: providerId } : {}),
@@ -725,6 +728,7 @@ export function ConversationDraft() {
             </div>
             <div
               className="chat-input-card"
+              data-tour-target="composer"
               data-working={busy || undefined}
               onDragOver={files.onDragOver}
               onDropCapture={files.onDropCapture}
@@ -754,6 +758,7 @@ export function ConversationDraft() {
               />
               <VoicePreviewBar voice={voice} />
               <VoiceErrorNotice voice={voice} />
+              <PromptEnhanceNotice enhance={enhance} />
               <div className="chat-options">
                 {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={busy} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
                 {route}
@@ -779,6 +784,7 @@ export function ConversationDraft() {
                     }}
                   />
                 )}
+                <PromptEnhanceButton enhance={enhance} />
                 <VoiceInputButton voice={voice} />
                 <button
                   type="button"

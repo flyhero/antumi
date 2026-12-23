@@ -52,6 +52,8 @@ export class UsageService {
   private timer: ReturnType<typeof setInterval> | undefined
   private decorate: (entry: AgentUsage) => AgentUsage = (entry) => entry
   private stopped = false
+  // The agents the user turned off: none of their accounts is read until turned on again.
+  private paused: ReadonlySet<AgentKind> = new Set()
 
   constructor(
     private readonly sources: Partial<Record<AgentKind, UsageSource>>,
@@ -72,6 +74,18 @@ export class UsageService {
     void this.refresh()
     this.timer = setInterval(() => void this.refresh(), POLL_MS)
     this.timer.unref()
+  }
+
+  // Drops what is held of an agent just turned off, a read under way included, and reads one turned
+  // back on at once. What its running conversations report still counts.
+  setPaused(agents: readonly AgentKind[]): void {
+    const previous = this.paused
+    this.paused = new Set(agents)
+    for (const key of new Set([...this.usage.keys(), ...this.tokens.keys(), ...this.identities.keys()])) {
+      if (agents.some((agent) => !previous.has(agent) && key.startsWith(keyOf(agent, '')))) this.dropSlot(key)
+    }
+    if (this.stopped) return
+    for (const account of this.polled()) if (previous.has(account.agent)) void this.track(this.refreshAccount(account))
   }
 
   async stop(): Promise<void> {
@@ -112,7 +126,7 @@ export class UsageService {
       return Promise.resolve(this.list())
     }
     this.lastRefresh = this.now()
-    const accounts = this.accounts().filter((account) => this.sources[account.agent])
+    const accounts = this.polled()
     // An account no longer kept is no longer shown, and a read already under way for it is dropped.
     const kept = new Set(accounts.map((account) => keyOf(account.agent, account.id)))
     for (const key of new Set([...this.usage.keys(), ...this.tokens.keys(), ...this.identities.keys()])) if (!kept.has(key)) this.dropSlot(key)
@@ -155,8 +169,7 @@ export class UsageService {
   // Reads one account now, whatever was read lately: it was just signed in.
   async readAccount(agent: AgentKind, id: string): Promise<void> {
     if (this.stopped) return
-    const accounts = this.accounts().filter((each) => this.sources[each.agent])
-    const account = accounts.find((each) => each.agent === agent && each.id === id)
+    const account = this.polled().find((each) => each.agent === agent && each.id === id)
     if (account) await this.track(this.refreshAccount(account))
   }
 
@@ -202,6 +215,10 @@ export class UsageService {
     if (report.refresh) {
       void this.refresh()
     }
+  }
+
+  private polled(): UsageAccount[] {
+    return this.accounts().filter((account) => this.sources[account.agent] && !this.paused.has(account.agent))
   }
 
   private track(work: Promise<void>): Promise<void> {

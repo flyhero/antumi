@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useCore } from './core-store'
+import { startFeatureTourIfNew } from './feature-tour-controller'
 import { setPreference, usePreferences } from './preferences'
 import { initialSetupStatus, type SetupProgress } from './setup-progress'
 
@@ -22,7 +23,10 @@ export function useFirstRunSetup(): void {
     if (!connected || !environment || sources === null || setup.status !== 'new') return
     const state = useCore.getState()
     const hasWork = Object.keys(state.tasks).length > 0 || Object.keys(state.conversations).length > 0
-    updateSetup({ status: initialSetupStatus(guideSeen, hasWork) })
+    const status = initialSetupStatus(guideSeen, hasWork)
+    updateSetup({ status })
     setPreference('guideSeen', true)
+    // Whoever is new sees what is where first: the check's card waits for the tour to end.
+    startFeatureTourIfNew(status, usePreferences.getState().featureTourSeen)
   }, [connected, environment, sources])
 }

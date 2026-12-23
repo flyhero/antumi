@@ -481,6 +481,28 @@ describe('TaskStore migrations', () => {
     conversations.close()
   })
 
+  it('keeps group chat posts on upgrade, and tells a post sent again by its ref from then on', () => {
+    const raw = new DatabaseSync(file)
+    applyLegacyMigrations(raw, MIGRATIONS.slice(0, MIGRATIONS.findIndex((sql) => sql.includes('CREATE UNIQUE INDEX discussion_post_ref'))))
+    const legacy = `INSERT INTO discussion_posts (id, discussion_id, sequence, round, kind, text, state, created_at, updated_at) VALUES (?, 'chat', ?, 1, 'user', ?, ?, 1, 1)`
+    raw.prepare(legacy).run('one', 1, 'First', 'done')
+    raw.prepare(legacy).run('two', 2, '', 'pending')
+    raw.close()
+    new TaskStore(file).close()
+
+    const upgraded = new DatabaseSync(file)
+    try {
+      expect(upgraded.prepare('PRAGMA user_version').get()?.user_version).toBe(MIGRATIONS.length)
+      expect(upgraded.prepare('SELECT id, text, ref FROM discussion_posts ORDER BY sequence').all()).toEqual([{ id: 'one', text: 'First', ref: null }, { id: 'two', text: '', ref: null }])
+      const insert = upgraded.prepare(`INSERT INTO discussion_posts (id, discussion_id, sequence, round, kind, state, ref, created_at, updated_at) VALUES (?, ?, 3, 1, 'user', 'done', 'r', 1, 1)`)
+      insert.run('three', 'chat')
+      insert.run('four', 'other')
+      expect(() => upgraded.prepare(`UPDATE discussion_posts SET ref = 'r' WHERE id = 'one'`).run()).toThrow(/UNIQUE/)
+      // A core from before the ref still writes its posts.
+      upgraded.prepare(legacy).run('five', 5, 'Older core', 'done')
+    } finally { upgraded.close() }
+  })
+
   it('keeps existing routines in independent conversation mode on upgrade', () => {
     const raw = new DatabaseSync(file)
     const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('ADD COLUMN conversation_mode'))

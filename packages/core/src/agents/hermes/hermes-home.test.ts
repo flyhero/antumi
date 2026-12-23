@@ -322,7 +322,7 @@ describe('a home a rotation left a gateway running in', () => {
     await mkdir(path.join(sessions, 'c1'), { recursive: true })
     await writeFile(path.join(sessions, 'c1', 'hermes-home'), 'not a home')
 
-    await expect(prepareHermesHome(stage, user, provider('https://new.example/v1'))).rejects.toThrow('无法确认上一个服务商的网关是否已退出，请稍后再试')
+    await expect(prepareHermesHome(stage, user, provider('https://new.example/v1'))).rejects.toThrow('无法确认上一个模型服务商的网关是否已退出，请稍后再试')
     // Nothing was proved gone, so no gateway was asked and no home was prepared.
     expect(gateway.homes).toEqual([])
   })

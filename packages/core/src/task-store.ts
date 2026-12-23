@@ -691,7 +691,12 @@ export const MIGRATIONS = [
   // A routine run's handoff state: 0 not registered, 1 registered when it settled well and awaiting
   // its task, 2 handed on. Registered at settle time so turning a handoff on later misses old runs;
   // the mark to 2 shares the task's transaction so one is never made twice or lost mid-create.
-  `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`,
+  // The client's own name for a post it sends (discussions.post ref), so one sent again is told from
+  // a new one; and the turns still out, which every read of a group chat asks for.
+  `ALTER TABLE discussion_posts ADD COLUMN ref TEXT;
+   CREATE UNIQUE INDEX discussion_post_ref ON discussion_posts(discussion_id, ref) WHERE ref IS NOT NULL;
+   CREATE INDEX discussion_pending_posts ON discussion_posts(discussion_id, updated_at) WHERE state = 'pending';`
 ]
 
 

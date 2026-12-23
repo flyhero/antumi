@@ -44,14 +44,18 @@ export function notchSize(display: Pick<PopupDisplay, 'bounds' | 'internal'>): N
   return { width: Math.round(NOTCHED.notchWidth * scale), height: Math.round(NOTCHED.notchHeight * scale) }
 }
 
+// The tallest a card may grow on this area; past it the card scrolls inside.
+export function popupMaxHeight(area: Area): number {
+  return Math.max(1, Math.floor(area.height * MAX_SHARE))
+}
+
 // Centred at the top of the area, the gap below its top edge.
 export function popupBounds(area: Area, height: number, gap = TOP_GAP): Area {
   const width = Math.min(POPUP_WIDTH, area.width)
-  const tallest = Math.max(1, Math.floor(area.height * MAX_SHARE))
   return {
     x: area.x + Math.round((area.width - width) / 2),
     y: area.y + gap,
     width,
-    height: Math.min(tallest, Math.max(1, Math.ceil(height)))
+    height: Math.min(popupMaxHeight(area), Math.max(1, Math.ceil(height)))
   }
 }

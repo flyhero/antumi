@@ -8,7 +8,7 @@ import { rehypeMath, remarkChatHtml, remarkMathSyntax, remarkPlugins } from '../
 import { codeBlockOf, type HastElement } from '../markdown-code-block'
 import { remarkChatLinks } from '../markdown-links'
 import { perform, setSettingsOpen, showError, useCore, useFindFileSupported } from '../core-store'
-import { canRevealFile, revealFile } from '../desktop-bridge'
+import { canRevealFile, canShowFileImages, revealFile } from '../desktop-bridge'
 import { chatSettingsSection } from '../guide-page'
 import { openWebPage } from '../browser-state'
 import { fileCandidates, fileReference, isAbsolutePath, isImagePath, linkTarget, previewUrl, type FileReference, type LinkTarget } from '../file-links'
@@ -66,10 +66,10 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
 
 export type LocalImage = { path: string; src: string }
 
-// An image file a reply names, read through main's preview protocol: one with an absolute path, or
+// An image file a reply names, read by main or the web gateway (previewUrl): one with an absolute path, or
 // a relative one under the conversation's primary folder, where the agent works.
 function localImage(target: LinkTarget | null, roots: readonly string[]): LocalImage | null {
-  if (target?.kind !== 'file' || !isImagePath(target.path) || !canRevealFile()) return null
+  if (target?.kind !== 'file' || !isImagePath(target.path) || !canShowFileImages()) return null
   const [path] = fileCandidates(target.path, roots)
   return path && isAbsolutePath(path) ? { path, src: previewUrl(path) } : null
 }

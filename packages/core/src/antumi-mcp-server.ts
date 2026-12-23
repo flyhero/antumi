@@ -1,4 +1,4 @@
-import type { AntumiToolGroup, McpServer as UserMcpServer } from '@antumi/protocol'
+import { PLUGIN_TOOLS_SERVER_NAME, type AntumiToolGroup, type McpServer as UserMcpServer } from '@antumi/protocol'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { mcpCommand } from './mcp-command'
 
@@ -13,6 +13,12 @@ export function antumiChatMcpServer(home: string, conversationId: string, { hist
 // none of the above.
 export function antumiChannelMcpServer(home: string, conversationId: string): McpServer {
   return mcpCommand('--home', home, '--conversation', conversationId, '--tool-set', 'channel')
+}
+
+// Every plugin's tools the conversation may use, as one server beside Antumi's own. Agents treat it as
+// one of the user's: none of its tools are allowed ahead of time.
+export function pluginToolsMcpServer(home: string, conversationId: string): AgentMcpServer {
+  return { name: PLUGIN_TOOLS_SERVER_NAME, type: 'stdio', ...mcpCommand('--home', home, '--conversation', conversationId, '--tool-set', 'plugins') }
 }
 
 // One of the user's MCP servers as an agent is handed it. Antumi's launcher (mcp-main --run) starts a

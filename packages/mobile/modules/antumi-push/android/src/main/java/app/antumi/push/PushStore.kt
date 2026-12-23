@@ -8,8 +8,9 @@ import org.json.JSONObject
 object PushStore {
   private const val PREFS = "antumi-push"
 
-  // The conversation open on screen while the app is in front, whose pushes go unshown.
-  @Volatile var onScreen: String? = null
+  // The conversations open on screen while the app is in front (a group chat shows its members'),
+  // whose pushes go unshown.
+  @Volatile var onScreen: Set<String> = emptySet()
 
   // Set while the module lives, to tell JS a registration changed.
   @Volatile var changed: ((String) -> Unit)? = null

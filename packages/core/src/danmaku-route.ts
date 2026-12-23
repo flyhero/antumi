@@ -80,18 +80,18 @@ export class DanmakuRoutes {
         // Takes no small jobs, or serves no agent: the next.
       }
     }
-    throw new Rejection('quick-unsupported', '没有可用的 Agent 或服务商来写弹幕')
+    throw new Rejection('quick-unsupported', '没有可用的 Agent 或模型服务商来写弹幕')
   }
 
   // Through the agent asked for when the provider serves it, else the first it serves: what tells
   // how its endpoint is reached.
   private onProvider(id: string, model: string | undefined, source: DanmakuRoute['source'], hint?: AgentKind): DanmakuRoute {
     const provider = this.deps.providers().find((each) => each.id === id && each.hasKey)
-    if (!provider) throw new Rejection('model-provider-unavailable', '服务商不存在或没有 API Key')
+    if (!provider) throw new Rejection('model-provider-unavailable', '模型服务商不存在或没有 API Key')
     const agent = [...(hint ? [hint] : []), ...provider.agents].find((each) => providerEndpoint(provider, each))
-    if (!agent) throw new Rejection('model-provider-agent-unsupported', `服务商「${provider.name}」不服务任何 Agent`)
+    if (!agent) throw new Rejection('model-provider-agent-unsupported', `模型服务商「${provider.name}」不服务任何 Agent`)
     const request = this.deps.providerFor(id, agent)
-    if (!request) throw new Rejection('model-provider-small-jobs-off', `服务商「${provider.name}」设置了小任务走 Agent 自己的账号`)
+    if (!request) throw new Rejection('model-provider-small-jobs-off', `模型服务商「${provider.name}」设置了小任务走 Agent 自己的账号`)
     return { agent, source, provider: this.described(provider, model ? { ...request, model } : request) }
   }
 

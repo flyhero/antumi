@@ -9,6 +9,8 @@ export const UsageWindowKind = z.enum(USAGE_WINDOW_KINDS)
 // What a client that names no kinds reads.
 export const LEGACY_USAGE_WINDOW_KINDS: readonly string[] = ['session', 'weekly']
 export type UsageWindowKind = z.infer<typeof UsageWindowKind>
+// How long each lasts.
+export const USUAL_WINDOW_MINUTES = { session: 300, daily: 1440, weekly: 10_080, monthly: 43_200 } as const
 
 export const UsageWindow = z.object({
   kind: UsageWindowKind,
@@ -17,6 +19,8 @@ export const UsageWindow = z.object({
   usedPercent: z.number().min(0).max(100),
   windowMinutes: z.number().int().positive(),
   resetsAt: z.number().nullable(),
+  // The service named no kind: it is only the nearest to windowMinutes (a plugin's quota).
+  kindFromLength: z.literal(true).optional(),
   recentRate: z.object({ percentPerHour: z.number().nonnegative(), measuredAt: z.number() }).optional()
 })
 export type UsageWindow = z.infer<typeof UsageWindow>
@@ -131,6 +135,16 @@ export const ProviderPlanUsage = z.object({
   updatedAt: z.number()
 })
 export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
+
+// A plugin's quota (contributes.quotas) as last read: id is the one its manifest declares.
+// identity: whose it is, as a mark that is new whenever the account may be another (PluginCheckin.identity).
+export const PluginQuota = z.object({ plugin: z.string().max(120), id: z.string().max(32), usage: ProviderPlanUsage, identity: z.string().max(64).optional() })
+export type PluginQuota = z.infer<typeof PluginQuota>
+// Every one there is a reading of; one a client cannot read (a newer core's) is left out alone.
+export const PluginQuotas = z.object({ quotas: z.array(z.unknown()).transform((quotas) => quotas.flatMap((quota) => {
+  const parsed = PluginQuota.safeParse(quota)
+  return parsed.success ? [parsed.data] : []
+})) })
 
 // What judging a reading takes, so an agent's usage and a provider's plan are judged alike.
 export type QuotaReading = Pick<AgentUsage, 'status' | 'windows' | 'updatedAt'> & {

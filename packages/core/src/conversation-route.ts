@@ -15,6 +15,7 @@ export function providerRoute(provider: ModelProvider, endpoint: ProviderEndpoin
     providerId: provider.id, name: provider.name, wire: endpoint.wire, baseUrl: endpoint.baseUrl, anthropic: endpoint.anthropic,
     ...(endpoint.gemini ? { gemini: endpoint.gemini } : {}),
     key: providerRouteKey(provider.id, endpoint), models: provider.models, defaultModel: provider.defaultModel, smallModel: provider.smallModel,
+    ...(endpoint.wire === 'openai-responses' && provider.codexWebSocket && { codexWebSocket: true }),
     headers: provider.headers ?? {}, smallJobs: provider.smallJobs ?? 'provider'
   }
 }
@@ -25,9 +26,9 @@ export function providerRoute(provider: ModelProvider, endpoint: ProviderEndpoin
 export function decideRoute(chosen: string | null, agent: AgentKind, previous: ConversationStage | null, resolved: ResolvedModelProvider | null): RouteDecision {
   if (chosen === null) return { kind: 'own', unsupported: false }
   if (previous && !previous.route) return { kind: 'own', unsupported: true }
-  if (!resolved) return { kind: 'unavailable', message: '这个会话的服务商已删除或没有 API Key，请在设置里补上后重试' }
+  if (!resolved) return { kind: 'unavailable', message: '这个会话的模型服务商已删除或没有 API Key，请在设置里补上后重试' }
   const endpoint = providerEndpoint(resolved.provider, agent)
-  if (!endpoint) return previous ? { kind: 'unavailable', message: `服务商「${resolved.provider.name}」不再服务这个 Agent` } : { kind: 'own', unsupported: true }
+  if (!endpoint) return previous ? { kind: 'unavailable', message: `模型服务商「${resolved.provider.name}」不再服务这个 Agent` } : { kind: 'own', unsupported: true }
   return { kind: 'provider', route: providerRoute(resolved.provider, endpoint), apiKey: resolved.apiKey }
 }
 
@@ -45,6 +46,7 @@ export function sameRoute(a: ProviderRoute | null | undefined, b: ProviderRoute 
 export function providerLaunch(route: ProviderRoute, apiKey: string): ProviderLaunch {
   return {
     providerId: route.providerId, endpoint: { wire: route.wire, baseUrl: route.baseUrl, anthropic: route.anthropic, ...(route.gemini ? { gemini: route.gemini } : {}) },
+    codexWebSocket: route.codexWebSocket,
     models: route.models, defaultModel: route.defaultModel, smallModel: route.smallModel, headers: route.headers ?? {}, apiKey
   }
 }

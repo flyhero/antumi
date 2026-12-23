@@ -539,7 +539,7 @@
     "developmentSquads": "Teams",
     "search": "Search teams",
     "noSearchMatches": "No teams match “{query}”.",
-    "dragToReorder": "Drag onto another seat to reorder, or press ↑/↓",
+    "dragToReorder": "Drag onto another seat to reorder, or press ←/→",
     "inUse": "In use · {value1}",
     "archived": "Archived · {value1}",
     "noArchivedSquads": "No archived teams.",

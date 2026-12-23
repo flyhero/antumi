@@ -1,13 +1,13 @@
 import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
-import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
-import { defaultAddedMember, defaultSquadMembers, readOnlySeat, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
+import { defaultAddedMember, defaultSquadMembers, readOnlySeat, reorderSquadMembers, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
 import { AgentIcon, AgentsIcon, CopyIcon, PencilIcon, PlusIcon, SlidersIcon, SquadIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
@@ -359,11 +359,11 @@ function ChartSeat({ member, lead, selected, flagged, onSelect, drag }: { member
       onDrop={drag ? (event) => drag.onDrop(member.id, event) : undefined}
     >
       {onSelect
-        ? <button type="button" title={title} className="squad-org-seat squad-chart-seat" data-lead={lead || undefined} data-selected={selected || undefined} data-flagged={flagged || undefined} aria-pressed={selected} draggable={drag?.movable || undefined}
+        ? <button type="button" title={title} className="squad-org-seat squad-chart-seat" data-lead={lead || undefined} data-selected={selected || undefined} data-flagged={flagged || undefined} data-seat-id={member.id} aria-pressed={selected} aria-keyshortcuts={nudge ? 'ArrowLeft ArrowRight' : undefined} draggable={drag?.movable || undefined}
             onDragStart={drag ? (event) => drag.onDragStart(member.id, event) : undefined}
             onDragEnd={drag ? drag.onDragEnd : undefined}
             onKeyDown={nudge ? (event) => {
-              const delta = event.key === 'ArrowUp' ? -1 as const : event.key === 'ArrowDown' ? 1 as const : 0
+              const delta = event.key === 'ArrowLeft' ? -1 as const : event.key === 'ArrowRight' ? 1 as const : 0
               if (delta === 0) return
               event.preventDefault()
               nudge(delta)
@@ -409,20 +409,20 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     setMembers([...members, member])
     setOpened(member.id)
   }
-  // The row reorders by dragging a seat onto another, or with ↑/↓ on a picked seat; the leader keeps
+  // The row reorders by dragging a seat onto another, or with ←/→ on a picked seat; the leader keeps
   // its place at the top.
   const [seatDrag, setSeatDrag] = useState<{ from: string; over: string | null } | null>(null)
+  const chart = useRef<HTMLDivElement>(null)
+  const refocusSeat = useRef<string | null>(null)
+  // A keyboard move re-parents the seat's node, which drops focus; put it back on the moved seat.
+  useLayoutEffect(() => {
+    if (!refocusSeat.current) return
+    chart.current?.querySelector<HTMLButtonElement>(`[data-seat-id="${CSS.escape(refocusSeat.current)}"]`)?.focus()
+    refocusSeat.current = null
+  }, [members])
   const moveMember = (fromId: string, toId: string) => {
-    const from = others.findIndex((member) => member.id === fromId)
-    const to = others.findIndex((member) => member.id === toId)
-    if (from < 0 || to < 0 || from === to) return
-    const next = [...others]
-    const [moved] = next.splice(from, 1)
-    if (!moved) return
-    next.splice(to, 0, moved)
-    // The leader keeps its slot in the list; the rest take the row's new order.
-    const reordered = new Map(next.map((member) => [member.id, member]))
-    setMembers(members.map((member) => (member.id === leaderId ? member : reordered.get(member.id) ?? member)))
+    const next = reorderSquadMembers(members, leaderId, fromId, toId)
+    if (next) setMembers(next)
   }
   const startSeatDrag = (id: string, event: DragEvent<HTMLButtonElement>) => {
     event.dataTransfer.effectAllowed = 'move'
@@ -449,6 +449,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     const from = others.findIndex((member) => member.id === id)
     const beside = others[from + delta]
     if (!beside) return
+    refocusSeat.current = id
     moveMember(id, beside.id)
   }
   const seatDragOf = (member: SquadMember): SeatDrag | undefined => {
@@ -546,7 +547,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
       <section className="squad-block" aria-label={t('Squads.teamMembers')}>
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
         <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.whoRunsAtOnce')}</p>
-        <div className="squad-org squad-chart">
+        <div ref={chart} className="squad-org squad-chart">
           {leader && <ChartSeat member={leader} lead selected={opened === leader.id} flagged={seatIssues.some((issue) => issue.memberId === leader.id)} onSelect={() => setOpened(opened === leader.id ? null : leader.id)} />}
           <span className="squad-org-stem" aria-hidden="true" />
           <div className="squad-org-row" data-wrap={others.length + 1 > CHART_ROW_SEATS || undefined}>

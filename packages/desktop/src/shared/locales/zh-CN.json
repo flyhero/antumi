@@ -539,7 +539,7 @@
     "developmentSquads": "团队",
     "search": "搜索团队",
     "noSearchMatches": "没有匹配「{query}」的团队。",
-    "dragToReorder": "拖到另一个座位上调整顺序，或按 ↑/↓",
+    "dragToReorder": "拖到另一个座位上调整顺序，或按 ←/→",
     "inUse": "使用中 · {value1}",
     "archived": "已归档 · {value1}",
     "noArchivedSquads": "没有归档的团队。",

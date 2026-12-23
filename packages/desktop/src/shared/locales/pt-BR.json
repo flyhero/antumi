@@ -539,7 +539,7 @@
     "developmentSquads": "Equipes",
     "search": "Equipes de pesquisa",
     "noSearchMatches": "Nenhuma equipe corresponde a “{query}”.",
-    "dragToReorder": "Arraste para outro assento para reordenar, ou pressione ↑/↓",
+    "dragToReorder": "Arraste para outro assento para reordenar, ou pressione ←/→",
     "inUse": "Em uso · {value1}",
     "archived": "Arquivado · {value1}",
     "noArchivedSquads": "Nenhuma equipe arquivada.",

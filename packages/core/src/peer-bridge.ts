@@ -9,7 +9,7 @@ import { readFirstLine } from '../../protocol/src/node/stdio-tunnel'
 import { type NodeIdentity } from '../../protocol/src/node/node-identity'
 import {
   decodeFrames, encodeFrame, PeerPairConfirm, PeerPairRefuse,
-  PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC
+  PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, PEER_WIRE_VERSION
 } from '../../protocol/src/node/peer-wire'
 import { Rejection } from './rejection'
 
@@ -220,6 +220,7 @@ export class PeerBridge {
       hello: z.object({
         nodeId: z.string().trim().min(1).max(200),
         publicKeyFingerprint: z.string().trim().min(1).max(500),
+        version: z.number().int().min(1).optional(),
         pairing: z.object({
           requestId: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(80),
           target: z.string().trim().min(1).max(500), autoAccept: z.boolean(),
@@ -239,6 +240,14 @@ export class PeerBridge {
     // the answer and the confirmation speak under this one request id.
     const answer = config.pairing
     const request = said.pairing ?? answer
+    // The initiator's wire version (FR-01): one newer than this build speaks means this node is
+    // behind. Refuse before any record is written, so neither side half-pairs, and the initiator
+    // sees a hint to upgrade this node instead of a failure further in.
+    if (said.version !== undefined && said.version > PEER_WIRE_VERSION) {
+      this.write(encodeFrame({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: request.requestId, reason: 'version' } satisfies PeerPairRefuse }))
+      this.finish(new Rejection('peer-version', '发起方节点的跨主机通道协议较新，请先升级本机 Antumi'))
+      return
+    }
     // The confirmation carries this node's own identity, read from its home.
     let own: NodeIdentity
     try {

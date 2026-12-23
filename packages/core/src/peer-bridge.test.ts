@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, type NodeIdentity } from '@antumi/protocol/node'
+import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, PEER_WIRE_VERSION, type NodeIdentity } from '@antumi/protocol/node'
 import { bridgeHome, PeerBridge, parsePeerBridgeConfig } from './peer-bridge'
 
 // The bridge the initiator starts on the peer's machine over ssh (docs/PRD 跨主机智能体团队, FR-01):
@@ -166,6 +166,36 @@ describe('PeerBridge handshake', () => {
     expect(confirm).toBeDefined()
     expect(confirm?.payload).toMatchObject({ requestId: 'req-1', nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
     await bridge.stop()
+  })
+
+  it('refuses an initiator that speaks a newer wire than this build, before any record is written (FR-01)', async () => {
+    seedHome()
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const seen = collect(stdout)
+    const { sent, link } = answeringLink(true)
+    const bridge = new PeerBridge({ stdin, stdout, connect: async () => link })
+    writeConfig(stdin, configText(), { type: PEER_WIRE_HELLO, payload: { hello: { ...initiator, version: PEER_WIRE_VERSION + 1, pairing } } })
+    await vi.waitFor(() => expect(seen.some((frame) => frame.type === PEER_WIRE_PAIR_REFUSE)).toBe(true))
+    const refuse = seen.find((frame) => frame.type === PEER_WIRE_PAIR_REFUSE)
+    expect(refuse?.payload).toMatchObject({ requestId: pairing.requestId, reason: 'version' })
+    // No record was written on this node: the core was never asked.
+    expect(sent.find((frame) => frame.includes('peers.answer'))).toBeUndefined()
+    await bridge.stop()
+  })
+
+  it('pairs an initiator whose wire version is this build\'s own or older', async () => {
+    seedHome()
+    for (const version of [PEER_WIRE_VERSION, undefined]) {
+      const stdin = new PassThrough()
+      const stdout = new PassThrough()
+      const seen = collect(stdout)
+      const { link } = answeringLink(true)
+      const bridge = new PeerBridge({ stdin, stdout, connect: async () => link })
+      writeConfig(stdin, configText(), { type: PEER_WIRE_HELLO, payload: { hello: { ...initiator, ...(version !== undefined ? { version } : {}), pairing } } })
+      await vi.waitFor(() => expect(seen.some((frame) => frame.type === PEER_WIRE_PAIR_CONFIRM)).toBe(true))
+      await bridge.stop()
+    }
   })
 
   it('waits for this node\'s owner even when the initiator has autoAccept on', async () => {

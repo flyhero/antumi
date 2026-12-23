@@ -3,7 +3,7 @@ import os from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import {
   PeerPairConfirm, PeerPairRefuse, decodeFrames, encodeFrame,
-  PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, type NodeIdentity
+  PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, PEER_WIRE_VERSION, type NodeIdentity
 } from '@antumi/protocol/node'
 import { PeerService } from './peer-service'
 import { sshFailureFrom } from './peer-ssh'
@@ -136,6 +136,7 @@ export class PeerTransport {
     const hostname = os.hostname().trim().slice(0, 80)
     this.stdin.write(encodeFrame({ type: PEER_WIRE_HELLO, payload: { hello: {
       ...this.options.identity(),
+      version: PEER_WIRE_VERSION,
       pairing: {
         requestId: peer.id, name: peer.name, target: peer.target, autoAccept: peer.autoAccept,
         ...(peer.callbackTarget ? { callbackTarget: peer.callbackTarget } : {}),
@@ -209,6 +210,14 @@ export class PeerTransport {
               this.options.onRevoked?.(peerId)
               this.drop()
               finish(new Rejection('peer-revoked', '对端已撤销互信'))
+              return
+            }
+            if (refusal.data.reason === 'version') {
+              // The far node speaks an older wire than this hello declared (FR-01): the request is
+              // dropped here and the channel torn down, and the user upgrades the far node.
+              try { this.service.refuse({ requestId: refusal.data.requestId }) } catch { /* gone */ }
+              this.drop()
+              finish(new Rejection('peer-version', '对端 Antumi 版本过旧，不支持本端的跨主机通道协议，请先升级对端 Antumi 后重试'))
               return
             }
             try {

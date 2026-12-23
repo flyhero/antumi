@@ -46,6 +46,20 @@ describe('peer wire', () => {
     expect(parsed.data?.pairing?.name).toBe('Studio')
   })
 
+  it('parses a hello with the wire version, and one without it (a peer older than the field)', () => {
+    const withVersion = PeerHello.safeParse({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a', version: 1 })
+    expect(withVersion.success).toBe(true)
+    expect(withVersion.data?.version).toBe(1)
+    expect(PeerHello.safeParse({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }).success).toBe(true)
+    expect(PeerHello.safeParse({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a', version: 0 }).success).toBe(false)
+  })
+
+  it('parses a pair-refuse that names an outdated wire version', () => {
+    const parsed = PeerPairRefuse.safeParse({ requestId: 'r-1', reason: 'version' })
+    expect(parsed.success).toBe(true)
+    expect(PeerPairRefuse.safeParse({ requestId: 'r-1', reason: 'something-else' }).success).toBe(false)
+  })
+
   it('refuses a hello without a node id', () => {
     expect(PeerHello.safeParse({ publicKeyFingerprint: 'fp' }).success).toBe(false)
   })

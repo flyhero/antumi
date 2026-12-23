@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { bridgeScriptFromProbe, compareBridgeFolders, newestBridgeFolder, resolveBridgeCommand } from './peer-bridge-path'
+import { PassThrough } from 'node:stream'
+import { bridgeScriptFromProbe, compareBridgeFolders, newestBridgeFolder, probeBridgeScript, resolveBridgeCommand } from './peer-bridge-path'
 import { Rejection } from './rejection'
+import type { PeerSshHost } from './peer-ssh'
 
 // The newest folder is picked locally, not with the target's `sort -V`: a macOS peer has BSD sort,
 // which has no `-V` (M-3). These two pure functions carry that logic so it can be tested on any host.
@@ -20,29 +22,96 @@ describe('newestBridgeFolder', () => {
   })
 })
 
-// The probe's answer: the target's own home (an absolute path), then its archive folders. The
-// parsed script must be absolute — a `~` would be single-quoted into a literal path by ssh (FR-01).
+// The probe's answer: the target's own home (an absolute path), then the archive folders that hold
+// a peer-bridge.mjs, then the count of all folders. The parsed script must be absolute — a `~`
+// would be single-quoted into a literal path by ssh (FR-01).
 describe('bridgeScriptFromProbe', () => {
   it('joins the target home with its newest archive folder as an absolute path', () => {
     const answer = 'ANTUMI_HOME=/home/dev\n0.9.0-def\n0.10.0-abc\n'
-    expect(bridgeScriptFromProbe(answer)).toBe('/home/dev/.antumi/backend/0.10.0-abc/peer-bridge.mjs')
+    expect(bridgeScriptFromProbe(answer)).toEqual({
+      script: '/home/dev/.antumi/backend/0.10.0-abc/peer-bridge.mjs',
+      backendCount: null
+    })
+  })
+
+  it('reads the folder count the probe reports at the end', () => {
+    const answer = 'ANTUMI_HOME=/home/dev\n0.10.0-abc\nANTUMI_BACKENDS=2\n'
+    expect(bridgeScriptFromProbe(answer)).toEqual({
+      script: '/home/dev/.antumi/backend/0.10.0-abc/peer-bridge.mjs',
+      backendCount: 2
+    })
+  })
+
+  it('tells an outdated backend from a missing one: folders counted, none holds a script', () => {
+    const answer = 'ANTUMI_HOME=/home/dev\nANTUMI_BACKENDS=1\n'
+    expect(bridgeScriptFromProbe(answer)).toEqual({ script: null, backendCount: 1 })
+    expect(bridgeScriptFromProbe('ANTUMI_HOME=/home/dev\nANTUMI_BACKENDS=0\n')).toEqual({ script: null, backendCount: 0 })
   })
 
   it('ignores a login banner before the marked home line', () => {
     const answer = 'Welcome to Ubuntu\nLast login: yesterday\nANTUMI_HOME=/Users/dev/\n1.2.0-a\n'
-    expect(bridgeScriptFromProbe(answer)).toBe('/Users/dev/.antumi/backend/1.2.0-a/peer-bridge.mjs')
+    expect(bridgeScriptFromProbe(answer)?.script).toBe('/Users/dev/.antumi/backend/1.2.0-a/peer-bridge.mjs')
   })
 
   it('returns null when the target holds no archive or the home is not absolute', () => {
-    expect(bridgeScriptFromProbe('ANTUMI_HOME=/home/dev\n')).toBeNull()
+    expect(bridgeScriptFromProbe('ANTUMI_HOME=/home/dev\n')?.script).toBeNull()
     expect(bridgeScriptFromProbe('ANTUMI_HOME=relative\n1.2.0-a\n')).toBeNull()
     expect(bridgeScriptFromProbe('')).toBeNull()
   })
 })
 
+// A host whose ssh answers with the probe output given and then exits zero: the probe reads
+// stdout, so a fake child is three streams, a no-op kill, and handlers that include an exit.
+function probeHost(output: string): PeerSshHost {
+  return {
+    platform: 'linux',
+    env: {},
+    isFile: () => true,
+    spawn: () => {
+      const stdout = new PassThrough()
+      const handlers = new Map<string, ((...args: unknown[]) => void) | undefined>()
+      const child = {
+        stdin: new PassThrough(),
+        stdout,
+        stderr: new PassThrough(),
+        kill: () => {},
+        on: (event: string, handler: (...args: unknown[]) => void) => {
+          handlers.set(event, handler)
+          return child
+        }
+      }
+      stdout.end(output)
+      // Exit only after the probe has had its tick to read stdout, or `out` would be empty.
+      setTimeout(() => handlers.get('exit')?.(0), 10)
+      return child as never
+    }
+  }
+}
+
+describe('probeBridgeScript', () => {
+  it('resolves the newest folder that holds a peer-bridge.mjs', async () => {
+    const script = await probeBridgeScript('dev@my-box', probeHost('ANTUMI_HOME=/home/dev\n0.9.0-def\n0.10.0-abc\nANTUMI_BACKENDS=2\n'))
+    expect(script).toBe('/home/dev/.antumi/backend/0.10.0-abc/peer-bridge.mjs')
+  })
+
+  it('refuses an outdated peer: backends exist but none carries a peer-bridge', async () => {
+    await expect(probeBridgeScript('dev@my-box', probeHost('ANTUMI_HOME=/home/dev\nANTUMI_BACKENDS=1\n')))
+      .rejects.toMatchObject({ reason: 'peer-bridge-outdated', message: expect.stringContaining('升级') })
+  })
+
+  it('leaves a target without any backend to the missing-archive refusal', async () => {
+    expect(await probeBridgeScript('dev@my-box', probeHost('ANTUMI_HOME=/home/dev\nANTUMI_BACKENDS=0\n'))).toBeNull()
+    expect(await probeBridgeScript('dev@my-box', probeHost('ANTUMI_HOME=/home/dev\n'))).toBeNull()
+  })
+
+  it('refuses a bad destination before anything else', async () => {
+    await expect(probeBridgeScript('-oProxyCommand=x')).rejects.toMatchObject({ reason: 'ssh-bad-destination' })
+  })
+})
+
 // The bridge path resolution (design-T9b §5.2): the newest archive folder under ~/.antumi/backend,
 // or the operator's manual path when the probe found none. The probe itself runs over ssh and is
-// covered by the peer-ssh shapes; here the manual fallback and the missing-archive refusal are.
+// covered above; here the manual fallback and the missing-archive refusal are.
 describe('resolveBridgeCommand', () => {
   it('takes the manual path when one is given, without probing', async () => {
     // A manual path wins: no ssh, no probe, the operator's own full path is used as-is.

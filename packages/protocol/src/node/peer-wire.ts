@@ -8,6 +8,12 @@ export const PEER_WIRE_PAIR_CONFIRM = 2
 export const PEER_WIRE_PAIR_REFUSE = 3
 export const PEER_WIRE_RPC = 4
 
+// The wire version this build speaks (FR-01): sent in every hello, so a pairing between nodes of
+// different generations is refused with a hint instead of failing later on frames neither side
+// parses. Absent from peers older than the field — optional keeps those hellos valid, and zod
+// strips a field an older peer does not know, so the check is safe in both directions.
+export const PEER_WIRE_VERSION = 1
+
 const HEADER_BYTES = 5
 // A frame bigger than this is corrupt or an attack; the protocol's own frame ceiling bounds it.
 const MAX_FRAME_BYTES = 64 * 1024 * 1024
@@ -16,6 +22,9 @@ const MAX_FRAME_BYTES = 64 * 1024 * 1024
 export const PeerHello = z.object({
   nodeId: z.string().trim().min(1).max(200),
   publicKeyFingerprint: z.string().trim().min(1).max(500),
+  // This node's PEER_WIRE_VERSION. Optional: a peer older than the field sends no version, and
+  // this side then judges compatibility by what it can parse, not by a number it never got.
+  version: z.number().int().min(1).optional(),
   // Absent when the channel is already paired and only carries work; present when the channel is
   // opening a pairing, naming the request this node holds for it.
   pairing: z.object({
@@ -42,9 +51,11 @@ export type PeerPairConfirm = z.infer<typeof PeerPairConfirm>
 
 // The other node's refusal: the request it will not answer. `revoked` says the far node no longer
 // trusts this pairing, so the caller revokes its own record and drops that node's synced copies.
+// `version` says the far node speaks an older wire than the hello declared: upgrade the far node
+// before pairing (FR-01).
 export const PeerPairRefuse = z.object({
   requestId: z.string().trim().min(1).max(200),
-  reason: z.enum(['refused', 'revoked']).optional()
+  reason: z.enum(['refused', 'revoked', 'version']).optional()
 })
 export type PeerPairRefuse = z.infer<typeof PeerPairRefuse>
 

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough, type Readable, type Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC } from '@antumi/protocol/node'
+import { decodeFrames, encodeFrame, PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, PEER_WIRE_VERSION } from '@antumi/protocol/node'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerService } from './peer-service'
 import { PeerStore } from './peer-store'
@@ -97,7 +97,7 @@ describe('PeerTransport', () => {
     expect(spawnCalls.map((call) => call.target)).toEqual(['dev@my-box'])
     // The handshake opens with this node's identity and the pairing request.
     const hello = seen.find((frame) => (frame as { type?: number })?.type === PEER_WIRE_HELLO)
-    expect(hello).toMatchObject({ payload: { hello: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a', pairing: { requestId: peer.id, name: 'Studio', target: 'dev@my-box' } } } })
+    expect(hello).toMatchObject({ payload: { hello: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a', version: PEER_WIRE_VERSION, pairing: { requestId: peer.id, name: 'Studio', target: 'dev@my-box' } } } })
     // The pair is written on confirmation.
     expect(store.get(peer.id).status).toBe('paired')
     expect(store.get(peer.id).nodeId).toBe('node-b')
@@ -114,6 +114,16 @@ describe('PeerTransport', () => {
     await expect(t.connect(peer.id)).rejects.toMatchObject({ reason: 'peer-revoked' })
     expect(store.get(peer.id).status).toBe('revoked')
     expect(revoked).toEqual([peer.id])
+    await t.close()
+  })
+
+  it('reports an outdated far node when it refuses the handshake with reason version (FR-01)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    node({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: peer.id, reason: 'version' } })
+    await expect(t.connect(peer.id)).rejects.toMatchObject({ reason: 'peer-version', message: expect.stringContaining('升级') })
+    // The open request is dropped here too, as a plain refusal does: no half-held request lingers.
+    expect(service.list().find((item) => item.id === peer.id)).toBeUndefined()
     await t.close()
   })
 

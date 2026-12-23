@@ -110,8 +110,13 @@ function useTeamSyncCopies(): SyncedTeamCopy[] {
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads')) return
     let live = true
-    const off = rpc.on('teamSync.changed', ({ copy: next }) => {
+    const off = rpc.on('teamSync.changed', (change) => {
       if (!live) return
+      if ('removed' in change) {
+        setCopies((each) => each.filter((found) => found.team.id !== change.removed))
+        return
+      }
+      const next = change.copy
       setCopies((each) => each.some((found) => found.team.id === next.team.id) ? each.map((found) => found.team.id === next.team.id ? next : found) : [...each, next])
     })
     void perform<SyncedTeamCopy[]>((rpc) => rpc.call('teamSync.list', {})).then((next) => { if (live && next) setCopies(next) })

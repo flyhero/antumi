@@ -20,7 +20,7 @@ const REMOTE_STATE: Record<RemoteWork['state'], string> = localized(() => ({
 const AUDIT_KIND: Record<PeerAuditKind, string> = localized(() => ({
   peer_pair_created: t('NodeActivity.kindPairCreated'), peer_pair_removed: t('NodeActivity.kindPairRemoved'), peer_pair_refused: t('NodeActivity.kindPairRefused'),
   remote_work_dispatched: t('NodeActivity.kindDispatched'), remote_work_accepted: t('NodeActivity.kindAccepted'), remote_work_refused: t('NodeActivity.kindRefused'),
-  remote_work_failed: t('NodeActivity.kindFailed'), remote_config_edit: t('NodeActivity.kindConfigEdit'), remote_config_synced: t('NodeActivity.kindConfigSynced'),
+  remote_work_failed: t('NodeActivity.kindFailed'), remote_config_edit: t('NodeActivity.kindConfigEdit'), remote_config_synced: t('NodeActivity.kindConfigSynced'), synced_team_removed: t('NodeActivity.kindSyncedTeamRemoved'),
   config_conflict: t('NodeActivity.kindConfigConflict'), permission_widened: t('NodeActivity.kindPermissionWidened'),
   question_forwarded: t('NodeActivity.kindQuestionForwarded'), question_answered: t('NodeActivity.kindQuestionAnswered'), approval_handled: t('NodeActivity.kindApprovalHandled'), auto_confirmed: t('NodeActivity.kindAutoConfirmed'),
   remote_unreachable: t('NodeActivity.kindRemoteUnreachable'), remote_reconnected: t('NodeActivity.kindRemoteReconnected'),
@@ -50,11 +50,23 @@ export function NodeActivityView() {
     let live = true
     void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next) })
     // A work's squadRunId is a run id, not a squad id: read the run snapshot for its team name and
-    // member names (FR-11).
-    void perform<{ id: string; squad: { name: string; members: { id: string; name: string }[] } }[]>((rpc) => rpc.call('squads.activeRuns', {})).then((runs) => {
+    // member names (FR-11). Historical runs are no longer in activeRuns, so read every squad's runs
+    // too — otherwise a settled result card falls back to "unknown team".
+    type RunSnapshot = { id: string; squad: { name: string; members: { id: string; name: string }[] } }
+    const indexRuns = (runs: RunSnapshot[]) => {
+      setSquadNames((current) => ({ ...Object.fromEntries(runs.map((run) => [run.id, run.squad.name])), ...current }))
+      setMemberNames((current) => ({ ...Object.fromEntries(runs.flatMap((run) => run.squad.members.map((member) => [member.id, member.name]))), ...current }))
+    }
+    void perform<RunSnapshot[]>((rpc) => rpc.call('squads.activeRuns', {})).then((runs) => {
       if (!live || !runs) return
-      setSquadNames(Object.fromEntries(runs.map((run) => [run.id, run.squad.name])))
-      setMemberNames(Object.fromEntries(runs.flatMap((run) => run.squad.members.map((member) => [member.id, member.name]))))
+      indexRuns(runs)
+    })
+    void perform<{ id: string }[]>((rpc) => rpc.call('squads.list', {})).then(async (list) => {
+      if (!live || !list) return
+      const runs = (await Promise.all(list.map((squad) =>
+        perform<RunSnapshot[]>((rpc) => rpc.call('squads.runs', { id: squad.id })).then((result) => result ?? [])
+      ))).flat()
+      if (live) indexRuns(runs)
     })
     void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.get', {})).then((next) => { if (live && next) setSettings(next) })
     loadWaits()
@@ -65,7 +77,9 @@ export function NodeActivityView() {
   const shownWorks = works.filter((work) => !peerFilter || work.peerId === peerFilter)
   const shownAudit = audit.filter((event) => (!peerFilter || event.peerId === peerFilter) && (!kindFilter || event.kind === kindFilter))
   const shownWaits = waits.filter((wait) => !peerFilter || works.find((work) => work.id === wait.workId)?.peerId === peerFilter)
-  const settled = shownWorks.filter((work) => !remoteWorkOpen(work) && work.result !== null)
+  // FR-11: after trust is revoked, this node no longer shows the other node's result cards.
+  const trustedPeers = new Set(peers.filter((peer) => peer.status !== 'revoked').map((peer) => peer.id))
+  const settled = shownWorks.filter((work) => !remoteWorkOpen(work) && work.result !== null && (peers.length === 0 || trustedPeers.has(work.peerId)))
   const running = shownWorks.filter((work) => remoteWorkOpen(work))
   return (
     <section className="worktrees-page node-activity-page" aria-label={t('NodeActivityView.title')}>

@@ -3015,6 +3015,7 @@
     "kindPermissionWidened": "Permissão ampliada",
     "kindQuestionForwarded": "Pergunta encaminhada",
     "kindQuestionAnswered": "Pergunta respondida",
+    "kindSyncedTeamRemoved": "Equipe sincronizada removida",
     "kindApprovalHandled": "Aprovação tratada",
     "kindAutoConfirmed": "Confirmado automaticamente",
     "kindRemoteUnreachable": "Nó inacessível",

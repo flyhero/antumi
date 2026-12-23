@@ -3015,6 +3015,7 @@
     "kindPermissionWidened": "权限扩大",
     "kindQuestionForwarded": "提问转交",
     "kindQuestionAnswered": "提问回答",
+    "kindSyncedTeamRemoved": "同步团队副本已清理",
     "kindApprovalHandled": "审批处理",
     "kindAutoConfirmed": "自动确认",
     "kindRemoteUnreachable": "节点失联",

@@ -28,9 +28,15 @@ export type TeamSyncServiceOptions = {
   // Told after a copy arrives, so the node's clients re-read the list (FR-09). A drop leaves the
   // list shorter; the handler reads it anew, so nothing rides with that notice.
   onChanged?: (copy: SyncedTeamCopy) => void
+  // Told after a copy is dropped (MC-04), so the desktop refreshes its team list.
+  onRemoved?: (squadId: string) => void
   // Local agent policy used to narrow permissions and reject stale or widened pushes (HC-05).
   // Absent, the service keeps the pre-HC-05 behavior for older callers and tests.
   agentConfig?: (member: SyncedMember) => AgentConfigPolicy | null
+  // FR-09: when the initiator edits a member's LLM fields and that member's own switch allows it,
+  // write the whitelisted fields into the agent's local config on this node. Runtime still reads
+  // the local config, so the next dispatch uses whatever the owner last saved here.
+  applyAgentConfig?: (member: SyncedMember, version: number) => void
 }
 
 // Team visibility and config authorization across nodes (docs/PRD 跨主机智能体团队, FR-09, D6/D7):
@@ -94,6 +100,16 @@ export class TeamSyncService {
     }
     const copy = this.teams.save({ team: checked, acceptedVersion: checked.version, receivedAt: this.options.now?.() ?? Date.now() })
     for (const [memberId, version] of nextVersions) this.versions.set(memberId, version)
+    if (this.options.applyAgentConfig) {
+      for (const member of checked.members) {
+        if (!member.nodeId || !member.allowRemoteEdit) continue
+        this.options.applyAgentConfig(member, this.versions.get(member.id) ?? 0)
+        // Writing the local profile advances its updatedAt; keep the baseline so the owner's own
+        // save is not mistaken for a concurrent edit on the next push.
+        const policy = this.options.agentConfig?.(member)
+        if (policy?.externalVersion !== undefined) this.externalSeen.set(member.id, policy.externalVersion)
+      }
+    }
     this.audit.record({ kind: 'remote_config_synced', peerId: null, data: { squadId: checked.id, version: checked.version, members: checked.members.length } })
     this.options.onChanged?.(copy)
     return copy
@@ -109,8 +125,15 @@ export class TeamSyncService {
 
   list(): SyncedTeamCopy[] { return this.teams.list() }
   get(squadId: string): SyncedTeamCopy | null { return this.teams.get(squadId) }
-  remove(squadId: string): void {
+  // A cleanup instruction from the initiator (FR-09/MC-04): drop the copy immediately, unless a
+  // newer version has already arrived — a late cleanup must not erase a team that came back.
+  remove(squadId: string, version?: number, peerId: string | null = null): void {
+    const held = this.teams.get(squadId)
+    if (held && version !== undefined && version < held.team.version) return
+    if (!held) return
     this.teams.remove(squadId)
+    this.audit.record({ kind: 'synced_team_removed', peerId, data: { squadId, version: version ?? held.team.version } })
+    this.options.onRemoved?.(squadId)
   }
 
   // Whether the initiator may edit one member's agent config on its node (FR-09, D7): allowed by

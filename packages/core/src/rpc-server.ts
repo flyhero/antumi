@@ -24,6 +24,7 @@ import {
   type RpcResult
 } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
+import type { PeerConnectionGuard } from './peer-connection-guard'
 import { Rejection } from './rejection'
 
 export type Connection = {
@@ -124,6 +125,8 @@ export function startRpcServer(options: {
   handlers: RpcHandlers
   // Tests lower it to exercise an oversized frame; the real server keeps the protocol ceiling.
   maxPayload?: number
+  // The replay gate for paired nodes (FR-10): checks the call's monotonic sequence before dispatch.
+  peerGuard?: PeerConnectionGuard
 }): Promise<RpcServer> {
   const { handlers, token } = options
   const connections = new Set<Connection>()
@@ -168,6 +171,15 @@ export function startRpcServer(options: {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')
     }
     try {
+      // The replay gate reads the envelope from the raw params before zod strips it (FR-10).
+      if (connection.peer && options.peerGuard && params !== null && typeof params === 'object' && !Array.isArray(params)) {
+        options.peerGuard.checkSequence(
+          connection.peer.peerId, method,
+          'epoch' in params ? params.epoch : undefined,
+          'seq' in params ? params.seq : undefined,
+          'sentAt' in params ? params.sentAt : undefined
+        )
+      }
       const result = await dispatch(method, params, connection)
       const frame = JSON.stringify({ jsonrpc: '2.0', id, result })
       if (connection.mobile && Buffer.byteLength(frame) > MAX_FRAME_BYTES) {

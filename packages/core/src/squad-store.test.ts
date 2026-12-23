@@ -41,4 +41,18 @@ describe('squad persistence', () => {
     expect(squads.get(squad.id).archivedAt).toBeNull()
     squads.close(); tasks.close()
   })
+  it('updates one member role from the owner without touching the rest (FR-09/D7)', () => {
+    const file = path.join(root, 'db')
+    const tasks = new TaskStore(file)
+    const squads = new SquadStore(file)
+    const lead = '00000001-0000-4000-8000-000000000000'
+    const dev = '00000002-0000-4000-8000-000000000000'
+    const squad = squads.create({ name: 'Team', leaderId: lead, members: [
+      { id: lead, name: 'Lead', agent: 'claude', capability: 'readOnly', role: 'coordinate' },
+      { id: dev, name: 'Dev', agent: 'codex', capability: 'develop', role: 'implement' }
+    ] })
+    squads.setMemberRole(squad.id, dev, 'owner SOP')
+    expect(squads.get(squad.id).members.map((member) => member.role)).toEqual(['coordinate', 'owner SOP'])
+    squads.close(); tasks.close()
+  })
 })

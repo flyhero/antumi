@@ -1,4 +1,4 @@
-import { PEER_METHODS, PEER_RATE_LIMIT, peerMayCall, peerRateLimited, type RpcMethod } from '@antumi/protocol'
+import { PEER_METHODS, PEER_RATE_LIMIT, peerMayCall, peerRateLimited, peerSequenceCheck, type PeerSequenceState, type RpcMethod } from '@antumi/protocol'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerStore } from './peer-store'
 import { Rejection } from './rejection'
@@ -31,6 +31,10 @@ export class PeerConnectionGuard {
   private readonly limited: (peerId: string) => () => boolean
   private readonly limit: number
 
+  // Highest accepted sequence per peer, for the replay check (FR-10). In memory only: a restart
+  // resets the sender to 0, and pre-restart frames are rejected by their older timestamp.
+  private readonly sequences = new Map<string, PeerSequenceState>()
+
   constructor(
     private readonly peers: PeerStore,
     private readonly audit: PeerAuditStore,
@@ -48,6 +52,22 @@ export class PeerConnectionGuard {
       }
       return window
     }
+  }
+
+  // The wire-level replay gate (FR-10/LP-04), run before a peer's params are parsed by a handler:
+  // dispatch, config sync and result delivery all carry a monotonic `seq` and `sentAt`. A stale
+  // sequence, a gap over 100 or a timestamp over 5 minutes old is refused and audited. Older cores
+  // that omit `seq` still work, so the sequence check is opt-in by the sender.
+  checkSequence(peerId: string, method: RpcMethod, epoch: unknown, seq: unknown, sentAt: unknown): void {
+    if (typeof seq !== 'number') return
+    if (typeof epoch !== 'string' || !epoch) return
+    const at = typeof sentAt === 'number' ? sentAt : undefined
+    const verdict = peerSequenceCheck(this.sequences.get(peerId) ?? null, epoch, seq, at, this.now())
+    if (!verdict.ok) {
+      this.audit.record({ kind: 'replay_refused', peerId, data: { method, reason: verdict.reason, seq } })
+      throw new Rejection('stale-sequence', '过期或重复的跨机请求')
+    }
+    this.sequences.set(peerId, verdict.state)
   }
 
   check(call: PeerCall): void {

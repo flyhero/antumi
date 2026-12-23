@@ -102,4 +102,22 @@ describe('PeerConnectionGuard', () => {
     expect(() => guard.check({ peerId, method: 'remoteWorks.dispatch', direction: 'initiator', ref: 'r-1', squadRunId: 'run-1', taken: new Set(['run-1:r-1']) })).toThrow()
     expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(1)
   })
+
+  it('enforces the monotonic sequence and replay window, and audits refusals (FR-10/LP-04)', () => {
+    guard.checkSequence(peerId, 'remoteWorks.dispatch', 'boot-a', 1, now)
+    now += 1_000
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.dispatch', 'boot-a', 1, now)).toThrow(/stale-sequence|过期/)
+    expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(1)
+    expect(() => guard.checkSequence(peerId, 'teamSync.push', 'boot-a', 102, now)).toThrow(/stale-sequence|过期/)
+    now += 6 * 60 * 1000
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-a', 2, now - 6 * 60 * 1000)).toThrow(/stale-sequence|过期/)
+    expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(3)
+    // A new sender process may count from 0 again; old frames from boot-a stay stale.
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-b', 1, now)).not.toThrow()
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-a', 2, now - 6 * 60 * 1000)).toThrow(/stale-sequence|过期/)
+  })
+
+  it('lets an older core that omits the envelope through (FR-08)', () => {
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.dispatch', undefined, undefined, undefined)).not.toThrow()
+  })
 })

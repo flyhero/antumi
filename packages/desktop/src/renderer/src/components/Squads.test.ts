@@ -67,7 +67,7 @@ const copy = (overrides: Partial<SyncedTeamCopy> = {}): SyncedTeamCopy => Synced
 
 // A fake core: teamSync.list answers with what the test set, teamSync.list calls are recorded, and a
 // test can push a teamSync.changed notification in.
-const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((copy: SyncedTeamCopy) => void) | null }))
+const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
 
 function connection(features: readonly string[] = ['squads', 'federated-squads']): RpcConnection {
   const client = createRpcClient((frame) => {
@@ -76,7 +76,7 @@ function connection(features: readonly string[] = ['squads', 'federated-squads']
     if (request.method === 'teamSync.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.copies }))
     else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
   })
-  fake.notify = (each) => { client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'teamSync.changed', params: { copy: each } })) }
+  fake.notify = (change) => { client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'teamSync.changed', params: change })) }
   return { ...client, features, close() {}, closed: new Promise(() => {}) }
 }
 
@@ -137,8 +137,16 @@ describe('the team card on other computers (FR-09)', () => {
     await renderSettled()
     expect(await renderSettled()).toContain('第 2 版')
     // A later frame from core carries the newer version; the next read shows it.
-    fake.notify?.(copy({ acceptedVersion: 3 }))
+    fake.notify?.({ copy: copy({ acceptedVersion: 3 }) })
     await new Promise((resolve) => setImmediate(resolve))
     expect(await renderSettled()).toContain('第 3 版')
+  })
+
+  it('drops the cross-host mark when core reports a synced copy was removed (MC-04)', async () => {
+    fake.copies = [copy()]
+    expect(await renderSettled()).toContain('跨机团队')
+    fake.notify?.({ removed: id(1) })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(await renderSettled()).not.toContain('跨机团队')
   })
 })

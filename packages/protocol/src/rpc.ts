@@ -65,7 +65,7 @@ import { DiscussionPreset, DiscussionPresetFields, DiscussionPresetName } from '
 
 import { SquadCall, SquadCallTarget } from './squad-call'
 import { TaskCall, TaskCallBrief, TaskCallMessageText, TaskCallTitle } from './task-call'
-import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, Peers, PeerStatus } from './peer'
+import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, PeerSeqFields, Peers, PeerStatus } from './peer'
 import { RemoteWork, RemoteWorkDispatch, RemoteWorkResult } from './remote-work'
 import { RemoteWaitAnswer, RemoteWaitUpdate, RemoteWorkSettings, RemoteWorkSettingsInput, RemoteWorkWait } from './remote-work-wait'
 import { SyncedTeam, SyncedTeamCopy } from './team-sync'
@@ -590,25 +590,25 @@ export const rpcMethods = {
   'peers.auditExport': { params: z.object({}), result: PeerAuditEvents },
   // Cross-host work (feature federated-squads, FR-03/FR-06): the leader dispatches a member's work
   // to the node it is on; the executor takes it under its ref, once.
-  'remoteWorks.dispatch': { params: RemoteWorkDispatch, result: RemoteWork },
+  'remoteWorks.dispatch': { params: RemoteWorkDispatch.extend(PeerSeqFields), result: RemoteWork },
   'remoteWorks.list': { params: z.object({ squadRunId: z.string().uuid().optional() }), result: z.array(RemoteWork) },
   // The state of one work by its ref, for a retry that must not take it twice (FR-06).
-  'remoteWorks.query': { params: z.object({ ref: z.string().min(1).max(200) }), result: RemoteWork },
+  'remoteWorks.query': { params: z.object({ ref: z.string().min(1).max(200) }).extend(PeerSeqFields), result: RemoteWork },
   'remoteWorks.retry': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
-  'remoteWorks.cancel': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
+  'remoteWorks.cancel': { params: z.object({ id: z.string().uuid() }).extend(PeerSeqFields), result: RemoteWork },
   // The executor's human refusing this dispatch or stopping this node's session (FR-06/HC-04):
   // local to the executor; the settled result rides back to the initiator over remoteWorks.deliverResult.
   'remoteWorks.refuse': { params: z.object({ id: z.string().uuid(), reason: z.enum(['refused', 'cancelled']) }), result: RemoteWork },
   // A leader's word sent back into a settled work's conversation (FR-05): the executor's session
   // goes on with it, or the work is recorded as unable to continue.
-  'remoteWorks.sendBack': { params: z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(4000) }), result: RemoteWork },
+  'remoteWorks.sendBack': { params: z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(4000) }).extend(PeerSeqFields), result: RemoteWork },
   // The executor delivering a settled work's result back (FR-05), with its git facts.
-  'remoteWorks.deliverResult': { params: RemoteWorkResult, result: RemoteWork },
+  'remoteWorks.deliverResult': { params: RemoteWorkResult.extend(PeerSeqFields), result: RemoteWork },
   // FR-04/FR-06: the executor pushes a wait's state (and a question forwarded by its owner) to the
   // initiator, which answers a forwarded question back over the paired channel. Neither side may
   // approve the other's requests: approvals stay local to the executor's owner.
-  'remoteWorks.waiting': { params: RemoteWaitUpdate, result: Ok },
-  'remoteWorks.answerQuestion': { params: RemoteWaitAnswer, result: Ok },
+  'remoteWorks.waiting': { params: RemoteWaitUpdate.extend(PeerSeqFields), result: Ok },
+  'remoteWorks.answerQuestion': { params: RemoteWaitAnswer.extend(PeerSeqFields), result: Ok },
   // The human stops waiting on an unreachable work within the tolerance (FR-06).
   'remoteWorks.stopWaiting': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
   // This node's wait cards, owned decisions and configurable timeouts (FR-04/D8②/FR-06).
@@ -622,7 +622,14 @@ export const rpcMethods = {
   'remoteSettings.save': { params: RemoteWorkSettingsInput, result: RemoteWorkSettings },
   // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
   // nodes that hold its members; each keeps a read-only copy at the latest version.
-  'teamSync.push': { params: SyncedTeam, result: SyncedTeamCopy },
+  'teamSync.push': { params: SyncedTeam.extend(PeerSeqFields), result: SyncedTeamCopy },
+  // FR-09/MC-04: the initiator tells a participating node to drop a read-only copy at once (team
+  // archived/deleted, member removed, peer revoked). `version` keeps a late cleanup from deleting
+  // a newer copy.
+  'teamSync.remove': { params: z.object({ squadId: z.string().uuid(), version: z.number().int().nonnegative().optional() }).extend(PeerSeqFields), result: Ok },
+  // FR-09/D7: the agent's owner edits role/SOP on their own node; the change syncs back to the
+  // initiator regardless of the allow-remote-edit switch.
+  'teamSync.ownerRoleSync': { params: z.object({ squadId: z.string().uuid(), memberId: z.string().uuid(), role: z.string().max(2000) }).extend(PeerSeqFields), result: Ok },
   'teamSync.list': { params: z.object({}), result: z.array(SyncedTeamCopy) },
   'squadCalls.dispatch': { params: ConversationRef.extend({ squadId: z.string().uuid(), instruction: z.string().trim().min(1).max(20000), ref: z.string().min(1).max(200), images: z.array(AttachmentId).max(MAX_TASK_IMAGES).optional(), permissionMode: DelegationMode.optional() }), result: SquadCall },
   'squadCalls.list': { params: ConversationRef.extend({ read: z.boolean().optional() }), result: z.array(SquadCall) },
@@ -1863,7 +1870,7 @@ export const rpcNotifications = {
   'remoteWorks.changed': z.object({ work: RemoteWork }),
   'remoteWaits.changed': z.object({ wait: RemoteWorkWait }),
   // A team's synced copy changed on this node: a newer version arrived, or one was dropped (FR-09).
-  'teamSync.changed': z.object({ copy: SyncedTeamCopy }),
+  'teamSync.changed': z.union([z.object({ copy: SyncedTeamCopy }), z.object({ removed: z.string().uuid() })]),
   'squads.changed': z.object({ squad: Squad }),
   'squads.runChanged': z.object({ run: SquadRun }),
   'discussions.changed': z.object({ discussion: Discussion }),

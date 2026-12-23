@@ -7,6 +7,11 @@ import type { RpcMethod } from './rpc'
 // which features a paired node gets, not a security boundary: a node that operates drives the agents
 // as its own owner does.
 export const PEER_RATE_LIMIT = 60
+// Replay window (FR-10/LP-04): a call's sequence may lead the last accepted one by at most 100,
+// and its timestamp may be at most 5 minutes away from the receiver's clock. Either bound exceeded
+// means the frame is stale and must not be applied.
+export const PEER_REPLAY_MAX_GAP = 100
+export const PEER_REPLAY_MAX_AGE_MS = 5 * 60 * 1000
 
 export const PeerStatus = z.enum(['paired', 'disconnected', 'revoked'])
 export type PeerStatus = z.infer<typeof PeerStatus>
@@ -66,6 +71,8 @@ export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'remoteWorks.waiting',
   'remoteWorks.answerQuestion',
   'teamSync.push',
+  'teamSync.remove',
+  'teamSync.ownerRoleSync',
   'peers.confirm',
   'peers.refuse',
   'projects.list'
@@ -79,7 +86,7 @@ export function isPeerMethod(method: string): method is RpcMethod {
 // executor calls back into the initiator with nothing but the work's result; a paired node that acts
 // as the initiator pushes work in, answers a pairing request, and lists the projects it holds.
 // Every other method is refused either way.
-export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult', 'remoteWorks.waiting']
+export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult', 'remoteWorks.waiting', 'teamSync.ownerRoleSync']
 export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
   'remoteWorks.dispatch',
   'remoteWorks.cancel',
@@ -87,6 +94,7 @@ export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
   'remoteWorks.sendBack',
   'remoteWorks.answerQuestion',
   'teamSync.push',
+  'teamSync.remove',
   'peers.confirm',
   'peers.refuse',
   'projects.list'
@@ -118,6 +126,45 @@ export function peerRateLimited(now: () => number = Date.now, limit: number = PE
   }
 }
 
+// The replay state a channel keeps per peer: the highest accepted sequence and the timestamp of
+// the frame that carried it. Kept in memory only — a restart resets the counter to 0, and frames
+// from before the restart are still rejected by their older timestamp (FR-10).
+// The optional replay envelope carried by cross-host calls (FR-10). `epoch` identifies one sender
+// process: a restart starts a new epoch and counts sequences from 0 again, while frames from the
+// old epoch are stale. Older cores omit the envelope, so the server's replay gate treats it as
+// opt-in.
+export const PeerSeqFields = {
+  epoch: z.string().min(1).max(64).optional(),
+  seq: z.number().int().nonnegative().optional(),
+  sentAt: z.number().optional()
+}
+export type PeerSequenceState = { epoch: string; seq: number; sentAt: number } | null
+export type PeerSequenceVerdict = { ok: true; state: { epoch: string; seq: number; sentAt: number } } | { ok: false; reason: 'stale-sequence' }
+
+export function peerSequenceCheck(
+  state: PeerSequenceState,
+  epoch: string,
+  seq: number,
+  sentAt: number | undefined,
+  now: number = Date.now()
+): PeerSequenceVerdict {
+  if (!Number.isInteger(seq) || seq < 0) return { ok: false, reason: 'stale-sequence' }
+  if (sentAt !== undefined && (!Number.isFinite(sentAt) || Math.abs(now - sentAt) > PEER_REPLAY_MAX_AGE_MS)) {
+    return { ok: false, reason: 'stale-sequence' }
+  }
+  if (state) {
+    if (epoch !== state.epoch) {
+      // A new sender process may count from 0 again; an old epoch's frame is always stale.
+      if (sentAt === undefined || sentAt <= state.sentAt) return { ok: false, reason: 'stale-sequence' }
+      return { ok: true, state: { epoch, seq, sentAt } }
+    }
+    if (seq <= state.seq) return { ok: false, reason: 'stale-sequence' }
+    if (sentAt !== undefined && sentAt <= state.sentAt) return { ok: false, reason: 'stale-sequence' }
+    if (seq - state.seq > PEER_REPLAY_MAX_GAP) return { ok: false, reason: 'stale-sequence' }
+  }
+  return { ok: true, state: { epoch, seq, sentAt: sentAt ?? now } }
+}
+
 // A remote member may not lead (FR-02, D8④): the leader runs on the initiator's node. Returns the
 // refusal reason, or null when the roster holds.
 export function checkRemoteLeader(squad: { leaderId: string; members: readonly { id: string; nodeId?: string | null }[] }): string | null {
@@ -133,7 +180,7 @@ export function checkRemoteLeader(squad: { leaderId: string; members: readonly {
 export const PEER_AUDIT_KINDS = [
   'peer_pair_created', 'peer_pair_removed', 'peer_pair_refused',
   'remote_work_dispatched', 'remote_work_accepted', 'remote_work_refused', 'remote_work_failed',
-  'remote_config_edit', 'remote_config_synced', 'config_conflict', 'permission_widened',
+  'remote_config_edit', 'remote_config_synced', 'synced_team_removed', 'config_conflict', 'permission_widened',
   'question_forwarded', 'question_answered', 'approval_handled', 'auto_confirmed',
   'remote_unreachable', 'remote_reconnected',
   'branch_fetch_failed', 'rate_limited', 'node_id_mismatch', 'replay_refused'

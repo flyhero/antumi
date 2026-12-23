@@ -1,5 +1,13 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PROTOCOL_VERSION, connectRpc, coreUrl } from '@antumi/protocol'
+import { TaskStore } from './task-store'
+import { PeerStore } from './peer-store'
+import { PeerAuditStore } from './peer-audit-store'
+import { PeerService } from './peer-service'
+import { PeerConnectionGuard } from './peer-connection-guard'
 import { Rejection } from './rejection'
 import { startRpcServer, type Connection, type RpcHandlers, type RpcServer } from './rpc-server'
 import { rpcSchemas, isRpcMethod } from '@antumi/protocol'
@@ -96,6 +104,66 @@ describe('startRpcServer peer connections', () => {
     const client = await heldAs((connection) => { connection.peer = { peerId: id(4), direction: 'initiator', nodeId: 'node-b', revoked: true } })
     try {
       await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', instruction: 'go', capability: 'develop' })).rejects.toMatchObject({ reason: 'peer-revoked' })
+    } finally {
+      client.close()
+      await client.closed
+    }
+  })
+})
+
+describe('replay gate on peer connections (FR-10)', () => {
+  let dir: string
+  let peers: PeerStore
+  let audit: PeerAuditStore
+  let server: RpcServer
+  let peerId: string
+  let onHello: ((connection: Connection) => void) | null
+
+  beforeEach(async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-replay-'))
+    const file = path.join(dir, 'antumi.db')
+    new TaskStore(file).close()
+    const now = Date.now()
+    peers = new PeerStore(file, () => now)
+    audit = new PeerAuditStore(file, undefined, () => now)
+    const service = new PeerService(peers, audit, () => now)
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    peerId = peer.id
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    const guard = new PeerConnectionGuard(peers, audit, { now: () => now })
+    onHello = null
+    server = await startRpcServer({
+      port: 0,
+      token: 'test-token',
+      peerGuard: guard,
+      handlers: stubHandlers({
+        'system.hello': (_params, connection) => {
+          onHello?.(connection)
+          return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: [] }
+        },
+        'remoteWorks.dispatch': () => ({ id: id(1), squadRunId: id(2), memberId: id(3), peerId, ref: 'x-1', state: 'running', instruction: 'go', capability: 'develop', retryOf: null, attempts: 1, result: null, error: null, git: null, delivered: false, createdAt: 0, updatedAt: 0 })
+      })
+    })
+  })
+
+  afterEach(async () => {
+    await server.close()
+    peers.close()
+    audit.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  it('refuses a replayed or stale sequence before the handler runs', async () => {
+    const client = await connectRpc(coreUrl({ port: server.port, token: 'test-token' }))
+    onHello = (connection) => { connection.peer = { peerId, direction: 'initiator', nodeId: 'node-b' } }
+    try {
+      await client.call('system.hello', { protocolVersion: PROTOCOL_VERSION })
+      const fields = { squadRunId: id(2), memberId: id(3), peerId, ref: 'x-1', instruction: 'go', capability: 'develop' as const }
+      const at = Date.now()
+      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 1, sentAt: at })).resolves.toMatchObject({ id: id(1) })
+      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 1, sentAt: at + 10 })).rejects.toMatchObject({ reason: 'stale-sequence' })
+      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 2, sentAt: at - 6 * 60_000 })).rejects.toMatchObject({ reason: 'stale-sequence' })
+      expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(2)
     } finally {
       client.close()
       await client.closed

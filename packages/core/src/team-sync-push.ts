@@ -64,3 +64,11 @@ export type TeamSyncPusher = (peerId: string, team: SyncedTeam) => Promise<unkno
 export function remoteTargets(squad: Squad): string[] {
   return [...new Set(squad.members.map((member) => member.nodeId).filter((nodeId): nodeId is string => !!nodeId))]
 }
+
+// The nodes that held a copy before and no longer participate (FR-09/MC-04): these get an
+// immediate cleanup instruction so no read-only copy stays behind after an archive, member
+// removal or revoked pairing.
+export function teamSyncCleanupTargets(prevTargets: Iterable<string>, nextTargets: readonly string[]): string[] {
+  const keep = new Set(nextTargets)
+  return [...new Set(prevTargets)].filter((peerId) => !keep.has(peerId))
+}

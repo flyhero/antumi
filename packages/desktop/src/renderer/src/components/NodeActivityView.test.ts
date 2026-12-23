@@ -58,6 +58,7 @@ vi.mock('./ChatMarkdown', () => ({ ChatMarkdown: ({ text }: { text: string }) =>
 const fake = vi.hoisted(() => ({
   peers: [] as Peer[],
   squads: [] as Array<{ id: string; name: string }>,
+  runs: [] as unknown[],
   works: [] as RemoteWork[],
   waits: [] as RemoteWorkWait[],
   settings: { waitMode: 'wait', approvalWaitTimeoutMs: 1_800_000, queueTimeoutMs: 300_000, unreachableToleranceMs: 86_400_000 } as RemoteWorkSettings,
@@ -69,7 +70,14 @@ function connection(): RpcConnection {
     const request = JSON.parse(frame) as { id: number; method: string; params: Record<string, unknown> }
     fake.calls.push({ method: request.method, params: request.params })
     if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.peers }))
-    else if (request.method === 'squads.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.squads }))
+    else if (request.method === 'squads.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.squads.map((squad) => ({
+      id: squad.id, name: squad.name, description: '', instructions: '', archivedAt: null, createdAt: 0, updatedAt: 0,
+      leaderId: '11111111-1111-4111-8111-111111111111',
+      members: [
+        { id: '11111111-1111-4111-8111-111111111111', name: '队长', agent: 'claude', capability: 'readOnly' },
+        { id: '44444444-4444-4444-8444-444444444444', name: '构建成员', agent: 'claude', capability: 'develop' }
+      ]
+    })) }))
     else if (request.method === 'squads.activeRuns') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.squads.map((squad) => ({
       id: squad.id, taskId: 'task-1', state: 'running', leaderConversationId: null, permissionMode: 'ask', allowBypass: false,
       summary: null, works: [], createdAt: 0, updatedAt: 0,
@@ -82,6 +90,7 @@ function connection(): RpcConnection {
         ]
       }
     })) }))
+    else if (request.method === 'squads.runs') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.runs }))
     else if (request.method === 'remoteWorks.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.works }))
     else if (request.method === 'remoteWaits.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.waits }))
     else if (request.method === 'remoteWaits.seen') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.waits[0] ?? null }))
@@ -134,6 +143,7 @@ async function renderSettled(): Promise<string> {
   renderToStaticMarkup(createElement(NodeActivityView))
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
   hooks.cursor = 0
   const html = renderToStaticMarkup(createElement(NodeActivityView))
   // Cards rendered from the loaded waits schedule their own effects (marking the card seen).
@@ -150,6 +160,7 @@ beforeEach(() => {
   hooks.cursor = 0
   fake.peers = [peer()]
   fake.squads = [{ id: '33333333-3333-4333-8333-333333333333', name: '交付团队' }]
+  fake.runs = []
   fake.works = []
   fake.waits = []
   fake.calls = []
@@ -204,6 +215,37 @@ describe('the node-activity page', () => {
     expect(html).toContain('构建成员')
     expect(html).not.toContain('打回')
     expect(html).not.toContain('验收')
+  })
+
+  it('names the originating team of a historical result whose run is no longer active (FR-11)', async () => {
+    const historicalRunId = '66666666-6666-4666-8666-666666666666'
+    fake.runs = [{
+      id: historicalRunId, taskId: 'task-1', state: 'cancelled', leaderConversationId: null,
+      permissionMode: 'ask', allowBypass: false, summary: null, works: [], createdAt: 0, updatedAt: 0,
+      squad: {
+        id: '33333333-3333-4333-8333-333333333333', name: '历史交付团队', description: '', instructions: '',
+        archivedAt: null, createdAt: 0, updatedAt: 0,
+        leaderId: '11111111-1111-4111-8111-111111111111',
+        members: [
+          { id: '11111111-1111-4111-8111-111111111111', name: '队长', agent: 'claude', capability: 'readOnly' },
+          { id: '44444444-4444-4444-8444-444444444444', name: '构建成员', agent: 'claude', capability: 'develop' }
+        ]
+      }
+    }]
+    useCore.setState({ nodeActivityWorks: [work({ squadRunId: historicalRunId, state: 'completed', result: 'Done', updatedAt: Date.now() })] })
+    const html = await renderSettled()
+    expect(useCore.getState().error).toBeNull()
+    expect(html).toContain('历史交付团队')
+    expect(html).toContain('构建成员')
+    expect(html).not.toContain('未知团队')
+  })
+
+  it('hides result cards from a peer whose trust was revoked (FR-11)', async () => {
+    fake.peers = [peer({ status: 'revoked', revokedAt: Date.now() })]
+    useCore.setState({ nodeActivityWorks: [work({ state: 'completed', result: 'Done', updatedAt: Date.now() })] })
+    const html = await renderSettled()
+    expect(html).not.toContain('其他电脑回传的结果')
+    expect(html).not.toContain('Done')
   })
 
   it('lists the trail with the connection\'s alarms marked (FR-10)', async () => {

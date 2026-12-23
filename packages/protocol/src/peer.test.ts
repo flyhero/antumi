@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   PeerStatus, PeerAddFields, Peer, Peers, peerPairAccepted, checkRemoteLeader, isPeerMethod,
-  PEER_METHODS, peerMayCall, peerRateLimited, PEER_RATE_LIMIT
+  PEER_METHODS, peerMayCall, peerRateLimited, PEER_RATE_LIMIT,
+  peerSequenceCheck, PEER_REPLAY_MAX_GAP, PEER_REPLAY_MAX_AGE_MS
 } from './peer'
 import { MOBILE_NOTIFICATIONS } from './mobile-access'
 import { rpcNotificationSchemas, rpcSchemas } from './rpc'
@@ -23,7 +24,9 @@ describe('the peer allowlist (FR-07)', () => {
       'remoteWorks.query',
       'remoteWorks.sendBack',
       'remoteWorks.waiting',
-      'teamSync.push'
+      'teamSync.ownerRoleSync',
+      'teamSync.push',
+      'teamSync.remove'
     ])
   })
 
@@ -38,8 +41,10 @@ describe('the peer allowlist (FR-07)', () => {
     // The paired node acting as the executor calls back into the initiator: it delivers results.
     expect(peerMayCall('remoteWorks.deliverResult', 'executor')).toBe(true)
     expect(peerMayCall('remoteWorks.waiting', 'executor')).toBe(true)
+    expect(peerMayCall('teamSync.ownerRoleSync', 'executor')).toBe(true)
+    expect(peerMayCall('teamSync.ownerRoleSync', 'initiator')).toBe(false)
     // The paired node acting as the initiator pushes work into the executor.
-    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'peers.confirm', 'peers.refuse', 'projects.list'] as const) {
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'teamSync.remove', 'peers.confirm', 'peers.refuse', 'projects.list'] as const) {
       expect(peerMayCall(method, 'initiator'), method).toBe(true)
     }
     expect(peerMayCall('remoteWorks.dispatch', 'executor'), 'remoteWorks.dispatch').toBe(false)
@@ -73,6 +78,35 @@ describe('the rate limit (FR-10)', () => {
     expect(limit()).toBe(false)
     expect(limit()).toBe(false)
     expect(limit()).toBe(true)
+  })
+})
+
+describe('the replay sequence window (FR-10/LP-04)', () => {
+  it('accepts increasing sequences and rejects replays or backwards steps', () => {
+    const first = peerSequenceCheck(null, 'boot-a', 1, 1_000, 1_000)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    const second = peerSequenceCheck(first.state, 'boot-a', 2, 1_100, 1_100)
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    // Even with a newer timestamp, the same sequence is a replay.
+    expect(peerSequenceCheck(second.state, 'boot-a', 2, 1_200, 1_200)).toEqual({ ok: false, reason: 'stale-sequence' })
+    expect(peerSequenceCheck(second.state, 'boot-a', 1, 1_200, 1_200)).toEqual({ ok: false, reason: 'stale-sequence' })
+  })
+
+  it('rejects a gap over 100 or a timestamp over 5 minutes old', () => {
+    const state = { epoch: 'boot-a', seq: 10, sentAt: 1_000 }
+    expect(peerSequenceCheck(state, 'boot-a', 10 + PEER_REPLAY_MAX_GAP, 1_100, 1_100).ok).toBe(true)
+    expect(peerSequenceCheck(state, 'boot-a', 10 + PEER_REPLAY_MAX_GAP + 1, 1_100, 1_100)).toEqual({ ok: false, reason: 'stale-sequence' })
+    expect(peerSequenceCheck(state, 'boot-a', 11, 1_000 - PEER_REPLAY_MAX_AGE_MS - 1, 1_000)).toEqual({ ok: false, reason: 'stale-sequence' })
+    expect(peerSequenceCheck(state, 'boot-a', 11, 1_000 + PEER_REPLAY_MAX_AGE_MS + 1, 1_000)).toEqual({ ok: false, reason: 'stale-sequence' })
+  })
+
+  it('allows a restart to count from 0 again but rejects frames from the old epoch', () => {
+    const state = { epoch: 'boot-a', seq: 50, sentAt: 1_000 }
+    expect(peerSequenceCheck(state, 'boot-a', 51, 900, 1_100)).toEqual({ ok: false, reason: 'stale-sequence' })
+    expect(peerSequenceCheck(state, 'boot-b', 1, 900, 1_100)).toEqual({ ok: false, reason: 'stale-sequence' })
+    expect(peerSequenceCheck(state, 'boot-b', 1, 1_200, 1_200).ok).toBe(true)
   })
 })
 

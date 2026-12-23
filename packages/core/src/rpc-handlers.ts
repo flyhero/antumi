@@ -264,7 +264,14 @@ export function createRpcHandlers(
   // The initiator's cancel reaching the executor's session over the peer channel (FR-06): a local
   // cancel alone would leave the remote agent running after the leader stopped waiting for it.
   cancelPusher?: (peerId: string, workId: string) => Promise<void>,
-  waitHooks?: CrossHostWaitHooks
+  waitHooks?: CrossHostWaitHooks,
+  // Called before a pairing is revoked (FR-09/MC-04): clears synced team copies on both sides so
+  // revoking trust leaves no read-only copies or pending pushes behind.
+  onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>,
+  // FR-09/D7: owner edits to role/SOP on their own node ride back to the initiator regardless of
+  // the allow-remote-edit switch.
+  onOwnerProfileSaved?: (profile: ReturnType<AgentProfileService['save']>) => void,
+  onOwnerRoleSync?: (fields: { squadId: string; memberId: string; role: string }, peerId: string) => void
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -825,7 +832,11 @@ export function createRpcHandlers(
     'agentProfiles.fetchMarkdown': ({ url }) => fetchAgentMarkdown(url),
     'agentProfiles.listMarkdown': ({ url }) => listAgentMarkdown(url),
     'agentProfiles.list': (_params, connection) => profileService().list().filter((profile) => readsAgent(connection, profile.agent)),
-    'agentProfiles.save': ({ id, groupId, ...fields }) => profileService().save(fields, id, groupId),
+    'agentProfiles.save': ({ id, groupId, ...fields }) => {
+      const saved = profileService().save(fields, id, groupId)
+      onOwnerProfileSaved?.(saved)
+      return saved
+    },
     'agentProfiles.setGroup': ({ ids, groupId }) => profileService().setGroup(ids, groupId),
     'agentGroups.list': () => profileService().groups(),
     'agentGroups.save': ({ id, name }) => profileService().saveGroup(name, id),
@@ -1065,7 +1076,12 @@ export function createRpcHandlers(
     // the SSH channel; a paired node calls peers.confirm / peers.refuse back over its own channel.
     'peers.list': () => peerService().list(),
     'peers.add': ({ name, target, autoAccept }) => peerService().add({ name, target, autoAccept }),
-    'peers.remove': ({ id }) => { peerService().remove(id); return OK },
+    'peers.remove': async ({ id }) => {
+      const nodeId = peerService().list().find((peer) => peer.id === id)?.nodeId ?? null
+      if (onPeerRemoved) await onPeerRemoved(id, nodeId)
+      peerService().remove(id)
+      return OK
+    },
     'peers.confirm': ({ requestId, nodeId, publicKeyFingerprint }) => { peerService().confirm({ requestId, nodeId, publicKeyFingerprint }); pairPusher?.(requestId, 'confirm'); return OK },
     'peers.refuse': ({ requestId }) => { peerService().refuse({ requestId }); pairPusher?.(requestId, 'refuse'); return OK },
     // The bridge on this node's machine tells core about an inbound pairing request the other node
@@ -1254,6 +1270,25 @@ export function createRpcHandlers(
     // nodes that hold its members; each keeps a read-only copy at the latest version. The push is
     // a cross-host call, so it passes the guard first (FR-07/FR-10).
     'teamSync.push': (team, connection) => { guardPeerCall(connection, 'teamSync.push'); return teamSyncService().push(team) },
+    // FR-09/MC-04: drop a read-only copy on archive, member removal or revoked trust. Only the
+    // origin node's peer may order a copy with its originPeerId removed.
+    'teamSync.remove': ({ squadId, version }, connection) => {
+      guardPeerCall(connection, 'teamSync.remove')
+      if (connection.peer) {
+        const held = teamSyncService().get(squadId)
+        if (held && held.team.originPeerId !== connection.peer.nodeId) throw new Rejection('not-allowed', '该团队副本不属于此节点')
+      }
+      teamSyncService().remove(squadId, version, connection.peer?.peerId ?? null)
+      return OK
+    },
+    // FR-09/D7: the executor's owner edited role/SOP on their own node. Only the callback side may
+    // send it, and main checks the member belongs to the peer that sent it.
+    'teamSync.ownerRoleSync': (fields, connection) => {
+      guardPeerCall(connection, 'teamSync.ownerRoleSync')
+      if (!connection.peer) throw new Rejection('not-allowed', '该请求不属于跨机通道')
+      onOwnerRoleSync?.(fields, connection.peer.peerId)
+      return OK
+    },
     'teamSync.list': () => teamSyncService().list(),
     'webhooks.list': () => webhookService().list(),
     'webhooks.save': async (input) => { await webhookService().save(input); return OK },

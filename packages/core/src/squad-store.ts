@@ -28,6 +28,15 @@ export class SquadStore {
   archive(id: string, archived: boolean): Squad {
     return this.save({ ...this.get(id), archivedAt: archived ? this.now() : null, updatedAt: this.now() })
   }
+  // FR-09/D7: the owner's own role/SOP edit rides back into the initiator's team definition.
+  setMemberRole(id: string, memberId: string, role: string): Squad {
+    const squad = this.get(id)
+    return this.save({
+      ...squad,
+      members: squad.members.map((member) => member.id === memberId ? { ...member, role } : member),
+      updatedAt: this.now()
+    })
+  }
   private save(squad: Squad): Squad {
     this.db.prepare('INSERT INTO squads (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(squad.id, JSON.stringify(squad))
     return squad

@@ -271,10 +271,13 @@ describe('PeerTransport rpc forwarding (T9b-4)', () => {
     const seen = answeringNode({ id: 'work-1', state: 'running' })
     await t.connect(peer.id)
     const call = t.call('remoteWorks.dispatch', { squadRunId: 'run-1', ref: 'x-1' })
+    const next = t.call('remoteWorks.query', { workId: 'work-1' })
     await expect(call).resolves.toEqual({ id: 'work-1', state: 'running' })
-    // The dispatch rode over the wire as an rpc frame.
-    const rpc = seen.find((frame) => (frame as { type?: number })?.type === PEER_WIRE_RPC)
-    expect(rpc).toMatchObject({ payload: { rpc: { jsonrpc: '2.0', method: 'remoteWorks.dispatch', params: { squadRunId: 'run-1', ref: 'x-1' } } } })
+    await expect(next).resolves.toEqual({ id: 'work-1', state: 'running' })
+    // The dispatch rode over the wire as an rpc frame, with a monotonic replay sequence (FR-10).
+    const rpcs = seen.filter((frame) => (frame as { type?: number })?.type === PEER_WIRE_RPC)
+    expect(rpcs[0]).toMatchObject({ payload: { rpc: { jsonrpc: '2.0', method: 'remoteWorks.dispatch', params: { squadRunId: 'run-1', ref: 'x-1', epoch: expect.any(String), seq: 1, sentAt: expect.any(Number) } } } })
+    expect(rpcs[1]).toMatchObject({ payload: { rpc: { jsonrpc: '2.0', method: 'remoteWorks.query', params: { workId: 'work-1', epoch: expect.any(String), seq: 2, sentAt: expect.any(Number) } } } })
     await t.close()
   })
 

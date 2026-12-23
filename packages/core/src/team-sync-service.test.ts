@@ -171,6 +171,38 @@ describe('TeamSyncService config authority (HC-05)', () => {
     expect(second.team.members[1]?.configVersion).toBe(3)
   })
 
+  it('applies whitelisted LLM fields to the owner\'s local config only when allowed (FR-09)', () => {
+    const applied: string[] = []
+    const local = new TeamSyncService(teams, permissions, audit, {
+      now: () => 1_000,
+      applyAgentConfig: (member) => applied.push(member.id)
+    })
+    local.push(team())
+    expect(applied).toEqual([id(3)])
+    applied.length = 0
+    local.push(team({ version: 2 }, { allowRemoteEdit: false }))
+    expect(applied).toEqual([])
+  })
+
+  it('drops a copy on cleanup, notifying clients and auditing (MC-04)', () => {
+    const removed: string[] = []
+    const notified = new TeamSyncService(teams, permissions, audit, { now: () => 1_000, onRemoved: (squadId) => removed.push(squadId) })
+    notified.push(team({ version: 2 }))
+    notified.remove(id(1), 2, id(9))
+    expect(notified.get(id(1))).toBeNull()
+    expect(removed).toEqual([id(1)])
+    expect(audit.list({ kind: 'synced_team_removed', peerId: id(9) })).toHaveLength(1)
+  })
+
+  it('ignores a stale cleanup that predates the accepted copy (MC-04)', () => {
+    service.push(team({ version: 4 }))
+    service.remove(id(1), 2)
+    expect(service.get(id(1))?.team.version).toBe(4)
+    expect(audit.list({ kind: 'synced_team_removed' })).toHaveLength(0)
+    service.remove(id(1), 4)
+    expect(service.get(id(1))).toBeNull()
+  })
+
   it('advance the version when the owner edits role/SOP locally', () => {
     service.push(team({}, { baseVersion: 0 }))
     service.bumpConfigVersion(id(3))

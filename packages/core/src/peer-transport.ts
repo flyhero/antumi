@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
 import {
   PeerPairConfirm, PeerPairRefuse, decodeFrames, encodeFrame,
@@ -33,6 +34,9 @@ export type PeerTransportOptions = {
 // The handshake wait for the owner's pairing decision (PRD FR-01): 60 seconds by default,
 // overridable through ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS for a site that wants a different wait.
 export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000
+// One epoch per core process: a restart starts a new one, so its sequence resets to 0 without
+// looking like a replay, while frames from the old process are refused (FR-10).
+const SENDER_EPOCH = randomUUID()
 
 export function handshakeTimeoutFromEnv(): number {
   const raw = Number(process.env.ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS)
@@ -57,6 +61,9 @@ export class PeerTransport {
   // Calls made over the channel and waiting on the peer's answer.
   private pending = new Map<number, PendingCall>()
   private nextId = 1
+  // Monotonic sequence per channel for the peer's replay check (FR-10). Memory only: a restart
+  // starts at 1 again, and pre-restart frames are rejected by their timestamp on the far side.
+  private nextSeq = 1
   // The route that reads rpc frames off the channel once the handshake is done.
   private routing: ((chunk: Buffer) => void) | null = null
 
@@ -184,9 +191,16 @@ export class PeerTransport {
   call(method: string, params: unknown): Promise<unknown> {
     if (!this.stdin || this.down) return Promise.reject(new Rejection('channel-lost', '节点通道已断开'))
     const id = this.nextId++
+    const sentAt = this.options.now?.() ?? Date.now()
+    const seq = this.nextSeq++
+    // Every dispatch, config sync and result carries its epoch, sequence and timestamp (FR-10).
+    // The server's replay gate reads them before zod strips them from the handler's params.
+    const wireParams = params !== null && typeof params === 'object' && !Array.isArray(params)
+      ? { ...params, epoch: SENDER_EPOCH, seq, sentAt }
+      : params
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, method })
-      this.stdin?.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id, method, params } } }))
+      this.stdin?.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id, method, params: wireParams } } }))
     })
   }
 

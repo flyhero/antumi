@@ -3015,6 +3015,7 @@
     "kindPermissionWidened": "Permission widened",
     "kindQuestionForwarded": "Question forwarded",
     "kindQuestionAnswered": "Question answered",
+    "kindSyncedTeamRemoved": "Synced team removed",
     "kindApprovalHandled": "Approval handled",
     "kindAutoConfirmed": "Auto-confirmed",
     "kindRemoteUnreachable": "Node unreachable",

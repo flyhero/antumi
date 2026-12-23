@@ -300,11 +300,17 @@ describe('portable config transfer', () => {
       anthropic: { baseUrl: 'https://third.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
       models: [model], defaultModel: 'model-one', smallModel: 'model-one', icon: SVG_PROVIDER_ICON
     })
+    const fourth = await source.providers.save({
+      id: null, name: 'Fourth Relay', preset: 'custom', apiKey: 'sk-fourth-key', agents: ['claude'],
+      anthropic: { baseUrl: 'https://fourth.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+      models: [model], defaultModel: 'model-one', smallModel: 'model-one', icon: SVG_PROVIDER_ICON
+    })
     const target = harness()
     for (const [id, name, url] of [
       [provider.id, provider.name, 'https://gateway.example.com/anthropic'],
       [second.id, second.name, 'https://second.example.com/anthropic'],
-      [third.id, third.name, 'https://third.example.com/anthropic']
+      [third.id, third.name, 'https://third.example.com/anthropic'],
+      [fourth.id, fourth.name, 'https://fourth.example.com/anthropic']
     ] as const) {
       await target.providers.save({
         id: null, name, preset: 'custom', apiKey: 'sk-local-key', agents: ['claude'],
@@ -315,11 +321,14 @@ describe('portable config transfer', () => {
     const bundle = source.service.export(['modelProviders'])
     const oversized = `data:image/png;base64,${Buffer.alloc(MAX_PROVIDER_ICON_BYTES + 16).toString('base64')}`
     const warnSvg = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width=24 height=24><path d="M0 0"/></svg>').toString('base64')}`
+    const noNamespaceSvg = `data:image/svg+xml;base64,${Buffer.from('<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>').toString('base64')}`
     const incomingSecond = bundle.modelProviders.find((entry) => entry.sourceId === second.id)
     const incomingThird = bundle.modelProviders.find((entry) => entry.sourceId === third.id)
-    if (!incomingSecond || !incomingThird) throw new Error('source providers missing')
+    const incomingFourth = bundle.modelProviders.find((entry) => entry.sourceId === fourth.id)
+    if (!incomingSecond || !incomingThird || !incomingFourth) throw new Error('source providers missing')
     incomingSecond.icon = oversized
     incomingThird.icon = warnSvg
+    incomingFourth.icon = noNamespaceSvg
     const atob = vi.spyOn(globalThis, 'atob')
     try {
       // The whole bundle is still valid though one icon is over the per-icon length.
@@ -327,12 +336,14 @@ describe('portable config transfer', () => {
       const result = await target.service.import({ token: preview.token })
       expect(result.failed).toEqual([
         { category: 'modelProviders', sourceId: second.id, name: 'Second Relay', error: 'model-provider-icon-invalid' },
-        { category: 'modelProviders', sourceId: third.id, name: 'Third Relay', error: 'model-provider-icon-invalid' }
+        { category: 'modelProviders', sourceId: third.id, name: 'Third Relay', error: 'model-provider-icon-invalid' },
+        { category: 'modelProviders', sourceId: fourth.id, name: 'Fourth Relay', error: 'model-provider-icon-invalid' }
       ])
       expect(result.imported.map((entry) => entry.sourceId)).toEqual([provider.id])
       expect(target.providers.list().find((entry) => entry.id === provider.id)).toMatchObject({ icon: PROVIDER_ICON })
       expect(target.providers.list().find((entry) => entry.id === second.id)).toMatchObject({ name: 'Second Relay', icon: SVG_PROVIDER_ICON })
       expect(target.providers.list().find((entry) => entry.id === third.id)).toMatchObject({ name: 'Third Relay', icon: SVG_PROVIDER_ICON })
+      expect(target.providers.list().find((entry) => entry.id === fourth.id)).toMatchObject({ name: 'Fourth Relay', icon: SVG_PROVIDER_ICON })
       // Valid icons decode; the oversized one is refused by size before any bytes are decoded.
       expect(atob.mock.calls.every(([value]) => typeof value === 'string' && value.length < 1024)).toBe(true)
     } finally {

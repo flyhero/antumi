@@ -547,7 +547,9 @@ describe('ModelProviderStore', () => {
       dataUrl('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><g><path d="M0 0"/>')),
       // xmldom recovers from an unquoted attribute with a warning, but browsers refuse the XML.
       dataUrl('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width=24 height=24><path d="M0 0"/></svg>')),
-      dataUrl('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 24 24"/>'))
+      dataUrl('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/1999/xhtml" viewBox="0 0 24 24"/>')),
+      dataUrl('image/svg+xml', Buffer.from('<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>')),
+      dataUrl('image/svg+xml', Buffer.from('<svg xmlns="" viewBox="0 0 24 24"/>'))
     ]
     for (const icon of bad) {
       await expect(store.save(custom({ id: saved.id, apiKey: null, icon }))).rejects.toMatchObject({ reason: 'model-provider-icon-invalid' })

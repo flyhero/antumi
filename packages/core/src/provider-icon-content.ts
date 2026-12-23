@@ -140,7 +140,9 @@ function svgContentProblem(bytes: Uint8Array): boolean {
     // xmldom recovers from malformed markup reported as warnings; browsers refuse it, so every
     // report fails the icon.
     const parser = new DOMParser({ onError: () => { throw new Error('invalid SVG XML') } })
-    const document = parser.parseFromString(text, 'image/svg+xml')
+    // Parse as plain XML: image/svg+xml mode injects a default SVG namespace onto a root that
+    // declares none, while a standalone SVG file must carry the namespace itself.
+    const document = parser.parseFromString(text, 'application/xml')
     const root = document.documentElement
     if (root === null || root === undefined || root.nodeName !== 'svg' || root.namespaceURI !== SVG_NAMESPACE) return true
     return providerIconSvgDimensionsProblem(root.getAttribute('width'), root.getAttribute('height'), root.getAttribute('viewBox'))

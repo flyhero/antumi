@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_KINDS, remoteWorkOpen, type Peer, type PeerAuditEvent, type PeerAuditKind, type RemoteWaitMode, type RemoteWork, type RemoteWorkSettings, type RemoteWorkWait } from '@antumi/protocol'
+import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_KINDS, PEER_RATE_LIMIT, remoteWorkOpen, type Peer, type PeerAuditEvent, type PeerAuditKind, type RemoteWaitMode, type RemoteWork, type RemoteWorkSettings, type RemoteWorkWait } from '@antumi/protocol'
 import { localized, t } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
 import { perform, setNodeActivityKindFilter, setNodeActivityPeerFilter, useCore } from '../core-store'
@@ -37,6 +37,7 @@ export function NodeActivityView() {
   const audit = useCore((s) => s.nodeActivityAudit)
   const peerFilter = useCore((s) => s.nodeActivityPeerId)
   const kindFilter = useCore((s) => s.nodeActivityKind)
+  const [teamFilter, setTeamFilter] = useState<string | null>(null)
   const [peers, setPeers] = useState<Peer[]>([])
   const [squadNames, setSquadNames] = useState<Record<string, string>>({})
   const [memberNames, setMemberNames] = useState<Record<string, string>>({})
@@ -74,9 +75,35 @@ export function NodeActivityView() {
     return () => { live = false; off() }
   }, [rpc])
   const peerName = (id: string | null) => peers.find((peer) => peer.id === id)?.name ?? t('NodeActivity.unknownPeer')
-  const shownWorks = works.filter((work) => !peerFilter || work.peerId === peerFilter)
-  const shownAudit = audit.filter((event) => (!peerFilter || event.peerId === peerFilter) && (!kindFilter || event.kind === kindFilter))
-  const shownWaits = waits.filter((wait) => !peerFilter || works.find((work) => work.id === wait.workId)?.peerId === peerFilter)
+  // FR-10: filter works and their audit trail by node and by team run.
+  const teamRuns = [...new Set([
+    ...works.map((work) => work.squadRunId),
+    ...audit.map((event) => typeof event.data.squadRunId === 'string' ? event.data.squadRunId : null).filter((id): id is string => id !== null)
+  ])]
+  const workTeam = (workId: unknown) => typeof workId === 'string' ? works.find((work) => work.id === workId)?.squadRunId : undefined
+  const shownWorks = works.filter((work) => (!peerFilter || work.peerId === peerFilter) && (!teamFilter || work.squadRunId === teamFilter))
+  const shownAudit = audit.filter((event) => {
+    if (peerFilter && event.peerId !== peerFilter) return false
+    if (kindFilter && event.kind !== kindFilter) return false
+    if (!teamFilter) return true
+    const runId = typeof event.data.squadRunId === 'string' ? event.data.squadRunId : workTeam(event.data.workId)
+    return runId === teamFilter
+  })
+  const shownWaits = waits.filter((wait) => {
+    const work = works.find((entry) => entry.id === wait.workId)
+    return (!peerFilter || work?.peerId === peerFilter) && (!teamFilter || work?.squadRunId === teamFilter)
+  })
+  const exportAudit = () => {
+    void perform<PeerAuditEvent[]>((rpc) => rpc.call('peers.auditExport', {})).then((rows) => {
+      if (!rows) return
+      const url = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `antumi-node-audit-${new Date().toISOString().slice(0, 10)}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+    })
+  }
   // FR-11: after trust is revoked, this node no longer shows the other node's result cards.
   const trustedPeers = new Set(peers.filter((peer) => peer.status !== 'revoked').map((peer) => peer.id))
   const settled = shownWorks.filter((work) => !remoteWorkOpen(work) && work.result !== null && (peers.length === 0 || trustedPeers.has(work.peerId)))
@@ -97,6 +124,11 @@ export function NodeActivityView() {
             <option value="">{t('NodeActivityView.allKinds')}</option>
             {PEER_AUDIT_KINDS.map((kind) => <option key={kind} value={kind}>{AUDIT_KIND[kind]}</option>)}
           </select>
+          <select className="input" value={teamFilter ?? ''} aria-label={t('NodeActivityView.teamFilter')} onChange={(event) => setTeamFilter(event.target.value || null)}>
+            <option value="">{t('NodeActivityView.allTeams')}</option>
+            {teamRuns.map((runId) => <option key={runId} value={runId}>{squadNames[runId] ?? runId.slice(0, 8)}</option>)}
+          </select>
+          <button type="button" className="button ghost" onClick={exportAudit}>{t('NodeActivityView.exportAudit')}</button>
         </div>
       </header>
       <WaitSection waits={shownWaits} works={shownWorks} peerName={peerName} onRefresh={loadWaits} />
@@ -192,13 +224,14 @@ function SettingsSection({ settings, onChange }: { settings: RemoteWorkSettings;
   const [draft, setDraft] = useState(settings)
   useEffect(() => setDraft(settings), [settings])
   const save = () => {
-    const timeouts = [draft.approvalWaitTimeoutMs, draft.queueTimeoutMs, draft.unreachableToleranceMs]
+    const timeouts = [draft.approvalWaitTimeoutMs, draft.queueTimeoutMs, draft.unreachableToleranceMs, draft.peerRateLimit]
     if (timeouts.some((value) => !Number.isFinite(value) || value <= 0)) return
     void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.save', {
       waitMode: draft.waitMode,
       approvalWaitTimeoutMs: draft.approvalWaitTimeoutMs,
       queueTimeoutMs: draft.queueTimeoutMs,
-      unreachableToleranceMs: draft.unreachableToleranceMs
+      unreachableToleranceMs: draft.unreachableToleranceMs,
+      peerRateLimit: draft.peerRateLimit
     })).then((next) => { if (next) onChange(next) }).catch(() => { /* invalid input: keep the draft */ })
   }
   return (
@@ -219,6 +252,9 @@ function SettingsSection({ settings, onChange }: { settings: RemoteWorkSettings;
         </label>
         <label className="modal-field">{t('NodeActivityView.unreachableTolerance')}
           <input className="input" type="number" min={1} max={720} value={Math.round(draft.unreachableToleranceMs / 3_600_000)} onChange={(event) => setDraft({ ...draft, unreachableToleranceMs: Number(event.target.value) * 3_600_000 })} />
+        </label>
+        <label className="modal-field">{t('NodeActivityView.peerRateLimit')}
+          <input className="input" type="number" min={1} max={10000} value={draft.peerRateLimit ?? PEER_RATE_LIMIT} onChange={(event) => setDraft({ ...draft, peerRateLimit: Number(event.target.value) })} />
         </label>
         <button type="button" className="button" onClick={save}>{t('NodeActivityView.saveSettings')}</button>
       </div>
@@ -335,6 +371,9 @@ function AuditSection({ events, peerName }: { events: readonly PeerAuditEvent[];
           <li key={event.id} className="node-activity-trail-event" data-alert={AUDIT_ALERTS.has(event.kind) || undefined}>
             <span className="squad-state" data-state={AUDIT_ALERTS.has(event.kind) ? 'failed' : 'idle'}>{AUDIT_KIND[event.kind]}</span>
             <span className="muted">{peerName(event.peerId)}</span>
+            {typeof event.data.consecutive === 'number' && event.data.consecutive >= 3 && (
+              <span className="muted">{t('NodeActivityView.consecutiveAlerts', { count: event.data.consecutive })}</span>
+            )}
             <span className="squad-clock">{agoText(event.at)}</span>
           </li>
         ))}

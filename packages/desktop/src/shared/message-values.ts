@@ -584,6 +584,11 @@ export interface MessageValues {
   "Squads.runNodeLabel": NoValues
   "Squads.runNodeLocal": NoValues
   "Squads.runNodeHint": NoValues
+  "Squads.remoteRepoPath": { value1: unknown }
+  "Squads.remoteRepoPathLabel": NoValues
+  "Squads.remoteRepoAuto": NoValues
+  "Squads.allowRemoteEdit": NoValues
+  "Squads.remoteEditDisabledHint": { node: unknown }
   "Squads.remoteMemberTag": NoValues
   "Squads.crossHostTag": { value1: unknown }
   "Squads.leaderRemoteInvalid": NoValues
@@ -838,6 +843,11 @@ export interface MessageValues {
   "ProfileEditor.nameRequired": NoValues
   "ProfileEditor.unsupportedPlatformAgent": NoValues
   "ProfileEditor.instructions": NoValues
+  "ProfileEditor.crossHostReferences": NoValues
+  "ProfileEditor.crossHostRoleHint": NoValues
+  "ProfileEditor.crossHostReference": { team: unknown; node: unknown; allow: unknown }
+  "ProfileEditor.crossHostAllowed": NoValues
+  "ProfileEditor.crossHostDenied": NoValues
   "ProfileEditor.editable": NoValues
   "ProfileEditor.fromDescription": { text: unknown }
   "ProfileEditor.fromTemplate": { name: unknown }
@@ -2807,6 +2817,11 @@ export interface MessageValues {
   "NodeActivityView.allPeers": NoValues
   "NodeActivityView.kindFilter": NoValues
   "NodeActivityView.allKinds": NoValues
+  "NodeActivityView.teamFilter": NoValues
+  "NodeActivityView.allTeams": NoValues
+  "NodeActivityView.exportAudit": NoValues
+  "NodeActivityView.peerRateLimit": NoValues
+  "NodeActivityView.consecutiveAlerts": { count: unknown }
   "NodeActivityView.work": NoValues
   "NodeActivityView.noWorks": NoValues
   "NodeActivityView.results": NoValues

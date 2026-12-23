@@ -112,7 +112,7 @@ export function peerMayCall(method: RpcMethod, direction: PeerDirection): boolea
 // The per-minute call ceiling (FR-10): a node's connection may make at most `limit` calls in any
 // 60 seconds; beyond that every further one is refused until the window rolls. `now` is injected for
 // tests; core passes Date.now.
-export function peerRateLimited(now: () => number = Date.now, limit: number = PEER_RATE_LIMIT): () => boolean {
+export function peerRateLimited(now: () => number = Date.now, limit: number | (() => number) = PEER_RATE_LIMIT): () => boolean {
   let windowStart = now()
   let calls = 0
   return () => {
@@ -122,7 +122,7 @@ export function peerRateLimited(now: () => number = Date.now, limit: number = PE
       calls = 0
     }
     calls++
-    return calls > limit
+    return calls > (typeof limit === 'function' ? limit() : limit)
   }
 }
 

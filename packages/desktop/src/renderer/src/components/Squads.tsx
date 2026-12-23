@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Peer, type Squad, type SyncedTeamCopy } from '@antumi/protocol'
+import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Peer, type RemoteConfigPermission, type Squad, type SyncedTeamCopy } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -123,6 +123,48 @@ function useTeamSyncCopies(): SyncedTeamCopy[] {
     return () => { live = false; off() }
   }, [rpc])
   return copies
+}
+
+// FR-09/D7: the initiator's per-member switches for remote config edits (default allowed).
+function useRemoteEditPermissions(): RemoteConfigPermission[] {
+  const rpc = useCore((state) => state.rpc)
+  const [rows, setRows] = useState<RemoteConfigPermission[]>([])
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads')) return
+    let live = true
+    const refresh = () => {
+      void perform<RemoteConfigPermission[]>((rpc) => rpc.call('teamSync.permissions', {})).then((next) => { if (live && next) setRows(next) })
+    }
+    refresh()
+    const off = rpc.on('teamSync.changed', refresh)
+    return () => { live = false; off() }
+  }, [rpc])
+  return rows
+}
+
+// FR-03/HC-02: the project paths a paired node declares via `projects.list`, used to pick the
+// remote member's `repoPath` instead of sending the initiator's own checkout path.
+function usePeerProjects(peerId: string | null): string[] {
+  const rpc = useCore((state) => state.rpc)
+  const [paths, setPaths] = useState<string[]>([])
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads') || !peerId) { setPaths([]); return }
+    let live = true
+    void perform<string[]>((rpc) => rpc.call('peers.projects', { peerId })).then((next) => { if (live && next) setPaths(next) }).catch(() => { if (live) setPaths([]) })
+    return () => { live = false }
+  }, [rpc, peerId])
+  return paths
+}
+
+// FR-09: a refused or unreachable config push shows why the remote edit did not land.
+function useTeamSyncPushFailure(): string | null {
+  const rpc = useCore((state) => state.rpc)
+  const [failure, setFailure] = useState<string | null>(null)
+  useEffect(() => {
+    if (!rpc) return
+    return rpc.on('teamSync.pushFailed', ({ reason, detail }) => setFailure(detail ?? reason))
+  }, [rpc])
+  return failure
 }
 
 function capabilityText(member: SquadMember, leader: boolean): string {
@@ -302,6 +344,9 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
   // Where the member runs (feature federated-squads): this computer, or a paired node. The lead
   // stays here, so the picker is offered to the others alone.
   const nodePeer = member.nodeId ? peers.find((peer) => peer.id === member.nodeId) ?? null : null
+  const remote = federated && isRemoteMember(member)
+  const remoteProjects = usePeerProjects(remote ? member.nodeId ?? null : null)
+  const allowRemoteEdit = useRemoteEditPermissions().find((row) => row.memberId === member.id)?.allowRemoteEdit ?? true
   const remoteInvalid = Boolean(member.nodeId) && !nodePeer
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
@@ -371,8 +416,22 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
             {federated && !leader && <div className="squad-field">{tr('Squads.runNode', { value1: <ChatPicker label={t('Squads.runNodeLabel')} value={member.nodeId ?? ''} placeholder={t('Squads.runNodeLocal')} size="field" placement="below"
                 options={[{ value: '', label: t('Squads.runNodeLocal') },
                   ...peers.map((peer) => ({ value: peer.id, label: peer.name, description: peer.target }))]}
-                onChange={(value) => onChange({ ...member, nodeId: value || null })} /> })}</div>}
+                onChange={(value) => onChange({ ...member, nodeId: value || null, repoPath: null })} /> })}</div>}
             {federated && !leader && <p className="muted squad-block-hint">{t('Squads.runNodeHint')}</p>}
+            {remote && member.nodeId && (
+              <>
+                <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"
+                  options={[{ value: '', label: t('Squads.remoteRepoAuto') }, ...remoteProjects.map((item) => ({ value: item, label: item }))]}
+                  onChange={(value) => onChange({ ...member, repoPath: value || null })} /> })}</div>
+                <label className="squad-field">{t('Squads.allowRemoteEdit')}
+                  <input type="checkbox" checked={allowRemoteEdit} disabled={disabled} onChange={(event) => {
+                    const allow = event.target.checked
+                    void perform((rpc) => rpc.call('teamSync.setRemoteEdit', { memberId: member.id, peerId: member.nodeId!, agentId: member.profileId ?? null, allow }))
+                  }} />
+                </label>
+                {!allowRemoteEdit && <p className="muted squad-block-hint">{t('Squads.remoteEditDisabledHint', { node: nodePeer?.name ?? '' })}</p>}
+              </>
+            )}
           </div>
           {remoteInvalid && <p className="modal-error" role="alert">{t('Squads.leaderRemoteInvalid')}</p>}
           {readOnlyUnsupported && <p className="modal-error" role="alert">{t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
@@ -408,6 +467,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const defaultProvider = (agent: AgentKind) => usePreferences.getState().defaultProviders[agent] ?? null
   const profiles = useCore((state) => state.agentProfiles)
   const peers = usePairedPeers()
+  const pushFailure = useTeamSyncPushFailure()
   const baseline = squad ?? seed
   const [name, setName] = useState(baseline?.name ?? '')
   const [description, setDescription] = useState(baseline?.description ?? '')
@@ -512,6 +572,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
           {status.state === 'error' ? t('Squads.notSaved', { message: status.message }) : status.state === 'saving' ? t('SourceSettingsSection.saving') : t('Squads.autosaved')}
         </p>
       )}
+      {pushFailure && <p className="modal-error" role="alert">{pushFailure}</p>}
       <fieldset className="squad-fields" disabled={busy}>
         {!baseline && <p className="squad-block-hint muted">{t('Squads.createWithAgentHint')}<button type="button" className="link-button" onClick={() => openConversationDraft()}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
         <div className="squad-fields-row">

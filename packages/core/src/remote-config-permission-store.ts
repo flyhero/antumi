@@ -1,17 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
-import { z } from 'zod'
-import { Rejection } from './rejection'
+import { RemoteConfigPermission } from '@antumi/protocol'
 
 // Whether the initiator may edit one member's agent config on its node (FR-09, D7): one row per
 // member, defaulting to allowed. The owner's own fields (职责描述/SOP) ignore the switch.
-export const RemoteConfigPermission = z.object({
-  memberId: z.string().uuid(),
-  peerId: z.string().uuid().nullable(),
-  agentId: z.string().uuid().nullable(),
-  allowRemoteEdit: z.boolean(),
-  updatedAt: z.number()
-})
-export type RemoteConfigPermission = z.infer<typeof RemoteConfigPermission>
+export { RemoteConfigPermission }
+export type { RemoteConfigPermission as RemoteConfigPermissionType } from '@antumi/protocol'
 
 export class RemoteConfigPermissionStore {
   private readonly db: DatabaseSync

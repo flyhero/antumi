@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PEER_RATE_LIMIT } from './peer'
 
 // The wait a remote work holds while its member sits on an approval or a question the remote
 // human must answer (docs/PRD 跨主机智能体团队, FR-04, D8②). The wait has two modes: the work
@@ -25,7 +26,9 @@ export const RemoteWorkSettings = z.object({
   waitMode: RemoteWaitMode.default('wait'),
   approvalWaitTimeoutMs: z.number().int().min(60_000).max(7 * 24 * 60 * 60_000).default(DEFAULT_APPROVAL_WAIT_MS),
   queueTimeoutMs: z.number().int().min(10_000).max(24 * 60 * 60_000).default(DEFAULT_QUEUE_TIMEOUT_MS),
-  unreachableToleranceMs: z.number().int().min(60_000).max(30 * 24 * 60 * 60_000).default(DEFAULT_UNREACHABLE_TOLERANCE_MS)
+  unreachableToleranceMs: z.number().int().min(60_000).max(30 * 24 * 60 * 60_000).default(DEFAULT_UNREACHABLE_TOLERANCE_MS),
+  // FR-10: the per-minute ceiling on calls from one paired node; default 60, configurable.
+  peerRateLimit: z.number().int().min(1).max(10_000).default(PEER_RATE_LIMIT)
 })
 export type RemoteWorkSettings = z.infer<typeof RemoteWorkSettings>
 export const RemoteWorkSettingsInput = RemoteWorkSettings.partial()

@@ -141,10 +141,14 @@ export class TeamSyncService {
   canEditRemote(memberId: string): boolean {
     return this.permissions.get(memberId).allowRemoteEdit
   }
+  // All persisted switches, so the initiator's team editor can show the per-member state.
+  listPermissions(): RemoteConfigPermission[] {
+    return this.permissions.list()
+  }
 
   // The initiator's switch of one member's remote-edit permission (FR-09, D7): recorded per member,
   // one row each; the owner's own fields ignore it.
-  setRemoteEditPermission(memberId: string, peerId: string, agentId: string, allow: boolean): RemoteConfigPermission {
+  setRemoteEditPermission(memberId: string, peerId: string, agentId: string | null, allow: boolean): RemoteConfigPermission {
     const saved = this.permissions.save({ memberId, peerId, agentId, allowRemoteEdit: allow })
     this.audit.record({ kind: 'remote_config_edit', peerId, data: { memberId, agentId, allowRemoteEdit: allow } })
     return saved

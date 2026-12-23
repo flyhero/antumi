@@ -117,6 +117,24 @@ describe('PeerConnectionGuard', () => {
     expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-a', 2, now - 6 * 60 * 1000)).toThrow(/stale-sequence|过期/)
   })
 
+  it('reads a configurable ceiling and counts consecutive refusals for the alarm (FR-10)', () => {
+    let limit = 1
+    const dynamic = new PeerConnectionGuard(peers, audit, { now: () => now, rateLimit: () => limit })
+    dynamic.check({ peerId, method: 'remoteWorks.dispatch', direction: 'initiator' })
+    expect(() => dynamic.check({ peerId, method: 'remoteWorks.dispatch', direction: 'initiator' })).toThrow(/频繁/)
+    expect(() => dynamic.check({ peerId, method: 'remoteWorks.dispatch', direction: 'initiator' })).toThrow(/频繁/)
+    const events = audit.list({ kind: 'rate_limited', peerId })
+    expect(events.map((event) => event.data.consecutive)).toEqual([1, 2])
+    // A later allowed call clears the streak.
+    now += 60_000
+    limit = 3
+    expect(() => dynamic.check({ peerId, method: 'remoteWorks.dispatch', direction: 'initiator' })).not.toThrow()
+    limit = 1
+    expect(() => dynamic.check({ peerId, method: 'remoteWorks.dispatch', direction: 'initiator' })).toThrow(/频繁/)
+    // `list` is newest-first; `export` is chronological, so `.at(-1)` is the latest refusal.
+    expect(audit.export().filter((event) => event.kind === 'rate_limited' && event.peerId === peerId).at(-1)?.data.consecutive).toBe(1)
+  })
+
   it('lets an older core that omits the envelope through (FR-08)', () => {
     expect(() => guard.checkSequence(peerId, 'remoteWorks.dispatch', undefined, undefined, undefined)).not.toThrow()
   })

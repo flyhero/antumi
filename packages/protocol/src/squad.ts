@@ -28,7 +28,10 @@ export const SquadMember = z.object({
   permissionMode: ChatPermissionMode.nullable().catch(null).optional(),
   // Where the member runs (feature federated-squads): null or absent on the node that holds the
   // team, a peer's id on another node. An older core leaves it out and reads every member local.
-  nodeId: z.string().uuid().nullable().catch(null).optional()
+  nodeId: z.string().uuid().nullable().catch(null).optional(),
+  // The repository path declared by that remote node (FR-03/HC-02), chosen in the team editor
+  // from that node's `projects.list`. Never the initiator's own path and never synced to peers.
+  repoPath: z.string().trim().min(1).max(2000).nullable().catch(null).optional()
 })
 export type SquadMember = z.infer<typeof SquadMember>
 

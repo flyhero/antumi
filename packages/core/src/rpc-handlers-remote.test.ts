@@ -145,7 +145,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -158,7 +158,7 @@ describe('squads.dispatch cross-host reroute', () => {
     withForwarder ? forward : undefined,
     withGuard ? peerGuard : undefined,
     undefined, undefined, undefined, undefined, undefined, cancelPusher,
-    waitHooks
+    waitHooks, undefined, undefined, undefined, peerProjects
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -197,6 +197,30 @@ describe('squads.dispatch cross-host reroute', () => {
     expect(settled.id).toBe(workId)
     expect(settled.state).toBe('completed')
     expect(settled.result).toBe('done')
+  })
+
+  it('sends only the executor-declared repoPath and echoes it back (FR-03/FR-05/HC-02)', async () => {
+    const run = squads.runs(taskId)[0]!
+    const remotePath = '/remote/node/checkout/project'
+    const members = run.squad.members.map((member) => member.id === id(2) ? { ...member, repoPath: remotePath } : member)
+    await squads.update(run.squad.id, { ...run.squad, members })
+    // A run carries its own squad snapshot; editing the squad updates the run when it starts.
+    squadStore.patchRun(run.id, { squad: { ...run.squad, members } })
+    const base = forward.getMockImplementation()!
+    forward.mockImplementationOnce(async (peerId, fields) => ({ ...(await base(peerId, fields)), repoPath: remotePath }))
+    const work = await dispatch(id(2))
+    expect(forwarded[0]!.fields.repoPath).toBe(remotePath)
+    expect(forwarded[0]!.fields.repoPath).not.toBe(taskService.get(taskId).repos[0])
+    // The initiator keeps the executor's path so its one-shot branch fetch reads the right checkout.
+    expect(worksStore.get(work.id).repoPath).toBe(remotePath)
+  })
+
+  it('reads the paired node\'s declared project paths over projects.list (FR-03/HC-02)', async () => {
+    const peerId = squads.runs(taskId)[0]!.squad.members.find((member) => member.id === id(2))!.nodeId!
+    const remoteProjects = ['/remote/node/app', '/remote/node/lib']
+    const h = handlers(true, false, undefined, undefined, async () => remoteProjects)
+    expect(await h['peers.projects']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).toEqual(remoteProjects)
+    await expect(handlers(true)['peers.projects']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).rejects.toThrow(/通道不可用/)
   })
 
   it('forwards a retry under a fresh ref so the executor rebuilds its session (FR-06)', async () => {

@@ -77,6 +77,17 @@ export const SyncedTeamCopy = z.object({
 })
 export type SyncedTeamCopy = z.infer<typeof SyncedTeamCopy>
 
+// The initiator's per-member switch for remote config edits (FR-09/D7): one row per member,
+// stored only on the node that created the team. Default allowed when no row exists.
+export const RemoteConfigPermission = z.object({
+  memberId: z.string().uuid(),
+  peerId: z.string().uuid().nullable(),
+  agentId: z.string().uuid().nullable(),
+  allowRemoteEdit: z.boolean(),
+  updatedAt: z.number()
+})
+export type RemoteConfigPermission = z.infer<typeof RemoteConfigPermission>
+
 // Whether a member is remote: it runs on another node's agent.
 export function isRemoteMember(member: Pick<SyncedMember, 'nodeId'>): boolean {
   return member.nodeId !== null && member.nodeId !== undefined

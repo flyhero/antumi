@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { agentDescriptor, agentMode, MAX_CALLABLE_TARGETS, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, unattendedPermission, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, MAX_CALLABLE_TARGETS, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, unattendedPermission, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type Peer, type SkillRef, type SkillRepo, type SyncedTeamCopy } from '@antumi/protocol'
 import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
 import { agentProfileTemplateModel, startingAgent, type AgentProfileTemplate } from '../agent-profile-templates'
 import { draftAskers, draftedText, redrafted, redraftOverwrites, requestAgentProfileDraft, type DraftFailure } from '../agent-profile-drafting'
@@ -110,6 +110,46 @@ function ListRow({ label, hint, value, open, list, children }: { label: string; 
     <summary><span className="profile-editor-row-text"><span className="profile-editor-label">{label}</span><small>{hint}</small></span><span className="profile-editor-resource-value">{value}<ChevronRightIcon /></span></summary>
     <div className="profile-editor-resource-body">{children}</div>
   </details>
+}
+
+// FR-09/D7: what this node's owner sees about who references their agent in a cross-host team,
+// and whether that team's initiator is allowed to edit its config remotely. Editing the role/SOP
+// here syncs back to the initiator regardless of that switch.
+function CrossHostReferences({ agent, name }: { agent: AgentKind; name: string }) {
+  const rpc = useCore((state) => state.rpc)
+  const [copies, setCopies] = useState<SyncedTeamCopy[]>([])
+  const [peers, setPeers] = useState<Peer[]>([])
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads')) return
+    let live = true
+    const refresh = () => {
+      void perform<SyncedTeamCopy[]>((rpc) => rpc.call('teamSync.list', {})).then((next) => { if (live && next) setCopies(next) })
+      void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next) })
+    }
+    refresh()
+    const off = rpc.on('teamSync.changed', refresh)
+    return () => { live = false; off() }
+  }, [rpc])
+  const refs = copies.flatMap((copy) => copy.team.members
+    .filter((member) => member.nodeId && member.agent === agent && member.name === name)
+    .map((member) => ({
+      team: copy.team.name,
+      node: peers.find((peer) => peer.nodeId === copy.team.originPeerId)?.name ?? copy.team.originPeerId.slice(0, 8),
+      allowRemoteEdit: member.allowRemoteEdit
+    })))
+  if (refs.length === 0) return null
+  return (
+    <div className="squad-field">
+      <span className="profile-editor-label">{t('ProfileEditor.crossHostReferences')}</span>
+      <p className="muted profile-editor-hint">{t('ProfileEditor.crossHostRoleHint')}</p>
+      <ul className="profile-editor-cross-host-refs">
+        {refs.map((ref, index) => <li key={`${ref.team}:${ref.node}:${index}`}>{t('ProfileEditor.crossHostReference', {
+          team: ref.team, node: ref.node,
+          allow: ref.allowRemoteEdit ? t('ProfileEditor.crossHostAllowed') : t('ProfileEditor.crossHostDenied')
+        })}</li>)}
+      </ul>
+    </div>
+  )
 }
 
 // initialSection: the one to open on, for whatever leads here about one of them. groupId: the group
@@ -563,6 +603,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         {redrafting.failure && <p className="modal-error" role="alert">{redrafting.failure.unsupported ? t('AgentDraft.unsupported') : t('AgentDraft.failed', { detail: redrafting.failure.detail })}</p>}
         {template && <p className="profile-editor-origin">{t('ProfileEditor.fromTemplate', { name: template.name })}</p>}
       </div>
+      {!creating && <CrossHostReferences agent={fields.agent} name={fields.name} />}
       {!lockedDown && <div className="squad-field">
         <span id={`${formId}-capability`} className="profile-editor-label">{t('ProfileEditor.capability')}{!readOnlyUnsupported && <InfoTip text={capabilityTip} />}</span>
         <div className="profile-editor-capabilities" role="radiogroup" aria-labelledby={`${formId}-capability`}>

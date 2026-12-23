@@ -1805,7 +1805,9 @@ const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, pee
 // FR-07/FR-10): the per-minute ceiling, the replay check and the node-id check bite on the wire,
 // and every refusal rides into the audit trail. Built here so the running app enforces it; the
 // handler layer reads it from the parameter createRpcHandlers takes.
-const peerGuard = new PeerConnectionGuard(peerStore, peerAudit)
+const peerGuard = new PeerConnectionGuard(peerStore, peerAudit, {
+  rateLimit: () => remoteWorkSettings.get().peerRateLimit
+})
 // A cross-host member's session stopped on an approval or a question (FR-04): open a wait on this
 // node so its owner sees the card, tell the initiator, and close it when the request goes away.
 function observeRemoteWorkWait(conversation: Conversation): void {
@@ -1954,6 +1956,8 @@ const onRemoteResult = (work: RemoteWork, result: RemoteWorkResult): void => {
   if (!work.repoPath || !isRemoteWorkBranch(branch) || fetchedBranches.has(work.id)) return
   fetchedBranches.add(work.id)
   const peer = peers.get(work.peerId)
+  // FR-05: revoking trust stops any further branch fetch from that node.
+  if (peer.status !== 'paired') return
   const localRepoPath = resolveLocalRepo(work.repoPath, projects.recent())
   if (!localRepoPath) {
     peerAudit.record({ kind: 'branch_fetch_failed', peerId: work.peerId, data: { workId: work.id, reason: 'local-repo-ambiguous' } })
@@ -1991,6 +1995,15 @@ const refuseRemoteWork = async (work: RemoteWork, reason: 'refused' | 'cancelled
 // and records it locally. A channel failure leaves the work queued here (the peer holds the ref and
 // can take it when it comes back); a refusal from the peer (unpaired, invalid) rejects so the leader
 // sees it instead of a local queue.
+// FR-03/HC-02: the project paths a paired node declares over the peer whitelist's `projects.list`.
+// Only paths ride back; the team editor uses them to choose a remote member's `repoPath`.
+const peerProjects = async (peerId: string): Promise<string[]> => {
+  const transport = await peerChannels.channel(peerId)
+  await transport.connect(peerId)
+  const listed = await transport.call('projects.list', {})
+  return Array.isArray(listed) ? listed.filter((item): item is string => typeof item === 'string') : []
+}
+
 const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWorkDispatch): Promise<RemoteWork> => {
   const transport = await peerChannels.channel(peerId)
   try {
@@ -2056,6 +2069,14 @@ const sendTeamOp = async (peerId: string, op: TeamSyncOp): Promise<void> => {
     // A channel or peer failure is the node's state, not the team's: keep the op so the next change
     // or reconnect carries the newest copy / cleanup to the node (RK-08/MC-04).
     queueTeamOp(peerId, op)
+    const reason = error instanceof Rejection ? error.reason : 'offline'
+    const detail = error instanceof Error ? error.message : String(error)
+    // FR-09: a refused or unreachable config push must be visible on the initiator, not just in
+    // core's console — the team editor shows why the remote edit did not land.
+    server?.broadcast('teamSync.pushFailed', {
+      squadId: op.kind === 'push' ? op.team.id : op.squadId,
+      peerId, reason, detail: reason === 'offline' ? undefined : detail.slice(0, 500)
+    })
     console.error(`[antumi-core] team sync ${op.kind} v${op.version} could not reach peer ${peerId}:`, error)
   }
 }
@@ -2088,6 +2109,12 @@ pushSquadSync = (squad: Squad): void => {
     for (const peerId of targets) void sendTeamOp(peerId, { kind: 'push', version, team })
   }
   syncedTargets.set(squad.id, new Set(targets))
+}
+// FR-09/D7: a per-member switch changed on the initiator; repush the team so the executor's copy
+// reflects whether this node may edit that member's agent config.
+const onRemoteEditChanged = (memberId: string): void => {
+  const squad = squadStore.list().find((item) => item.archivedAt === null && item.members.some((member) => member.id === memberId))
+  if (squad) pushSquadSync?.(squad)
 }
 // Revoking trust clears both sides' copies before the channel goes away (FR-09/MC-04/FR-11).
 const onPeerRemoved = async (peerId: string, nodeId: string | null): Promise<void> => {
@@ -2242,7 +2269,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, onRemoteEditChanged)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -2361,7 +2388,9 @@ setInterval(() => {
 }, 60_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
-setInterval(() => wire.prune(), 6 * 60 * 60_000).unref()
+// FR-10/FR-11: the audit trail is kept at least 180 days, then pruned off the read path.
+peerAudit.prune()
+setInterval(() => { wire.prune(); peerAudit.prune() }, 6 * 60 * 60_000).unref()
 // How long it took is what tells a slow machine from a stuck one in a log sent from elsewhere.
 console.log(`[antumi-core] listening on 127.0.0.1:${server.port} (home ${paths.home}) after ${process.uptime().toFixed(1)}s`)
 

@@ -16,6 +16,8 @@ import { RemoteConfigPermissionStore } from './remote-config-permission-store'
 import { SourceService } from './source-service'
 import { createRpcHandlers } from './rpc-handlers'
 import type { Connection } from './rpc-server'
+import { SquadService } from './squad-service'
+import { SquadStore } from './squad-store'
 import { SyncedTeamStore } from './synced-team-store'
 import { TeamSyncService } from './team-sync-service'
 import { teamSyncCleanupTargets } from './team-sync-push'
@@ -25,7 +27,7 @@ import { WorktreeService } from './worktree-service'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-function connection(peer: { peerId: string; nodeId: string; direction: 'initiator' | 'executor' }): Connection {
+function connection(peer?: { peerId: string; nodeId: string; direction: 'initiator' | 'executor' }): Connection {
   return { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {}, peer }
 }
 
@@ -89,17 +91,17 @@ describe('synced team copy lifecycle (FR-09/MC-04)', () => {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
 
-  const handlers = () => createRpcHandlers(
+  const handlers = (squads?: SquadService, onRemoteEditChanged?: (memberId: string) => void) => createRpcHandlers(
     taskService, chats, projects, undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, squads, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, peerService,
     undefined, teamSync, undefined, undefined, undefined, guard,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, onPeerRemoved,
-    undefined, onOwnerRoleSync
+    undefined, onOwnerRoleSync, undefined, onRemoteEditChanged
   )
 
   const team = (fields: Partial<SyncedTeam> = {}): SyncedTeam => SyncedTeam.parse({
@@ -142,6 +144,30 @@ describe('synced team copy lifecycle (FR-09/MC-04)', () => {
     expect(onOwnerRoleSync).not.toHaveBeenCalled()
     expect(h['teamSync.ownerRoleSync'](fields, connection({ peerId: origin.id, nodeId: id(4), direction: 'executor' }))).toEqual({ ok: true })
     expect(onOwnerRoleSync).toHaveBeenCalledWith(fields, origin.id)
+  })
+
+  it('sets the per-member remote-edit switch and repushes the team (FR-09/D7)', async () => {
+    const peer = peerService.add({ name: 'Executor', target: 'dev@exec', autoAccept: false })
+    peerService.confirm({ requestId: peer.id, nodeId: id(4), publicKeyFingerprint: 'fp-exec' })
+    const squadStore = new SquadStore(path.join(root, 'antumi.db'))
+    const squads = new SquadService(squadStore, taskService, chats, { squad: () => {}, run: () => {} })
+    await squads.create({
+      name: 'Delivery', leaderId: id(2), instructions: '',
+      members: [
+        { id: id(2), name: 'Lead', agent: 'claude', capability: 'readOnly', role: 'coordinate' },
+        { id: id(3), name: 'Build', agent: 'claude', capability: 'develop', role: 'implement', nodeId: peer.id }
+      ]
+    })
+    const changed = vi.fn<(memberId: string) => void>()
+    const h = handlers(squads, changed)
+    expect(h['teamSync.permissions']({}, connection())).toEqual([])
+    expect(() => h['teamSync.setRemoteEdit']({ memberId: id(3), peerId: id(9), agentId: null, allow: false }, connection({ peerId: peer.id, nodeId: id(4), direction: 'initiator' }))).toThrow(/不在此节点的团队中/)
+    expect(h['teamSync.setRemoteEdit']({ memberId: id(3), peerId: peer.id, agentId: null, allow: false }, connection({ peerId: peer.id, nodeId: id(4), direction: 'initiator' }))).toEqual({ ok: true })
+    expect(teamSync.canEditRemote(id(3))).toBe(false)
+    expect(h['teamSync.permissions']({}, connection())).toEqual([expect.objectContaining({ memberId: id(3), peerId: peer.id, allowRemoteEdit: false })])
+    expect(changed).toHaveBeenCalledWith(id(3))
+    expect(audit.list({ kind: 'remote_config_edit', peerId: peer.id })).toHaveLength(1)
+    await squads.close()
   })
 
   it('cleans copies before revoking a pairing (MC-04)', async () => {

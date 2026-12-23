@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, type RemoteWorkWait } from '@antumi/protocol'
+import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, PEER_RATE_LIMIT, type RemoteWorkWait } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { PeerStore } from './peer-store'
 import { PeerAuditStore } from './peer-audit-store'
@@ -96,14 +96,15 @@ describe('cross-host wait persistence and settings (FR-04/FR-06, 十节)', () =>
     const settings = new RemoteWorkSettingsStore(file)
     expect(settings.get()).toEqual({
       waitMode: 'wait', approvalWaitTimeoutMs: DEFAULT_APPROVAL_WAIT_MS,
-      queueTimeoutMs: DEFAULT_QUEUE_TIMEOUT_MS, unreachableToleranceMs: DEFAULT_UNREACHABLE_TOLERANCE_MS
+      queueTimeoutMs: DEFAULT_QUEUE_TIMEOUT_MS, unreachableToleranceMs: DEFAULT_UNREACHABLE_TOLERANCE_MS,
+      peerRateLimit: PEER_RATE_LIMIT
     })
-    settings.save({ waitMode: 'autoConfirm', approvalWaitTimeoutMs: 600_000, queueTimeoutMs: 60_000, unreachableToleranceMs: 3_600_000 })
+    settings.save({ waitMode: 'autoConfirm', approvalWaitTimeoutMs: 600_000, queueTimeoutMs: 60_000, unreachableToleranceMs: 3_600_000, peerRateLimit: 120 })
     settings.close()
     const reopened = new RemoteWorkSettingsStore(file)
     expect(reopened.get()).toEqual({
       waitMode: 'autoConfirm', approvalWaitTimeoutMs: 600_000,
-      queueTimeoutMs: 60_000, unreachableToleranceMs: 3_600_000
+      queueTimeoutMs: 60_000, unreachableToleranceMs: 3_600_000, peerRateLimit: 120
     })
     reopened.close()
   })

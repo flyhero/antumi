@@ -69,7 +69,7 @@ import type { PeerConnectionGuard } from './peer-connection-guard'
 import type { RemoteWorkService } from './remote-work-service'
 import type { RemoteWorkSettingsStore } from './remote-work-settings'
 import type { RemoteWorkWaitService } from './remote-work-wait-service'
-import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, type RemoteWaitAnswer, type RemoteWaitKind, type RemoteWaitUpdate, type RemoteWorkWait } from '@antumi/protocol'
+import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, PEER_RATE_LIMIT, type RemoteWaitAnswer, type RemoteWaitKind, type RemoteWaitUpdate, type RemoteWorkWait } from '@antumi/protocol'
 import type { TeamSyncService } from './team-sync-service'
 import type { TerminalService } from './terminal-service'
 import type { ProjectConfigStore } from './project-config'
@@ -271,7 +271,11 @@ export function createRpcHandlers(
   // FR-09/D7: owner edits to role/SOP on their own node ride back to the initiator regardless of
   // the allow-remote-edit switch.
   onOwnerProfileSaved?: (profile: ReturnType<AgentProfileService['save']>) => void,
-  onOwnerRoleSync?: (fields: { squadId: string; memberId: string; role: string }, peerId: string) => void
+  onOwnerRoleSync?: (fields: { squadId: string; memberId: string; role: string }, peerId: string) => void,
+  // FR-03/HC-02: read the project paths a paired node declares via `projects.list`.
+  peerProjects?: (peerId: string) => Promise<string[]>,
+  // FR-09/D7: a per-member remote-edit switch changed, so the initiator re-pushes affected teams.
+  onRemoteEditChanged?: (memberId: string) => void
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -952,23 +956,29 @@ export function createRpcHandlers(
           // One ref per dispatch: a second work for the same member in the same run must open a
           // fresh session, never reuse the terminal record under a fixed `:1` ref.
           ref: `squad:${run.id}:${memberId}:${randomUUID().slice(0, 8)}`, instruction, capability,
-          agent: member.agent, repoPath: squadService().primaryRepoPath(run.id) ?? undefined
+          // FR-03/HC-02: only a path declared by the executor may go over the wire. The
+          // initiator's own primaryRepoPath is never sent to the other node.
+          agent: member.agent, repoPath: member.repoPath ?? undefined
         }
         // Forward first so a validation refusal from the peer rejects to the leader without
         // leaving a work behind. A channel that is simply down is different (FR-06): the work
         // stays queued here under the shared id, and the queue sweep fails it after the timeout
         // so the leader can retry it when the node comes back.
+        let forwarded: RemoteWork | null = null
         try {
-          await forward(member.nodeId, fields)
+          forwarded = await forward(member.nodeId, fields)
         } catch (error) {
           const transient = !(error instanceof Rejection) || ['offline', 'channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)
           if (!transient) throw error
           return remoteWorkAsSquadWork(remoteWorkService().dispatch(fields))
         }
         const work = remoteWorkService().dispatch(fields)
+        // The executor resolves repoPath against its own declared projects; keep that path so the
+        // one-shot branch fetch reads the executor's checkout, not this node's (FR-03/FR-05).
+        if (forwarded.repoPath) remoteWorkService().setRepoPath(work.id, forwarded.repoPath)
         // The leader's agent tool sees this node's record; both nodes hold the same id, so the
         // executor's eventual result finds the record above (FR-03/FR-05).
-        return remoteWorkAsSquadWork(work)
+        return remoteWorkAsSquadWork(remoteWorkService().get(work.id))
       }
       return squadService().dispatch(id, memberId, instruction, capability, retryOf, scope, workspace)
     },
@@ -1093,6 +1103,12 @@ export function createRpcHandlers(
     // time; the export hands over everything held. Local-only — never a PEER_METHOD, never a phone.
     'peers.audit': ({ kind, peerId, since }) => peerService().auditList({ kind, peerId, since }),
     'peers.auditExport': () => peerService().auditExport(),
+    // FR-03/HC-02: the remote node's declared project paths, read over the peer whitelist's
+    // `projects.list`. Paths only — never the initiator's own checkout, never credentials.
+    'peers.projects': async ({ peerId }) => {
+      if (!peerProjects) throw new Rejection('channel-unavailable', '节点通道不可用')
+      return peerProjects(peerId)
+    },
     // Cross-host work (feature federated-squads, FR-03/FR-05/FR-06). The leader dispatches a
     // member's work to the node it is on; the executor takes it under its ref, once. Every call
     // passes the guard first (FR-07/FR-10): the per-minute ceiling, the replay check and the
@@ -1261,7 +1277,7 @@ export function createRpcHandlers(
       }
       return waitHooks.waits.answer(workId)
     },
-    'remoteSettings.get': () => waitHooks?.settings?.get() ?? { waitMode: 'wait', approvalWaitTimeoutMs: DEFAULT_APPROVAL_WAIT_MS, queueTimeoutMs: DEFAULT_QUEUE_TIMEOUT_MS, unreachableToleranceMs: DEFAULT_UNREACHABLE_TOLERANCE_MS },
+    'remoteSettings.get': () => waitHooks?.settings?.get() ?? { waitMode: 'wait', approvalWaitTimeoutMs: DEFAULT_APPROVAL_WAIT_MS, queueTimeoutMs: DEFAULT_QUEUE_TIMEOUT_MS, unreachableToleranceMs: DEFAULT_UNREACHABLE_TOLERANCE_MS, peerRateLimit: PEER_RATE_LIMIT },
     'remoteSettings.save': (patch) => {
       if (!waitHooks?.settings) throw new Rejection('remote-settings-unavailable')
       return waitHooks.settings.save(patch)
@@ -1290,6 +1306,14 @@ export function createRpcHandlers(
       return OK
     },
     'teamSync.list': () => teamSyncService().list(),
+    'teamSync.permissions': () => teamSyncService().listPermissions(),
+    'teamSync.setRemoteEdit': ({ memberId, peerId, agentId, allow }) => {
+      const squad = squads?.list().find((item) => item.members.some((member) => member.id === memberId && member.nodeId === peerId))
+      if (!squad) throw new Rejection('not-allowed', '该成员不在此节点的团队中')
+      teamSyncService().setRemoteEditPermission(memberId, peerId, agentId, allow)
+      onRemoteEditChanged?.(memberId)
+      return OK
+    },
     'webhooks.list': () => webhookService().list(),
     'webhooks.save': async (input) => { await webhookService().save(input); return OK },
     'webhooks.delete': async ({ id }) => { await webhookService().delete(id); return OK },

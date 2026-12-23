@@ -68,7 +68,7 @@ import { TaskCall, TaskCallBrief, TaskCallMessageText, TaskCallTitle } from './t
 import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, PeerSeqFields, Peers, PeerStatus } from './peer'
 import { RemoteWork, RemoteWorkDispatch, RemoteWorkResult } from './remote-work'
 import { RemoteWaitAnswer, RemoteWaitUpdate, RemoteWorkSettings, RemoteWorkSettingsInput, RemoteWorkWait } from './remote-work-wait'
-import { SyncedTeam, SyncedTeamCopy } from './team-sync'
+import { RemoteConfigPermission, SyncedTeam, SyncedTeamCopy } from './team-sync'
 import { Squad, SquadFields, SquadRun, SquadWork, SquadPlanRef } from './squad'
 import { KnowledgeFolder, KnowledgeVault } from './knowledge'
 import { CommitSha, LocalSkillFolder, RecommendedSkillRepo, SkillActivation, SkillRepo, SkillRepoId, SkillSearchResult, SkillUpdateCheck } from './skills'
@@ -588,6 +588,9 @@ export const rpcMethods = {
   // time; the export hands over everything held. Local-only — never added to PEER_METHODS.
   'peers.audit': { params: z.object({ kind: z.enum(PEER_AUDIT_KINDS).optional(), peerId: z.string().uuid().optional(), since: z.number().optional() }), result: PeerAuditEvents },
   'peers.auditExport': { params: z.object({}), result: PeerAuditEvents },
+  // The project paths a paired node declares over the peer whitelist's `projects.list` (FR-03/HC-02).
+  // Local-only: paths only, no project identity or credentials; never added to PEER_METHODS.
+  'peers.projects': { params: z.object({ peerId: z.string().uuid() }), result: z.array(z.string().trim().min(1).max(2000)) },
   // Cross-host work (feature federated-squads, FR-03/FR-06): the leader dispatches a member's work
   // to the node it is on; the executor takes it under its ref, once.
   'remoteWorks.dispatch': { params: RemoteWorkDispatch.extend(PeerSeqFields), result: RemoteWork },
@@ -631,6 +634,10 @@ export const rpcMethods = {
   // initiator regardless of the allow-remote-edit switch.
   'teamSync.ownerRoleSync': { params: z.object({ squadId: z.string().uuid(), memberId: z.string().uuid(), role: z.string().max(2000) }).extend(PeerSeqFields), result: Ok },
   'teamSync.list': { params: z.object({}), result: z.array(SyncedTeamCopy) },
+  // FR-09/D7: the per-member remote-edit switches and the initiator's entry to change one.
+  // Local-only — never in PEER_METHODS or MOBILE_METHODS; the owner has no revoke switch.
+  'teamSync.permissions': { params: z.object({}), result: z.array(RemoteConfigPermission) },
+  'teamSync.setRemoteEdit': { params: z.object({ memberId: z.string().uuid(), peerId: z.string().uuid(), agentId: z.string().uuid().nullable(), allow: z.boolean() }), result: Ok },
   'squadCalls.dispatch': { params: ConversationRef.extend({ squadId: z.string().uuid(), instruction: z.string().trim().min(1).max(20000), ref: z.string().min(1).max(200), images: z.array(AttachmentId).max(MAX_TASK_IMAGES).optional(), permissionMode: DelegationMode.optional() }), result: SquadCall },
   'squadCalls.list': { params: ConversationRef.extend({ read: z.boolean().optional() }), result: z.array(SquadCall) },
   'squadCalls.cancel': { params: ConversationRef.extend({ callId: z.string().uuid() }), result: SquadCall },
@@ -1871,6 +1878,9 @@ export const rpcNotifications = {
   'remoteWaits.changed': z.object({ wait: RemoteWorkWait }),
   // A team's synced copy changed on this node: a newer version arrived, or one was dropped (FR-09).
   'teamSync.changed': z.union([z.object({ copy: SyncedTeamCopy }), z.object({ removed: z.string().uuid() })]),
+  // FR-09: a push refused by the executor (config conflict, widened permission, disallowed field)
+  // or undeliverable. The initiator shows why the remote config edit did not land.
+  'teamSync.pushFailed': z.object({ squadId: z.string().uuid(), peerId: z.string().uuid().optional(), reason: z.string().max(200), detail: z.string().max(500).optional() }),
   'squads.changed': z.object({ squad: Squad }),
   'squads.runChanged': z.object({ run: SquadRun }),
   'discussions.changed': z.object({ discussion: Discussion }),

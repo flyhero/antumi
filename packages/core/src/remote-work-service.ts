@@ -79,6 +79,17 @@ export class RemoteWorkService {
   get(id: string): RemoteWork { return this.works.get(id) }
   forRef(squadRunId: string, ref: string): RemoteWork | null { return this.works.forRef(squadRunId, ref) }
 
+  // The executor resolves `repoPath` against its own declared projects (FR-03/HC-02). Keep that
+  // path on the initiator's record too, so the one-shot branch fetch reads the executor's checkout
+  // rather than the initiator's own (FR-05).
+  setRepoPath(id: string, repoPath: string | undefined): RemoteWork {
+    const existing = this.works.get(id)
+    if (!repoPath || existing.repoPath === repoPath) return existing
+    const updated = this.works.patch(id, { repoPath })
+    this.onChanged(updated)
+    return updated
+  }
+
   // A retry replaces a settled work under the same ref, pointing at the one it replaces (FR-06). At
   // most three retries: the first attempt and three more, never a fourth retry.
   retry(id: string): RemoteWork {

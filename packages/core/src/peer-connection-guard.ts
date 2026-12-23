@@ -6,7 +6,7 @@ import { Rejection } from './rejection'
 export type PeerConnectionGuardOptions = {
   now?: () => number
   // The per-minute call ceiling (FR-10): the protocol's default, or the node's own setting.
-  rateLimit?: number
+  rateLimit?: number | (() => number)
 }
 
 // One inbound call a paired node made, as the guard sees it (FR-07/FR-10). The ref and the run are
@@ -29,11 +29,13 @@ export type PeerCall = {
 export class PeerConnectionGuard {
   private readonly now: () => number
   private readonly limited: (peerId: string) => () => boolean
-  private readonly limit: number
+  private readonly limit: () => number
 
   // Highest accepted sequence per peer, for the replay check (FR-10). In memory only: a restart
   // resets the sender to 0, and pre-restart frames are rejected by their older timestamp.
   private readonly sequences = new Map<string, PeerSequenceState>()
+  // Consecutive refusals per peer (FR-10): a burst is an alarm in the node-activity trail.
+  private readonly consecutive = new Map<string, number>()
 
   constructor(
     private readonly peers: PeerStore,
@@ -41,7 +43,8 @@ export class PeerConnectionGuard {
     options: PeerConnectionGuardOptions = {}
   ) {
     this.now = options.now ?? Date.now
-    this.limit = options.rateLimit ?? PEER_RATE_LIMIT
+    const limit = options.rateLimit ?? PEER_RATE_LIMIT
+    this.limit = typeof limit === 'function' ? limit : () => limit
     // One window per peer, so a peer's ceiling is its own and does not leak to another.
     const windows = new Map<string, () => boolean>()
     this.limited = (peerId: string) => {
@@ -81,13 +84,16 @@ export class PeerConnectionGuard {
       throw new Rejection('node-id-mismatch', '通道节点身份与配对记录不一致')
     }
     if (this.limited(call.peerId)()) {
-      this.trail(call, 'rate_limited', { method: call.method, reason: 'rate-limited' })
+      const streak = (this.consecutive.get(call.peerId) ?? 0) + 1
+      this.consecutive.set(call.peerId, streak)
+      this.trail(call, 'rate_limited', { method: call.method, reason: 'rate-limited', consecutive: streak })
       throw new Rejection('rate-limited', '调用过于频繁，请稍后再试')
     }
     if (call.ref !== undefined && call.squadRunId !== undefined && call.taken?.has(`${call.squadRunId}:${call.ref}`)) {
       this.trail(call, 'replay_refused', { method: call.method, reason: 'replay', ref: call.ref })
       throw new Rejection('replay-refused', '该派活已被受理，不能重复派发')
     }
+    this.consecutive.delete(call.peerId)
   }
 
   private trail(call: PeerCall, kind: Parameters<PeerAuditStore['record']>[0]['kind'], data: Record<string, unknown>): void {

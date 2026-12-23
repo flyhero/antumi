@@ -405,6 +405,9 @@ export class ConversationService {
   // plan returns to.
   private readonly unattended = new Map<string, UnattendedRun>()
   private readonly scheduledPrompts = new Map<string, Map<string, UnattendedRun>>()
+  // The MCP servers each stage was started with that show only their read-only tools. After a restart
+  // it is empty, and a run nobody watches has them refused.
+  private readonly readOnlyMcp = new Map<string, readonly string[]>()
   // Requests already answered that way, which the next items may still show as open.
   private readonly autoAnswered = new Set<string>()
   // Questions such a run's agent asked, waiting a while for the user before Antumi answers them
@@ -587,7 +590,7 @@ export class ConversationService {
     this.pluginTools = provider
   }
   private onlyReads(conversation: Conversation, stage: ConversationStage): boolean {
-    return Boolean(conversation.discussionId || workspaceReadOnlyFor(conversation) || stage.planOnly)
+    return Boolean(conversation.discussionId || workspaceReadOnlyFor(conversation) || stage.planOnly || this.unattendedRun(conversation.id)?.reads)
   }
   // What of the plugins' tools the conversation's running agent may use as things stand; null: none.
   pluginToolUse(id: string): PluginToolUse | null {
@@ -2584,6 +2587,7 @@ export class ConversationService {
         const readOnly = this.onlyReads(current, stage)
         const pluginTools = this.pluginTools?.server(id, { agent, readOnly, selected: current.profile?.mcpServers ?? null })
         userMcp = [...this.userMcpFor?.(agent, readOnly, current.profile?.mcpServers) ?? [], ...(pluginTools ? [pluginTools] : [])]
+        this.readOnlyMcp.set(stage.id, readOnly ? userMcp.map((server) => server.name) : [])
       }
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
@@ -4158,7 +4162,11 @@ export class ConversationService {
 
   // Whether nobody watches the run it is in now: what its agent decides there, the user has not seen.
   isUnattended(id: string): boolean {
-    return this.unattended.has(id) || Boolean(this.automaticInvestigation?.unattended?.(id))
+    return Boolean(this.unattendedRun(id))
+  }
+
+  private unattendedRun(id: string): UnattendedRun | null {
+    return this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id) ?? null
   }
 
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.
@@ -4234,11 +4242,11 @@ export class ConversationService {
   // An automatic investigation is such a run for as long as it owns its conversation, restarts included.
   private answerUnattended(conversationId: string, items: readonly ChatItem[]): void {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
-    const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
+    const run = this.unattendedRun(conversationId)
     if (!run || run.waits) return
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
-      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null)
+      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, this.readOnlyMcp.get(item.stageId))
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (!answer || this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
@@ -4901,6 +4909,7 @@ export class ConversationService {
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
       if (stage) this.stageSignIns.delete(stage.id)
+      if (stage) this.readOnlyMcp.delete(stage.id)
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))
       this.changed(this.store.update(current.id, { sessionId: null }))
     }

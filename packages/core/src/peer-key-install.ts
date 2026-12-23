@@ -103,12 +103,15 @@ function installScript(keyLine: string): string {
 
 // The Windows remote script: the key goes to the user's own authorized_keys, and — Windows OpenSSH
 // reads that file only for non-administrators — to administrators_authorized_keys when the far
-// user is one, whose ACL must hold nothing but SYSTEM and Administrators or sshd ignores the file.
-// The grant is full control, not read-only, so a retry of this very script can add to the file it
-// just locked down. icacls gets SIDs, not account names, so a localized Windows reads them the
-// same way. Every write failure is reported — a swallowed one would print OK while sshd goes on
-// reading a file without the key, and the very next connection would fail as if nothing happened.
-// Exported for the test that runs it under a real PowerShell with redirected paths.
+// user is one. Whether the far user is an administrator is read from the group's member list, not
+// from the session token: an ssh session token can carry the group as deny-only, where IsInRole
+// answers false while sshd's own Match Group administrators still routes the login to the admin
+// file — the key would land in a file nothing reads, and the next connection would fail as if
+// nothing happened. The grant is full control, not read-only, so a retry of this very script can
+// add to the file it just locked down. icacls gets SIDs, not account names, so a localized Windows
+// reads them the same way. Every write failure is reported — a swallowed one would print OK while
+// sshd goes on reading a file without the key. Exported for the test that runs it under a real
+// PowerShell with redirected paths.
 export function windowsInstallScript(keyLine: string): string {
   return [
     `$ErrorActionPreference = 'Stop'`,
@@ -118,12 +121,22 @@ export function windowsInstallScript(keyLine: string): string {
     '$ak = Join-Path $ssh "authorized_keys"',
     'if (-not (Test-Path $ak)) { New-Item -ItemType File -Force -Path $ak | Out-Null }',
     'if (-not (Select-String -Path $ak -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $ak -Value $k }',
-    '$p = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()',
-    'if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {',
-    "  $adm = 'C:\\ProgramData\\ssh\\administrators_authorized_keys'",
-    '  if (-not (Test-Path $adm)) { New-Item -ItemType File -Force -Path $adm | Out-Null }',
-    '  if (-not (Select-String -Path $adm -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $adm -Value $k }',
-    "  icacls $adm /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null",
+    "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+    '$adm = $null',
+    'try {',
+    "  $g = Get-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')) -ErrorAction Stop",
+    "  $adm = [bool]($g | Where-Object { $_.SID.Value -eq $me -or $_.Name -eq (\"$env:COMPUTERNAME\\$env:USERNAME\") })",
+    '} catch {',
+    '  $adm = $null',
+    '}',
+    'if ($null -eq $adm) {',
+    '  $adm = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent().IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+    '}',
+    'if ($adm) {',
+    "  $admfile = 'C:\\ProgramData\\ssh\\administrators_authorized_keys'",
+    '  if (-not (Test-Path $admfile)) { New-Item -ItemType File -Force -Path $admfile | Out-Null }',
+    '  if (-not (Select-String -Path $admfile -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $admfile -Value $k }',
+    "  icacls $admfile /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null",
     '}',
     "Write-Output 'ANTUMI_KEY_OK'"
   ].join('\r\n')

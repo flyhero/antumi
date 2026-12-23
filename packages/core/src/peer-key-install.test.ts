@@ -212,6 +212,9 @@ describe('a Windows far node', () => {
     // full control — read-only would lock the file against this script's own retry.
     expect(script).toContain("$ErrorActionPreference = 'Stop'")
     expect(script).not.toContain('} catch { }')
+    // The admin branch keys off the group's member list, not the session token: a deny-only token
+    // answers IsInRole false while sshd still routes the login to the admin file.
+    expect(script).toContain('Get-LocalGroupMember -SID')
     expect(script).toContain("*S-1-5-32-544:F'")
     expect(script).not.toContain('*S-1-5-32-544:R')
     expect(script).not.toContain('secret-pass')

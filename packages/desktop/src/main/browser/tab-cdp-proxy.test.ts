@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { scaleCdpInputParams } from './tab-cdp-proxy'
+import { EventEmitter } from 'node:events'
+import { afterEach, describe, expect, it } from 'vitest'
+import { WebSocket, type ClientOptions } from 'ws'
+import { scaleCdpInputParams, startTabProxy, type TabProxy } from './tab-cdp-proxy'
 
 describe('scaleCdpInputParams', () => {
   it('scales mouse and drag coordinates without altering wheel deltas', () => {
@@ -28,5 +30,48 @@ describe('scaleCdpInputParams', () => {
     expect(scaleCdpInputParams('Input.dispatchMouseEvent', mouse, 1.5)).toBe(mouse)
     const capture = { format: 'jpeg', clip: { x: 100, y: 200, width: 50, height: 50 } }
     expect(scaleCdpInputParams('Page.captureScreenshot', capture, 0.25)).toBe(capture)
+  })
+})
+
+describe('startTabProxy', () => {
+  let proxy: TabProxy | null = null
+  afterEach(() => { proxy?.close(); proxy = null })
+
+  async function start(): Promise<TabProxy> {
+    const tabDebugger = Object.assign(new EventEmitter(), {
+      isAttached: () => true,
+      attach: () => {},
+      detach: () => {},
+      sendCommand: async () => ({ targetInfo: { targetId: 'main' } })
+    })
+    proxy = await startTabProxy({ id: 7, debugger: tabDebugger, getTitle: () => '', getURL: () => 'about:blank', getUserAgent: () => 'test' })
+    return proxy
+  }
+  const connects = (url: string, options: ClientOptions = {}) => new Promise<boolean>((resolve) => {
+    const socket = new WebSocket(url, options)
+    socket.once('open', () => { resolve(true); socket.close() })
+    socket.once('error', () => resolve(false))
+  })
+
+  it('takes the address it gave out, and no other path', async () => {
+    const { endpoint } = await start()
+    expect(await connects(endpoint)).toBe(true)
+    expect(await connects(new URL('/devtools/browser/guess', endpoint).href)).toBe(false)
+  })
+
+  it('refuses a page: one that sends its origin, or reaches it under a name of its own', async () => {
+    const { endpoint } = await start()
+    expect(await connects(endpoint, { origin: 'https://page.example' })).toBe(false)
+    expect(await connects(endpoint, { headers: { host: `page.example:${new URL(endpoint).port}` } })).toBe(false)
+  })
+
+  it('tells nobody who asks over HTTP where to connect', async () => {
+    const { endpoint } = await start()
+    const { port, pathname } = new URL(endpoint)
+    for (const path of ['/json/version', '/json/version/', '/json', '/']) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`)
+      expect(response.status).toBe(404)
+      expect(await response.text()).not.toContain(pathname.split('/').pop())
+    }
   })
 })

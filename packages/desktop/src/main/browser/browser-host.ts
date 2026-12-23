@@ -24,7 +24,7 @@ import { PLUGIN_PARTITION, pluginPartition, type BrowserEntry, type BrowserMachi
 import type { BrowserPartitions } from './browser-partitions'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { opensAsWindow, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
+import { opensAsWindow, popupTitle, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // Longer than the gate's wait, so a navigation held for the user is not a timeout.
 const NAVIGATION_TIMEOUT_MS = 35_000
@@ -339,6 +339,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
     contents.on('input-event', (_event, input) => {
       if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) emit(tab.host, { event: 'userInput', tabId: tab.id })
     })
+    const nameSite = () => popup.setTitle(popupTitle(contents.mainFrame.origin, contents.getURL()))
+    nameSite()
+    contents.on('did-navigate', nameSite)
+    popup.on('page-title-updated', (event) => event.preventDefault())
     popup.once('ready-to-show', () => { if (!popup.isDestroyed()) popup.show() })
     const contentsId = contents.id
     const entry: Popup = { window: popup, contentsId, tab }

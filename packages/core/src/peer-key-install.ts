@@ -64,16 +64,25 @@ export async function localPublicKey(host: PeerKeyHost): Promise<{ file: string;
   return { file: keyFile, line }
 }
 
+// What a far node said, decoded: a Windows remote answers in its OEM codepage (GBK on zh-CN
+// Windows), so bytes that are not valid UTF-8 get one GBK try before settling for replacement
+// characters — an unreadable reason is no reason at all.
+export function remoteText(raw: Buffer): string {
+  const utf8 = raw.toString('utf8')
+  if (!utf8.includes('\uFFFD')) return utf8
+  try { return new TextDecoder('gbk').decode(raw) } catch { return utf8 }
+}
+
 // One run of a child, its exit and stderr collected. Nothing else of the child is used.
 function exitOf(child: ChildProcess, killAfterMs: number): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve) => {
-    let stderr = ''
+    const chunks: Buffer[] = []
     const timer = setTimeout(() => { child.kill?.() }, killAfterMs)
     const done = (code: number | null) => {
       clearTimeout(timer)
-      resolve({ code, stderr })
+      resolve({ code, stderr: remoteText(Buffer.concat(chunks)) })
     }
-    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+    child.stderr?.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     child.on('error', () => done(null))
     child.on('exit', (code) => done(code))
   })

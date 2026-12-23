@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { installPeerKey, localPublicKey, type PeerKeyHost } from './peer-key-install'
+import { installPeerKey, localPublicKey, remoteText, type PeerKeyHost } from './peer-key-install'
 
 // The installer drives two programs over the host: ssh-keygen when this machine holds no key, and
 // ssh for the one passworded run. A fake host stands in for both, recording what each was given.
@@ -55,6 +55,13 @@ function remoteScriptOf(run: Spawned): string {
   return Buffer.from(encoded, 'base64').toString('utf8')
 }
 
+describe('remoteText', () => {
+  it('keeps valid UTF-8 as is and rescues GBK bytes that would garble', () => {
+    expect(remoteText(Buffer.from('系统找不到指定的路径', 'utf8'))).toBe('系统找不到指定的路径')
+    expect(remoteText(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))).toBe('中文')
+  })
+})
+
 describe('installPeerKey', () => {
   it('generates a key when none exists, then installs it with one passworded ssh run', async () => {
     const host = fakeHost()
@@ -104,6 +111,29 @@ describe('installPeerKey', () => {
     await expect(installPeerKey('bs0@10.0.0.2', 'pw', host)).rejects.toMatchObject({
       reason: 'peer-key-install',
       message: expect.stringContaining('Read-only file system')
+    })
+  })
+
+  it('reads a GBK answer from a Windows remote instead of leaving it garbled', async () => {
+    // "中文" in GBK (cp936); as UTF-8 it is invalid and would come back as replacement characters.
+    const host = fakeHost()
+    host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAExisting me@here\n')
+    host.spawn = (file, args, options) => {
+      host.spawned.push({ file, args, options })
+      const child = new PassThrough() as unknown as ChildProcess
+      const err = new PassThrough()
+      err.end(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
+      child.stderr = err
+      child.kill = () => true
+      child.on = ((event: string, handler: (...rest: unknown[]) => void) => {
+        if (event === 'exit') setImmediate(() => (handler as (code: number) => void)(1))
+        return child
+      }) as ChildProcess['on']
+      return child
+    }
+    await expect(installPeerKey('bs0@10.0.0.2', 'pw', host)).rejects.toMatchObject({
+      reason: 'peer-key-install',
+      message: expect.stringContaining('中文')
     })
   })
 

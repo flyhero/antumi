@@ -126,6 +126,13 @@ export class AgentProfileStore {
     ).all()
     return rows.map((row) => String(row.parent_id))
   }
+  // Counted in the database: a finished call carries its whole result.
+  finishedCalls(profileId: string): number {
+    const row = this.db.prepare(
+      "SELECT COUNT(*) AS n FROM agent_calls WHERE json_extract(data, '$.state') = 'completed' AND json_extract(data, '$.profile.id') = ?"
+    ).get(profileId)
+    return Number(row?.n ?? 0)
+  }
   underwayCalls(): AgentCall[] {
     const rows = this.db.prepare(
       `SELECT data FROM agent_calls WHERE json_extract(data, '$.state') IN ('starting', 'running', 'awaiting') ORDER BY rowid`

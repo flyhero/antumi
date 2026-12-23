@@ -5902,6 +5902,16 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .session-import-badge.updated { background: var(--accent-bg); color: var(--accent); }
 .session-import-actions { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--border); background: var(--surface); }
 
+.session-import-folder-toggle:disabled { cursor: default; }
+.session-import-folder-toggle:disabled > svg { visibility: hidden; }
+.workbench-setup { align-items: flex-start; }
+.workbench-setup-text { flex: 1; min-width: 0; }
+.workbench-setup-text .session-import-badge { margin-left: 8px; }
+.workbench-setup-text pre { margin: 4px 0; padding: 8px 12px; max-height: 160px; overflow: auto; border-radius: var(--radius-xs); background: var(--fill-2); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workbench-setup-text p { margin: 0; font-size: 12px; }
+.workbench-all-sessions { display: inline-flex; align-items: center; gap: 8px; }
+.workbench-all-sessions input { accent-color: var(--accent); }
+
 .provider-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .provider-preset { display: flex; flex-direction: column; min-width: 0; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); text-align: left; cursor: pointer; }
 /* A vendor's mark in its own colour, the one colour a preset card carries. */
@@ -11311,10 +11321,14 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 
 /* Sharing the usage: the picture at 70% of its layout size, and what goes on it. The card's own
    sheet is share-card.css. */
-.usage-share-dialog { width: min(720px, calc(100vw - 32px)); }
+/* .modal: a page's own rule for its children (.agents-page > *) would widen it otherwise. */
+.modal.usage-share-dialog { width: min(720px, calc(100vw - 32px)); }
 .usage-share-dialog .modal-body { max-height: calc(100vh - 34px); overflow-y: auto; }
 .usage-share { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; }
 .usage-share-preview { width: 378px; height: 504px; overflow: hidden; border-radius: var(--radius-lg); box-shadow: 0 0 0 1px var(--border-2); }
+.usage-share-preview[data-shape='story'] { width: 283px; }
+.usage-share-preview[data-shape='story'] > .poster { transform: scale(0.525); transform-origin: 0 0; }
+.usage-share-preview > .poster,
 .usage-share-preview > .share-card { transform: scale(0.7); transform-origin: 0 0; }
 .usage-share-options { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .usage-share-options .muted { margin: 0; font-size: 12px; line-height: 1.6; }

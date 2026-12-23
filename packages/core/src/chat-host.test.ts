@@ -1238,6 +1238,24 @@ describe('ChatHost', () => {
     }
   })
 
+  it('says which mode a start that ran out of time was waiting for', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+      const { sessionId } = await daemon.request('spawnPipe', { command: 'opencode', args: [], cwd: '/work/repo', env: {} })
+      daemon.deliver = (event) => { if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data) }
+      const stage: ChatStage = { ...STAGE, agent: 'opencode', options: { ...STAGE.options, allowBypass: true, preferred: { permissionMode: 'bypass' } } }
+      const opening = host.open(stage, sessionId, 0, true).catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(0)
+      daemon.emit(sessionId, { id: 'opencode-init', result: { protocolVersion: 1 } })
+      daemon.emit(sessionId, { id: 'opencode-session', result: { sessionId: 'ses', configOptions: [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: 'build', options: [{ value: 'build', name: 'Build' }] }] } })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await opening).toMatchObject({ reason: 'chat-start-timeout', message: expect.stringContaining('permissionMode: bypass') })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('lets a per-agent startup timeout override the adapter default', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {

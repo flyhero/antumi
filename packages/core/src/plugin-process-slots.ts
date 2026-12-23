@@ -5,7 +5,7 @@ import { SourceError } from './source-error'
 // what a page (4), a message being sent (3) and the menus beside them ask for at once fits without waiting.
 export const MAX_PLUGIN_PROCESSES = 12
 // One more than events and schedules may take (MAX_EVENT_PROCESSES), so they never hold up every
-// source but while plugins' quotas are read too (two at most, every 15 minutes); the other 7 are
+// source but while plugins' quotas are read too (two at most, every 5 minutes or less often); the other 7 are
 // always there for whoever is waiting.
 export const MAX_BACKGROUND_PROCESSES = 5
 

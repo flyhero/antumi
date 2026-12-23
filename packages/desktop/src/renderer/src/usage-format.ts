@@ -47,6 +47,7 @@ function oddLength({ kind, kindFromLength, windowMinutes }: UsageWindow): string
 }
 
 export function windowLabel(window: UsageWindow): string {
+  if (window.label) return window.model ? `${window.model} ${window.label}` : window.label
   if (window.kind === 'session' && !window.kindFromLength) {
     return '5h'
   }

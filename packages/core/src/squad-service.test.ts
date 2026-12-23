@@ -1728,6 +1728,32 @@ describe('squad execution', () => {
       await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-work-not-retryable', message: expect.stringContaining('已经结束') })
     })
 
+    it('deletes a task cleanly after handing off a member work that reuses its conversation', async () => {
+      const { member } = await failedBuild()
+      complete(chats.get(leaderId()).sessionId!, 'waiting')
+      await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+      const handed = await squads.handoffMember(member, 'codex', {}, 'Claude ran out of credits')
+      expect(handed.works.map((work) => work.conversationId)).toEqual([member, member])
+
+      await expect(service.delete(taskId)).resolves.toBeUndefined()
+      expect(store.runs(taskId)).toEqual([])
+      expect(() => service.get(taskId)).toThrow(/no task/)
+      expect(() => chats.get(member)).toThrow()
+    })
+
+    it('tolerates an already-missing member conversation when removing a task, but surfaces non-missing delete errors', async () => {
+      const { member } = await failedBuild()
+      const busy = vi.spyOn(chats, 'delete').mockRejectedValueOnce(new Rejection('chat-busy'))
+      await expect(squads.remove(taskId)).rejects.toMatchObject({ reason: 'chat-busy' })
+      expect(store.runs(taskId)).toHaveLength(1)
+      busy.mockRestore()
+
+      await chats.delete(member)
+      await expect(service.delete(taskId)).resolves.toBeUndefined()
+      expect(store.runs(taskId)).toEqual([])
+      expect(() => service.get(taskId)).toThrow(/no task/)
+    })
+
     describe('a member that is a saved agent', () => {
       const servers = { claude: ['docs', 'search'], codex: ['docs'] } as Record<string, string[] | undefined>
       async function savedBuild(mode: 'ask' | 'acceptEdits' = 'acceptEdits') {

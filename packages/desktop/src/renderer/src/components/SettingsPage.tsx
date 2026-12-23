@@ -8,7 +8,7 @@ import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
-import { openProjectCodingRules, perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported } from '../core-store'
+import { openProjectCodingRules, perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useWorkbenchImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported } from '../core-store'
 import { MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
 import { renameProject } from '../project-names'
 import { ProjectColorPicker } from './ProjectColorPicker'
@@ -68,6 +68,7 @@ import { WORKBUDDY_PLUGINS_TAB } from './WorkbuddyPlugins'
 import { McpSettingsSection } from './McpSettingsSection'
 import { ConfigTransferSettings } from './ConfigTransferSettings'
 import { SessionImportSettings } from './SessionImportSettings'
+import { WorkbenchImportSettings } from './WorkbenchImportSettings'
 import { ArchivedConversationSettings } from './ArchivedConversationSettings'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
@@ -816,7 +817,8 @@ type Section = SettingsPanel & {
   group: string
   Icon: () => ReactElement
   tabs?: readonly SettingsPanel[]
-  action?: SettingsPanel
+  // A page the section's heading opens; back names the way out of it.
+  action?: SettingsPanel & { back: string }
   // Parts of the page that search and links reach by their own id (settings-search.ts).
   rows?: readonly SettingsPanel[]
 }
@@ -1150,12 +1152,23 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
 }))
 
 // Sessions the agents ran in a terminal, taken in as conversations.
-const SESSION_IMPORT_PANEL: SettingsPanel = localized(() => ({
+const SESSION_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
   id: 'session-import',
   title: t('SettingsPage.sessionImport'),
   description: t('SettingsPage.sessionImportDescription'),
   keywords: [t('SettingsPage.sessionImport'), t('SettingsPage.import'), t('BrowserPanel.conversation'), t('SettingsPage.terminal'), 'import', 'session', 'resume', 'terminal', 'cli', ...AGENT_KINDS],
+  back: t('SettingsPage.backToConversations'),
   Body: SessionImportSettings
+}))
+
+// Projects, their setups and sessions kept in another app that runs agents.
+const WORKBENCH_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
+  id: 'workbench-import',
+  title: t('WorkbenchImport.title'),
+  description: t('WorkbenchImport.description'),
+  keywords: [t('WorkbenchImport.title'), t('SettingsPage.import'), 'import', 'migrate', 'migration', '迁移', 'orca', 't3', 't3 code'],
+  back: t('WorkbenchImport.back'),
+  Body: WorkbenchImportSettings
 }))
 
 // On a core that keeps them: third-party coding plans agents can run on; it follows 账号.
@@ -1296,6 +1309,7 @@ export function SettingsPage() {
   const mcp = useMcpServersSupported()
   const configTransfer = useConfigTransferSupported()
   const sessionImport = useSessionImportSupported()
+  const workbenchImport = useWorkbenchImportSupported()
   const archive = useConversationArchiveSupported()
   const isolation = useHistoryIsolationShown()
   const modelProviders = useModelProvidersSupported()
@@ -1319,9 +1333,10 @@ export function SettingsPage() {
     const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (pet || section.id !== 'pet'))
       .flatMap((section) => {
         if (section.id === 'keyboard-shortcuts') return [section, generalSection(loginItem, closeBehavior, storage)]
-        if (section.id === 'projects' && codingRules) return [{
+        if (section.id === 'projects') return [{
           ...section,
-          tabs: [{ ...section, title: t('SettingsPage.projectList') }, CODING_RULES_PANEL]
+          ...(codingRules ? { tabs: [{ ...section, title: t('SettingsPage.projectList') }, CODING_RULES_PANEL] } : {}),
+          ...(workbenchImport ? { action: WORKBENCH_IMPORT_PANEL } : {})
         }]
         if (section.id === 'agents') {
           const agents = agentProxy ? {
@@ -1369,7 +1384,7 @@ export function SettingsPage() {
         return [section]
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(webAccess ? [WEB_ACCESS_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, webAccess, pet, voice, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
+  }, [sources, browser, phones, webAccess, pet, voice, storage, knowledge, skills, mcp, configTransfer, sessionImport, workbenchImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'
@@ -1467,7 +1482,7 @@ export function SettingsPage() {
                   <h2 id={`settings-${active.id}`}>{actionOpen ? panel?.title : active.title}</h2>
                   {action && (
                     <button type="button" className="button" onClick={() => select(actionOpen ? active.id : action.id)}>
-                      {actionOpen ? t('SettingsPage.backToConversations') : action.title}
+                      {actionOpen ? action.back : action.title}
                     </button>
                   )}
                 </div>

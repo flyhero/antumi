@@ -71,7 +71,7 @@ export type PluginToolFields = PluginCallFields & { conversationId: string | und
 // it. The text returned, or thrown as an error, is what the agent reads.
 export type PluginToolHandler = (args: PluginToolArgs, context: PluginToolFields) => string | PluginToolResult | Promise<string | PluginToolResult>
 export type PluginTools = Record<string, PluginToolHandler>
-// A quota Antumi reads every 15 minutes, by its id: what is left now, as plan windows, a balance or both.
+// A quota Antumi reads every 15 minutes, or when the last reading asked (nextReadMinutes), by its id: what is left now, as plan windows, a balance or both.
 export type PluginQuotaHandler = (context: PluginCallFields) => PluginQuotaReading | Promise<PluginQuotaReading>
 export type PluginQuotas = Record<string, PluginQuotaHandler>
 // A daily check-in, by its id. Each runs in a process of its own, so they share only what is stored.

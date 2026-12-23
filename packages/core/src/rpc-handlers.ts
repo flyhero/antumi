@@ -102,6 +102,7 @@ import type { McpServerStore } from './mcp-servers'
 import { modelProvidersFor, type ModelProviderStore } from './model-providers'
 import type { AgentAccountStore } from './agent-accounts'
 import type { SessionImports } from './session-imports'
+import { WorkbenchImports } from './workbench-imports'
 import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { ProjectStar } from './project-star'
@@ -604,6 +605,11 @@ export function createRpcHandlers(
     if (!sessionImports) throw new Rejection('session-import-unavailable')
     return sessionImports
   }
+  const workbenches = sessionImports && projectConfigs ? new WorkbenchImports(projects, projectConfigs, sessionImports) : null
+  const workbenchImports = () => {
+    if (!workbenches) throw new Rejection('session-import-unavailable')
+    return workbenches
+  }
   const ccSwitchImport = modelProviders ? new CcSwitchImport(modelProviders) : null
   const ccSwitchImporter = () => {
     if (!ccSwitchImport) throw new Rejection('model-providers-unavailable')
@@ -741,6 +747,7 @@ export function createRpcHandlers(
         })
       })
     },
+    'agentProfiles.finishedCalls': ({ id }) => ({ count: profileService().finishedCalls(id) }),
     'agentProfiles.available': ({ id }) => profileService().available(id),
     'agentMemories.list': ({ profileId }) => memoryService().list(profileId),
     'agentMemories.save': ({ profileId, id, text, project }) => memoryService().save(profileId, text, project, id),
@@ -805,6 +812,7 @@ export function createRpcHandlers(
     'squads.update': ({ id, ...fields }) => squadService().update(id, fields),
     'squads.archive': ({ id, archived }) => squadService().archive(id, archived),
     'squads.activeRuns': () => squadService().activeRuns(),
+    'squads.finishedWorks': ({ id }) => squadService().finishedWorks(id),
     'squads.runs': ({ id }) => squadService().runs(id),
     'squads.start': ({ id, squadId, plan, planFirst, permissionMode, allowBypass }) => squadService().start(id, allowBypass, { permissionMode }, squadId, plan, planFirst),
     'squads.control': ({ id, action }) => squadService().control(id, action),
@@ -1012,6 +1020,9 @@ export function createRpcHandlers(
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
     'sessionImports.list': async () => ({ sessions: await imports().list(), warnings: imports().diagnostics() }),
+    'workbenchImports.detect': () => workbenchImports().detect(),
+    'workbenchImports.preview': ({ id }) => workbenchImports().preview(id),
+    'workbenchImports.import': ({ id, projects: paths, setups }) => workbenchImports().import(id, paths, setups),
     'sessionImports.import': async ({ sessions }) => ({ conversations: await imports().import(sessions) }),
     'modelProviders.previewCcSwitch': ({ directory }) => ccSwitchImporter().preview(directory),
     'modelProviders.importCcSwitch': ({ token, ids }) => ccSwitchImporter().import(token, ids),

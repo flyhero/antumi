@@ -30,6 +30,7 @@ export function DiscussionProfilePicker({ value, taken, disabled, placement = 'b
       placeholder={t('AgentProfiles.customMember')}
       placement={placement}
       disabled={disabled}
+      search={offered.length > 1 ? { label: t('ChatPicker.searchAgents'), empty: t('ChatPicker.noMatchingAgents') } : undefined}
       options={[
         { value: '', label: t('AgentProfiles.customMember') },
         ...(unavailable ? [{ value, label: current?.name ?? t('DiscussionDraft.profileUnavailable'), disabled: true }] : []),

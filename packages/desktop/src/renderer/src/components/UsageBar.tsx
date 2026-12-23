@@ -13,6 +13,7 @@ import {
   tightestWindow,
   usageAccount,
   usagePresentable,
+  usageWindowKey,
   windowPace,
   usageLevel,
   type AgentAccount,
@@ -531,7 +532,7 @@ function UsageCard({ usage, accounts, accountLabel, now, advice, alternative, sh
       {usage.subscription && <UsageFact label={t('AgentAccounts.subscription')} value={subscriptionText(usage.subscription)} />}
       {usage.windows.map((window) => (
         <UsageWindowRow
-          key={`${window.kind}-${window.windowMinutes}-${window.model}`}
+          key={usageWindowKey(window)}
           window={window}
           now={now}
           display={display}
@@ -569,7 +570,7 @@ function SegmentWindows({ windows }: { windows: readonly UsageWindow[] }) {
         </span>
       )}
       {windows.map((window, index) => (
-        <span key={`${window.kind}-${window.windowMinutes}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
+        <span key={usageWindowKey(window)} className="usage-window" data-level={usageLevel(window.usedPercent)}>
           {index > 0 && <span className="usage-separator">·</span>}
           {windowLabel(window)} {percentText(window, display)}
         </span>
@@ -701,7 +702,7 @@ function PlanUsageSegment({ name, mark, usage, now, quota }: { name: string; mar
           {usage.wallet?.toppedUp && <UsageFact label={t('UsageBar.toppedUpBalance')} value={usage.wallet.toppedUp} />}
           {usage.wallet?.granted && <UsageFact label={t('UsageBar.grantedBalance')} value={usage.wallet.granted} />}
           {usage.windows.map((window) => (
-            <UsageWindowRow key={`${window.kind}-${window.windowMinutes}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
+            <UsageWindowRow key={usageWindowKey(window)} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
           ))}
           {quota && checkin && <PluginCheckinRow quota={quota} checkin={checkin} place="card" actions={pinned} onManage={close} />}
         </UsageCardFrame>,

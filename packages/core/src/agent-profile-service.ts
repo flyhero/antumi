@@ -95,6 +95,7 @@ export class AgentProfileService {
   list(): AgentProfile[] { return this.store.list() }
   // The profile as saved, archived or not; null for an id nothing was saved under: what a direct
   // call runs as has an id too, made up for that call.
+  finishedCalls(id: string): number { return this.store.finishedCalls(id) }
   saved(id: string): AgentProfile | null { return this.store.find(id) }
   get(id: string): AgentProfile {
     const profile = this.store.get(id)

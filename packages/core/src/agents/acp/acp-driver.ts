@@ -182,6 +182,8 @@ export class AcpDriver implements ChatDriver {
   private readonly initial = new Map<string, unknown>()
   private initialChoices: Array<{ option: ChatOption; value: string }> = []
   private deferredChoices: Array<{ option: ChatOption; value: string }> = []
+  // The start's mode, not listed yet (AcpDialect.lateModes): first of initialChoices until it is.
+  private awaitedMode: string | null = null
   private readonly kept = new Map<string, unknown>()
   // Kept whole for plan reviews; the displayed unified diff may have been clipped.
   private readonly fileContents = new Map<string, string>()
@@ -461,12 +463,13 @@ export class AcpDriver implements ChatDriver {
     return method === 'session/update' || (method !== undefined && id !== undefined) || (id !== undefined && (String(id).startsWith(this.id('prompt-')) || String(id).startsWith(this.id('steer-')))) ? 'turn' : null
   }
 
-  ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && !this.startError && !this.exited }
+  ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && this.awaitedMode === null && !this.startError && !this.exited }
   catalogComplete(): boolean {
     return this.catalogOnly && (this.dialect.models ? this.modelsRead : this.ready() && this.probeModels.length === 0)
   }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
   permanentFailure(): boolean { return this.startPermanent && this.startError !== null }
+  startWaitsFor(): string | null { return this.awaitedMode === null ? null : `${this.name} 没有提供 permissionMode: ${this.awaitedMode}` }
   private failStart(message: string, permanent = false): void {
     this.startError = message
     if (permanent) this.startPermanent = true
@@ -1256,6 +1259,13 @@ export class AcpDriver implements ChatDriver {
   // an older log where a prompt or manual config change was already sent before model setup).
   // Only asyncLoadModels dialects defer them; the rest keep their initial choices as before.
   private clearDeferredInitial(): void {
+    // Nothing is sent while a start waits for its mode: this is a log the conversation had gone on
+    // from in another mode, the one now chosen having been picked later in it.
+    if (this.awaitedMode !== null) {
+      this.awaitedMode = null
+      this.initialChoices = []
+      this.publishConfig()
+    }
     if (!this.dialect.asyncLoadModels) return
     this.deferredChoices = []
     this.initialChoices = this.initialChoices.filter((choice) => choice.option !== 'model' && choice.option !== 'effort')
@@ -1265,7 +1275,13 @@ export class AcpDriver implements ChatDriver {
     }
   }
 
+  private modeListed(value: string): boolean {
+    const mode = this.config.find((entry) => entry.category === 'mode')
+    return Boolean(mode && valuesOf(mode).some((entry) => entry.value === this.nativeMode(value)))
+  }
+
   private nextInitial(at: number): void {
+    this.awaitedMode = null
     if (this.deferredChoices.length && this.config.some((entry) => entry.category === 'model')) {
       this.initialChoices.push(...this.deferredChoices.splice(0))
     }
@@ -1280,6 +1296,13 @@ export class AcpDriver implements ChatDriver {
         const current = this.antumiMode(this.current('permissionMode') ?? '')
         if (current !== 'plan' && current !== this.readOnlyPermissionMode()) continue
         value = 'ask'
+      }
+      if (option === 'permissionMode' && this.dialect.lateModes && this.hasMode(value) && !this.modeListed(value)) {
+        this.initialChoices.unshift(choice)
+        this.awaitedMode = value
+        // The mode it is in meanwhile is not the conversation's: reported, it would be remembered.
+        this.state.set({ permissionMode: null })
+        return
       }
       // Dialects with asyncLoadModels publish their model catalog in a follow-up config_option_update
       // right after session/load; wait for it instead of dropping saved model/effort choices.
@@ -1400,7 +1423,7 @@ export class AcpDriver implements ChatDriver {
     this.publishConfig()
     if (this.setup && this.deferredChoices.length && !this.turn && !this.changing() && this.config.some((entry) => entry.category === 'model')) {
       this.nextInitial(at)
-    }
+    } else if (this.awaitedMode !== null) this.nextInitial(at)
     this.maybeEnsureContextWindow()
   }
 
@@ -1441,7 +1464,7 @@ export class AcpDriver implements ChatDriver {
     const commanded = Boolean(this.dialect.modeCommand)
     const currentMode = mode ? this.antumiMode(mode.currentValue) : null
     this.state.set({
-      permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto'
+      permissionMode: this.awaitedMode !== null ? null : commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto'
         : currentMode === 'fullAccess' && !this.fullAccessSelected ? null : currentMode,
       permissionModes: commanded ? this.commandModes() : permissionModes,
       model: model?.currentValue ?? null,

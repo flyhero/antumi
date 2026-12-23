@@ -1453,7 +1453,7 @@ export class ChatHost {
 
   private withinStartTimeout(live: Live, started: Promise<void>, timeoutMs: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(this.withSnapshot(live, new Rejection('chat-start-timeout', 'the agent did not start in time'))), timeoutMs)
+      const timer = setTimeout(() => reject(this.withSnapshot(live, new Rejection('chat-start-timeout', live.driver.startWaitsFor?.() ?? 'the agent did not start in time'))), timeoutMs)
       timer.unref()
       started.then(resolve, reject).finally(() => clearTimeout(timer))
     })

@@ -21,6 +21,9 @@ export const opencodeDialect: AcpDialect = {
   name: 'OpenCode',
   idPrefix: 'opencode',
   modes: { ask: 'build', acceptEdits: OPENCODE_AUTO_AGENT, plan: 'plan', readOnly: OPENCODE_READ_ONLY_AGENT, bypass: OPENCODE_BYPASS_AGENT },
+  // It answers session/new after 5 seconds with the agents it has, while a slow network or plugin
+  // still holds up the ones from its config, Antumi's among them.
+  lateModes: true,
   authMethod: 'opencode-login',
   ownMcpOnCommand: true,
   backgroundUpdates: true,

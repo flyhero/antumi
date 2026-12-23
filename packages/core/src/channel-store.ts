@@ -370,6 +370,18 @@ export class ChannelStore {
     this.db.prepare('UPDATE channel_outbox SET state = \'sent\', platform_id = ? WHERE id = ?').run(platformId, id)
   }
 
+  // Whether all of an answer was taken: what was queued as the question ended, not notices before it.
+  answerSent(request: StoredRequest): boolean {
+    return !this.db.prepare("SELECT 1 FROM channel_outbox WHERE request_id = ? AND op IN ('post', 'card') AND state != 'sent' AND created_at >= ? LIMIT 1").get(request.id, request.endedAt)
+  }
+
+  // The reaction a question's message now has from the bot, with the platform's id where it gives one.
+  lastReaction(requestId: string): { emoji: string; id: string | null } | null {
+    const row = this.db.prepare("SELECT * FROM channel_outbox WHERE request_id = ? AND op = 'react' AND state = 'sent' ORDER BY rowid DESC LIMIT 1").get(requestId)
+    const emoji = row ? this.outboxRow(row)?.payload.emoji : null
+    return row && emoji ? { emoji, id: row.platform_id == null ? null : String(row.platform_id) } : null
+  }
+
   // Tried again at nextAt, or given up on.
   outboxRetry(id: string, nextAt: number | null): void {
     if (nextAt === null) this.db.prepare('UPDATE channel_outbox SET state = \'failed\', attempts = attempts + 1 WHERE id = ?').run(id)

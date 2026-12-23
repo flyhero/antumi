@@ -48,12 +48,12 @@ describe('what a plugin adds to a message, in words', () => {
 
   it('says a check-in is made when the user asks, never on its own', () => {
     const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }], checkins: [{ id: 'daily', target: { quota: 'plan' } }] }
-    expect(pluginRunsLines(plugin)).toEqual(['每 15 分钟读取一次额度（网关套餐、余额）', '启用签到后，在你点「签到」时提交（网关套餐）'])
+    expect(pluginRunsLines(plugin)).toEqual(['一般每 15 分钟读取一次额度，最快 5 分钟一次（网关套餐、余额）', '启用签到后，在你点「签到」时提交（网关套餐）'])
   })
 
-  it('says it reads quotas every 15 minutes, in one line', () => {
+  it('says it reads quotas and how often, in one line', () => {
     const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }] }
-    expect(pluginRunsLines(plugin)).toEqual(['每 15 分钟读取一次额度（网关套餐、余额）'])
+    expect(pluginRunsLines(plugin)).toEqual(['一般每 15 分钟读取一次额度，最快 5 分钟一次（网关套餐、余额）'])
     expect(pluginRunsLines(plugin, { events: true, promptContext: true, beforeTool: true, mentions: true, quotas: false, checkins: false })).toEqual([])
   })
 })

@@ -123,7 +123,7 @@ ChannelGatewayToCore =
 - 图片只在 core 发 `fetch` 时下载：地址的主机必须是 `files.slack.com`，不跟随重定向（重定向不是登录页就是 token 不该去的地方），回来的必须是 `image/*`。
 - **飞书也是直接说的**，照官方 Node SDK（`@larksuiteoapi/node-sdk` 的 `WSClient`）的做法：用 App ID / Secret 换 `tenant_access_token`，读 `bot/v3/info`（机器人的 `open_id`）和 `tenant/v2/tenant/query`（企业名和 `tenant_key`；应用没有 `tenant:tenant:readonly` 时照样往下连，`tenant_key` 改从第一条事件头的 `header.tenant_key` 得知，那是应用所属的企业、不是写信人的，连接器在交出这条事件之前先报一次 `state` 回填，企业名留空，界面只写「已连接」），再 `POST /callback/ws/endpoint` 拿 WebSocket 地址。连接上走 protobuf 帧（`pbbp2.Frame`，九个字段，手写编解码）：control 帧是 ping / pong，pong 里带下次 ping 的间隔；data 帧是事件，大事件分几帧发（`sum` / `seq`），拼齐再解析。ACK 是把原帧加上 `biz_rt` 头、载荷换成 `{"code":200}` 发回去，同样等 core 回 `accepted` 才发；core 接住之前又来一份的，两份都 ACK。
 - 飞书只收 `im.message.receive_v1`：私聊（`chat_type = p2p`）是 `direct`；群里 `mentions` 有机器人的才是 `mention`，别的连接器自己 ACK。`place` 是 `chat_id`，`messageId` 和去重键都是 `message_id`；在话题里（有 `thread_id`）`thread` 是 `root_id`，引用回复不算话题。文字里的 `@_user_1` 换成对方的名字，@ 机器人本身去掉；富文本里的链接、代码块照写，图片收进 `images`，视频等算其他文件。
-- 飞书的回复是富文本消息里的一个 `md` 节点：有 `thread` 就 `reply` 到那条消息并 `reply_in_thread`，否则发到 `chat_id`。`uuid` 用 outbox 行的 id，重发不会出两条。限速（HTTP 429、`230020`、`99991400`）按 `x-ogw-ratelimit-reset` 等；token 过期（`99991663` 等）换一个再试一次。👀 在飞书叫 `OnIt`。
+- 飞书的回复是富文本消息里的一个 `md` 节点：有 `thread` 就 `reply` 到那条消息并 `reply_in_thread`，否则发到 `chat_id`。`uuid` 用 outbox 行的 id，重发不会出两条。限速（HTTP 429、`230020`、`99991400`）按 `x-ogw-ratelimit-reset` 等；token 过期（`99991663` 等）换一个再试一次。👀 在飞书叫 `OnIt`，完成是 `DONE`，失败是 `CrossMark`；删旧表情要用加它时返回的 `reaction_id`。
 - 飞书凭据错了（换 token 失败）、没开机器人能力、缺权限、长连接被拒（连接数超限等）都报 `failed` 不再重试；网络问题和 endpoint 忙按 1s 到 30s 退避。图片从 `im/v1/messages/{message_id}/resources/{image_key}?type=image` 取，只取事件里出现过的；事件不带图片类型，下载后由附件存储按内容判断。
 - **Lark**（飞书国际版）是单独的平台 `lark`，用的就是飞书的连接器和格式，只是开放平台换成 `https://open.larksuite.com`（`larkConnector`）。两边的应用和凭据不通用，所以不能做成飞书接入上的一个选项：用户选错了只会看到凭据不对。
 - **钉钉也是直接说的**，照官方 Node SDK（`dingtalk-stream` 的 `DWClient`）的做法：`POST /v1.0/gateway/connections/open` 带 Client ID / Secret，只订阅机器人消息（`CALLBACK` `/v1.0/im/bot/messages/get`），拿到 `endpoint` 和 `ticket` 连 WebSocket。帧是 JSON：`SYSTEM` 的 `ping` 原样回，`disconnect` 就换一条连接；`CALLBACK` 是机器人消息，ACK 是回一条带它 `messageId` 的 `{code:200}`，同样等 core 回 `accepted` 才发（钉钉一分钟没收到会重推）。建连接被拒（4xx）报 `failed` 不再重试。
@@ -180,7 +180,7 @@ ChannelGatewayToCore =
 - `turn.state` 出错或撞到用量上限 → `failed`，回「现在答不了，稍后再试」（不透露内部错误）。
 - 正常 → 过「输出处理」，写 outbox `post`，置 `answered`，记 `total_tokens`。
 
-**发件队列**：有待发的消息时每 500ms 看一次。同一处一次只发一条，前一条确认了才发下一条，所以顺序不乱；两条消息之间至少隔平台描述里的 `minGapMs`（Slack 1.1 秒，表情不算）。失败的按平台给的 `retryAfterMs` 或指数退避重发，5 次后放弃；表情失败不重试。core 重启后没发完的接着发；重启时还在跑的提问记为失败，并回一句「请再问一次」。
+**发件队列**：有待发的消息时每 500ms 看一次。同一处一次只发一条，前一条确认了才发下一条，所以顺序不乱；两条消息之间至少隔平台描述里的 `minGapMs`（Slack 1.1 秒，表情不算）。失败的按平台给的 `retryAfterMs` 或指数退避重发，5 次后放弃；表情失败不重试。回答的每一段（或卡片）都确认发出后加「完成」，失败或超时加「失败」；上一个表情记在 outbox 里（`platform_id`），随 `replaces` 交给网关，先加新的再删旧的，删不掉就算了。core 重启后没发完的接着发；重启时还在跑的提问记为失败，并回一句「请再问一次」。
 
 ## 外部会话（锁死的会话）
 

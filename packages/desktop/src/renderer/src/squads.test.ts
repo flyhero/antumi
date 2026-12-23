@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfile, Squad, SquadRun, Task, createRpcClient, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { actionableItems, attentionCount, noticesBetween } from './attention'
 import { openAttentionItem, openConversationTarget, selectSquad, useCore } from './core-store'
-import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, resolveSquadMembers, saveSquad, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
+import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, reorderSquadMembers, resolveSquadMembers, saveSquad, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
 import { getLocale, setLocale } from './i18n'
 import { reasonText } from './labels'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
@@ -56,6 +56,17 @@ describe('squad member settings', () => {
     expect(add(['codebuddy', 'antigravity'])).toMatchObject({ id: id(6), name: 'Extra', agent: 'antigravity', capability: 'readOnly' })
     expect(add(['gemini', 'kimi'])).toMatchObject({ agent: 'gemini', capability: 'develop' })
     expect(add([])).toMatchObject({ agent: 'claude', capability: 'develop' })
+  })
+
+  it('reorders member seats onto another, keeping the lead slot and the rest in the row order', () => {
+    const [lead, first, second] = members(['claude'])
+    if (!lead || !first || !second) throw new Error('the prefilled roster needs three members')
+    expect(reorderSquadMembers([lead, first, second], lead.id, second.id, first.id)).toEqual([lead, second, first])
+    // A lead picked later keeps its slot wherever it sits in the list.
+    expect(reorderSquadMembers([first, lead, second], lead.id, second.id, first.id)).toEqual([second, lead, first])
+    expect(reorderSquadMembers([lead, first, second], lead.id, second.id, second.id)).toBeNull()
+    expect(reorderSquadMembers([lead, first, second], lead.id, lead.id, first.id)).toBeNull()
+    expect(reorderSquadMembers([lead, first, second], lead.id, 'missing', first.id)).toBeNull()
   })
 
   it('overlays linked role runtime fields while preserving squad member names and capabilities', () => {

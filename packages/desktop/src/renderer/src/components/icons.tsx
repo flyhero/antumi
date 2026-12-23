@@ -1,13 +1,14 @@
 import type { ReactElement } from 'react'
 import type { AgentKind, ChannelPlatform } from '@antumi/protocol'
-import deepseekMark from '../assets/deepseek.svg'
-import antigravityMark from '../assets/antigravity.svg'
-import geminiMark from '../assets/gemini-cli.svg'
-import codebuddyMark from '../assets/codebuddy.svg'
-import workbuddyMark from '../assets/workbuddy.svg'
-import codeartsMark from '../assets/codearts.svg'
-import doubaoMark from '../assets/doubao.png'
-import raccoonMark from '../assets/raccoon.png'
+// Inline, as a poster is drawn from its markup alone (element-image.ts) and a file would be missing.
+import deepseekMark from '../assets/deepseek.svg?inline'
+import antigravityMark from '../assets/antigravity.svg?inline'
+import geminiMark from '../assets/gemini-cli.svg?inline'
+import codebuddyMark from '../assets/codebuddy.svg?inline'
+import workbuddyMark from '../assets/workbuddy.svg?inline'
+import codeartsMark from '../assets/codearts.svg?inline'
+import doubaoMark from '../assets/doubao.png?inline'
+import raccoonMark from '../assets/raccoon.png?inline'
 
 // Line icons on a 20px grid; they take the button's text color.
 const stroked = {

@@ -748,6 +748,17 @@ Core 从原工作目录查找 Git 主检出目录，以可选的 `projectGroupPa
 
 恢复沿用现有 `startStage`：有可用原生 id 时恢复；无原生 id、Gemini 不支持原生恢复、模型路由变化或明确报告原会话丢失时，使用可见消息构建移交文件。登录、权限、额度等其他错误仍按原错误处理，不当作会话丢失吞掉。
 
+### 从其他工具导入
+
+设置 → 项目右上的「从其他工具导入」把 Orca 和 T3 Code 里的项目、新建 worktree 时跑的 setup 命令和会话带过来（feature `workbench-import`，`workbench-imports.ts`）。只读对方文件，不写、不启动它的程序；账号、密钥、界面设置、定时任务不导入；worktree 留在原地，不归 Antumi 自动清理。
+
+- **检测**（`workbenchImports.detect`）只看数据目录在不在，用户点「读取」才打开里面的文件。目录按 core 所在的机器算，后端在远程时找的是那台机器。
+- **读取**（`workbenchImports.preview`）：每个工具一个读取器（`workbench-sources.ts`），给出项目路径、名称、最近使用时间和 setup。对方的格式随时会变，认不出的条目跳过，整个文件读不出时列进 `unread` 由界面说明，不猜。在其他机器上的项目只计数。SQLite 以 WAL 模式保存时，哪怕只读打开也会在旁边生成 `-wal`、`-shm`，所以没有 `-wal` 时按 `immutable` 打开，不留任何文件；有 `-wal` 说明对方正开着，照常只读打开，才能读到还没合并的内容。
+- **会话**不从对方的库里读，仍由 `SessionImports` 读 Agent 自己的记录：`listWithin` 列出在这些项目和它们的 worktree（`git worktree list`）里跑过的会话，不限 30 天，也不区分是哪个工具启动的；导入走 `sessionImports.import`。项目只是仓库里的子目录时，不把整个仓库的会话算给它。对方在一个线程里换过 Agent 的，按 Agent 分成几个会话，因为每个 Agent 只记着自己那一段。Agent 换过数据目录的（例如按账号分开的 `CODEX_HOME`）找不到。
+- **导入**（`workbenchImports.import`）重新读一遍，只接受对方确实有的路径。项目按在那边最近使用的时间排进最近项目，不挤掉正在用的。setup 写进项目的 `.antumi/project.json`，已有 setup 的不覆盖，其余配置保留；和表单里自己填的不同，它不记为已允许，第一次要运行时照常请用户确认。用到对方专有变量（如 `ORCA_ROOT_PATH`）的会在预览里指出来，不自动改写。
+
+加一个工具：在 `workbenchSources` 里加一个读取器。名称随检测结果一起给出，界面不用改（没找到任何工具时的提示列了支持哪些，要补上）。这几个方法不对手机开放。
+
 ### 待办
 
 每条会话（任务的聊天也一样）有一份**待办**，在检查器的「待办」里：一组一个标题，下面是具体几项，每项标明「需要你」还是「Agent 可做」。勾组的框就是整组完成或全部取消，部分完成时显示半选；全部做完的组折进「已完成」。可以自己添加、改标题和内容、删除，一项上的「交给 Agent」把它作为引用放进输入框。
@@ -1034,7 +1045,7 @@ Antumi 的 MCP 工具定义（名称、说明和参数 schema）每一轮都占 
 
 **模型服务商套餐用量**（`core/src/plan-usage/`）：编程或 Token 套餐的额度用模型服务商里存的 Key 读，跟着模型服务商下发（`ModelProvider.planUsage`，没有新 RPC，走 `modelProviders.list` / `modelProviders.changed`）。客户端解析不了的读数（比如新版 core 加的窗口类型）只丢掉这一项，`.catch(undefined)`，不弄坏整张列表。哪些预设读得到只写在 `plan-usage/index.ts` 的 `PLAN_USAGE_READERS` 一处：现在是 MiniMax 国内和海外（`GET /v1/token_plan/remains`，404/405 时退回旧路径 `/v1/api/openplatform/coding_plan/remains`，`Bearer` Key；`*_usage_count` 是剩余次数，按量的套餐只给百分比，只取文本模型那一项）、智谱、Z.ai GLM Coding Plan（与 ZCode 共用 `glm-plan-usage.ts` 的解析，Key 不带 Bearer）和 DeepSeek 按量计费（`GET /user/balance`，`Bearer` Key）。DeepSeek 的钱包按币种保留总额、充值余额和赠金余额，不折算成百分比。读取器的约定见 `plan-usage-reader.ts`：`(provider, apiKey) => { windows, plan, wallet? }`，Key 被拒（401/403 或模型服务商的鉴权错误码）抛 `UsageFetchError('auth-expired')`，其余抛 `request-failed`；请求走 `fetchPlanJson`（带模型服务商的额外请求头、15 秒超时、不跟随重定向、回应超过 256 KB 不读），只发往预设的主机（`planOrigin`）。新增一家只要写一个读取器文件、在注册表加一行，轮询、协议和界面都不用动。`PlanUsageService` 每 15 分钟读一次（30 秒内不重复），用量页「立即刷新」（`usage.refresh` 的 `onManualRefresh`）和保存了新 Key 的模型服务商（store 的变更回调里 `sync()`）立刻读；每次读取拿一个令牌，模型服务商改了 Key、地址、预设、请求头或被删时，进行中的读取什么都不写，store 也按同一份标识（`planIdentity`）拒收旧读数。读取失败保留上次的窗口或钱包余额、标为 `error`；`auth-expired` 在界面上读作 Key 无效或已过期、去模型服务商里更新。桌面端用量页在 Agent 之后逐个列出有读数的模型服务商，状态栏同样给它们一段，各自的开关存在 `Preferences.hiddenUsageProviders`（模型服务商 id）。
 
-**插件读的额度**（feature `plugin-quotas`；用法见 [插件](PLUGINS.md) 的「套餐额度」）：由单独的 `PluginQuotas`（`core/src/plugin-quotas.ts`）管，不进 `PlanUsageService`，读数存成同样的 `ProviderPlanUsage`，只在内存里。每份额度一个槽，记着插件的进程对象和当时的设置；插件停用、更新、重载或设置变了就换掉整个槽并取消旧的读取，旧读取拿不到槽就写不进去。插件不说窗口种类，core 按 `windowMinutes` 归到最接近的一种，并标上 `kindFromLength`，桌面端只对带这个标记的窗口在长度不寻常时显示时长，内置读数的叫法不变。整份列表走 `plugins.quotas` 和 `plugins.quotasChanged`，只发给声明读得懂的桌面客户端，不发给手机；桌面的开关存在 `Preferences.hiddenUsagePluginQuotas`（`插件 id/额度 id`）。
+**插件读的额度**（feature `plugin-quotas`；用法见 [插件](PLUGINS.md) 的「套餐额度」）：由单独的 `PluginQuotas`（`core/src/plugin-quotas.ts`）管，不进 `PlanUsageService`，读数存成同样的 `ProviderPlanUsage`，只在内存里。每份额度一个槽，记着插件的进程对象和当时的设置；插件停用、更新、重载或设置变了就换掉整个槽并取消旧的读取，旧读取拿不到槽就写不进去。插件不说窗口种类，core 按 `windowMinutes` 归到最接近的一种，并标上 `kindFromLength`，桌面端只对带这个标记的窗口在长度不寻常时显示时长，内置读数的叫法不变；插件给了 `label` 就直接用它。每个槽有自己的定时器，间隔取上次成功读数的 `nextReadMinutes`（`PLUGIN_QUOTA_READ_MINUTES` 限定范围）；间隔比平时长的读数带 `staleAfterMs`，免得被当成过期。整份列表走 `plugins.quotas` 和 `plugins.quotasChanged`，只发给声明读得懂的桌面客户端，不发给手机；桌面的开关存在 `Preferences.hiddenUsagePluginQuotas`（`插件 id/额度 id`）。
 
 **插件的每日签到**（feature `plugin-checkins`；用法见 [插件](PLUGINS.md#每日签到)，取舍见[设计](PLUGIN-CHECKINS-PLAN.md)）：`PluginCheckins`（`plugin-checkins.ts`）协调，自己从不发起。`PluginQuotas` 在内存里留着读数的 `subject`，发给客户端的只有随账号更换的标记（`PluginQuota.identity`），签到快照带同一个标记，桌面只在两者相同时给出按钮。用户的授权和每次领取记在 `ANTUMI_HOME/plugin-checkins.json`（`plugin-checkin-records.ts`）：账号是带密钥的哈希，写入串行、落盘后才生效，领取记录留 7 天。领取要过 `PluginSendGate`（`plugin-process.ts`）：握手之后、写入 stdin 之前先核对一遍并写下记录，再标记为可能已发出；没到这一步的失败撤掉记录，过了这一步，当天只再查询。客户端带快照的 `revision` 和每次点击的操作编号，过期的快照被拒绝，重复的点击合并。没有轮询，也没有定时器。手机不提供。
 
@@ -1149,7 +1160,7 @@ Codex 隔离阶段的 `CODEX_HOME` 和 `CODEX_SQLITE_HOME` 都在 `<ANTUMI_HOME>
 
 命令来自仓库，不一定是用户写的，所以第一次运行前要用户确认：core 在 `~/.antumi/project-trust.json` 里按仓库记下 setup 和 check 的哈希，哈希对不上时拒绝启动或提交（`project-config-untrusted`）。桌面端随后显示这些命令，用户允许后再试一次。只改 `copy` 不需要重新确认。文件格式有误时同样拒绝（`project-config-invalid`），不会悄悄跳过 setup。
 
-这个文件也可以在应用里填：设置 → 项目，每个最近用过的项目一行，显示配置了哪几项，「项目配置」打开表单（复制的文件每行一个，setup 和 check 各一个文本框）。保存由 core 写回项目里的 `.antumi/project.json`（`projects.writeConfig`，格式化后写，空项不写，全部清空则删除文件；原文件损坏也直接覆盖），并把写入的命令记为已允许：是用户自己填的，不必再确认。不是 Git 仓库的目录用不到 worktree，拒绝写入。表单上的「按项目填入建议」请 core 看项目根目录（`projects.suggestConfig`）：已有给 Superset（`.superset/config.json`）或 Conductor（`conductor.json`）写的 setup 就沿用；否则按清单文件认项目类型——Node 按锁文件选 pnpm、yarn、bun 或 npm，check 用 package.json 里的 typecheck 和 test 脚本；Go、Cargo、uv / Poetry / pip、Maven / Gradle、Bundler、Composer 各有一套命令，认出几种就依次串起来；根目录下的 `.env`、`.env.local` 这类本地文件列进复制。只填表单里还空着的项，不改用户已经写的；只看根目录，子目录里的项目（如 `server/go.mod`）认不出来。
+这个文件也可以在应用里填：设置 → 项目，每个最近用过的项目一行，显示配置了哪几项，「项目配置」打开表单（复制的文件每行一个，setup 和 check 各一个文本框）。保存由 core 写回项目里的 `.antumi/project.json`（`projects.writeConfig`，格式化后写，空项不写，全部清空则删除文件；原文件损坏也直接覆盖），并把写入的命令记为已允许：是用户自己填的，不必再确认。不是 Git 仓库的目录用不到 worktree，拒绝写入。表单上的「按项目填入建议」请 core 看项目根目录（`projects.suggestConfig`）：已有给 Superset（`.superset/config.json`）、Conductor（`conductor.json`）、Orca（`orca.yaml`）或 T3 Code（`t3.json`）写的 setup 就沿用；否则按清单文件认项目类型——Node 按锁文件选 pnpm、yarn、bun 或 npm，check 用 package.json 里的 typecheck 和 test 脚本；Go、Cargo、uv / Poetry / pip、Maven / Gradle、Bundler、Composer 各有一套命令，认出几种就依次串起来；根目录下的 `.env`、`.env.local` 这类本地文件列进复制。只填表单里还空着的项，不改用户已经写的；只看根目录，子目录里的项目（如 `server/go.mod`）认不出来。
 
 第一版不做服务启动编排、拆除和端口自动分配，这些和端口面板、浏览器的职责重叠。
 

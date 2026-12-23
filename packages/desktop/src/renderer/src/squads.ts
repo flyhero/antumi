@@ -20,6 +20,22 @@ export function resolveSquadRoster(squad: Pick<Squad, 'members' | 'leaderId'>, p
   return resolveSquadMembers(squad.members, profiles)
 }
 
+// The members with one non-leader seat moved onto another's place: the leader keeps its slot in the
+// list, the rest take the row's new order. Null when either id is not a member or both are one.
+export function reorderSquadMembers(members: readonly SquadMember[], leaderId: string, fromId: string, toId: string): SquadMember[] | null {
+  const others = members.filter((member) => member.id !== leaderId)
+  const from = others.findIndex((member) => member.id === fromId)
+  const to = others.findIndex((member) => member.id === toId)
+  if (from < 0 || to < 0 || from === to) return null
+  const next = [...others]
+  const [moved] = next.splice(from, 1)
+  if (!moved) return null
+  next.splice(to, 0, moved)
+  // The leader keeps its slot; every other slot takes the next seat of the row's new order.
+  const queue = [...next]
+  return members.map((member) => (member.id === leaderId ? member : queue.shift() ?? member))
+}
+
 export function defaultSquadMembers(installed: readonly AgentKind[], providerFor: (agent: AgentKind) => string | null, labels: {
   leader: string; leaderRole: string; developer: string; developerRole: string; reviewer: string; reviewerRole: string
 }, createId: () => string = () => crypto.randomUUID()): SquadMember[] {

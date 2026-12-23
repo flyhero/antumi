@@ -80,10 +80,25 @@ export class ProjectConfigStore {
       await rm(file, { force: true })
       return null
     }
-    await mkdir(path.dirname(file), { recursive: true })
-    await writeFile(file, `${JSON.stringify(tidy, null, 2)}\n`)
+    await this.put(file, tidy)
     if (projectRunsCommands(tidy)) await this.remember(topLevel, projectConfigHash(tidy))
     return this.info(repoPath)
+  }
+
+  // Adds a setup brought in from another tool to a project that has none, keeping the rest of its
+  // config. It is not trusted: the first start that would run it asks. False when it has one.
+  async addSetup(repoPath: string, setup: string): Promise<boolean> {
+    const topLevel = await gitTopLevel(repoPath)
+    if (!topLevel) throw new Rejection('worktree-not-git', `${repoPath} 不是 Git 仓库，用不到项目配置`)
+    const current = await readProjectConfig(topLevel)
+    if (current?.config.setup) return false
+    await this.put(path.join(topLevel, '.antumi', PROJECT_CONFIG_FILE), tidyProjectConfig({ ...current?.config, setup }))
+    return true
+  }
+
+  private async put(file: string, config: ProjectConfig): Promise<void> {
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, `${JSON.stringify(config, null, 2)}\n`)
   }
 
   private async remember(topLevel: string, hash: string): Promise<void> {

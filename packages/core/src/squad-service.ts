@@ -169,6 +169,7 @@ export class SquadService {
       return task.status !== 'done' && task.status !== 'abandoned' && run && run.state !== 'cancelled' ? [this.view(run)] : []
     })
   }
+  finishedWorks(squadId: string): Record<string, number> { return this.store.finishedWorks(squadId) }
   runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId).map((run, i) => i === 0 ? this.view(run) : run) }
   private view(run: SquadRun): SquadRun {
     if (run.allowBypass || (run.state !== 'running' && run.state !== 'paused') || this.snapshot(run.taskId)) return run
@@ -830,7 +831,19 @@ export class SquadService {
 
   async remove(taskId: string): Promise<void> {
     await this.cancel(taskId)
-    for (const run of this.store.runs(taskId)) for (const work of run.works) if (work.conversationId) await this.chats.delete(work.conversationId)
+    // Handed-off works reuse the original member's conversation, so deduplicate across runs
+    // and tolerate a conversation already gone from an earlier interrupted delete.
+    const conversations = new Set<string>()
+    for (const run of this.store.runs(taskId)) {
+      for (const work of run.works) if (work.conversationId) conversations.add(work.conversationId)
+    }
+    for (const conversationId of conversations) {
+      try {
+        await this.chats.delete(conversationId)
+      } catch (error) {
+        if (!(error instanceof Rejection && error.reason === 'conversation-not-found')) throw error
+      }
+    }
     this.store.removeRuns(taskId)
   }
 

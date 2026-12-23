@@ -320,6 +320,7 @@ describe('ChannelService', () => {
     await ask()
     await deliverAll()
     expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'failed', errorReason: 'daemon-outdated' })
+    expect(sent('deliver').at(-1)).toMatchObject({ op: 'react', emoji: 'failed', replaces: { emoji: 'eyes', id: 'p-1' } })
   })
 
   it('keeps a project it already reads once that is no longer recent, but adds no other', async () => {
@@ -329,13 +330,44 @@ describe('ChannelService', () => {
     await expect(channels.save({ ...base, projectPaths: [repo, '/etc'] })).rejects.toMatchObject({ reason: 'channel-project-not-recent' })
   })
 
+  it('marks a question answered once its card is in the chat, in place of the mark before', async () => {
+    const feishu = await channels.save({ profileId: profile.id, platform: 'feishu', projectPaths: [repo], allowedUsers: ['ou_1'], allowedPlaces: ['oc_1'], allowDirect: true, credentials: { appId: 'cli_1', appSecret: 's' } })
+    fromGateway({ type: 'state', channelId: feishu.id, state: 'connected', error: null, tenant: 'T1', tenantName: 'Acme', botUserId: 'ou_bot' })
+    const asked = await ask({ channelId: feishu.id, place: 'oc_1', user: 'ou_1' })
+    await deliverAll()
+    expect(sent('deliver').map(({ op, target, emoji, replaces }) => ({ op, target, emoji, replaces }))).toEqual([
+      { op: 'react', target: asked.messageId, emoji: 'eyes', replaces: undefined },
+      { op: 'card', target: null, emoji: null, replaces: undefined },
+      { op: 'react', target: asked.messageId, emoji: 'done', replaces: { emoji: 'eyes', id: 'p-1' } }
+    ])
+    const channelOf = () => conversations.get(channels.requests(feishu.id, null, 1).items[0]!.conversationId!).channel
+    expect(channelOf()?.thread).toBe(asked.messageId)
+    // A direct chat goes on in one conversation, so no message of it is named.
+    await ask({ channelId: feishu.id, kind: 'direct', place: 'oc_dm', user: 'ou_1' })
+    expect(channelOf()).toMatchObject({ place: 'oc_dm' })
+    expect(channelOf()).not.toHaveProperty('thread')
+  })
+
+  it('does not mark a question answered when its answer was refused', async () => {
+    await ask()
+    const confirm = (index: number, ok: boolean) => fromGateway({ type: 'delivered', outboxId: sent('deliver')[index]!.outboxId, ok, platformId: null, retryAfterMs: null, error: null, ...(ok ? {} : { failure: 'permanent' as const }) })
+    confirm(0, true)
+    await vi.waitFor(() => expect(sent('deliver')).toHaveLength(2))
+    confirm(1, false)
+    now += 2000
+    channels.tick()
+    await settle()
+    expect(sent('deliver').map(({ op }) => op)).toEqual(['react', 'post'])
+  })
+
   it('answers a mention in its thread, from a locked-down conversation of the asker\'s own', async () => {
     const asked = await ask()
     expect(sent('accepted')).toEqual([{ type: 'accepted', channelId: channel.id, eventKey: asked.eventKey }])
     await deliverAll()
     expect(sent('deliver').map(({ op, place, thread, target, text, emoji }) => ({ op, place, thread, target, text, emoji }))).toEqual([
       { op: 'react', place: 'C1', thread: null, target: asked.messageId, text: null, emoji: 'eyes' },
-      { op: 'post', place: 'C1', thread: asked.messageId, target: null, text: 'echo: 登录在哪实现的？', emoji: null }
+      { op: 'post', place: 'C1', thread: asked.messageId, target: null, text: 'echo: 登录在哪实现的？', emoji: null },
+      { op: 'react', place: 'C1', thread: null, target: asked.messageId, text: null, emoji: 'done' }
     ])
     const [request] = channels.requests(channel.id, null, 10).items
     expect(request).toMatchObject({ asker: 'U1', place: 'C1', direct: false, text: '登录在哪实现的？', state: 'answered', refusal: null })

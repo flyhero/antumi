@@ -33,8 +33,12 @@ export class PeerStore {
   save(fields: Omit<Peer, 'id' | 'createdAt' | 'bridgePath'> & { id?: string; createdAt?: number; bridgePath?: string | null }): Peer {
     const at = this.now()
     const id = fields.id ?? randomUUID()
-    if (this.db.prepare('SELECT 1 FROM peers WHERE peer_id = ?').get(fields.target)) {
-      throw new Rejection('peer-already-paired', '该 SSH 目标已配对')
+    // The target is unique among live records: a pairing request, a paired node or a refusal in
+    // progress holds it. A revoked record is history only — its target may pair again (FR-01).
+    const existing = this.db.prepare('SELECT id, status FROM peers WHERE peer_id = ?').get(fields.target) as { id?: string; status?: string } | undefined
+    if (existing) {
+      if (existing.status !== 'revoked') throw new Rejection('peer-already-paired', '该 SSH 目标已配对')
+      if (String(existing.id) !== id) this.db.prepare('DELETE FROM peers WHERE id = ?').run(String(existing.id))
     }
     const peer = Peer.parse({ ...fields, id, createdAt: fields.createdAt || at })
     this.write(peer)

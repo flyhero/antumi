@@ -12,10 +12,8 @@ describe('the peer allowlist (FR-07)', () => {
     for (const method of Object.keys(PEER_METHODS)) expect(isPeerMethod(method), method).toBe(true)
   })
 
-  it('keeps the minimal set: dispatch, cancel, query, send back, sync, pair answers, deliver results', () => {
+  it('keeps the minimal set: dispatch, cancel, query, send back, sync, deliver results', () => {
     expect([...PEER_METHODS].sort()).toEqual([
-      'peers.confirm',
-      'peers.refuse',
       'projects.list',
       'remoteWorks.answerQuestion',
       'remoteWorks.cancel',
@@ -31,7 +29,9 @@ describe('the peer allowlist (FR-07)', () => {
   })
 
   it('refuses everything outside the list, whatever the pairing', () => {
-    for (const method of ['conversations.send', 'tasks.start', 'mobile.revoke', 'agentProfiles.save', 'squads.start', 'remoteWorks.retry', 'projects.recent'] as const) {
+    // Pairing answers stay with the owner on this computer: the channel's frames carry the
+    // handshake, never an rpc from the other node (FR-01).
+    for (const method of ['conversations.send', 'tasks.start', 'mobile.revoke', 'agentProfiles.save', 'squads.start', 'remoteWorks.retry', 'projects.recent', 'peers.confirm', 'peers.refuse'] as const) {
       expect(peerMayCall(method, 'initiator'), method).toBe(false)
       expect(peerMayCall(method, 'executor'), method).toBe(false)
     }
@@ -44,7 +44,7 @@ describe('the peer allowlist (FR-07)', () => {
     expect(peerMayCall('teamSync.ownerRoleSync', 'executor')).toBe(true)
     expect(peerMayCall('teamSync.ownerRoleSync', 'initiator')).toBe(false)
     // The paired node acting as the initiator pushes work into the executor.
-    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'teamSync.remove', 'peers.confirm', 'peers.refuse', 'projects.list'] as const) {
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'teamSync.remove', 'projects.list'] as const) {
       expect(peerMayCall(method, 'initiator'), method).toBe(true)
     }
     expect(peerMayCall('remoteWorks.dispatch', 'executor'), 'remoteWorks.dispatch').toBe(false)

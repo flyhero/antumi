@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { sshArgs, remoteCommand, validSshDestination, shellQuote, sshSpawn } from './peer-ssh'
+import { Rejection } from './rejection'
+
+function reasonOf(fn: () => unknown): string | undefined {
+  try {
+    fn()
+  } catch (error) {
+    return error instanceof Rejection ? error.reason : undefined
+  }
+  return undefined
+}
 
 // The core side of the SSH channel (design-T9b §5): a minimal copy of desktop's ssh-command.ts,
 // kept separate because core must stay headless and may not import from desktop. Same shapes, same
@@ -30,7 +40,7 @@ describe('peer-ssh argument shapes', () => {
   })
 
   it('throws on a bad destination rather than spawning ssh with it', () => {
-    expect(() => sshArgs('-oProxyCommand=x', 'cmd')).toThrow(/ssh-bad-destination|destination/)
+    expect(reasonOf(() => sshArgs('-oProxyCommand=x', 'cmd'))).toBe('ssh-bad-destination')
   })
 
   it('wraps the program in base64 so no login shell changes it', () => {
@@ -56,7 +66,7 @@ describe('peer-ssh argument shapes', () => {
 describe('peer-ssh spawn', () => {
   it('throws ssh-not-found when this machine has no ssh', () => {
     // A host with no ssh executable: the spawn must refuse rather than start a broken process.
-    expect(() => sshSpawn({ platform: 'linux', env: {}, isFile: () => false, spawn: () => { throw new Error('should not spawn') } }, 'dev@my-box', ['node', 'x.mjs'])).toThrow(/ssh-not-found/)
+    expect(reasonOf(() => sshSpawn({ platform: 'linux', env: {}, isFile: () => false, spawn: () => { throw new Error('should not spawn') } }, 'dev@my-box', ['node', 'x.mjs']))).toBe('ssh-not-found')
   })
 
   it('spawns the system ssh with the peer channel\'s arguments', () => {

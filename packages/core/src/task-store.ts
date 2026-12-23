@@ -718,7 +718,10 @@ export const MIGRATIONS = [
   // The audit trail of cross-host operations (FR-10): kept at least 180 days, queryable and
   // exportable, on this node only.
   `CREATE TABLE peer_audit (id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
-     peer_id TEXT, data TEXT NOT NULL);`
+     peer_id TEXT, data TEXT NOT NULL);`,
+  // The commit a cross-host work started from, kept with its session so a restarted executor still
+  // counts the work's git facts against the right base (FR-05).
+  `ALTER TABLE remote_sessions ADD COLUMN base_head TEXT;`
 ]
 
 

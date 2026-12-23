@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS,
-  MAX_REMOTE_WORK_RETRIES, remoteWorkActive, remoteWorkOpen, remoteWorkRetryOf, remoteWorkStateAllows,
+  MAX_REMOTE_WORK_RETRIES, RemoteWorkFailure, remoteWorkActive, remoteWorkOpen, remoteWorkRetryOf, remoteWorkStateAllows,
   type GitFacts, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult
 } from '@antumi/protocol'
 import type { DelegationEntry, DelegationResultSource } from './delegation-delivery-service'
@@ -9,6 +9,15 @@ import { PeerAuditStore } from './peer-audit-store'
 import { PeerStore } from './peer-store'
 import { RemoteWorkStore } from './remote-work-store'
 import { Rejection } from './rejection'
+
+// The protocol failure a refused dispatch or retry settles its work with (FR-06/FR-07): a capacity
+// wait reads as a timeout, reasons the protocol names ride as they are, and anything else is a
+// refusal by the far node — never the raw code, which would fail RemoteWork parsing.
+export function remoteWorkFailureOf(reason: string): RemoteWorkFailure {
+  if (reason === 'agent-capacity') return 'timeout'
+  const parsed = RemoteWorkFailure.safeParse(reason)
+  return parsed.success ? parsed.data : 'refused'
+}
 
 export type RemoteWorkServiceOptions = {
   now?: () => number
@@ -33,6 +42,9 @@ export class RemoteWorkService {
   private readonly timeouts?: () => { queueTimeoutMs: number; unreachableToleranceMs: number }
   private readonly onChanged: (work: RemoteWork) => void
   private readonly leaderOf: (squadRunId: string) => string | null
+  // Peers whose channel failed transiently, kept in memory only: pairing status is durable trust
+  // and is never rewritten by a connection blip (FR-06/FR-10).
+  private readonly unreachable = new Set<string>()
 
   constructor(
     private readonly works: RemoteWorkStore,
@@ -63,7 +75,7 @@ export class RemoteWorkService {
       // When the initiator named the id, keep it: both sides then record the work under one id and
       // its settled result — which rides back by id — finds the initiator's record (FR-05).
       id: fields.workId ?? randomUUID(), squadRunId: fields.squadRunId, memberId: fields.memberId, peerId: fields.peerId,
-      ref: fields.ref, state: peer.status === 'paired' ? 'running' : 'queued',
+      ref: fields.ref, state: this.reachable(peer) ? 'running' : 'queued',
       repoPath: fields.repoPath,
       instruction: fields.instruction, capability: fields.capability, agent: fields.agent,
       permissionMode: fields.permissionMode, model: fields.model, modelProvider: fields.modelProvider,
@@ -112,7 +124,7 @@ export class RemoteWorkService {
     // The attempts count up the chain: the first work and its three retries are four attempts of
     // one work (FR-06), so the retry carries the count the one before it reached.
     const retry: RemoteWork = {
-      ...previous, id: randomUUID(), ref, state: peer.status === 'paired' ? 'running' : 'queued',
+      ...previous, id: randomUUID(), ref, state: this.reachable(peer) ? 'running' : 'queued',
       retryOf: fresh ? null : previous.id, attempts: fresh ? 1 : previous.attempts + 1,
       result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
     }
@@ -123,10 +135,11 @@ export class RemoteWorkService {
   }
 
   // The leader stops an open work (FR-06): it goes to cancelled, never to a settled state by itself.
-  cancel(id: string): RemoteWork {
+  // The git facts the executor read before stopping ride along, so a committed branch is still named.
+  cancel(id: string, git?: GitFacts | null): RemoteWork {
     const work = this.works.get(id)
     if (!remoteWorkOpen(work)) throw new Rejection('not-open', '这项工作已结束')
-    const cancelled = this.works.patch(id, { state: 'cancelled' })
+    const cancelled = this.works.patch(id, { state: 'cancelled', ...(git ? { git } : {}) })
     this.onChanged(cancelled)
     return cancelled
   }
@@ -144,15 +157,6 @@ export class RemoteWorkService {
     const settled = this.works.patch(work.id, { state: result.state, result: result.result, error: result.error, git: result.git })
     this.onChanged(settled)
     return settled
-  }
-
-  // The leader accepts a completed work: it is delivered, not merely completed (FR-05).
-  deliver(id: string): RemoteWork {
-    const work = this.works.get(id)
-    if (work.state !== 'completed') throw new Rejection('not-completed', '这项工作尚未完成，不能验收')
-    const delivered = this.works.patch(id, { state: 'delivered', delivered: true })
-    this.onChanged(delivered)
-    return delivered
   }
 
   // A leader's word back into a delivered work's conversation (FR-05/HC-03): the explicit
@@ -253,9 +257,16 @@ export class RemoteWorkService {
     return resumed
   }
 
-  // Marks a peer's connection down or up, so its dispatches queue or start (FR-06).
+  // Marks a peer's channel down or up in memory, so its dispatches queue or start (FR-06) without
+  // rewriting the pairing record: a failed dial is not a lost pairing, and a revoked peer must stay
+  // revoked whatever the channel said.
   setReachable(peerId: string, reachable: boolean): void {
-    this.peers.setStatus(peerId, reachable ? 'paired' : 'disconnected')
+    if (reachable) this.unreachable.delete(peerId)
+    else this.unreachable.add(peerId)
+  }
+
+  private reachable(peer: { id: string; status: string }): boolean {
+    return peer.status === 'paired' && !this.unreachable.has(peer.id)
   }
 
   // Within the tolerance, the human may explicitly stop waiting on a lost work (FR-06).

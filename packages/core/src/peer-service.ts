@@ -63,15 +63,22 @@ export class PeerService {
     if (held) {
       // FR-10: on a reconnect, the hello identity must match the record this node holds.
       if (request.identity && held.nodeId && (held.nodeId !== request.identity.nodeId ||
-        (held.publicKeyFingerprint && held.publicKeyFingerprint !== request.identity.publicKeyFingerprint))) {
+        (held.publicKeyFingerprint !== null && held.publicKeyFingerprint !== request.identity.publicKeyFingerprint))) {
         this.trail('node_id_mismatch', held.id, { claimedNodeId: request.identity.nodeId, heldNodeId: held.nodeId })
         throw new Rejection('node-id-mismatch', '通道节点身份与配对记录不一致')
       }
       // A pairing that was made before and dropped only needs its channel back (FR-06): refresh the
-      // record instead of asking the owner to confirm the same node again. A record that never
-      // paired (lastContactAt null) stays an open request for the owner to answer.
-      if (held.status === 'disconnected' && held.lastContactAt !== null && held.nodeId !== null &&
-        request.identity?.nodeId === held.nodeId) {
+      // record instead of asking the owner to confirm the same node again. Only a complete identity
+      // that matches the record's own — the node id and the key fingerprint both — may re-pair
+      // without the owner; a record missing either field, or a bare node id, never does (FR-10). A
+      // record that never paired (lastContactAt null) stays an open request for the owner to answer.
+      if (held.status === 'disconnected' && held.lastContactAt !== null && held.nodeId !== null) {
+        const identity = request.identity
+        if (!identity?.nodeId || !identity.publicKeyFingerprint) throw new Rejection('invalid-identity', '对端节点身份不完整')
+        if (identity.nodeId !== held.nodeId || held.publicKeyFingerprint === null || held.publicKeyFingerprint !== identity.publicKeyFingerprint) {
+          this.trail('node_id_mismatch', held.id, { claimedNodeId: identity.nodeId, heldNodeId: held.nodeId })
+          throw new Rejection('node-id-mismatch', '通道节点身份与配对记录不一致')
+        }
         const paired = this.peers.update(held.id, { status: 'paired', lastContactAt: this.now() })
         this.onChanged()
         return paired

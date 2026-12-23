@@ -1543,14 +1543,22 @@ export function setNodeActivityOpen(open: boolean): void {
   if (!rpc?.features.includes('federated-squads')) return
   // Changes that arrived while the page was closed were not kept in the store; reload both lists
   // on open so the page never shows an empty trail after core started or a peer worked offline.
-  void perform<RemoteWork[]>((r) => r.call('remoteWorks.list', {})).then((works) => {
-    if (works && useCore.getState().rpc === rpc && useCore.getState().nodeActivityOpen) {
-      useCore.setState({ nodeActivityWorks: works.sort((a, b) => b.updatedAt - a.updatedAt) })
-    }
-  })
+  refreshNodeActivityWorks()
   void perform<PeerAuditEvent[]>((r) => r.call('peers.audit', {})).then((audit) => {
     if (audit && useCore.getState().rpc === rpc && useCore.getState().nodeActivityOpen) {
       useCore.setState({ nodeActivityAudit: audit })
+    }
+  })
+}
+
+// Reloads the node-activity page's works from core: the page's own actions (stop, refuse, answer)
+// refresh through it, so a work row is never left stale when a live event was missed (FR-11).
+export function refreshNodeActivityWorks(): void {
+  const rpc = useCore.getState().rpc
+  if (!rpc?.features.includes('federated-squads')) return
+  void perform<RemoteWork[]>((r) => r.call('remoteWorks.list', {})).then((works) => {
+    if (works && useCore.getState().rpc === rpc && useCore.getState().nodeActivityOpen) {
+      useCore.setState({ nodeActivityWorks: works.sort((a, b) => b.updatedAt - a.updatedAt) })
     }
   })
 }

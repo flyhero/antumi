@@ -17,6 +17,7 @@ import { Rejection } from './rejection'
 import type { Connection } from './rpc-server'
 import { RemoteWorkService } from './remote-work-service'
 import { RemoteWorkStore } from './remote-work-store'
+import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { createRpcHandlers, type CrossHostWaitHooks, type RemoteWorkForwarder } from './rpc-handlers'
 import { RemoteWorkSettingsStore } from './remote-work-settings'
 import { RemoteWorkWaitStore } from './remote-work-wait-store'
@@ -146,7 +147,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -158,8 +159,8 @@ describe('squads.dispatch cross-host reroute', () => {
     remoteWorks, undefined, undefined, undefined,
     withForwarder ? forward : undefined,
     withGuard ? peerGuard : undefined,
-    undefined, undefined, undefined, undefined, undefined, cancelPusher,
-    waitHooks, undefined, undefined, undefined, peerProjects
+    remoteExecutor, undefined, undefined, undefined, undefined, cancelPusher,
+    waitHooks, onPeerRemoved, undefined, undefined, peerProjects
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -412,5 +413,73 @@ describe('squads.dispatch cross-host reroute', () => {
     expect(() => h['remoteWorks.query']({ ref: work.ref }, otherConnection))
       .toThrow(/不属于此节点/)
     expect(worksStore.get(work.id).state).toBe('running')
+    // The list a paired node reads holds its own pairing's works only.
+    expect((await h['remoteWorks.list']({}, otherConnection)).map((item) => item.id)).not.toContain(work.id)
+    expect((await h['remoteWorks.list']({}, local)).map((item) => item.id)).toContain(work.id)
+  })
+
+  it('never lets a paired node confirm or refuse a pairing for this owner (FR-07)', async () => {
+    const peer = peerService.list()[0]!
+    const connection = {
+      peer: { peerId: peer.id, direction: 'initiator' as const, nodeId: peer.nodeId ?? 'node-b' },
+      attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(),
+      usageKinds: new Set(), notify() {}, onClose: () => () => {}
+    } as unknown as Connection
+    const h = handlers(true)
+    const reasonOf = (call: () => unknown) => {
+      try { call() } catch (error) { return (error as Rejection).reason }
+      return null
+    }
+    expect(reasonOf(() => h['peers.confirm']({ requestId: peer.id, nodeId: 'node-x', publicKeyFingerprint: 'fp-x' }, connection))).toBe('not-allowed')
+    expect(reasonOf(() => h['peers.refuse']({ requestId: peer.id }, connection))).toBe('not-allowed')
+  })
+
+  it('does not queue a dispatch whose channel setup is the problem (FR-01/FR-06)', async () => {
+    const run = squads.runs(taskId)[0]!
+    forward.mockRejectedValueOnce(new Rejection('peer-bridge-missing', '对端未安装 Antumi 后端'))
+    await expect(dispatch(id(2))).rejects.toMatchObject({ reason: 'peer-bridge-missing' })
+    expect(worksStore.list(run.id)).toHaveLength(0)
+  })
+
+  it('keeps a widened permission refusal distinct from a plain refusal on retry (FR-06/FR-07)', async () => {
+    const dispatched = await dispatch(id(2))
+    remoteWorks.fail(dispatched.id, { reason: 'refused', detail: '拒绝' })
+    forward.mockRejectedValueOnce(new Rejection('permission-widened', '这项工作要求的权限超过本机智能体的权限上限'))
+    await expect(handlers(true)['remoteWorks.retry'](
+      { id: dispatched.id },
+      { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} }
+    )).rejects.toMatchObject({ reason: 'permission-widened' })
+    const retried = worksStore.list().find((work) => work.retryOf === dispatched.id)
+    expect(retried?.state).toBe('failed')
+    expect(retried?.error?.reason).toBe('permission-widened')
+  })
+
+  it('keeps the git facts the executor read before cancelling its local work (FR-05/FR-06)', async () => {
+    const peer = peerService.list()[0]!
+    const work = remoteWorks.dispatch({ squadRunId: id(9), memberId: id(2), peerId: peer.id, ref: 'r-cancel-git', instruction: 'do it', capability: 'develop' })
+    const facts = { branch: 'antumi/r', head: 'abc', commits: 1, changes: 0, error: null }
+    const stopByWork = vi.fn(async () => facts)
+    const executor = { stopByWork } as unknown as RemoteWorkExecutorService
+    const connection = {
+      peer: { peerId: peer.id, direction: 'initiator' as const, nodeId: peer.nodeId ?? 'node-b' },
+      attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(),
+      usageKinds: new Set(), notify() {}, onClose: () => () => {}
+    } as unknown as Connection
+    const cancelled = await handlers(true, false, undefined, undefined, undefined, executor)['remoteWorks.cancel']({ id: work.id }, connection)
+    expect(stopByWork).toHaveBeenCalledWith(work.id)
+    expect(cancelled.state).toBe('cancelled')
+    expect(cancelled.git).toEqual(facts)
+  })
+
+  it('only clears cross-host sync state once when a revoked peer is removed again (FR-09/MC-04)', async () => {
+    const peer = peerService.list()[0]!
+    const onPeerRemoved = vi.fn(async () => {})
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, onPeerRemoved)
+    const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    await h['peers.remove']({ id: peer.id }, local)
+    expect(peerStore.get(peer.id).status).toBe('revoked')
+    expect(onPeerRemoved).toHaveBeenCalledTimes(1)
+    await h['peers.remove']({ id: peer.id }, local)
+    expect(onPeerRemoved).toHaveBeenCalledTimes(1)
   })
 })

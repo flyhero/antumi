@@ -15,7 +15,7 @@ export type RemoteWorkState = z.infer<typeof RemoteWorkState>
 // or internal detail never rides along.
 export const RemoteWorkFailure = z.enum([
   'agent-missing', 'project-missing', 'project-not-git', 'project-ambiguous', 'project-dirty',
-  'agent-failed', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'
+  'permission-widened', 'agent-failed', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'
 ])
 export type RemoteWorkFailure = z.infer<typeof RemoteWorkFailure>
 export const RemoteWorkError = z.object({ reason: RemoteWorkFailure, detail: z.string().max(500) })

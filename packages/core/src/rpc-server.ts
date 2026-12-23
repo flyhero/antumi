@@ -47,9 +47,9 @@ export type Connection = {
   // phone has its last answer, and until then core takes nothing more from it.
   mobile?: { deviceId: string; access: MobileAccess; revoked?: boolean }
   // A paired node's connection (feature federated-squads, FR-01/FR-07): from then on core holds it
-  // to PEER_METHODS for its side of the pairing, and takes nothing else from it. `revoked` is set
-  // the moment the pairing is removed, as with a phone.
-  peer?: { peerId: string; direction: 'initiator' | 'executor'; nodeId: string; revoked?: boolean }
+  // to PEER_METHODS for its side of the pairing, and takes nothing else from it. A revoked pairing
+  // closes this connection, so no connection stays open under a trust that is gone.
+  peer?: { peerId: string; direction: 'initiator' | 'executor'; nodeId: string }
   // Antumi's MCP server for a locked-down conversation: it may call that conversation's tools and nothing else.
   channelTools?: { conversationId: string }
   // Ends the connection from core's side, as when its phone is revoked.
@@ -158,9 +158,6 @@ export function startRpcServer(options: {
     // Before any handler: a phone's request that its device may not make never reaches one.
     if (connection.mobile && !mobileMayCall(method, connection.mobile.access)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available on this phone`, 'mobile-not-allowed')
-    }
-    if (connection.peer?.revoked) {
-      return errorFrame(id, RPC_ERROR.rejected, 'This node is no longer paired', 'peer-revoked')
     }
     if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')

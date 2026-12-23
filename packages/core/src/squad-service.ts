@@ -50,6 +50,9 @@ type SquadRunPolicy = {
   beforeStart(taskId: string): Promise<void>
   beforeFinish(run: SquadRun): Promise<void>
   memberAllowed(member: Squad['members'][number]): void
+  // A run stopping (stop, cancel, complete, remove or a task no longer running): what it dispatched
+  // elsewhere is settled here too (FR-06: a cancelled team interrupts its remote sessions).
+  beforeStop?(run: SquadRun, cancel: boolean): Promise<void>
 }
 
 // All process ownership stays in ConversationService and daemon; this schedules durable work.
@@ -800,6 +803,7 @@ export class SquadService {
       clearTimeout(this.wakeTimers.get(id))
       this.wakeTimers.delete(id)
       this.announce(this.store.patchRun(id, { delivery: null, state: cancel ? 'cancelled' : 'paused', summary: null }))
+      await this.runStopped(run, cancel)
       const task = this.tasks.get(run.taskId)
       const pending = this.pendingRuns.get(run.taskId)
       const chat = (conversationId: string): Conversation | undefined => {
@@ -836,6 +840,18 @@ export class SquadService {
     const active = run.works.flatMap((work) => this.memberSetups.get(work.id) ?? [])
     for (const setup of active) setup.abort.abort()
     await Promise.all(active.map((setup) => setup.done))
+  }
+  // A stop must not be held up by a hook, and a failing hook must not fail the stop: each policy
+  // reports its own problem.
+  private async runStopped(run: SquadRun, cancel: boolean): Promise<void> {
+    for (const policy of this.runPolicies) {
+      if (!policy.beforeStop) continue
+      try {
+        await policy.beforeStop(run, cancel)
+      } catch (error) {
+        console.error('[antumi-core] settling a stopped squad run failed', error)
+      }
+    }
   }
 
   private async cancelledWorks(run: SquadRun, error: string): Promise<SquadWork[]> {
@@ -912,6 +928,7 @@ export class SquadService {
     if (this.tasks.get(run.taskId).status !== 'running') {
       await this.stopMemberSetups(run)
       await this.stopProcesses(run)
+      await this.runStopped(run, true)
       this.announce(this.store.patchRun(id, { state: 'cancelled', works: await this.cancelledWorks(run, '任务已停止') }))
       return
     }

@@ -99,16 +99,6 @@ describe('startRpcServer peer connections', () => {
       await client.closed
     }
   })
-
-  it('takes nothing from a revoked peer connection (FR-01)', async () => {
-    const client = await heldAs((connection) => { connection.peer = { peerId: id(4), direction: 'initiator', nodeId: 'node-b', revoked: true } })
-    try {
-      await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', instruction: 'go', capability: 'develop' })).rejects.toMatchObject({ reason: 'peer-revoked' })
-    } finally {
-      client.close()
-      await client.closed
-    }
-  })
 })
 
 describe('replay gate on peer connections (FR-10)', () => {

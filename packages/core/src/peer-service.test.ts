@@ -191,6 +191,39 @@ describe('PeerService', () => {
     expect(audit.list({ kind: 'node_id_mismatch', peerId: requestId })).toHaveLength(1)
   })
 
+  it('refuses to re-pair a dropped record without a complete identity (FR-10)', () => {
+    const requestId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const first = inbound({ requestId })
+    service.confirm({ requestId: first.id, nodeId: 'node-a', publicKeyFingerprint: 'fp-a' })
+    service.markDisconnected(first.id)
+    expect(() => inbound({ requestId, identity: undefined })).toThrow(/invalid-identity|身份不完整/)
+    expect(store.get(first.id).status).toBe('disconnected')
+  })
+
+  it('never auto re-pairs a dropped record whose stored fingerprint is missing (FR-10)', () => {
+    const requestId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    const first = inbound({ requestId })
+    service.confirm({ requestId: first.id, nodeId: 'node-a', publicKeyFingerprint: 'fp-a' })
+    service.markDisconnected(first.id)
+    store.update(first.id, { publicKeyFingerprint: null })
+    expect(() => inbound({ requestId, identity: { nodeId: 'node-a', publicKeyFingerprint: 'fp-a' } })).toThrow(/node-id-mismatch|身份/)
+    expect(store.get(first.id).status).toBe('disconnected')
+  })
+
+  it('pairs the same target again after the pairing was revoked (FR-01)', () => {
+    const first = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: first.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    service.remove(first.id)
+    expect(store.get(first.id).status).toBe('revoked')
+    const again = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    expect(again.id).not.toBe(first.id)
+    expect(again.status).toBe('disconnected')
+    // The revoked record is history only: it no longer holds the target, so the new request stands.
+    expect(store.find(first.id)).toBeNull()
+    const paired = service.confirm({ requestId: again.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    expect(paired.status).toBe('paired')
+  })
+
   it('refuses to remove a peer that is still pending', () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
     expect(() => service.remove(peer.id)).toThrow(/not-paired|尚未配对/)

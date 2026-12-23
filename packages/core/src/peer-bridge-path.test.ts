@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bridgeScriptFromProbe, compareBridgeFolders, newestBridgeFolder, resolveBridgeCommand } from './peer-bridge-path'
+import { Rejection } from './rejection'
 
 // The newest folder is picked locally, not with the target's `sort -V`: a macOS peer has BSD sort,
 // which has no `-V` (M-3). These two pure functions carry that logic so it can be tested on any host.
@@ -55,6 +56,7 @@ describe('resolveBridgeCommand', () => {
   })
 
   it('refuses a bad destination before anything else', async () => {
-    await expect(resolveBridgeCommand('-oProxyCommand=x')).rejects.toThrow(/ssh-bad-destination|destination/)
+    await expect(resolveBridgeCommand('-oProxyCommand=x')).rejects.toMatchObject({ name: 'Rejection', reason: 'ssh-bad-destination' })
+    await expect(resolveBridgeCommand('-oProxyCommand=x')).rejects.toBeInstanceOf(Rejection)
   })
 })

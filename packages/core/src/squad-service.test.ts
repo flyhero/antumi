@@ -217,6 +217,29 @@ describe('squad execution', () => {
   })
 
 
+  it('settles what a run dispatched when it stops or is cancelled', async () => {
+    const beforeStop = vi.fn(async () => {})
+    squads.registerRunPolicy({ snapshot: () => null, brief: () => '', beforeStart: async () => {}, beforeFinish: async () => {}, memberAllowed: () => {}, beforeStop })
+    const run = await start()
+    await squads.control(run.id, 'stop')
+    expect(beforeStop).toHaveBeenCalledWith(expect.objectContaining({ id: run.id }), false)
+    beforeStop.mockClear()
+    await squads.cancel(taskId)
+    expect(beforeStop).toHaveBeenCalledWith(expect.objectContaining({ id: run.id }), true)
+  })
+
+  it('stops the run even when settling a hook fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    squads.registerRunPolicy({
+      snapshot: () => null, brief: () => '', beforeStart: async () => {}, beforeFinish: async () => {}, memberAllowed: () => {},
+      beforeStop: async () => { throw new Error('node unreachable') }
+    })
+    const run = await start()
+    await expect(squads.control(run.id, 'stop')).resolves.toMatchObject({ id: run.id, state: 'paused' })
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
   it.each([true, false])('holds the approved leader opening through setup (same workspace: %s)', async (sameWorkspace) => {
     const { terminals, trust } = withProjectSetup(true, sameWorkspace)
     await trust()

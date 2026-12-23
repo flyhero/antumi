@@ -2,6 +2,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { statSync } from 'node:fs'
 import path from 'node:path'
 import { envValue } from '@antumi/protocol/node'
+import { Rejection } from './rejection'
 
 // The core side of the SSH channel (docs/PRD 跨主机智能体团队, design-T9b §5): a minimal copy of
 // desktop's ssh-command.ts. Core must stay headless and may not import from desktop, so the shapes
@@ -59,15 +60,33 @@ export const PEER_SSH_OPTIONS = [
 ] as const
 
 export function sshArgs(destination: string, command: string): string[] {
-  if (!validSshDestination(destination)) throw new Error('ssh-bad-destination')
+  if (!validSshDestination(destination)) throw new Rejection('ssh-bad-destination', 'SSH 目标地址无效')
   return ['-T', ...PEER_SSH_OPTIONS.flatMap((option) => ['-o', option]), '--', destination, command]
 }
 
 // Starts the peer bridge on the host with piped, binary-clean stdio. Throws `ssh-not-found`.
 export function sshSpawn(host: PeerSshHost, destination: string, argv: readonly string[]): ChildProcess {
   const file = sshExecutable(host)
-  if (!file) throw new Error('ssh-not-found')
+  if (!file) throw new Rejection('ssh-not-found', '本机找不到 ssh，无法连接远端节点')
   return host.spawn(file, sshArgs(destination, remoteCommand(argv)), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+}
+
+// What ssh's stderr says when the connection itself failed, before any handshake could happen: a
+// refused login, an unconfirmed host key, or a node that is not reachable. Null for anything else.
+// Exposed so the bridge probe and the channel read the same failures the same way (FR-01).
+export function sshFailureFrom(stderr: string): Rejection | null {
+  const text = stderr.toLowerCase()
+  if (!text) return null
+  if (text.includes('host key verification failed') || text.includes('remote host identification has changed')) {
+    return new Rejection('ssh-host-key', '远端主机指纹未确认，请先在终端执行 ssh 登录一次该节点后重试')
+  }
+  if (text.includes('permission denied') || text.includes('too many authentication failures') || text.includes('no supported authentication methods')) {
+    return new Rejection('ssh-auth-failed', 'SSH 认证失败，请先在终端配置免密登录并执行 ssh 登录一次该节点后重试')
+  }
+  if (text.includes('connection refused') || text.includes('could not resolve hostname') || text.includes('timed out') || text.includes('no route to host')) {
+    return new Rejection('ssh-unreachable', '无法连接远端节点，请确认网络与 SSH 配置')
+  }
+  return null
 }
 
 // Starts the peer bridge and writes its config as the first line of stdin (design-T9b §3.2): the

@@ -6,6 +6,7 @@ import {
   PEER_WIRE_HELLO, PEER_WIRE_PAIR_CONFIRM, PEER_WIRE_PAIR_REFUSE, PEER_WIRE_RPC, type NodeIdentity
 } from '@antumi/protocol/node'
 import { PeerService } from './peer-service'
+import { sshFailureFrom } from './peer-ssh'
 import { Rejection } from './rejection'
 
 // The cross-host channel (docs/PRD 跨主机智能体团队, FR-01): this node reaches a paired target over
@@ -215,18 +216,7 @@ export class PeerTransport {
   // ssh's own words when the connection failed before a handshake could happen: a refused login
   // or an unconfirmed host key is reported at once with what the operator should do (FR-01).
   private sshFailure(): Rejection | null {
-    const text = this.stderrText.toLowerCase()
-    if (!text) return null
-    if (text.includes('host key verification failed') || text.includes('remote host identification has changed')) {
-      return new Rejection('ssh-host-key', '远端主机指纹未确认，请先在终端执行 ssh 登录一次该节点后重试')
-    }
-    if (text.includes('permission denied') || text.includes('too many authentication failures') || text.includes('no supported authentication methods')) {
-      return new Rejection('ssh-auth-failed', 'SSH 认证失败，请先在终端配置免密登录并执行 ssh 登录一次该节点后重试')
-    }
-    if (text.includes('connection refused') || text.includes('could not resolve hostname') || text.includes('timed out') || text.includes('no route to host')) {
-      return new Rejection('ssh-unreachable', '无法连接远端节点，请确认网络与 SSH 配置')
-    }
-    return null
+    return sshFailureFrom(this.stderrText)
   }
 
   // Once the pair is written, the channel's frames are rpc answers: route them to the pending call

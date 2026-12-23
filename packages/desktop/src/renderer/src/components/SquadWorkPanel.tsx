@@ -183,7 +183,7 @@ function RemoteWorkRow({ run, work, peers }: { run: SquadRun; work: RemoteWork; 
   const actions = (
     <>
       {open && <button type="button" className="button ghost" onClick={() => void perform((rpc) => rpc.call('remoteWorks.cancel', { id: work.id }))}>{t('SquadWorkPanel.cancelWork')}</button>}
-      {settled && !exhausted && <button type="button" className="button ghost" onClick={() => void perform((rpc) => rpc.call('remoteWorks.retry', { id: work.id }))}>{t('SquadWorkPanel.retry')}</button>}
+      {settled && !exhausted && <button type="button" className="button ghost" title={work.state === 'cancelled' ? t('SquadWorkPanel.retryFreshTitle') : t('SquadWorkPanel.retryNextTitle')} onClick={() => void perform((rpc) => rpc.call('remoteWorks.retry', { id: work.id }))}>{t('SquadWorkPanel.retry')}</button>}
     </>
   )
   return (

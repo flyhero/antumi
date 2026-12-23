@@ -20,7 +20,7 @@ import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, RemoteWorkFailure, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
+import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type GitFacts, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -65,8 +65,9 @@ import type { ChatCommandStore } from './chat-commands'
 import type { CodingRuleService } from './coding-rule-service'
 import type { ConfigTransferService } from './config-transfer'
 import type { PeerService } from './peer-service'
+import { peerChannelTransient } from './peer-channel-hub'
 import type { PeerConnectionGuard } from './peer-connection-guard'
-import type { RemoteWorkService } from './remote-work-service'
+import { remoteWorkFailureOf, type RemoteWorkService } from './remote-work-service'
 import type { RemoteWorkSettingsStore } from './remote-work-settings'
 import type { RemoteWorkWaitService } from './remote-work-wait-service'
 import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_QUEUE_TIMEOUT_MS, DEFAULT_UNREACHABLE_TOLERANCE_MS, PEER_RATE_LIMIT, type RemoteWaitAnswer, type RemoteWaitKind, type RemoteWaitUpdate, type RemoteWorkWait } from '@antumi/protocol'
@@ -987,7 +988,7 @@ export function createRpcHandlers(
         try {
           forwarded = await forward(member.nodeId, fields)
         } catch (error) {
-          const transient = !(error instanceof Rejection) || ['offline', 'channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)
+          const transient = peerChannelTransient(error)
           if (!transient) throw error
           return remoteWorkAsSquadWork(remoteWorkService().dispatch(fields))
         }
@@ -1102,7 +1103,8 @@ export function createRpcHandlers(
     'wechatRemote.setEnabled': ({ enabled }) => wechatService().setEnabled(enabled),
     'wechatRemote.remove': () => wechatService().remove(),
     // Nodes this computer trusts (feature federated-squads, FR-01). The pairing flow adds one over
-    // the SSH channel; a paired node calls peers.confirm / peers.refuse back over its own channel.
+    // the SSH channel; the owner confirms or refuses a request here on this computer. Neither is a
+    // PEER_METHOD: a paired node must never confirm or refuse a request on this owner's behalf.
     'peers.list': () => peerService().list(),
     'peers.add': (fields) => peerService().add(fields),
     // FR-01: start (or retry) the pairing with a node this computer added; the handshake waits for
@@ -1114,13 +1116,15 @@ export function createRpcHandlers(
       return OK
     },
     'peers.remove': async ({ id }) => {
-      const nodeId = peerService().list().find((peer) => peer.id === id)?.nodeId ?? null
-      if (onPeerRemoved) await onPeerRemoved(id, nodeId)
+      const held = peerService().get(id)
+      // Only a live pairing has sync state to clear: a revoked record was cleaned up when it was
+      // revoked and a request that never paired has nothing to drop (FR-01/FR-09).
+      if (held.status === 'paired' && onPeerRemoved) await onPeerRemoved(id, held.nodeId)
       peerService().remove(id)
       return OK
     },
-    'peers.confirm': ({ requestId, nodeId, publicKeyFingerprint }, connection) => { guardPeerCall(connection, 'peers.confirm'); peerService().confirm({ requestId, nodeId, publicKeyFingerprint }); pairPusher?.(requestId, 'confirm'); return OK },
-    'peers.refuse': ({ requestId }, connection) => { guardPeerCall(connection, 'peers.refuse'); peerService().refuse({ requestId }); pairPusher?.(requestId, 'refuse'); return OK },
+    'peers.confirm': ({ requestId, nodeId, publicKeyFingerprint }, connection) => { if (connection.peer) throw new Rejection('not-allowed', '该方法不在跨机白名单内'); guardPeerCall(connection, 'peers.confirm'); peerService().confirm({ requestId, nodeId, publicKeyFingerprint }); pairPusher?.(requestId, 'confirm'); return OK },
+    'peers.refuse': ({ requestId }, connection) => { if (connection.peer) throw new Rejection('not-allowed', '该方法不在跨机白名单内'); guardPeerCall(connection, 'peers.refuse'); peerService().refuse({ requestId }); pairPusher?.(requestId, 'refuse'); return OK },
     // The bridge on this node's machine tells core about an inbound pairing request the other node
     // dialed in with (design-T9b §3.3): core holds the record for this node's owner to confirm or
     // refuse. Local-only — the bridge reaches it over loopback, never over a peer channel.
@@ -1184,8 +1188,7 @@ export function createRpcHandlers(
           }
           // Any other refusal is mapped into the protocol's failure enum; a reason outside it
           // would fail RemoteWork parsing and leave the work stuck in running.
-          const mapped = RemoteWorkFailure.safeParse(error.reason === 'agent-capacity' ? 'timeout' : error.reason)
-          remoteWorkService().fail(work.id, { reason: mapped.success ? mapped.data : 'refused', detail: error.message })
+          remoteWorkService().fail(work.id, { reason: remoteWorkFailureOf(error.reason), detail: error.message })
           throw error
         }
         // An unexpected executor failure still settles the work, so it never hangs in running.
@@ -1194,7 +1197,12 @@ export function createRpcHandlers(
       }
       return work
     },
-    'remoteWorks.list': ({ squadRunId }, connection) => { guardPeerCall(connection, 'remoteWorks.list'); return remoteWorkService().list(squadRunId) },
+    'remoteWorks.list': ({ squadRunId }, connection) => {
+      guardPeerCall(connection, 'remoteWorks.list')
+      const works = remoteWorkService().list(squadRunId)
+      // A paired node only ever sees the works of its own pairing (FR-07/FR-10).
+      return connection.peer ? works.filter((work) => work.peerId === connection.peer?.peerId) : works
+    },
     'remoteWorks.query': ({ ref }, connection) => {
       guardPeerCall(connection, 'remoteWorks.query', { ref })
       const held = remoteWorkService().list().find((work) => work.ref === ref)
@@ -1218,13 +1226,12 @@ export function createRpcHandlers(
             effort: retry.effort, memberName: retry.memberName
           })
         } catch (error) {
-          const transient = !(error instanceof Rejection) || ['offline', 'channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)
+          const transient = peerChannelTransient(error)
           // A channel that could not be opened leaves the retry queued for the sweep; a refusal
           // settles it failed with the protocol's reason instead of leaving it running.
           if (transient) return remoteWorkService().requeue(retry.id)
           if (error instanceof Rejection) {
-            const mapped = RemoteWorkFailure.safeParse(error.reason === 'agent-capacity' ? 'timeout' : error.reason)
-            remoteWorkService().fail(retry.id, { reason: mapped.success ? mapped.data : 'refused', detail: error.message })
+            remoteWorkService().fail(retry.id, { reason: remoteWorkFailureOf(error.reason), detail: error.message })
           } else {
             remoteWorkService().fail(retry.id, { reason: 'agent-failed', detail: '远端执行失败' })
           }
@@ -1238,17 +1245,19 @@ export function createRpcHandlers(
       assertPeerWork(connection, id)
       if (connection.peer) {
         // Executor side: interrupt the session this work rides on before settling its local copy
-        // (FR-06), so a late turn cannot keep writing to the remote branch.
+        // (FR-06), so a late turn cannot keep writing to the remote branch. The git facts read
+        // before stopping ride on the cancelled record and back to the initiator (FR-05).
+        let git: GitFacts | null = null
         if (remoteExecutor) {
           try {
-            await remoteExecutor.stopByWork(id)
+            git = await remoteExecutor.stopByWork(id)
           } catch (error) {
             // A work still waiting for capacity has no session to stop: it is simply cancelled.
             if (!(error instanceof Rejection && error.reason === 'cancelled')) throw error
           }
         }
         const held = remoteWorkService().get(id)
-        return held.state === 'cancelled' ? held : remoteWorkService().cancel(id)
+        return held.state === 'cancelled' ? held : remoteWorkService().cancel(id, git)
       }
       // Initiator side: carry the cancel to the executor first, so a failed channel leaves the
       // local work open and retryable rather than claiming a cancellation that never reached it.

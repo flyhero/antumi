@@ -40,10 +40,13 @@ export type RemoteSessionDeps = {
 export type RemoteWorkSessionDeps = {
   // The session a ref already took under the run, null when the ref has not been taken.
   forRef: (squadRunId: string, ref: string) => { ref: string; conversationId: string } | null
-  // Records the session a ref took, so the next dispatch under the same ref finds it.
-  save: (squadRunId: string, ref: string, conversationId: string) => { ref: string; conversationId: string }
+  // Records the session a ref took, so the next dispatch under the same ref finds it. The work id
+  // and the starting commit are kept too, so a restart restores the work mapping and its git base.
+  save: (squadRunId: string, ref: string, conversationId: string, workId?: string | null, baseHead?: string | null) => { ref: string; conversationId: string }
+  // Attaches the work a session runs when it was not known at save time.
+  attachWork?: (squadRunId: string, ref: string, workId: string) => void
   // Every session this node ever took, so a restart restores the ref→session map (FR-03).
-  list?: () => { squadRunId: string; ref: string; conversationId: string; workId: string | null }[]
+  list?: () => { squadRunId: string; ref: string; conversationId: string; workId: string | null; baseHead?: string | null }[]
 }
 
 export type RemoteWorkExecutorOptions = {
@@ -139,19 +142,22 @@ export class RemoteWorkExecutorService {
   ) {}
 
   // Ties a taken session to the work it was dispatched for, so a later dispatch under the same ref
-  // can tie the session to the work that ref made.
+  // can tie the session to the work that ref made. The binding is persisted with the session, so a
+  // restart still finds the work a session ran.
   tie(squadRunId: string, ref: string, workId: string): void {
     this.works.set(`${squadRunId}:${ref}`, { squadRunId, ref, workId })
+    this.sessionsStore.attachWork?.(squadRunId, ref, workId)
   }
 
   // Rebuilds the in-memory ref→session map from the persisted sessions after a restart, so
-  // observe and a leader's send-back still find the sessions of works that were in flight.
+  // observe and a leader's send-back still find the sessions of works that were in flight. The
+  // starting commit persisted with the session keeps git facts counting from the right base.
   restore(workOf?: (workId: string) => { state: string; repoPath?: string } | null): void {
     for (const session of this.sessionsStore.list?.() ?? []) {
       if (!session.workId) continue
       this.works.set(`${session.squadRunId}:${session.ref}`, { squadRunId: session.squadRunId, ref: session.ref, workId: session.workId })
       const work = workOf?.(session.workId) ?? null
-      if (work?.repoPath) this.sessions.set(session.conversationId, { repoPath: work.repoPath, base: null })
+      if (work?.repoPath) this.sessions.set(session.conversationId, { repoPath: work.repoPath, base: session.baseHead ?? null })
       if (work && ['completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed'].includes(work.state)) this.settled.add(session.workId)
     }
   }
@@ -178,7 +184,8 @@ export class RemoteWorkExecutorService {
       throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
     }
     if (!this.chats.capacityAvailable(agent)) {
-      const queued = await this.waitForCapacity(dispatch, agent, workId ?? `${dispatch.squadRunId}:${dispatch.ref}`, workId)
+      const key = workId ?? dispatch.workId ?? `${dispatch.squadRunId}:${dispatch.ref}`
+      const queued = await this.waitForCapacity(dispatch, agent, key, workId ?? dispatch.workId)
       if (queued) return queued
     }
     return this.start(dispatch, workId)
@@ -259,9 +266,11 @@ export class RemoteWorkExecutorService {
       ...(dispatch.memberName ? { memberName: dispatch.memberName } : {})
     })
     await this.chats.send(conversation.id, remoteWorkPrompt(dispatch, branch, currentBranch), `remote-work:${dispatch.ref}`)
-    this.sessionsStore.save(dispatch.squadRunId, dispatch.ref, conversation.id)
-    // The commit the work starts from, so its git facts count what the member added since (FR-05).
-    this.sessions.set(conversation.id, { repoPath: dispatch.repoPath ?? null, base: dispatch.repoPath ? await readHead(dispatch.repoPath) : null })
+    // The commit the work starts from, so its git facts count what the member added since (FR-05),
+    // kept with the session so a restarted executor counts from the same base.
+    const base = dispatch.repoPath ? await readHead(dispatch.repoPath) : null
+    this.sessionsStore.save(dispatch.squadRunId, dispatch.ref, conversation.id, workId ?? null, base)
+    this.sessions.set(conversation.id, { repoPath: dispatch.repoPath ?? null, base })
     return { conversationId: conversation.id, branch }
   }
 
@@ -395,10 +404,12 @@ export class RemoteWorkExecutorService {
   // still fetch committed work, stop the conversation and prevent a late turn from settling again.
   async stopByWork(workId: string): Promise<GitFacts | null> {
     // A work still waiting in the capacity queue has no session: release the RPC with a refusal.
-    const waiting = this.waiting.get(workId)
-    if (waiting) {
+    // The waiting map is keyed by the work id when the dispatch named one, else `run:ref`; scan by
+    // the held work id too so an older dispatch without one is cancelled all the same (FR-08).
+    for (const [key, waiting] of [...this.waiting]) {
+      if (key !== workId && waiting.workId !== workId && waiting.dispatch.workId !== workId) continue
       clearTimeout(waiting.timer)
-      if (this.waiting.get(workId) === waiting) this.waiting.delete(workId)
+      if (this.waiting.get(key) === waiting) this.waiting.delete(key)
       waiting.reject(new Rejection('cancelled', '工作已取消，不再排队'))
     }
     for (const work of this.works.values()) {

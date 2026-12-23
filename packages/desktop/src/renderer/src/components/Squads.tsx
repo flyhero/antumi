@@ -557,7 +557,7 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
               </>
             )}
           </div>
-          {remoteInvalid && <p className="modal-error" role="alert">{t('Squads.leaderRemoteInvalid')}</p>}
+          {remoteInvalid && <p className="modal-error" role="alert">{t('Squads.remoteNodeUntrusted')}</p>}
           {readOnlyUnsupported && <p className="modal-error" role="alert">{t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
           <label className="squad-field">{tr('Squads.roleDescription', { value1: <textarea className="input" value={member.role} maxLength={2000} rows={2} disabled={agentConfigReadOnly} placeholder={t('Squads.responsibilitiesExpertiseAndDeliveryRequirements')} onChange={(event) => onChange({ ...member, role: event.target.value })} /> })}</label>
         </fieldset>

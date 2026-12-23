@@ -569,8 +569,8 @@ export const rpcMethods = {
   'conversations.askCaller': { params: ConversationRef.extend({ text: CallerQuestionText, options: CallerQuestionOptions.optional() }), result: CallerQuestion },
   'squadCalls.targets': { params: ConversationRef, result: z.array(SquadCallTarget) },
   // Nodes this computer trusts (feature federated-squads): the settings page lists them, the
-  // pairing flow adds one, and either side may revoke it. Every method here is also a PEER_METHOD:
-  // a paired node calls peers.confirm / peers.refuse back over its channel.
+  // pairing flow adds one, and either side may revoke it. Local-only: the pairing handshake writes
+  // its confirm over the channel's own frames, so no peer method answers a pairing request.
   'peers.list': { params: z.object({}), result: Peers },
   'peers.add': { params: PeerAddFields, result: Peer },
   // FR-01: the operator starts (or retries) a pairing from the settings page; the channel's
@@ -578,7 +578,8 @@ export const rpcMethods = {
   // never added to PEER_METHODS.
   'peers.connect': { params: z.object({ id: z.string().uuid() }), result: Ok },
   'peers.remove': { params: z.object({ id: z.string().uuid() }), result: Ok },
-  // The other node's answer to a pairing request: its identity, or a refusal (FR-01).
+  // The other node's answer to a pairing request: its identity, or a refusal (FR-01). Local-only:
+  // the owner on this computer confirms or refuses; a paired node never reaches these over the wire.
   'peers.confirm': { params: z.object({ requestId: z.string().min(1).max(200), nodeId: z.string().trim().min(1).max(200), publicKeyFingerprint: z.string().trim().min(1).max(500) }), result: Ok },
   'peers.refuse': { params: z.object({ requestId: z.string().min(1).max(200) }), result: Ok },
   // The bridge on this node's machine tells core about an inbound pairing request the other node

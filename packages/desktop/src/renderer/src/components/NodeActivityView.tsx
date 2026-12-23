@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_KINDS, PEER_RATE_LIMIT, remoteWorkOpen, type Peer, type PeerAuditEvent, type PeerAuditKind, type RemoteWaitMode, type RemoteWork, type RemoteWorkSettings, type RemoteWorkWait } from '@antumi/protocol'
 import { localized, t } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
-import { perform, setNodeActivityKindFilter, setNodeActivityPeerFilter, useCore } from '../core-store'
+import { perform, refreshNodeActivityWorks, setNodeActivityKindFilter, setNodeActivityPeerFilter, useCore } from '../core-store'
 import { agoText } from '../labels'
 import { workHeadline } from '../squad-progress'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -45,6 +45,12 @@ export function NodeActivityView() {
   const [settings, setSettings] = useState<RemoteWorkSettings | null>(null)
   const loadWaits = () => {
     void perform<RemoteWorkWait[]>((rpc) => rpc.call('remoteWaits.list', {})).then((next) => { if (next) setWaits(next) })
+  }
+  // A page action (stop, refuse, answer) re-reads both the waits and the works, so a row never goes
+  // stale if a live change event was missed during a reconnect (FR-11).
+  const refresh = () => {
+    loadWaits()
+    refreshNodeActivityWorks()
   }
   useEffect(() => {
     if (!rpc) return
@@ -131,8 +137,8 @@ export function NodeActivityView() {
           <button type="button" className="button ghost" onClick={exportAudit}>{t('NodeActivityView.exportAudit')}</button>
         </div>
       </header>
-      <WaitSection waits={shownWaits} works={shownWorks} peerName={peerName} onRefresh={loadWaits} />
-      <WorkSection works={shownWorks} running={running} settled={settled} peerName={peerName} squadNames={squadNames} memberNames={memberNames} onRefresh={loadWaits} />
+      <WaitSection waits={shownWaits} works={shownWorks} peerName={peerName} onRefresh={refresh} />
+      <WorkSection works={shownWorks} running={running} settled={settled} peerName={peerName} squadNames={squadNames} memberNames={memberNames} onRefresh={refresh} />
       {settings && <SettingsSection settings={settings} onChange={setSettings} />}
       <AuditSection events={shownAudit} peerName={peerName} />
     </section>
@@ -224,15 +230,22 @@ function SettingsSection({ settings, onChange }: { settings: RemoteWorkSettings;
   const [draft, setDraft] = useState(settings)
   useEffect(() => setDraft(settings), [settings])
   const save = () => {
-    const timeouts = [draft.approvalWaitTimeoutMs, draft.queueTimeoutMs, draft.unreachableToleranceMs, draft.peerRateLimit]
-    if (timeouts.some((value) => !Number.isFinite(value) || value <= 0)) return
-    void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.save', {
+    // Clamp to the range the inputs offer (and core accepts), so an out-of-range typed value saves as
+    // the nearest valid one instead of being refused silently.
+    const clamp = (value: number, min: number, max: number) => {
+      const rounded = Number.isFinite(value) ? Math.round(value) : min
+      return Math.min(max, Math.max(min, rounded))
+    }
+    const next: RemoteWorkSettings = {
       waitMode: draft.waitMode,
-      approvalWaitTimeoutMs: draft.approvalWaitTimeoutMs,
-      queueTimeoutMs: draft.queueTimeoutMs,
-      unreachableToleranceMs: draft.unreachableToleranceMs,
-      peerRateLimit: draft.peerRateLimit
-    })).then((next) => { if (next) onChange(next) }).catch(() => { /* invalid input: keep the draft */ })
+      approvalWaitTimeoutMs: clamp(draft.approvalWaitTimeoutMs / 60_000, 1, 10080) * 60_000,
+      queueTimeoutMs: clamp(draft.queueTimeoutMs / 60_000, 1, 1440) * 60_000,
+      unreachableToleranceMs: clamp(draft.unreachableToleranceMs / 3_600_000, 1, 720) * 3_600_000,
+      peerRateLimit: clamp(draft.peerRateLimit ?? PEER_RATE_LIMIT, 1, 10_000)
+    }
+    setDraft(next)
+    void perform<RemoteWorkSettings>((rpc) => rpc.call('remoteSettings.save', next))
+      .then((saved) => { if (saved) onChange(saved) }).catch(() => { /* keep the clamped draft */ })
   }
   return (
     <section className="node-activity-settings">

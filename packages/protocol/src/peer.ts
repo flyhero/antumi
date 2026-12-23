@@ -67,7 +67,9 @@ export const Peers = z.array(Peer).max(PEER_MAX)
 
 // The methods a paired node may call on this node: what the executor side accepts from the
 // initiator — dispatch a work, cancel one, answer a question, send it back, query what runs, deliver
-// a result back. Every other method is refused, with no hint beyond the refusal.
+// a result back. Every other method is refused, with no hint beyond the refusal. Pairing answers are
+// deliberately absent: the handshake writes its confirm/refuse over the channel's own frames, and
+// only this node's owner may confirm or refuse a request for it (FR-01).
 export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'remoteWorks.dispatch',
   'remoteWorks.cancel',
@@ -79,8 +81,6 @@ export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'teamSync.push',
   'teamSync.remove',
   'teamSync.ownerRoleSync',
-  'peers.confirm',
-  'peers.refuse',
   'projects.list'
 ])
 
@@ -90,7 +90,7 @@ export function isPeerMethod(method: string): method is RpcMethod {
 
 // What each side of a pairing may call on the other (FR-07). A paired node that acts as the
 // executor calls back into the initiator with nothing but the work's result; a paired node that acts
-// as the initiator pushes work in, answers a pairing request, and lists the projects it holds.
+// as the initiator pushes work in and lists the projects the executor holds.
 // Every other method is refused either way.
 export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult', 'remoteWorks.waiting', 'teamSync.ownerRoleSync']
 export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
@@ -101,8 +101,6 @@ export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
   'remoteWorks.answerQuestion',
   'teamSync.push',
   'teamSync.remove',
-  'peers.confirm',
-  'peers.refuse',
   'projects.list'
 ]
 

@@ -8,7 +8,7 @@ import { PeerStore } from './peer-store'
 import { RemoteWorkStore } from './remote-work-store'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerService } from './peer-service'
-import { RemoteWorkService } from './remote-work-service'
+import { RemoteWorkService, remoteWorkFailureOf } from './remote-work-service'
 import { SquadStore } from './squad-store'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -64,6 +64,14 @@ describe('RemoteWorkService', () => {
   const dispatch = (fields: Partial<RemoteWorkDispatch> = {}): RemoteWork => service.dispatch({
     squadRunId: id(1), memberId: id(2), peerId, ref: 'r-1', instruction: 'do it', capability: 'develop', ...fields
   })
+
+  // The leader accepts a settled work: the delivery service carries it to the run's leader
+  // conversation and moves a completed work to delivered (FR-05).
+  const accept = (workId: string): RemoteWork => {
+    const source = service.deliverySource()
+    source.acknowledge(source.pending(id(3)))
+    return works.get(workId)
+  }
 
   it('dispatches a work as running when the peer is paired', () => {
     const work = dispatch()
@@ -133,6 +141,36 @@ describe('RemoteWorkService', () => {
     const started = service.start(queued.id)
     expect(started.state).toBe('running')
     expect(() => service.start(queued.id)).toThrow(/排队|not-queued/)
+  })
+
+  it('keeps the pairing record intact when a channel fails transiently (FR-06/FR-10)', () => {
+    service.setReachable(peerId, false)
+    // The durable pairing stays paired: a connection blip never rewrites trust.
+    expect(peers.get(peerId).status).toBe('paired')
+    expect(dispatch().state).toBe('queued')
+    service.setReachable(peerId, true)
+    expect(peers.get(peerId).status).toBe('paired')
+  })
+
+  it('never revives a revoked pairing through reachability (FR-10)', () => {
+    peerService.remove(peerId)
+    service.setReachable(peerId, true)
+    expect(peers.get(peerId).status).toBe('revoked')
+    expect(() => dispatch()).toThrow(/撤销互信|revoked/)
+  })
+
+  it('keeps the git facts read before a work is cancelled (FR-05/FR-06)', () => {
+    const work = dispatch()
+    const cancelled = service.cancel(work.id, { branch: 'antumi/x', head: 'abc123', commits: 2, changes: 0, error: null })
+    expect(cancelled.state).toBe('cancelled')
+    expect(cancelled.git).toMatchObject({ branch: 'antumi/x', commits: 2 })
+  })
+
+  it('keeps validation failures apart from a refusal in the protocol enum (FR-06/FR-07)', () => {
+    expect(remoteWorkFailureOf('permission-widened')).toBe('permission-widened')
+    expect(remoteWorkFailureOf('agent-missing')).toBe('agent-missing')
+    expect(remoteWorkFailureOf('agent-capacity')).toBe('timeout')
+    expect(remoteWorkFailureOf('some-internal-code')).toBe('refused')
   })
 
   it('times out a queued work even when its peer shows paired again without a forward', () => {
@@ -230,7 +268,7 @@ describe('RemoteWorkService', () => {
     const work = dispatch()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
     // The leader accepts it: the work is delivered, not just completed.
-    const delivered = service.deliver(work.id)
+    const delivered = accept(work.id)
     expect(delivered.state).toBe('delivered')
     expect(delivered.delivered).toBe(true)
   })
@@ -275,7 +313,7 @@ describe('RemoteWorkService', () => {
   it('sends a leader\'s word back into a delivered work (FR-05/HC-03)', () => {
     const work = dispatch()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
-    service.deliver(work.id)
+    accept(work.id)
     const sent = service.sendBack(work.id, '再改一下')
     expect(sent.state).toBe('running')
     expect(sent.result).toBeNull()
@@ -284,7 +322,7 @@ describe('RemoteWorkService', () => {
   it('marks a delivered work failed when its remote session is gone (FR-05 acceptance)', () => {
     const work = dispatch()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
-    service.deliver(work.id)
+    accept(work.id)
     expect(() => service.sendBack(work.id, '再改一下', { sessionGone: true })).toThrow(/session-gone|无法继续/)
     expect(works.get(work.id).state).toBe('failed')
     expect(works.get(work.id).error).toMatchObject({ reason: 'offline' })

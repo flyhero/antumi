@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
-import { nodePeerSshHost, remoteCommand, sshArgs, sshExecutable, validSshDestination } from './peer-ssh'
+import { nodePeerSshHost, remoteCommand, sshArgs, sshExecutable, sshFailureFrom, validSshDestination } from './peer-ssh'
+import { Rejection } from './rejection'
 
 // Where the peer bridge lives on the target machine (design-T9b §5.2): the backend archive the
 // target already holds, `~/.antumi/backend/<version>-<sha>/peer-bridge.mjs`. The initiator does not
@@ -57,31 +58,55 @@ export function bridgeScriptFromProbe(answer: string): string | null {
   return folder ? `${home.replace(/\/+$/, '')}/.antumi/backend/${folder}/peer-bridge.mjs` : null
 }
 
+// How long a probe may take before it is abandoned: ConnectTimeout covers reaching the host, this
+// covers a target whose ssh or shell answers but never returns.
+const PROBE_TIMEOUT_MS = 20_000
+
 // The newest bridge script under ~/.antumi/backend, or null when the target holds none. The probe
 // runs over the system ssh with the peer channel's own arguments, so a target that refuses a
-// connection fails the probe rather than hanging.
+// connection fails the probe rather than hanging. Every failure is a Rejection with the reason
+// the user can act on (FR-01), never a bare Error the caller would mistake for a transient drop.
 export async function probeBridgeScript(destination: string): Promise<string | null> {
-  if (!validSshDestination(destination)) throw new Error('ssh-bad-destination')
+  if (!validSshDestination(destination)) throw new Rejection('ssh-bad-destination', 'SSH 目标地址无效')
   const host = nodePeerSshHost()
   const file = sshExecutable(host)
-  if (!file) throw new Error('ssh-not-found')
+  if (!file) throw new Rejection('ssh-not-found', '本机找不到 ssh，无法连接远端节点')
   return new Promise((resolve, reject) => {
     let child: ChildProcess
     try {
       child = host.spawn(file, sshArgs(destination, remoteCommand(['/bin/sh', '-c', PROBE_COMMAND])), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     } catch (error) {
-      reject(error)
+      reject(error instanceof Rejection ? error : new Rejection('peer-bridge-probe', '无法执行 SSH 探测', error instanceof Error ? error.message : String(error)))
       return
     }
     let out = ''
     let err = ''
+    let settled = false
+    const finish = (error: Error | null, script: string | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(script)
+    }
+    const timer = setTimeout(() => {
+      child.kill()
+      finish(new Rejection('channel-timeout', '探测对端 Antumi 后端超时'), null)
+    }, PROBE_TIMEOUT_MS)
+    timer.unref()
     child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
     child.stderr?.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
-    child.on('error', (error: Error) => reject(error))
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      finish(new Rejection(error.code === 'ENOENT' ? 'ssh-not-found' : 'peer-bridge-probe', error.code === 'ENOENT' ? '本机找不到 ssh，无法连接远端节点' : '无法执行 SSH 探测', error.message), null)
+    })
     child.on('exit', (code) => {
-      // ssh's own failures exit 255; an empty answer means the target holds no archive.
-      if (code !== 0 && code !== null) { reject(new Error(`peer-bridge-probe: ${err.trim() || `ssh exited ${code}`}`)); return }
-      resolve(bridgeScriptFromProbe(out))
+      // The marker line is printed before `ls`, which exits non-zero when the folder is absent; a
+      // missing marker with a failure exit means ssh itself could not reach or run on the target.
+      if (out.includes(PROBE_HOME_MARKER) || code === 0 || code === null) {
+        finish(null, bridgeScriptFromProbe(out))
+        return
+      }
+      finish(sshFailureFrom(err) ?? new Rejection('peer-bridge-probe', '对端 Antumi 后端探测失败', err.trim().slice(0, 300) || `ssh exited ${String(code)}`), null)
     })
   })
 }
@@ -92,6 +117,6 @@ export async function probeBridgeScript(destination: string): Promise<string | n
 export async function resolveBridgeCommand(destination: string, manual?: string | null): Promise<string[]> {
   if (manual && manual.trim().length > 0) return ['/usr/bin/env', 'node', manual.trim()]
   const script = await probeBridgeScript(destination)
-  if (!script) throw new Error('peer-bridge-missing')
+  if (!script) throw new Rejection('peer-bridge-missing', '对端未安装 Antumi 后端或找不到 peer-bridge，可在节点设置里填写手动路径')
   return ['/usr/bin/env', 'node', script]
 }

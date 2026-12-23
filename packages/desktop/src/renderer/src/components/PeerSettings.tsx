@@ -66,6 +66,15 @@ export function PeerSettings() {
     if (confirmed) await perform((rpc) => rpc.call('peers.remove', { id: peer.id }))
   }
 
+  // A revoked record only keeps the history: pairing the same target again starts a fresh request
+  // (FR-01), which the other node's owner confirms once more.
+  const readd = async (peer: Peer) => {
+    await perform((rpc) => rpc.call('peers.add', {
+      name: peer.name, target: peer.target, autoAccept: peer.autoAccept,
+      ...(peer.callbackTarget ? { callbackTarget: peer.callbackTarget } : {})
+    }))
+  }
+
   const saveBridgePath = async (peer: Peer, path: string | null) => {
     await perform((rpc) => rpc.call('peers.setBridgePath', { id: peer.id, path }))
   }
@@ -76,6 +85,7 @@ export function PeerSettings() {
   const paired = peers.filter(isPairedRecord)
   const open = peers.filter((peer) => peer.status === 'disconnected' && !isPairedRecord(peer) && peer.direction === 'inbound')
   const outbound = peers.filter((peer) => peer.status === 'disconnected' && !isPairedRecord(peer) && peer.direction === 'outbound')
+  const revoked = peers.filter((peer) => peer.status === 'revoked')
 
   return (
     <>
@@ -132,6 +142,18 @@ export function PeerSettings() {
               connecting={connecting === peer.id}
               onRevoke={() => void revoke(peer)}
               onBridgePathSave={(path) => void saveBridgePath(peer, path)}
+            />
+          ))}
+        </SettingsGroup>
+      )}
+
+      {revoked.length > 0 && (
+        <SettingsGroup title={t('PeerSettings.revoked')} icon={<LaptopIcon />}>
+          {revoked.map((peer) => (
+            <PeerRow
+              key={peer.id}
+              peer={peer}
+              onReadd={() => void readd(peer)}
             />
           ))}
         </SettingsGroup>
@@ -213,13 +235,14 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
   )
 }
 
-function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onBridgePathSave }: {
+function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onReadd, onBridgePathSave }: {
   peer: Peer
   onConfirm?: () => void
   onRefuse?: () => void
   onConnect?: () => void
   connecting?: boolean
   onRevoke?: () => void
+  onReadd?: () => void
   onBridgePathSave?: (path: string | null) => void
 }) {
   const statusText = peer.status === 'paired'
@@ -252,6 +275,9 @@ function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, o
             )}
             {onRevoke && (
               <button type="button" className="button small" onClick={onRevoke}>{t('PeerSettings.revoke')}</button>
+            )}
+            {onReadd && (
+              <button type="button" className="button small" onClick={onReadd}>{t('PeerSettings.readd')}</button>
             )}
           </div>
           {peer.status === 'paired' && onBridgePathSave && (

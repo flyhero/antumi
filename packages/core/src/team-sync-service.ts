@@ -11,6 +11,9 @@ import { Rejection } from './rejection'
 // token, a session history, a local path — is refused before the copy is written.
 const MEMBER_KEYS = new Set<string>([...SYNC_FIELDS, 'id', 'name', 'nodeId', 'allowRemoteEdit', 'baseVersion', 'configVersion'])
 const TEAM_KEYS = new Set<string>(['id', 'name', 'description', 'instructions', 'members', 'leaderId', 'originPeerId', 'version', 'syncedAt'])
+// The fields an initiator may change only while this member's switch allows it (FR-09/D7). The
+// owner's own role/SOP (role) is not gated: it travels back to the initiator regardless.
+const REMOTE_GATED_FIELDS = ['name', 'agent', 'model', 'modelProvider', 'effort', 'capability', 'permissionMode', 'coordinator'] as const
 
 // Whether two members differ only in the owner's own fields (role/SOP) and the version stamps.
 // The owner's local edit is never refused as config-conflict (FR-09): it is not a remote edit.
@@ -99,18 +102,43 @@ export class TeamSyncService {
     const nextVersions = new Map<string, number>()
     const localMember = (member: SyncedMember): boolean =>
       Boolean(member.nodeId) && (options.localPeerId === undefined || member.nodeId === options.localPeerId)
-    if (this.options.agentConfig) {
+    {
       const heldMembers = held?.team.members ?? []
       const members = team.members.map((member) => {
         // Only a member that actually runs on this node has a local agent config to check against;
         // local members and legacy callers pass through unchanged.
-        const policy = localMember(member) ? this.options.agentConfig!(member) : null
-        if (!policy) return member
-        if (policy.conflict) {
+        const local = localMember(member)
+        const policy = local ? this.options.agentConfig?.(member) ?? null : null
+        if (policy?.conflict) {
           this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, reason: policy.conflict } })
           throw new Rejection('config-conflict', policy.conflict, undefined, { memberId: member.id })
         }
         const previous = heldMembers.find((item) => item.id === member.id)
+        // FR-09/D7: with this member's switch off the initiator has no edit right over its agent
+        // config. The copy keeps what it held, no local profile is written and the config version
+        // does not advance; a differing field is a locked edit, refused before it reaches the copy.
+        if (local && member.allowRemoteEdit === false) {
+          if (previous) {
+            const changed = REMOTE_GATED_FIELDS.filter((field) => JSON.stringify((previous as Record<string, unknown>)[field]) !== JSON.stringify((member as Record<string, unknown>)[field]))
+            if (changed.length > 0) {
+              throw new Rejection('remote-edit-disabled', '该成员的智能体配置未允许远程修改，请在它所在的节点修改')
+            }
+            return { ...member, configVersion: previous.configVersion }
+          }
+          // First copy of a locked member: keep the snapshot, without letting it widen this node's
+          // permission ceiling (HC-05).
+          let permissionMode = member.permissionMode
+          if (policy && permissionMode) {
+            const narrowed = narrowPermissionMode(permissionMode, policy.offered, policy.ceiling)
+            if (narrowed.widened) {
+              this.audit.record({ kind: 'permission_widened', peerId: null, data: { squadId: team.id, memberId: member.id, wanted: permissionMode, ceiling: policy.ceiling } })
+              throw new Rejection('permission-widened', '远程配置不能扩大远端智能体权限')
+            }
+            permissionMode = narrowed.mode
+          }
+          return permissionMode === member.permissionMode ? member : { ...member, permissionMode }
+        }
+        if (!policy) return member
         const ownerOnly = previous !== undefined && ownerFieldsOnly(previous, member)
         let version = this.versions.get(member.id) ?? 0
         if (policy.externalVersion !== undefined && this.externalSeen.get(member.id) !== policy.externalVersion) {
@@ -164,12 +192,6 @@ export class TeamSyncService {
 
   // The owner edited this node's agent config (role/SOP) outside a push: advance the version so a
   // previously read baseVersion is refused as config-conflict rather than silently overwritten.
-  bumpConfigVersion(memberId: string): number {
-    const version = (this.versions.get(memberId) ?? 0) + 1
-    this.versions.set(memberId, version)
-    this.persistVersions()
-    return version
-  }
 
   list(): SyncedTeamCopy[] { return this.teams.list() }
   get(squadId: string): SyncedTeamCopy | null { return this.teams.get(squadId) }

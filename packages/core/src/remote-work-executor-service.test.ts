@@ -479,4 +479,66 @@ describe('remote work executor service (FR-05 completion)', () => {
     await executor.stopByWork(id(5))
     await expect(taking).rejects.toMatchObject({ reason: 'cancelled' })
   })
+
+  it('releases a queued dispatch keyed by run and ref through its dispatch work id (FR-08)', async () => {
+    const chats = session({ capacity: false })
+    const executor = new RemoteWorkExecutorService(chats as never, works() as never, { queueTimeoutMs: 60_000 })
+    // An older caller passes no work id argument; the work id rides on the dispatch itself.
+    const taking = executor.take(dispatch({ workId: id(5) }), undefined)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await executor.stopByWork(id(5))
+    await expect(taking).rejects.toMatchObject({ reason: 'cancelled' })
+    expect(await executor.drain()).toBe(0)
+    expect(chats.made).toHaveLength(0)
+  })
+
+  it('persists the work id and the starting commit with the session it takes (FR-03/FR-05)', async () => {
+    const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-remote-base-')))
+    root = repo
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    writeFileSync(path.join(repo, 'a.txt'), 'a')
+    execFileSync('git', ['-C', repo, 'add', '.'])
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'])
+    const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim()
+    const saved: { workId: string | null; baseHead: string | null }[] = []
+    const attached: [string, string, string][] = []
+    const store = {
+      forRef: () => null,
+      save: (_run: string, _ref: string, _conversationId: string, workId?: string | null, baseHead?: string | null) => {
+        saved.push({ workId: workId ?? null, baseHead: baseHead ?? null })
+        return { ref: 'r-1', conversationId: id(1) }
+      },
+      attachWork: (squadRunId: string, ref: string, workId: string) => { attached.push([squadRunId, ref, workId]) }
+    }
+    const executor = new RemoteWorkExecutorService(session() as never, store as never, { now: () => 1_000 })
+    await executor.take(dispatch({ repoPath: repo }), id(5))
+    expect(saved[0]).toEqual({ workId: id(5), baseHead: head })
+    executor.tie(id(2), 'r-1', id(5))
+    expect(attached).toEqual([[id(2), 'r-1', id(5)]])
+  })
+
+  it('counts git facts against the starting commit kept across a restart (FR-05)', async () => {
+    const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-remote-restore-')))
+    root = repo
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    writeFileSync(path.join(repo, 'a.txt'), 'a')
+    execFileSync('git', ['-C', repo, 'add', '.'])
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'])
+    const base = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim()
+    writeFileSync(path.join(repo, 'a.txt'), 'ab')
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'change'])
+    const chats = session({ chat: { turn: 'running' } })
+    chats.chats.push({ id: id(6), chat: { turn: 'running' }, items: [] })
+    const persisted = [{ squadRunId: id(2), ref: 'r-1', conversationId: id(6), workId: id(5), baseHead: base }]
+    const store = {
+      forRef: (squadRunId: string, ref: string) => persisted.find((entry) => entry.squadRunId === squadRunId && entry.ref === ref) ?? null,
+      save: () => ({ ref: 'r-1', conversationId: id(6) }),
+      list: () => persisted
+    }
+    const out = settles()
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000, settles: out.settle })
+    executor.restore((workId) => workId === id(5) ? { state: 'running', repoPath: repo } : null)
+    await executor.observe(id(6), { id: 'item-1', at: 0, stageId: 'stage-1', kind: 'turn', state: 'completed' } as ChatItem)
+    expect(out.settled[0]?.git).toMatchObject({ branch: 'main', commits: 1, changes: 0, error: null })
+  })
 })

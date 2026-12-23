@@ -120,7 +120,7 @@ describe('the remote work state machine (FR-03/FR-06, PRD 九)', () => {
   })
 
   it('keeps the failure reason to the protocol enum (FR-07)', () => {
-    expect(RemoteWorkFailure.options).toEqual(['agent-missing', 'project-missing', 'project-not-git', 'project-ambiguous', 'project-dirty', 'agent-failed', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'])
+    expect(RemoteWorkFailure.options).toEqual(['agent-missing', 'project-missing', 'project-not-git', 'project-ambiguous', 'project-dirty', 'permission-widened', 'agent-failed', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'])
     expect(RemoteWork.safeParse({ ...work(), state: 'failed', error: { reason: 'secret-path-leak', detail: '/home/x' } }).success).toBe(false)
   })
 })

@@ -5,6 +5,16 @@ import { nodePeerSshHost, spawnPeerBridge, type PeerSshHost } from './peer-ssh'
 import { resolveBridgeCommand } from './peer-bridge-path'
 import type { PeerService } from './peer-service'
 import type { NodeIdentity } from '@antumi/protocol/node'
+import { Rejection } from './rejection'
+
+// Whether a channel failure means the far node is out of reach right now rather than a refusal or
+// a setup problem the user has to fix. Only these leave a work queued for the node's return
+// (FR-06): `peer-bridge-missing`, `ssh-not-found`, `ssh-host-key` and `ssh-auth-failed` are
+// reported as they are (FR-01) instead of being parked until the queue sweep times out.
+const TRANSIENT_REASONS = new Set(['offline', 'channel-lost', 'channel-timeout', 'ssh-unreachable'])
+export function peerChannelTransient(error: unknown): boolean {
+  return error instanceof Rejection ? TRANSIENT_REASONS.has(error.reason) : true
+}
 
 // The hub of outbound peer channels (design-T9b §5/§7): one PeerTransport per paired peer, each
 // started over ssh with the bridge path resolved for that target. The bridge path is probed once
@@ -40,8 +50,8 @@ export class PeerChannelHub {
     this.host = options.host ?? nodePeerSshHost()
   }
 
-  // The transport for a peer, dialing it when it is not up. The bridge path is resolved before the
-  // spawn: a target without a backend archive fails the connect with `peer-bridge-missing`.
+  // The transport for a peer, dialing it when it is not up. The bridge path is resolved before a
+  // transport is built: a target without a backend archive fails with `peer-bridge-missing`.
   async channel(peerId: string): Promise<PeerTransport> {
     const held = this.transports.get(peerId)
     if (held) return held

@@ -591,6 +591,7 @@ export interface MessageValues {
   "Squads.remoteEditDisabledHint": { node: unknown }
   "Squads.remoteMemberTag": NoValues
   "Squads.crossHostTag": { value1: unknown }
+  "Squads.remoteNodeUntrusted": NoValues
   "Squads.leaderRemoteInvalid": NoValues
   "Squads.syncedTeamReadOnly": NoValues
   "Squads.syncedTeamBanner": { node: unknown }
@@ -2808,6 +2809,8 @@ export interface MessageValues {
   "PeerSettings.inbound": NoValues
   "PeerSettings.outbound": NoValues
   "PeerSettings.paired": NoValues
+  "PeerSettings.revoked": NoValues
+  "PeerSettings.readd": NoValues
   "PeerSettings.empty": NoValues
   "PeerSettings.confirm": NoValues
   "PeerSettings.refuse": NoValues
@@ -5472,6 +5475,8 @@ export interface MessageValues {
   "SquadWorkPanel.sendBackPlaceholder": NoValues
   "SquadWorkPanel.attempts": { value1: unknown; value2: unknown }
   "SquadWorkPanel.retryExhausted": NoValues
+  "SquadWorkPanel.retryFreshTitle": NoValues
+  "SquadWorkPanel.retryNextTitle": NoValues
   "SquadWorkPanel.gitSummary": { commits: unknown; changes: unknown; branch: unknown }
   "SquadWorkPanel.gitError": { error: unknown }
   "StatusBar.connectingToAntumiCoreReconnectsAutomaticallyAfterDisconnection": NoValues

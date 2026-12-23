@@ -47,7 +47,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkOpen, remoteWorkStateAllows, narrowPermissionMode, RemoteWorkFailure, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkOpen, remoteWorkStateAllows, narrowPermissionMode, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -156,7 +156,7 @@ import { PeerService } from './peer-service'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerConnectionGuard } from './peer-connection-guard'
 import { RemoteWorkStore } from './remote-work-store'
-import { RemoteWorkService } from './remote-work-service'
+import { remoteWorkFailureOf, RemoteWorkService } from './remote-work-service'
 import { RemoteWorkWaitService } from './remote-work-wait-service'
 import { RemoteWorkWaitStore } from './remote-work-wait-store'
 import { RemoteWorkSettingsStore } from './remote-work-settings'
@@ -166,7 +166,7 @@ import { RemoteConfigPermissionStore } from './remote-config-permission-store'
 import { SyncedTeamStore } from './synced-team-store'
 import { TeamSyncService } from './team-sync-service'
 import { createSyncedTeam, remoteTargets, teamSyncCleanupTargets } from './team-sync-push'
-import { PeerChannelHub } from './peer-channel-hub'
+import { PeerChannelHub, peerChannelTransient } from './peer-channel-hub'
 import { handshakeTimeoutFromEnv } from './peer-transport'
 
 timestampConsole()
@@ -1174,6 +1174,22 @@ squads.registerRunPolicy({
     if (remoteWorkStore.list(run.id).some((work) => remoteWorkOpen(work) || work.state === 'failed')) {
       throw new Rejection('squad-work-unfinished', '请先完成远端工作并处理失败')
     }
+  },
+  // FR-06: stopping, cancelling or deleting a team settles its open cross-host works as cancelled
+  // and tells the node running them to stop the session. A node that cannot be reached must not
+  // hold up the local stop; the work is settled here regardless.
+  beforeStop: async (run) => {
+    for (const work of remoteWorkStore.list(run.id)) {
+      if (!remoteWorkOpen(work)) continue
+      try {
+        remoteWorks.cancel(work.id)
+      } catch (error) {
+        if (!(error instanceof Rejection && error.reason === 'not-open')) console.error('[antumi-core] cancelling a remote work on team stop failed', error)
+      }
+      void cancelWork(work.peerId, work.id).catch((error) => {
+        peerAudit.record({ kind: 'remote_work_failed', peerId: work.peerId, data: { workId: work.id, reason: 'offline', detail: error instanceof Error ? error.message : String(error) } })
+      })
+    }
   }
 })
 const delivery = new DelegationDeliveryService(paths.database, conversations, (id) => conversations.refreshDelegation(id))
@@ -1775,7 +1791,9 @@ const remoteExecutor = new RemoteWorkExecutorService(
   {
     // The ref→session mapping the executor keeps on this node only.
     forRef: (squadRunId, ref) => remoteSessions.forRef(squadRunId, ref),
-    save: (squadRunId, ref, conversationId) => remoteSessions.save(squadRunId, ref, conversationId)
+    save: (squadRunId, ref, conversationId, workId, baseHead) => remoteSessions.save(squadRunId, ref, conversationId, workId ?? null, baseHead ?? null),
+    attachWork: (squadRunId, ref, workId) => remoteSessions.attachWork(squadRunId, ref, workId),
+    list: () => remoteSessions.list()
   },
   {
     now: Date.now,
@@ -2011,6 +2029,7 @@ const peerChannels = new PeerChannelHub({
     }
   },
   onConnected: (peerId) => {
+    remoteWorks.setReachable(peerId, true)
     for (const work of remoteWorkStore.open()) {
       if (work.peerId !== peerId) continue
       if (remoteSessions.forRef(work.squadRunId, work.ref)) continue
@@ -2033,16 +2052,14 @@ const peerChannels = new PeerChannelHub({
           if (forwarded.repoPath) remoteWorks.setRepoPath(started.id, forwarded.repoPath)
           peerAudit.record({ kind: 'remote_work_accepted', peerId, data: { workId: started.id, state: forwarded.state, git: forwarded.git !== null } })
         }).catch((error) => {
-          const transient = !(error instanceof Rejection) || ['offline', 'channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)
-          if (transient) {
+          if (peerChannelTransient(error)) {
             try { remoteWorks.requeue(started.id) } catch { /* changed meanwhile */ }
             return
           }
           const reason = error instanceof Rejection ? error.reason : 'agent-failed'
-          const mapped = RemoteWorkFailure.safeParse(reason === 'agent-capacity' ? 'timeout' : reason)
           try {
             remoteWorks.fail(started.id, {
-              reason: mapped.success ? mapped.data : (error instanceof Rejection ? 'refused' : 'agent-failed'),
+              reason: error instanceof Rejection ? remoteWorkFailureOf(reason) : 'agent-failed',
               detail: error instanceof Error ? error.message : '远端执行失败'
             })
           } catch { /* settled meanwhile */ }
@@ -2107,20 +2124,28 @@ async function flushPendingResults(peerId?: string): Promise<void> {
 
 // The initiator's one-shot read-only branch fetch after a result arrives (FR-05/HC-01): never
 // blocks the result or acceptance, never retries automatically, and never writes the executor's
-// path into an error or audit record.
-const fetchedBranches = new Set<string>()
+// path into an error or audit record. Keyed by work and head, so a send-back that settles the
+// work again is fetched anew while a replayed result frame for the same head is not.
+const fetchedBranches = new Map<string, true>()
 const onRemoteResult = (work: RemoteWork, result: RemoteWorkResult): void => {
   const branch = result.git?.branch
-  if (!work.repoPath || !isRemoteWorkBranch(branch) || fetchedBranches.has(work.id)) return
-  fetchedBranches.add(work.id)
+  if (!work.repoPath || !isRemoteWorkBranch(branch)) return
+  const key = `${work.id}:${branch}:${result.git?.head ?? ''}`
+  if (fetchedBranches.has(key)) return
   const peer = peers.get(work.peerId)
-  // FR-05: revoking trust stops any further branch fetch from that node.
+  // FR-05: revoking trust stops any further branch fetch from that node. Checked before anything
+  // is recorded, so a result that lands while the record is momentarily offline is not lost.
   if (peer.status !== 'paired') return
   const localRepoPath = resolveLocalRepo(work.repoPath, projects.recent())
   if (!localRepoPath) {
+    fetchedBranches.set(key, true)
     peerAudit.record({ kind: 'branch_fetch_failed', peerId: work.peerId, data: { workId: work.id, reason: 'local-repo-ambiguous' } })
     return
   }
+  // A newer result for the same work supersedes the older attempt's entry, keeping the map bounded
+  // by the works still in play.
+  for (const held of [...fetchedBranches.keys()]) if (held.startsWith(`${work.id}:`)) fetchedBranches.delete(held)
+  fetchedBranches.set(key, true)
   void fetchRemoteWorkBranch({
     peerTarget: peer.target,
     remoteRepoPath: work.repoPath,
@@ -2169,9 +2194,9 @@ const peerConnect = async (peerId: string): Promise<void> => {
   await transport.connect(peerId)
 }
 
-const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWorkDispatch): Promise<RemoteWork> => {
-  const transport = await peerChannels.channel(peerId)
+const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields): Promise<RemoteWork> => {
   try {
+    const transport = await peerChannels.channel(peerId)
     await transport.connect(peerId)
     let held: RemoteWork | null = null
     try {
@@ -2181,12 +2206,17 @@ const forwardRemoteWork: RemoteWorkForwarder = async (peerId, fields: RemoteWork
       // means the peer cannot answer right now, so the work queues here.
       if (error instanceof Rejection && error.reason !== 'work-not-found') throw error
     }
-    if (held) return held
-    return await transport.call('remoteWorks.dispatch', fields) as RemoteWork
+    if (held) {
+      remoteWorks.setReachable(peerId, true)
+      return held
+    }
+    const dispatched = await transport.call('remoteWorks.dispatch', fields) as RemoteWork
+    remoteWorks.setReachable(peerId, true)
+    return dispatched
   } catch (error) {
-    if (error instanceof Rejection && !['channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)) throw error
-    // FR-06: a channel that cannot be opened leaves the peer offline, so the leader's dispatch is
-    // held in `queued` and the queue sweep fails it after the configured timeout.
+    // A refusal or a setup problem (missing bridge, ssh auth, missing agent) is the leader's to
+    // see; a node merely out of reach leaves the work queued for the sweep (FR-06).
+    if (!peerChannelTransient(error)) throw error
     remoteWorks.setReachable(peerId, false)
     throw new Rejection('offline', '节点通道不可用，工作已排队', undefined, error instanceof Error ? error.message : String(error))
   }
@@ -2631,11 +2661,19 @@ setInterval(() => {
 }, 60_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
-// FR-10/FR-11: the audit trail and the result cards share one 180-day retention, then go off the
-// read path together.
+// FR-10/FR-11: the audit trail, the result cards and the executor's session map share one 180-day
+// retention, then go off the read path together; a session whose work is still open stays.
 peerAudit.prune()
 remoteWorkStore.prune()
-setInterval(() => { wire.prune(); peerAudit.prune(); remoteWorkStore.prune() }, 6 * 60 * 60_000).unref()
+const pruneRetained = (): void => {
+  wire.prune()
+  peerAudit.prune()
+  remoteWorkStore.prune()
+  const open = new Set(remoteWorkStore.open().map((work) => `${work.squadRunId}:${work.ref}`))
+  remoteSessions.prune((session) => open.has(`${session.squadRunId}:${session.ref}`))
+}
+pruneRetained()
+setInterval(pruneRetained, 6 * 60 * 60_000).unref()
 // How long it took is what tells a slow machine from a stuck one in a log sent from elsewhere.
 console.log(`[antumi-core] listening on 127.0.0.1:${server.port} (home ${paths.home}) after ${process.uptime().toFixed(1)}s`)
 

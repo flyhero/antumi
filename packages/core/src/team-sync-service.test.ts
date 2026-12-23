@@ -256,6 +256,26 @@ describe('TeamSyncService config authority (HC-05)', () => {
     expect(applied).toEqual([])
   })
 
+  it('keeps a locked member\'s config on a push: no field written, no version advanced (FR-09)', () => {
+    const applied: string[] = []
+    const local = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ externalVersion, offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' }),
+      applyAgentConfig: (member) => applied.push(member.id)
+    })
+    const first = local.push(team({ version: 1 }, { allowRemoteEdit: false, baseVersion: 0 }))
+    expect(first.team.members[1]?.allowRemoteEdit).toBe(false)
+    expect(first.team.members[1]?.configVersion).toBeUndefined()
+    expect(applied).toEqual([])
+    // A push that changes a gated field while the switch is off is refused, never written silently.
+    expect(() => local.push(team({ version: 2 }, { allowRemoteEdit: false, baseVersion: 1, model: 'other-model' }))).toThrow(/remote-edit-disabled|未允许远程修改/)
+    expect(applied).toEqual([])
+    expect(local.get(id(1))?.team.version).toBe(1)
+    // The same locked config again is accepted and carries the version it held, writing nothing.
+    const same = local.push(team({ version: 2 }, { allowRemoteEdit: false, baseVersion: 1 }))
+    expect(same.team.members[1]?.configVersion).toBe(first.team.members[1]?.configVersion)
+    expect(applied).toEqual([])
+  })
+
   it('drops a copy on cleanup, notifying clients and auditing (MC-04)', () => {
     const removed: string[] = []
     const notified = new TeamSyncService(teams, permissions, audit, { now: () => 1_000, onRemoved: (squadId) => removed.push(squadId) })
@@ -275,22 +295,26 @@ describe('TeamSyncService config authority (HC-05)', () => {
     expect(service.get(id(1))).toBeNull()
   })
 
-  it('advance the version when the owner edits role/SOP locally', () => {
-    service.push(team({}, { baseVersion: 0 }))
-    service.bumpConfigVersion(id(3))
-    expect(() => service.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/刷新/)
-    try { service.push(team({ version: 2 }, { baseVersion: 1 })) } catch (error) {
+  it('advance the version when the owner edits the local agent config outside a push', () => {
+    let externalVersion = 1
+    const configured = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: () => ({ externalVersion, offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' })
+    })
+    configured.push(team({}, { baseVersion: 0 }))
+    externalVersion = 2
+    expect(() => configured.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/刷新/)
+    try { configured.push(team({ version: 2 }, { baseVersion: 1 })) } catch (error) {
       expect((error as Rejection).payload).toMatchObject({ currentVersion: 2 })
     }
   })
 
   it('persists config versions across a restart (P1)', () => {
-    service.push(team({}, { baseVersion: 0 }))
-    service.bumpConfigVersion(id(3))
-    const reopened = new TeamSyncService(teams, permissions, audit, {
-      agentConfig: () => ({ offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' })
-    })
-    expect(reopened.bumpConfigVersion(id(3))).toBe(3)
+    let externalVersion = 1
+    const config = () => ({ externalVersion, offered: ['ask', 'acceptEdits'] as const, ceiling: 'acceptEdits' as const })
+    const first = new TeamSyncService(teams, permissions, audit, { agentConfig: config })
+    first.push(team({}, { baseVersion: 0 }))
+    externalVersion = 2
+    const reopened = new TeamSyncService(teams, permissions, audit, { agentConfig: config })
     expect(() => reopened.push(team({ version: 2 }, { baseVersion: 1 }))).toThrow(/刷新/)
   })
 

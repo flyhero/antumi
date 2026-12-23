@@ -53,17 +53,25 @@ export type RemoteWorkExecutorOptions = {
 }
 
 // The first message a remote work's session opens with (FR-03/HC-01): the work's instruction, the
-// repository it runs on, the branch it must commit to and the no-push rule. The executor creates the
-// branch from the repository's current HEAD before opening the session; when it cannot, the message
-// says so rather than guess.
-function remoteWorkPrompt(dispatch: RemoteWorkDispatch, branch: string | null): string {
+// repository it runs on, the branch it started from, the branch it must commit to and the no-push
+// rule. The executor creates the branch from the repository's current HEAD before opening the
+// session; when it cannot, the message says so rather than guess.
+function remoteWorkPrompt(dispatch: RemoteWorkDispatch, branch: string | null, currentBranch: string | null): string {
   const lines = [
     `你是跨机团队成员，承接发起方队长分配的一项工作。`,
     `这次工作能力：${dispatch.capability === 'develop' ? '开发，可以按用户设定的权限修改代码和运行验证' : '只读，只分析和审查，不能修改文件或运行会写入文件的命令'}。`,
     '只完成队长分配的工作，不自行启动其他开发 Agent，不做超出工作指令的改动。'
   ]
   if (dispatch.repoPath) {
-    lines.push(`仓库路径：\`${dispatch.repoPath}\`。${branch ? `工作分支：\`${branch}\`（已从当前 HEAD 建出）。` : '工作分支没有建出，先确认仓库与当前分支。'}结束前把所有改动提交到该分支（git add -A && git commit），不要合并、rebase、push 或切换分支；结果里写明提交列表和还没提交的文件，发起方会取回该分支并重新验证。`)
+    const base = currentBranch
+      ? `当前分支：\`${currentBranch}\`。`
+      : '当前分支未能从仓库读取（可能处于 detached HEAD）。'
+    const target = branch
+      ? branch === currentBranch
+        ? `工作分支：\`${branch}\`（沿用当前分支，未另建分支）。`
+        : `工作分支：\`${branch}\`（已从当前分支的 HEAD 建出）。`
+      : '工作分支没有建出，先确认仓库与当前分支。'
+    lines.push(`仓库路径：\`${dispatch.repoPath}\`。${base}${target}结束前把所有改动提交到该分支（git add -A && git commit），不要合并、rebase、切换分支，也不做 push；结果里写明提交列表和还没提交的文件，发起方会取回该分支并重新验证。`)
   } else {
     lines.push('这项工作需要在你自己的项目里完成；仓库路径没有随工作带来，先向发起方确认仓库位置。')
   }
@@ -136,15 +144,18 @@ export class RemoteWorkExecutorService {
       throw new Rejection('agent-missing', '指定的智能体在本节点不存在')
     }
     if (!this.chats.capacityAvailable(dispatch.agent)) throw new Rejection('agent-capacity', '本节点智能体并发已满，工作排队')
+    // Read the branch before creating the work branch, so the first message names where the work
+    // started from (FR-03). An older caller without a work id stays on the current branch (FR-08).
+    const currentBranch = dispatch.repoPath ? await readBranch(dispatch.repoPath) : null
     // The branch is created before the session opens, so the member starts on its own branch and
     // never pushes it (FR-05/HC-01). An older caller without a work id falls back to the current
     // branch (FR-08).
     const branch = dispatch.repoPath
-      ? (workId ? await createRemoteWorkBranch(dispatch.repoPath, remoteWorkBranch(dispatch.squadRunId, workId)) : await readBranch(dispatch.repoPath))
+      ? (workId ? await createRemoteWorkBranch(dispatch.repoPath, remoteWorkBranch(dispatch.squadRunId, workId)) : currentBranch)
       : null
     const projects = dispatch.repoPath ? [dispatch.repoPath] : []
     const conversation = await this.chats.create(dispatch.agent, projects, undefined, { readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}` })
-    await this.chats.send(conversation.id, remoteWorkPrompt(dispatch, branch), `remote-work:${dispatch.ref}`)
+    await this.chats.send(conversation.id, remoteWorkPrompt(dispatch, branch, currentBranch), `remote-work:${dispatch.ref}`)
     this.sessionsStore.save(dispatch.squadRunId, dispatch.ref, conversation.id)
     // The commit the work starts from, so its git facts count what the member added since (FR-05).
     this.sessions.set(conversation.id, { repoPath: dispatch.repoPath ?? null, base: dispatch.repoPath ? await readHead(dispatch.repoPath) : null })

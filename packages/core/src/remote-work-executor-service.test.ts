@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RemoteWorkDispatch, type AgentKind, type ChatItem, type GitFacts } from '@antumi/protocol'
 import { RemoteWorkExecutorService } from './remote-work-executor-service'
+import { remoteWorkBranch } from './remote-work-branch'
 import { Rejection } from './rejection'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -51,6 +52,44 @@ describe('remote work executor service (FR-03)', () => {
 
   const service = (chats: ReturnType<typeof session>, store: ReturnType<typeof works>) =>
     new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000 })
+
+  let root: string
+  afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }) })
+
+  const gitRepo = () => {
+    const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-remote-prompt-')))
+    root = repo
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    writeFileSync(path.join(repo, 'a.txt'), 'a')
+    execFileSync('git', ['-C', repo, 'add', '.'])
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'])
+    return repo
+  }
+
+  it('names the current branch as well as the work branch in the first message (FR-03)', async () => {
+    const repo = gitRepo()
+    const chats = session()
+    const store = works()
+    const taken = await service(chats, store).take(dispatch({ repoPath: repo }), id(5))
+    const first = chats.sent[0]!.text
+    expect(taken.branch).toBe(remoteWorkBranch(id(2), id(5)))
+    expect(first).toContain(`仓库路径：\`${repo}\``)
+    expect(first).toContain('当前分支：`main`')
+    expect(first).toContain(`工作分支：\`${taken.branch}\`（已从当前分支的 HEAD 建出）`)
+    expect(first).toContain('不做 push')
+  })
+
+  it('names the current branch when an older caller keeps it as the work branch (FR-08)', async () => {
+    const repo = gitRepo()
+    const chats = session()
+    const store = works()
+    const taken = await service(chats, store).take(dispatch({ repoPath: repo }))
+    const first = chats.sent[0]!.text
+    expect(taken.branch).toBe('main')
+    expect(first).toContain('当前分支：`main`')
+    expect(first).toContain('工作分支：`main`（沿用当前分支，未另建分支）')
+    expect(first).toContain('不做 push')
+  })
 
   it('builds a session of its own for a dispatched work (FR-03)', async () => {
     const chats = session()

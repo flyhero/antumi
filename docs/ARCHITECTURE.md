@@ -12,6 +12,7 @@
 - [8. 打包与安装](#8-打包与安装)
 - [9. 开发与验证](#9-开发与验证)
 - [10. 已知限制与下一步](#10-已知限制与下一步)
+- [11. 跨主机智能体团队](#11-跨主机智能体团队)
 
 ## 1. 总体架构
 
@@ -1231,3 +1232,30 @@ pnpm dist:win     # 打包 Windows 安装包
 - **WSL**：后端跑在发行版里、Windows 只留界面，设计见 [WSL.md](WSL.md)，未实现
 - **SSH 执行宿主**：给 git、PTY 操作加上 `hostId`
 - **Windows**：代码按 Windows 写好了，也有单元测试，但还没在 Windows 实机上验证过，也没有 Windows CI 和代码签名，应用内更新也没在实机上试过；named pipe 没有设 ACL；「用…打开」的应用列表只有 macOS 有
+
+## 11. 跨主机智能体团队
+
+两台电脑各自运行 Antumi，通过 SSH 互信组成跨机团队（需求见 [PRD-跨主机智能体团队](../work/PRD-跨主机智能体团队.md)）。feature `federated-squads` 已在 `CORE_FEATURES` 宣告；手机端本期不支持（`MOBILE_METHODS` 不含跨机方法），单节点团队行为与跨机能力无关。
+
+### 通道与准入
+
+- **配对**：`peers.*` 记录对端身份（`nodeId`、公钥指纹）、SSH 目标与方向（发起方/执行方）；握手默认等 60 秒（`ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS` 可配）。`peer-channel-hub.ts` 为每个已配对节点维护一条 `PeerTransport`，复用系统 `ssh`（`BatchMode=yes`、known_hosts、跳板机规则）启动对端 bridge 后在其 stdio 上跑 peer-wire 帧；core 的 token 不跨机传，对端 bridge 自读 `core.json`。
+- **白名单与方向**：`protocol/src/peer.ts` 的 `PEER_METHODS`（13 个）在 `rpc-server.ts` 于任何 handler 之前校验，再按 `PEER_PUSH_METHODS` / `PEER_CALLBACK_METHODS` 限制调用方向；`remoteWorks.retry` / `remoteWorks.refuse` 是本端方法。
+- **防重放与限流**：`PeerConnectionGuard` 校验配对有效性、方向、节点身份、每分钟调用上限（默认 60，可在「节点活动」配置）与每通道单调递增序号（每进程 `epoch` + `seq` + `sentAt`，容忍窗口「序号差 ≤ 100 且时间差 ≤ 5 分钟」）；重复 `ref` 由 `remote_works` 的开放工作唯一索引挡住。拒绝与异常记入本地审计。
+
+### 派活、分支与等待
+
+- 执行方经 `projects.list` 声明项目路径；发起方在团队编辑器选择远端路径，派活只带该路径（不带发起方本机路径），执行方校验路径命中声明、为 Git 仓库且工作区干净（含未跟踪文件）。
+- 执行方按 `ref` 幂等建独立会话，首条消息写明仓库路径、当前分支、新建的工作分支 `antumi/<run>-<work>`、提交要求与「不做 push」。分支从当前 HEAD 建出；结果回传后，发起方按固定参数执行一次性只读 `git fetch` 到 `refs/remotes/antumi-peers/<peerId>/<workId>`，不建 worktree、不改 HEAD、不自动合并，撤销互信后不再取回。
+- 执行方主人类可在「节点活动」页拒绝本次派活或停止本机会话；等待审批/提问时支持「必须等待」与「极限超时自动确认」两种模式，超时通知复用 Webhook/App 推送（30 秒去重），提问可转交发起方，审批只能由执行方主人类处理。
+
+### 存储、同步与可见性
+
+跨机数据按表与单节点数据隔离，共用 `antumi.db`：`peers`、`remote_works`、`remote_sessions`、`synced_teams`、`remote_config_permissions`、`peer_audit`、`remote_work_waits`。
+
+- **团队同步**：`team-sync-push.ts` / `team-sync-service.ts` 按协议白名单 `SYNC_FIELDS`（含 `coordinator` 协调方式）推送团队定义，凭据类字段永不跨机；按成员 `allowRemoteEdit` 开关收敛权限，旧 `baseVersion` 触发 `config-conflict`。同步副本随归档/移出/撤销互信立即清理，离线恢复后补推或补删；远端主人类本机修改的职责描述/SOP 回同步发起方。
+- **只读视图**：团队列表展示不在本机的同步副本，可打开查看成员构成与各成员白名单配置（标明管理方与协调方式），无编辑、归档或派活入口；「设置 → 智能体」的跨机引用区显示哪些团队引用本机智能体及远程修改开关状态。
+
+### 留痕与结果卡片
+
+`peer-audit-store.ts` 记录配对/撤销、派活受理/拒绝/失败、配置修改、职责同步、审批与提问处理、转交、超时自动确认等事件（只记事实与枚举原因，保留 ≥180 天，可按节点/类别/团队筛选并导出）。结果卡片与审计共用 `PEER_AUDIT_RETENTION_MS` 和同一清理节奏（core 启动及每 6 小时）；「节点活动」独立页（设置与侧栏均可达）显示结果摘要、Git 事实、结束时间与发起团队/成员，只读、不设第二验收口，撤销互信后不再显示对端结果卡片。

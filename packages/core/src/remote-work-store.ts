@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { RemoteWork } from '@antumi/protocol'
+import { PEER_AUDIT_RETENTION_MS, RemoteWork } from '@antumi/protocol'
 import { Rejection } from './rejection'
 
 // The work a team's leader handed to a member on another node (FR-03/FR-06). One row per work; its
@@ -43,5 +43,15 @@ export class RemoteWorkStore {
   // The works still open, for the scheduler that retries and marks the lost (FR-06).
   open(): RemoteWork[] {
     return this.list().filter((work) => !['completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed'].includes(work.state))
+  }
+  // Result cards share the audit trail's retention (FR-11, FR-10): settled works past the window go
+  // away off the read path, while works still open are never pruned.
+  prune(retentionMs: number = PEER_AUDIT_RETENTION_MS, now: number = this.now()): number {
+    const cutoff = now - retentionMs
+    const result = this.db.prepare(
+      `DELETE FROM remote_works WHERE state IN ('completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed')
+       AND json_extract(data, '$.updatedAt') < ?`
+    ).run(cutoff)
+    return Number(result.changes ?? 0)
   }
 }

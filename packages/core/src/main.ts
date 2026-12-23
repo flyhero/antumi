@@ -2394,9 +2394,11 @@ setInterval(() => {
 }, 60_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
-// FR-10/FR-11: the audit trail is kept at least 180 days, then pruned off the read path.
+// FR-10/FR-11: the audit trail and the result cards share one 180-day retention, then go off the
+// read path together.
 peerAudit.prune()
-setInterval(() => { wire.prune(); peerAudit.prune() }, 6 * 60 * 60_000).unref()
+remoteWorkStore.prune()
+setInterval(() => { wire.prune(); peerAudit.prune(); remoteWorkStore.prune() }, 6 * 60 * 60_000).unref()
 // How long it took is what tells a slow machine from a stuck one in a log sent from elsewhere.
 console.log(`[antumi-core] listening on 127.0.0.1:${server.port} (home ${paths.home}) after ${process.uptime().toFixed(1)}s`)
 

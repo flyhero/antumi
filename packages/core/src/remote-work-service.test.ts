@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { MAX_REMOTE_WORK_RETRIES, type RemoteWork, type RemoteWorkDispatch } from '@antumi/protocol'
+import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_RETENTION_MS, type RemoteWork, type RemoteWorkDispatch } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { PeerStore } from './peer-store'
 import { RemoteWorkStore } from './remote-work-store'
@@ -370,5 +370,29 @@ describe('RemoteWorkService', () => {
     expect(resumed.result).toBeNull()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'again', error: null, git: null })
     expect(works.get(work.id).result).toBe('again')
+  })
+
+  it('prunes settled result cards on the same window as the audit trail (FR-11)', () => {
+    const work = (n: number, state: RemoteWork['state']): RemoteWork => ({
+      id: id(n), squadRunId: id(8), memberId: id(9), peerId, ref: `r-${n}`, state,
+      repoPath: '/repo/delivery', instruction: 'x', capability: 'develop', agent: 'codex',
+      retryOf: null, attempts: 1, result: state === 'completed' ? 'done' : null,
+      error: null, git: null, delivered: false, createdAt: now, updatedAt: now
+    })
+    works.save(work(1, 'completed'))
+    works.save(work(2, 'running'))
+    audit.record({ kind: 'remote_work_dispatched', peerId, data: {} })
+    // Inside the shared 180-day window, both the result card and the audit stay queryable.
+    now += PEER_AUDIT_RETENTION_MS
+    expect(works.prune()).toBe(0)
+    expect(audit.prune()).toBe(0)
+    expect(works.list()).toHaveLength(2)
+
+    now += 1
+    expect(works.prune()).toBe(1)
+    // The pairing event from beforeEach and the dispatch event here share the same window.
+    expect(audit.prune()).toBe(2)
+    expect(works.list().map((entry) => entry.state)).toEqual(['running'])
+    expect(audit.list()).toEqual([])
   })
 })

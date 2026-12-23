@@ -11887,8 +11887,13 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 /* The card of waiting requests, alone in its own window at the top of the screen (main's
    request-popup.ts). The window is clear: the card draws its edge and shadow inside a margin, and
    is as tall as the frame up to the height main says it may take (--popup-max-height); past that
-   the card scrolls inside, so its answers stay in view at its foot. */
-:root[data-window='request-popup'] body { background: transparent; overflow: hidden; }
+   the card scrolls inside, so its answers stay in view at its foot. Folded island: keep the
+   viewport from scrolling (the global scrollbar thumb sits on the window's right edge). */
+:root[data-window='request-popup'],
+:root[data-window='request-popup'] body,
+:root[data-window='request-popup'] #root { height: 100%; overflow: hidden; }
+:root[data-window='request-popup'] body { background: transparent; }
+:root[data-island] .request-popup-frame:not([data-expanded='true']) { padding-bottom: 0; }
 :root[data-window='desktop-pet'],
 :root[data-window='desktop-pet'] body,
 :root[data-window='desktop-pet'] #root { background: transparent; overflow: hidden; }

@@ -2142,6 +2142,10 @@ export function importConfigTransfer(params: ConfigTransferImportRequest): Promi
   })
 }
 
+export function useWorkbenchImportSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('workbench-import') ?? false)
+}
+
 export function useSessionImportSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('session-import') ?? false)
 }

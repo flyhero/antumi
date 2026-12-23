@@ -42,6 +42,9 @@ export interface AcpDialect {
   // On session/load, the model catalog arrives in a follow-up config_option_update rather than the
   // load response itself; hold saved model/effort preferences (and readiness) until it arrives.
   readonly asyncLoadModels?: boolean
+  // The mode list a session opens with may still lack some, the rest following in a
+  // config_option_update: a start whose mode is not listed yet waits for it rather than fail.
+  readonly lateModes?: boolean
   // Send additionalDirectories on session open even when initialize omits the capability flag.
   readonly additionalDirectories?: boolean
   // Context usage reported on session_info_update where an agent does not emit standard usage_update.

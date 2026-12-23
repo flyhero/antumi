@@ -15,7 +15,7 @@ import { agentAvatarMotion } from '../avatar-motion'
 import { useJustFinished } from '../chat-motion'
 import { usePinnedAgentStatus } from '../pinned-agent-status'
 import { AgentAvatar } from './AgentAvatar'
-import { AgentIcon, ArchiveIcon, ChannelPlatformIcon, ChatIcon, CheckIcon, ChevronDownIcon, CommentAddIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon, TrashIcon } from './icons'
+import { AgentIcon, ArchiveIcon, ChannelPlatformIcon, ChatIcon, CheckIcon, ChevronDownIcon, CommentAddIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, ImageIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon, TrashIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { DiscussionPresetsView } from './DiscussionPresets'
 import { SquadsView } from './Squads'
@@ -35,6 +35,7 @@ import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { ALL_GROUPS, UNGROUPED, currentGroupFilter, groupOf, inGroupFilter, type GroupFilter } from '../agent-groups'
 import { AgentGroupBar, MoveToGroupMenu, menuBelow } from './AgentGroups'
+import { AgentPosterDialog } from './PosterDialog'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import './agent-profiles.css'
 
@@ -137,6 +138,7 @@ function ProfilesView() {
   const [moving, setMoving] = useState<{ at: MenuPoint; trigger: HTMLElement; ids: string[]; current?: string | null; batch: boolean } | null>(null)
   // A card's ⋯ menu: what a card does less often, so its row of buttons stays one row.
   const [cardMenu, setCardMenu] = useState<{ at: MenuPoint; trigger: HTMLElement; item: AgentProfile } | null>(null)
+  const [poster, setPoster] = useState<AgentProfile | null>(null)
   const stopSelecting = () => { setSelecting(false); setChosen([]) }
   // What a batch import did, said for a few seconds above the list.
   const [notice, setNotice] = useState<string | null>(null)
@@ -328,12 +330,14 @@ function ProfilesView() {
     {cardMenu && <ContextMenu at={cardMenu.at} align="end" trigger={cardMenu.trigger} label={t('AgentProfiles.moreActions')} onClose={() => setCardMenu(null)}>
       {groupsSupported && <MenuItem label={t('AgentGroups.moveTo')} icon={<FolderIcon />} onSelect={() => { const { trigger, item } = cardMenu; setCardMenu(null); setMoving({ at: menuBelow(trigger), trigger, ids: [item.id], current: groupOf(item, groups), batch: false }) }} />}
       <MenuItem label={t('AgentMarkdown.exportButton')} icon={<DownloadIcon />} onSelect={() => { setCardMenu(null); downloadAgentProfileMarkdown(cardMenu.item) }} />
+      <MenuItem label={t('Poster.make')} icon={<ImageIcon />} onSelect={() => { setCardMenu(null); setPoster(cardMenu.item) }} />
       {(cardMenu.item.archivedAt === null || canDelete) && <>
         <div className="menu-separator" role="separator" />
         {cardMenu.item.archivedAt === null && <MenuItem label={t('AgentProfiles.archive')} icon={<ArchiveIcon />} disabled={busy} onSelect={() => { setCardMenu(null); void archive(cardMenu.item) }} />}
         {canDelete && (cardMenu.item.archivedAt !== null || canDeleteActive) && <MenuItem label={t('AgentProfiles.delete')} icon={<TrashIcon />} danger disabled={busy} onSelect={() => { setCardMenu(null); void deleteProfile(cardMenu.item) }} />}
       </>}
     </ContextMenu>}
+    {poster && <AgentPosterDialog profile={poster} onClose={() => setPoster(null)} />}
     {moving && <MoveToGroupMenu at={moving.at} trigger={moving.trigger} ids={moving.ids} current={moving.current} onClose={() => setMoving(null)} onMoved={moving.batch ? stopSelecting : undefined} />}
     {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onBatchImported={batchImported} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
   </section>

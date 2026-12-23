@@ -214,6 +214,12 @@ describe('a channel conversation', () => {
     expect(openChannelNote(channel)).not.toContain(handed)
   })
 
+  it('names the thread it is in, to the owner too', () => {
+    expect(openChannelNote({ ...channel, thread: 'om_root' })).toContain('话题根消息 ID 是 `om_root`')
+    expect(openChannelNote({ ...channel, owner: true, thread: 'om_root' })).toContain('话题根消息 ID 是 `om_root`')
+    expect(openChannelNote(channel)).not.toContain('消息 ID')
+  })
+
   it('gives the answer to the message sent with a ref', async () => {
     const conversation = await open()
     const sessionId = service.get(conversation.id).sessionId!

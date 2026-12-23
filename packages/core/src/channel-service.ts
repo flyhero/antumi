@@ -45,7 +45,7 @@ import { isOwner, mayAsk, opensFor, stillFits } from './channel-askers'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
 import { FEISHU_CARD_MAX_BYTES, buildFeishuReplyCard, channelMessages, channelNotice, formatChannelAnswer, inPieces, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
-import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
+import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, OutboxRow, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
 import { named } from './channel-prompt'
@@ -1007,7 +1007,8 @@ export class ChannelService {
     if (wecom) this.enqueue(channel, request.id, 'post', {
       ...reply, target: null, text: '正在处理…', emoji: null, wecom: { ...wecom, phase: 'progress' }
     })
-    if (channelPlatform(channel.platform).features.reactions) this.enqueue(channel, request.id, 'react', { place: event.place, thread: null, target: event.messageId, text: null, emoji: 'eyes' })
+    this.queueReaction(channel, request, 'eyes')
+    this.pump()
     if (images.length) {
       const timer = setTimeout(() => this.imagesDone(request.id), IMAGE_WAIT_MS)
       timer.unref()
@@ -1109,7 +1110,8 @@ export class ChannelService {
     }
     if (!conversationId) {
       const title = `${queued.asker}：${queued.text || '（图片）'}`.replace(/\s+/g, ' ').slice(0, TITLE_CHARS)
-      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
+      // A direct chat's conversation outlives any one message, so only a group's thread is told.
+      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place, ...(!queued.direct && thread.replyThread ? { thread: thread.replyThread } : {}) }
       const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
       let created: Conversation
       const unfit = checkChannelProfile(profile, open)
@@ -1382,7 +1384,10 @@ export class ChannelService {
     this.store.updateRequest(request.id, { state, refusal: say === SAY.restarted ? 'restarted' : null, error: detail ? redact(detail).text.slice(0, 4000) : say, errorReason, endedAt: this.now(), ...(totalTokens === null ? {} : { totalTokens }) })
     const channel = this.store.channel(request.channelId)
     const thread = this.store.threadById(request.threadId)
-    if (channel && thread) this.queuePost(channel, request.id, this.replyTo(request, thread), say, false, true)
+    if (channel && thread) {
+      this.queuePost(channel, request.id, this.replyTo(request, thread), say, false, true)
+      this.queueReaction(channel, request, 'failed')
+    }
   }
 
   private timedOut(requestId: string): void {
@@ -1518,7 +1523,8 @@ export class ChannelService {
       timer.unref()
       this.deliveryTimers.set(row.id, timer)
       const { cardId: _cardId, ...payload } = row.payload
-      this.link.send({ type: 'deliver', outboxId: row.id, channelId: row.channelId, op: row.op, ...payload, target, mention: payload.mention ?? null, recipient: payload.recipient ?? null })
+      const replaces = row.op === 'react' && row.requestId ? this.store.lastReaction(row.requestId) : null
+      this.link.send({ type: 'deliver', outboxId: row.id, channelId: row.channelId, op: row.op, ...payload, target, mention: payload.mention ?? null, recipient: payload.recipient ?? null, ...(replaces ? { replaces } : {}) })
     }
   }
 
@@ -1535,6 +1541,7 @@ export class ChannelService {
     if (ok) {
       this.store.outboxSent(outboxId, platformId)
       if (row.op === 'card' && row.payload.cardId) this.store.updateCard(row.payload.cardId, { messageId: platformId }, this.now())
+      if (row.op === 'post' || row.op === 'card') this.markAnswered(row)
     } else {
       const outcome = failure ?? 'unknown'
       if (outcome === 'retry' && row.op !== 'react' && row.attempts + 1 < OUTBOX_ATTEMPTS) {
@@ -1547,6 +1554,19 @@ export class ChannelService {
     }
     if (row.reportId) this.options.reports?.posted(row.reportId)
     this.pump()
+  }
+
+  // Once every part of the answer is in the chat, whether it went as a card or as text.
+  private markAnswered(row: OutboxRow): void {
+    const request = row.requestId ? this.store.request(row.requestId) : null
+    const channel = this.store.channel(row.channelId)
+    if (request?.state === 'answered' && channel && this.store.answerSent(request)) this.queueReaction(channel, request, 'done')
+  }
+
+  // How a question stands, on the message that asked it: pump has it take the place of the last.
+  private queueReaction(channel: StoredChannel, request: StoredRequest, emoji: 'eyes' | 'done' | 'failed'): void {
+    if (!channelPlatform(channel.platform).features.reactions) return
+    this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'react', payload: { place: request.place, thread: null, target: request.messageId, text: null, emoji } }, this.now())
   }
 
   private purgeRecords(): string[] {

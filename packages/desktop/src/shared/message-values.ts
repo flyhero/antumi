@@ -526,6 +526,7 @@ export interface MessageValues {
   "Squads.developmentSquads": NoValues
   "Squads.search": NoValues
   "Squads.noSearchMatches": { query: unknown }
+  "Squads.dragToReorder": NoValues
   "Squads.inUse": { value1: unknown }
   "Squads.archived": { value1: unknown }
   "Squads.noArchivedSquads": NoValues
@@ -587,6 +588,8 @@ export interface MessageValues {
   "TaskExecutorPicker.developmentSquadMembers": { value1: number | string; value2: unknown }
   "TaskExecutorPicker.archived": NoValues
   "TaskExecutorPicker.taskAssignee": NoValues
+  "TaskExecutorPicker.search": NoValues
+  "TaskExecutorPicker.noMatches": NoValues
   "TaskLaunchDialog.runsAsAgent": { name: unknown }
   "TaskLaunchDialog.startTask": NoValues
   "TaskLaunchDialog.mode": NoValues
@@ -3743,6 +3746,8 @@ export interface MessageValues {
   "ChatPicker.reasoningEffort_373": NoValues
   "ChatPicker.searchModels": NoValues
   "ChatPicker.noMatchingModels": NoValues
+  "ChatPicker.searchAgents": NoValues
+  "ChatPicker.noMatchingAgents": NoValues
   "ChatPlan.scheduleApproval": NoValues
   "ChatPlan.scheduleApprovalOfThisPlan": NoValues
   "ChatPlan.approveAndStartWhenDueWithoutWaitingFor": NoValues
@@ -6477,6 +6482,30 @@ export interface MessageValues {
   "SessionImportSettings.importing": NoValues
   "SessionImportSettings.importSelected": { count: unknown }
   "SessionImportSettings.imported": { count: number | string }
+  "WorkbenchImport.title": NoValues
+  "WorkbenchImport.description": NoValues
+  "WorkbenchImport.back": NoValues
+  "WorkbenchImport.note": NoValues
+  "WorkbenchImport.none": NoValues
+  "WorkbenchImport.read": NoValues
+  "WorkbenchImport.readAgain": NoValues
+  "WorkbenchImport.unread": { name: unknown; files: unknown }
+  "WorkbenchImport.remote": { count: number }
+  "WorkbenchImport.noProjects": { name: unknown }
+  "WorkbenchImport.summary": { name: unknown; projects: number; sessions: number }
+  "WorkbenchImport.selectAllSessions": NoValues
+  "WorkbenchImport.allSessions": NoValues
+  "WorkbenchImport.selectProject": { name: unknown }
+  "WorkbenchImport.selectSetup": { name: unknown }
+  "WorkbenchImport.added": NoValues
+  "WorkbenchImport.setup": NoValues
+  "WorkbenchImport.setupHint": NoValues
+  "WorkbenchImport.setupVariables": { names: unknown }
+  "WorkbenchImport.selected": { projects: number; setups: number; sessions: number }
+  "WorkbenchImport.done": { projects: number; setups: number; sessions: number }
+  "WorkbenchImport.import": NoValues
+  "WorkbenchImport.setupProblem.configured": NoValues
+  "WorkbenchImport.setupProblem.too-long": NoValues
   "UsageRings.tokenMix": NoValues
   "UsageRings.requests": { count: number | string }
   "UsageRings.total": NoValues
@@ -6491,6 +6520,21 @@ export interface MessageValues {
   "UsageDays.title": { range: number | string }
   "UsageDays.dayTooltip": { day: unknown; tokens: unknown; cost: unknown }
   "UsageDays.pricedCost": NoValues
+  "Poster.title": NoValues
+  "Poster.make": NoValues
+  "Poster.size": NoValues
+  "Poster.portrait": NoValues
+  "Poster.story": NoValues
+  "Poster.portraitHint": NoValues
+  "Poster.storyHint": NoValues
+  "Poster.showDescription": NoValues
+  "Poster.showModels": NoValues
+  "Poster.privacy": NoValues
+  "Poster.finishedCalls": { count: number }
+  "Poster.memberFinished": { count: number }
+  "Poster.finishedTogether": { count: number }
+  "Poster.teamOf": { count: number }
+  "Poster.moreMembers": { count: number }
   "UsageShare.title": NoValues
   "UsageShare.content": NoValues
   "UsageShare.appearance": NoValues
@@ -7628,6 +7672,11 @@ export interface MessageValues {
   "PluginMarket.back": NoValues
   "PluginMarket.repository": NoValues
   "PluginMarket.updatedOn": { date: unknown }
+  "PluginMarket.downloads": { count: number }
+  "PluginMarket.sort": NoValues
+  "PluginMarket.sortName": NoValues
+  "PluginMarket.sortUpdated": NoValues
+  "PluginMarket.feedback": NoValues
   "PluginMarket.contributes": { kinds: unknown }
   "PluginMarket.accessHeading": NoValues
   "PluginMarket.noAccessList": NoValues

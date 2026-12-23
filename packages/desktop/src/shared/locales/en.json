@@ -539,6 +539,7 @@
     "developmentSquads": "Teams",
     "search": "Search teams",
     "noSearchMatches": "No teams match “{query}”.",
+    "dragToReorder": "Drag onto another seat to reorder, or press ←/→",
     "inUse": "In use · {value1}",
     "archived": "Archived · {value1}",
     "noArchivedSquads": "No archived teams.",
@@ -601,7 +602,9 @@
     "singleAgent": "Single Agent",
     "developmentSquadMembers": "Team · {value1} {value1, plural, one {member} other {members}}{value2}",
     "archived": " · Archived",
-    "taskAssignee": "Task assignee"
+    "taskAssignee": "Task assignee",
+    "search": "Search agents and teams",
+    "noMatches": "No matching agents or teams"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "Runs as “{name}” is set up now: its instructions, tools and model provider, and its model unless you pick one.",
@@ -4007,7 +4010,9 @@
     "reasoningEffort": ", reasoning effort: {effortLabel}",
     "reasoningEffort_373": "Reasoning effort",
     "searchModels": "Search models",
-    "noMatchingModels": "No matching models"
+    "noMatchingModels": "No matching models",
+    "searchAgents": "Search agents",
+    "noMatchingAgents": "No matching agents"
   },
   "ChatPlan": {
     "scheduleApproval": "Schedule approval",
@@ -7077,6 +7082,32 @@
     "importSelected": "Import selected ({count})",
     "imported": "Imported {count} {count, plural, one {session} other {sessions}}"
   },
+  "WorkbenchImport": {
+    "title": "Import from other tools",
+    "description": "Bring in projects, setup commands and sessions from another tool that runs agents",
+    "back": "Back to projects",
+    "note": "Nothing in the other tool is changed, and worktrees stay where they are. Accounts, keys and interface settings are not imported.",
+    "none": "No supported tool was found on the machine running the backend. Orca and T3 Code are supported.",
+    "read": "Read",
+    "readAgain": "Read again",
+    "unread": "Some of {name}’s data could not be read; its format may have changed: {files}",
+    "remote": "{count, plural, one {# project on another machine was} other {# projects on other machines were}} left out",
+    "noProjects": "{name} has no projects to import",
+    "summary": "{name} · {projects, plural, one {# project} other {# projects}} · {sessions, plural, one {# session} other {# sessions}}",
+    "selectAllSessions": "Select all sessions",
+    "allSessions": "All sessions in this project",
+    "selectProject": "Add project {name}",
+    "selectSetup": "Import the setup command of {name}",
+    "added": "Already added",
+    "setup": "Setup command",
+    "setupHint": "Saved to .antumi/project.json in the project. You are asked to allow it before it first runs.",
+    "setupVariables": "It uses {names}, which Antumi does not set. Edit it in the project configuration after importing.",
+    "selected": "Selected: {projects, plural, one {# project} other {# projects}}, {setups, plural, one {# setup command} other {# setup commands}}, {sessions, plural, one {# session} other {# sessions}}",
+    "done": "Imported {projects, plural, one {# project} other {# projects}}, {setups, plural, one {# setup command} other {# setup commands}}, {sessions, plural, one {# session} other {# sessions}}",
+    "import": "Import selected",
+    "setupProblem.configured": "Project already has one",
+    "setupProblem.too-long": "Too long to import"
+  },
   "UsageRings": {
     "tokenMix": "Token mix",
     "requests": "{count} {count, plural, one {request} other {requests}}",
@@ -7094,6 +7125,23 @@
     "title": "Usage, last {range} {range, plural, one {day} other {days}}",
     "dayTooltip": "{day} · {tokens} tokens · {cost}",
     "pricedCost": "Cost (priced requests)"
+  },
+  "Poster": {
+    "title": "Make a poster",
+    "make": "Make a poster",
+    "size": "Size",
+    "portrait": "3:4",
+    "story": "9:16",
+    "portraitHint": "For feeds, articles and chats.",
+    "storyHint": "For full-screen posts: the words sit on top, clear of the caption and buttons.",
+    "showDescription": "Show description",
+    "showModels": "Show models",
+    "privacy": "The poster has only names, the description, the tools and models used and how much was finished: no instructions, projects or conversations.",
+    "finishedCalls": "{count, plural, one {# delegation finished} other {# delegations finished}}",
+    "memberFinished": "{count, plural, one {# done} other {# done}}",
+    "finishedTogether": "{count, plural, one {# piece of work done together} other {# pieces of work done together}}",
+    "teamOf": "{count, plural, one {A team of #} other {A team of #}}",
+    "moreMembers": "{count, plural, one {and # more} other {and # more}}"
   },
   "UsageShare": {
     "title": "Share usage",
@@ -8293,6 +8341,11 @@
     "back": "Back",
     "repository": "Repository",
     "updatedOn": "Updated {date}",
+    "downloads": "{count, plural, one {# download} other {# downloads}}",
+    "sort": "Sort",
+    "sortName": "By name",
+    "sortUpdated": "Recently updated",
+    "feedback": "Report a problem",
     "contributes": "Provides: {kinds}",
     "accessHeading": "Access list",
     "noAccessList": "This plugin has not been scanned, so there is no access list to show before the download; it is listed under the installed plugin afterwards.",
@@ -8345,7 +8398,7 @@
     "sourceItemArrived": "when a task source has a new item",
     "sourceCommentArrived": "when a source item has a new comment",
     "quotaAlert": "when a quota alert fires",
-    "quotas": "every 15 minutes, to read quotas ({titles})",
+    "quotas": "usually every 15 minutes, at most every 5, to read quotas ({titles})",
     "checkins": "when you press Check in, once you have turned it on ({titles})",
     "installed": "after it is installed",
     "updated": "after it is updated",

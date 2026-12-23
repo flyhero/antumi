@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PluginQuota, PluginQuotaReading } from '@antumi/protocol'
+import { quotaVerdict, type PluginQuota, type PluginQuotaReading } from '@antumi/protocol'
 import { backendService, pluginFixture } from './plugin-fixtures'
 import { PluginNeverRan } from './plugin-process-slots'
 import { PluginQuotas, type PluginQuotaTarget } from './plugin-quotas'
@@ -55,6 +55,53 @@ describe('PluginQuotas', () => {
     } }]])
     await vi.advanceTimersByTimeAsync(15 * MINUTE)
     expect(calls).toHaveLength(2)
+  })
+
+  it('reads again when the last reading said to, within bounds, and as often after a failure', async () => {
+    quotas.start()
+    await flush()
+    let read = 0
+    const next = async (nextReadMinutes: number | undefined, minutes: number) => {
+      await answer(read++, { ...reading(1), nextReadMinutes })
+      await vi.advanceTimersByTimeAsync(minutes * MINUTE - 1)
+      expect(calls).toHaveLength(read)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(read + 1)
+    }
+    await next(1, 5)
+    await next(60, 60)
+    await next(100_000, 1440)
+    await next(undefined, 15)
+    await next(5, 5)
+    await answer(read++, new Error('no network'))
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(calls).toHaveLength(read + 1)
+  })
+
+  it('counts from the last read, a manual one included', async () => {
+    quotas.start()
+    await flush()
+    await answer(0, reading(1))
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    void quotas.refresh()
+    await flush()
+    await answer(1, reading(2))
+    await vi.advanceTimersByTimeAsync(14 * MINUTE)
+    expect(calls).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(calls).toHaveLength(3)
+  })
+
+  it('lets numbers read less often stand for longer, and passes on what a window is called', async () => {
+    quotas.start()
+    await flush()
+    await answer(0, { nextReadMinutes: 60, windows: [{ windowMinutes: 43_200, usedPercent: 1 }, { windowMinutes: 43_200, usedPercent: 2, label: '加量包' }] })
+    const usage = quotas.list()[0]!.usage
+    expect(usage.windows.map(({ label }) => label)).toEqual([undefined, '加量包'])
+    expect([110, 130].map((minutes) => quotaVerdict(usage, usage.updatedAt + minutes * MINUTE).stale)).toEqual([false, true])
+    await vi.advanceTimersByTimeAsync(60 * MINUTE)
+    await answer(1, { ...reading(1), nextReadMinutes: 5 })
+    expect(quotas.list()[0]!.usage.staleAfterMs).toBeUndefined()
   })
 
   it('keeps the last numbers and when they were read through a failure, and says so with nothing read yet', async () => {
@@ -153,7 +200,12 @@ describe('PluginQuotas', () => {
     expect(vi.getTimerCount()).toBe(0)
     targets = [target('plan')]
     quotas.sync()
+    await flush()
+    await answer(0, reading(1))
     expect(vi.getTimerCount()).toBe(1)
+    targets = []
+    quotas.sync()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 

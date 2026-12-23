@@ -61,7 +61,7 @@ Bumping the version, packaging a dmg/exe and publishing follow [docs/RELEASING.m
 
 ## Changelog
 
-A change a user can notice gets a line in `CHANGELOG.md` under `## 未发布`, in the commit that makes it: `### 新功能`, `### 改进` or `### 修复` (`### 破坏性改动` for what bumps the minor version). That section becomes the GitHub release notes, read by users rather than developers.
+A change a user can notice gets a line in `CHANGELOG.md` under `## 未发布`, in the commit that makes it: `### 新功能`, `### 改进` or `### 修复` (`### 破坏性改动` for what bumps the minor version); `### 新插件`, last, names the third-party plugins newly in the market. That section becomes the GitHub release notes, read by users rather than developers.
 
 - One sentence, two at most: about 60 characters for a fix or an improvement, 100 for a new feature.
 - What the user now sees or can do, and where. Not why, how it is built, or its edge cases: those go in `docs/`.

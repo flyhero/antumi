@@ -539,6 +539,7 @@
     "developmentSquads": "Equipes",
     "search": "Equipes de pesquisa",
     "noSearchMatches": "Nenhuma equipe corresponde a “{query}”.",
+    "dragToReorder": "Arraste para outro assento para reordenar, ou pressione ←/→",
     "inUse": "Em uso · {value1}",
     "archived": "Arquivado · {value1}",
     "noArchivedSquads": "Nenhuma equipe arquivada.",
@@ -601,7 +602,9 @@
     "singleAgent": "Agent único",
     "developmentSquadMembers": "Equipe · {value1} {value1, plural, one {membro} other {membros}}{value2}",
     "archived": " · Arquivado",
-    "taskAssignee": "Responsável pela tarefa"
+    "taskAssignee": "Responsável pela tarefa",
+    "search": "Pesquisar agentes e equipes",
+    "noMatches": "Nenhum agente ou equipe correspondente"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "É executado como “{name}” configurado agora: suas instruções, ferramentas e provedor de modelo, e seu modelo, a menos que você escolha um.",
@@ -4007,7 +4010,9 @@
     "reasoningEffort": ", esforço de raciocínio: {effortLabel}",
     "reasoningEffort_373": "Esforço de raciocínio",
     "searchModels": "Pesquisar modelos",
-    "noMatchingModels": "Nenhum modelo correspondente"
+    "noMatchingModels": "Nenhum modelo correspondente",
+    "searchAgents": "Pesquisar agentes",
+    "noMatchingAgents": "Nenhum agente correspondente"
   },
   "ChatPlan": {
     "scheduleApproval": "Aprovação do cronograma",
@@ -7077,6 +7082,32 @@
     "importSelected": "Importar selecionado ({count})",
     "imported": "Importado {count} {count, plural, one {sessão} other {sessões}}"
   },
+  "WorkbenchImport": {
+    "title": "Importar de outras ferramentas",
+    "description": "Traga projetos, comandos de setup e sessões de outra ferramenta que executa agentes",
+    "back": "Voltar aos projetos",
+    "note": "Nada na outra ferramenta é alterado, e os worktrees ficam onde estão. Contas, chaves e configurações de interface não são importadas.",
+    "none": "Nenhuma ferramenta compatível foi encontrada na máquina que executa o backend. Orca e T3 Code são compatíveis.",
+    "read": "Ler",
+    "readAgain": "Ler novamente",
+    "unread": "Não foi possível ler parte dos dados do {name}; o formato pode ter mudado: {files}",
+    "remote": "{count, plural, one {# projeto em outra máquina foi ignorado} other {# projetos em outras máquinas foram ignorados}}",
+    "noProjects": "{name} não tem projetos para importar",
+    "summary": "{name} · {projects, plural, one {# projeto} other {# projetos}} · {sessions, plural, one {# sessão} other {# sessões}}",
+    "selectAllSessions": "Selecionar todas as sessões",
+    "allSessions": "Todas as sessões deste projeto",
+    "selectProject": "Adicionar o projeto {name}",
+    "selectSetup": "Importar o comando de setup de {name}",
+    "added": "Já adicionado",
+    "setup": "Comando de setup",
+    "setupHint": "Salvo em .antumi/project.json no projeto. Sua permissão é pedida antes da primeira execução.",
+    "setupVariables": "Usa {names}, que o Antumi não define. Edite-o na configuração do projeto após importar.",
+    "selected": "Selecionados: {projects, plural, one {# projeto} other {# projetos}}, {setups, plural, one {# comando de setup} other {# comandos de setup}}, {sessions, plural, one {# sessão} other {# sessões}}",
+    "done": "Importados: {projects, plural, one {# projeto} other {# projetos}}, {setups, plural, one {# comando de setup} other {# comandos de setup}}, {sessions, plural, one {# sessão} other {# sessões}}",
+    "import": "Importar selecionados",
+    "setupProblem.configured": "O projeto já tem um",
+    "setupProblem.too-long": "Longo demais para importar"
+  },
   "UsageRings": {
     "tokenMix": "Mistura de tokens",
     "requests": "{count} {count, plural, one {solicitação} other {solicitações}}",
@@ -7094,6 +7125,23 @@
     "title": "Uso, último {range} {range, plural, one {dia} other {dias}}",
     "dayTooltip": "{day} · {tokens} fichas · {cost}",
     "pricedCost": "Custo (solicitações com preços)"
+  },
+  "Poster": {
+    "title": "Criar pôster",
+    "make": "Criar pôster",
+    "size": "Tamanho",
+    "portrait": "3:4",
+    "story": "9:16",
+    "portraitHint": "Para feeds, artigos e conversas.",
+    "storyHint": "Para publicações em tela cheia: o texto fica no topo, longe da legenda e dos botões.",
+    "showDescription": "Mostrar descrição",
+    "showModels": "Mostrar modelos",
+    "privacy": "O pôster traz só nomes, a descrição, as ferramentas e os modelos usados e quanto foi concluído: nada de instruções, projetos ou conversas.",
+    "finishedCalls": "{count, plural, one {# delegação concluída} other {# delegações concluídas}}",
+    "memberFinished": "{count, plural, one {# feita} other {# feitas}}",
+    "finishedTogether": "{count, plural, one {# trabalho concluído em equipe} other {# trabalhos concluídos em equipe}}",
+    "teamOf": "{count, plural, one {Equipe de #} other {Equipe de #}}",
+    "moreMembers": "{count, plural, one {e mais #} other {e mais #}}"
   },
   "UsageShare": {
     "title": "Compartilhar uso",
@@ -8293,6 +8341,11 @@
     "back": "Voltar",
     "repository": "Repositório",
     "updatedOn": "Atualizado {date}",
+    "downloads": "{count, plural, one {# download} other {# downloads}}",
+    "sort": "Ordenar",
+    "sortName": "Por nome",
+    "sortUpdated": "Atualizados recentemente",
+    "feedback": "Relatar um problema",
     "contributes": "Fornece: {kinds}",
     "accessHeading": "Lista de acesso",
     "noAccessList": "Este plugin não foi verificado, portanto não há lista de acesso para mostrar antes do download; ele é listado no plugin instalado posteriormente.",
@@ -8345,7 +8398,7 @@
     "sourceItemArrived": "quando uma fonte de tarefa tem um novo item",
     "sourceCommentArrived": "quando um item de origem tem um novo comentário",
     "quotaAlert": "quando um alerta de cota é acionado",
-    "quotas": "a cada 15 minutos, para ler cotas ({titles})",
+    "quotas": "em geral a cada 15 minutos, no máximo a cada 5, para ler cotas ({titles})",
     "checkins": "quando você clica em Fazer check-in, depois de ativá-lo ({titles})",
     "installed": "depois de instalado",
     "updated": "depois de atualizado",

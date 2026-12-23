@@ -539,6 +539,7 @@
     "developmentSquads": "团队",
     "search": "搜索团队",
     "noSearchMatches": "没有匹配「{query}」的团队。",
+    "dragToReorder": "拖到另一个座位上调整顺序，或按 ←/→",
     "inUse": "使用中 · {value1}",
     "archived": "已归档 · {value1}",
     "noArchivedSquads": "没有归档的团队。",
@@ -601,7 +602,9 @@
     "singleAgent": "单 Agent",
     "developmentSquadMembers": "团队 · {value1} 名成员{value2}",
     "archived": " · 已归档",
-    "taskAssignee": "任务执行者"
+    "taskAssignee": "任务执行者",
+    "search": "搜索智能体或团队",
+    "noMatches": "没有匹配的智能体或团队"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "按「{name}」现在的配置执行：工作指令、工具和模型服务都是它的，没另选模型时也用它的模型。",
@@ -4007,7 +4010,9 @@
     "reasoningEffort": "，推理强度：{effortLabel}",
     "reasoningEffort_373": "推理强度",
     "searchModels": "搜索模型",
-    "noMatchingModels": "没有匹配的模型"
+    "noMatchingModels": "没有匹配的模型",
+    "searchAgents": "搜索智能体",
+    "noMatchingAgents": "没有匹配的智能体"
   },
   "ChatPlan": {
     "scheduleApproval": "预约批准",
@@ -7077,6 +7082,32 @@
     "importSelected": "导入所选（{count}）",
     "imported": "已导入 {count} 个会话"
   },
+  "WorkbenchImport": {
+    "title": "从其他工具导入",
+    "description": "把你在其他智能体工具里的项目、setup 命令和会话带过来",
+    "back": "返回项目",
+    "note": "只读取，不改动对方的任何数据；worktree 留在原地使用。账号、密钥和界面设置不会导入。",
+    "none": "在运行后端的电脑上没有找到支持的工具。目前支持 Orca 和 T3 Code。",
+    "read": "读取",
+    "readAgain": "重新读取",
+    "unread": "{name} 的部分数据读不出来，可能是格式变了：{files}",
+    "remote": "已略过 {count} 个在其他机器上的项目",
+    "noProjects": "{name} 里没有可导入的项目",
+    "summary": "{name} · {projects} 个项目 · {sessions} 个会话",
+    "selectAllSessions": "选择全部会话",
+    "allSessions": "这个项目的全部会话",
+    "selectProject": "添加项目 {name}",
+    "selectSetup": "导入 {name} 的 setup 命令",
+    "added": "已添加",
+    "setup": "setup 命令",
+    "setupHint": "会写进项目里的 .antumi/project.json，第一次运行前会请你确认。",
+    "setupVariables": "用到了 {names}，Antumi 不提供这些变量，导入后请在项目配置里改一下。",
+    "selected": "已选 {projects} 个项目、{setups} 个 setup 命令、{sessions} 个会话",
+    "done": "已导入 {projects} 个项目、{setups} 个 setup 命令、{sessions} 个会话",
+    "import": "导入所选",
+    "setupProblem.configured": "项目里已有 setup",
+    "setupProblem.too-long": "太长，无法导入"
+  },
   "UsageRings": {
     "tokenMix": "token 构成",
     "requests": "{count} 次请求",
@@ -7094,6 +7125,23 @@
     "title": "近 {range} 天用量",
     "dayTooltip": "{day} · {tokens} token · {cost}",
     "pricedCost": "金额（已计价的请求）"
+  },
+  "Poster": {
+    "title": "生成海报",
+    "make": "生成海报",
+    "size": "尺寸",
+    "portrait": "3:4",
+    "story": "9:16",
+    "portraitHint": "适合小红书、公众号和朋友圈。",
+    "storyHint": "适合抖音图文：文字在上方，避开底部文案和右侧按钮。",
+    "showDescription": "显示说明",
+    "showModels": "显示模型",
+    "privacy": "海报只有名字、说明、所用工具、模型和完成次数，不含提示词、项目和会话内容。",
+    "finishedCalls": "{count, plural, other {完成 # 次委派}}",
+    "memberFinished": "{count, plural, other {完成 # 件}}",
+    "finishedTogether": "{count, plural, other {一起完成 # 件工作}}",
+    "teamOf": "{count, plural, other {# 人团队}}",
+    "moreMembers": "{count, plural, other {还有 # 位成员}}"
   },
   "UsageShare": {
     "title": "分享用量",
@@ -8293,6 +8341,11 @@
     "back": "返回",
     "repository": "仓库",
     "updatedOn": "更新于 {date}",
+    "downloads": "{count, plural, other {# 次下载}}",
+    "sort": "排序",
+    "sortName": "按名称",
+    "sortUpdated": "最近更新",
+    "feedback": "反馈问题",
     "contributes": "提供：{kinds}",
     "accessHeading": "访问清单",
     "noAccessList": "这个插件没有经过扫描，下载前没有访问清单可看；装好后会列在已安装的插件里。",
@@ -8345,7 +8398,7 @@
     "sourceItemArrived": "任务来源有新条目时",
     "sourceCommentArrived": "来源条目有新评论时",
     "quotaAlert": "额度提醒时",
-    "quotas": "每 15 分钟读取一次额度（{titles}）",
+    "quotas": "一般每 15 分钟读取一次额度，最快 5 分钟一次（{titles}）",
     "checkins": "启用签到后，在你点「签到」时提交（{titles}）",
     "installed": "插件安装后",
     "updated": "插件更新后",

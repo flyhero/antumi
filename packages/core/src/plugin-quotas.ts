@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { USUAL_WINDOW_MINUTES, UsageWindowKind, type PluginQuota, type PluginQuotaReading, type ProviderPlanUsage } from '@antumi/protocol'
+import { PLUGIN_QUOTA_READ_MINUTES, QUOTA_STALE_MS, USUAL_WINDOW_MINUTES, UsageWindowKind, type PluginQuota, type PluginQuotaReading, type ProviderPlanUsage } from '@antumi/protocol'
 import { PluginCallSlots } from './plugin-call-slots'
 import { PluginNeverRan } from './plugin-process-slots'
 
-const POLL_MS = 15 * 60_000
+const MINUTE_MS = 60_000
+const POLL_MS = PLUGIN_QUOTA_READ_MINUTES.usual * MINUTE_MS
 // Manual refreshes come in bursts, and what a plugin asks is usually rate-limited.
 const MIN_REFRESH_MS = 30_000
 const READ_MS = 30_000
@@ -31,8 +32,9 @@ export type PluginQuotaDeps = {
 
 // A quota as one version and one set of settings read it. Replaced whole when either changes, so a
 // read still running for an older one writes nothing; nor does one from before its account was
-// found to be another (doubts).
-type Slot = { target: PluginQuotaTarget; ended: AbortController; usage?: ProviderPlanUsage; account?: PluginQuotaAccount; doubts: number; reading?: Promise<void>; readAt: number }
+// found to be another (doubts). everyMs: how long until the next read, as the last one that
+// succeeded asked; timer: that read, set while none is running.
+type Slot = { target: PluginQuotaTarget; ended: AbortController; usage?: ProviderPlanUsage; account?: PluginQuotaAccount; doubts: number; reading?: Promise<void>; readAt: number; everyMs: number; timer?: ReturnType<typeof setTimeout> }
 
 // The quotas plugins read (contributes.quotas), in memory only. Costs nothing, not even a timer,
 // while no enabled plugin declares one.
@@ -40,7 +42,6 @@ export class PluginQuotas {
   private readonly slots = new Map<string, Slot>()
   private readonly reads = new Set<Promise<void>>()
   private readonly turns = new PluginCallSlots(MAX_READS, Number.POSITIVE_INFINITY)
-  private timer: ReturnType<typeof setInterval> | undefined
   private running = false
 
   constructor(private readonly deps: PluginQuotaDeps) {}
@@ -52,8 +53,7 @@ export class PluginQuotas {
 
   async stop(): Promise<void> {
     this.running = false
-    clearInterval(this.timer)
-    for (const slot of this.slots.values()) slot.ended.abort()
+    for (const slot of this.slots.values()) end(slot)
     await Promise.all(this.reads)
   }
 
@@ -103,23 +103,16 @@ export class PluginQuotas {
       const target = targets.get(key)
       if (target && target.process === slot.target.process && target.settings === slot.target.settings) continue
       this.slots.delete(key)
-      slot.ended.abort()
+      end(slot)
       dropped ||= slot.usage !== undefined
     }
     for (const [key, target] of targets) {
       if (this.slots.has(key)) continue
-      const slot: Slot = { target, ended: new AbortController(), doubts: 0, readAt: Number.NEGATIVE_INFINITY }
+      const slot: Slot = { target, ended: new AbortController(), doubts: 0, readAt: Number.NEGATIVE_INFINITY, everyMs: POLL_MS }
       this.slots.set(key, slot)
       void this.read(key, slot)
     }
     if (dropped) this.told()
-    if (this.slots.size === 0) {
-      clearInterval(this.timer)
-      this.timer = undefined
-    } else if (!this.timer) {
-      this.timer = setInterval(() => void this.refresh(), POLL_MS)
-      this.timer.unref()
-    }
   }
 
   // Joins a read already running; one just read is left.
@@ -129,9 +122,13 @@ export class PluginQuotas {
   }
 
   private read(key: string, slot: Slot): Promise<void> {
+    clearTimeout(slot.timer)
     const reading = this.ask(key, slot).finally(() => {
       delete slot.reading
       this.reads.delete(reading)
+      if (!this.running || this.slots.get(key) !== slot) return
+      slot.timer = setTimeout(() => void this.read(key, slot), slot.everyMs)
+      slot.timer.unref()
     })
     slot.reading = reading
     this.reads.add(reading)
@@ -147,7 +144,9 @@ export class PluginQuotas {
       release = await this.turns.acquire(null, ended.signal)
       slot.readAt = this.now()
       const reading = await this.deps.read(plugin, id, AbortSignal.any([ended.signal, AbortSignal.timeout(READ_MS)]))
-      next = planUsage(reading, this.now())
+      const everyMs = readEveryMs(reading.nextReadMinutes)
+      slot.everyMs = everyMs
+      next = planUsage(reading, this.now(), everyMs)
       const { subject } = reading
       if (subject !== undefined) account = { subject, mark: slot.account?.subject === subject ? slot.account.mark : randomUUID(), confirmed: true }
     } catch (error) {
@@ -174,11 +173,23 @@ export class PluginQuotas {
   }
 }
 
-function planUsage({ plan, windows = [], wallet }: PluginQuotaReading, updatedAt: number): ProviderPlanUsage {
+function end(slot: Slot): void {
+  clearTimeout(slot.timer)
+  slot.ended.abort()
+}
+
+function readEveryMs(minutes: number | null | undefined): number {
+  const { usual, least, most } = PLUGIN_QUOTA_READ_MINUTES
+  return Math.min(most, Math.max(least, minutes ?? usual)) * MINUTE_MS
+}
+
+function planUsage({ plan, windows = [], wallet }: PluginQuotaReading, updatedAt: number, everyMs: number): ProviderPlanUsage {
   return {
     status: 'ok', plan: plan || null, error: null, updatedAt,
-    windows: windows.map(({ windowMinutes, usedPercent, resetsAt, model }) => ({
-      kind: nearestKind(windowMinutes), kindFromLength: true, windowMinutes, usedPercent, resetsAt: resetsAt ?? null, model: model ?? null
+    // Two missed reads, as QUOTA_STALE_MS is of the usual ones.
+    ...(2 * everyMs > QUOTA_STALE_MS ? { staleAfterMs: 2 * everyMs } : {}),
+    windows: windows.map(({ windowMinutes, usedPercent, resetsAt, model, label }) => ({
+      kind: nearestKind(windowMinutes), kindFromLength: true, windowMinutes, usedPercent, resetsAt: resetsAt ?? null, model: model ?? null, ...(label ? { label } : {})
     })),
     ...(wallet ? { wallet: { balance: wallet.balance, hasCredits: true, unlimited: false } } : {})
   }

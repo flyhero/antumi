@@ -97,6 +97,81 @@ describe('OpenCode over ACP', () => {
     })
   })
 
+  describe('its mode list arriving late', () => {
+    // As it answers after 5 seconds on a slow start, then in full once its config's agents are in.
+    const listing = (mode: string, own: readonly string[]) => config(undefined, mode).map((entry) => entry.id === 'mode'
+      ? { ...entry, options: ['build', 'plan', ...own].map((value) => ({ value, name: value })) } : entry)
+    const OWN = ['antumi-readonly', 'antumi-auto', 'antumi-bypass']
+    const late = (options: Partial<ChatStageOptions>, resumed = false) => {
+      const driver = new OpenCodeAcp('stage', { ...OPTIONS, ...options })
+      due(driver)
+      receive(driver, { id: 'opencode-init', result: INITIALIZED })
+      due(driver)
+      receive(driver, { id: 'opencode-auth', result: {} })
+      due(driver)
+      receive(driver, { id: 'opencode-session', result: { ...(resumed ? {} : { sessionId: 'ses_1' }), configOptions: listing('build', []) } })
+      return driver
+    }
+    const complete = (driver: OpenCodeAcp) => update(driver, { sessionUpdate: 'config_option_update', configOptions: listing('build', OWN) })
+
+    it.each<[string, string, Partial<ChatStageOptions>, boolean]>([
+      ['bypass', 'antumi-bypass', { allowBypass: true, preferred: { permissionMode: 'bypass' } }, false],
+      ['acceptEdits', 'antumi-auto', { preferred: { permissionMode: 'acceptEdits' } }, false],
+      ['readOnly', 'antumi-readonly', { readOnly: true }, false],
+      ['bypass', 'antumi-bypass', { resume: 'ses_1', allowBypass: true, preferred: { permissionMode: 'bypass' } }, true]
+    ])('waits for %s (%s) and starts in it', (mode, native, options, resumed) => {
+      const driver = late(options, resumed)
+      expect(driver.failure()).toBeNull()
+      expect(driver.ready()).toBe(false)
+      expect(due(driver)).toEqual([])
+      expect(() => driver.send('early')).toThrow(expect.objectContaining({ reason: 'chat-starting' }))
+      expect(driver.startWaitsFor()).toContain(mode)
+      // Build is not what the conversation runs in, and must not be remembered as it.
+      expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: null })
+      // An update on something else, still without it.
+      update(driver, { sessionUpdate: 'config_option_update', configOptions: listing('build', []) })
+      expect(driver.failure()).toBeNull()
+      expect(driver.ready()).toBe(false)
+      expect(due(driver)).toEqual([])
+
+      complete(driver)
+      expect(due(driver)).toMatchObject([{ method: 'session/set_config_option', params: { configId: 'mode', value: native } }])
+      expect(driver.ready()).toBe(false)
+      receive(driver, { id: 'opencode-initial-permissionMode', result: { configOptions: listing(native, OWN) } })
+      expect(driver.failure()).toBeNull()
+      expect(driver.ready()).toBe(true)
+      expect(driver.startWaitsFor()).toBeNull()
+      expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: mode })
+    })
+
+    it('sets the model and effort after the mode it waited for', () => {
+      const driver = late({ allowBypass: true, preferred: { permissionMode: 'bypass', effort: 'high' } })
+      complete(driver)
+      expect(due(driver)).toMatchObject([{ params: { configId: 'mode' } }])
+      receive(driver, { id: 'opencode-initial-permissionMode', result: { configOptions: listing('antumi-bypass', OWN) } })
+      expect(due(driver)).toMatchObject([{ params: { configId: 'effort', value: 'high' } }])
+      expect(driver.ready()).toBe(false)
+    })
+
+    it('starts at once in a mode already listed', () => {
+      const driver = late({ preferred: { permissionMode: 'ask' } })
+      expect(driver.ready()).toBe(true)
+      complete(driver)
+      expect(driver.ready()).toBe(true)
+      expect(due(driver)).toEqual([])
+    })
+
+    it('replays a log that went on in another mode without waiting', () => {
+      const driver = late({ allowBypass: true, preferred: { permissionMode: 'bypass' } })
+      driver.apply({ dir: 'out', at: 3, frame: { jsonrpc: '2.0', id: 'opencode-prompt-1', method: 'session/prompt', params: { sessionId: 'ses_1', prompt: [{ type: 'text', text: 'hi' }] } } })
+      complete(driver)
+      expect(driver.due()).toEqual([])
+      expect(driver.ready()).toBe(true)
+      expect(driver.activity()).toBe('running')
+      expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'ask' })
+    })
+  })
+
   it('switches mode, model and effort through its config options', () => {
     const driver = opened()
     expect(Request.parse(driver.setOption('permissionMode', 'readOnly')[0])).toMatchObject({ method: 'session/set_config_option', params: { configId: 'mode', value: 'antumi-readonly' } })

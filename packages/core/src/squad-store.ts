@@ -37,6 +37,14 @@ export class SquadStore {
       : this.db.prepare('SELECT data FROM squad_runs ORDER BY rowid DESC').all()
     return rows.map((row) => SquadRun.parse(JSON.parse(String(row.data))))
   }
+  // By member id, over every run of the team, counted in the database: works carry whole results.
+  finishedWorks(squadId: string): Record<string, number> {
+    const rows = this.db.prepare(
+      `SELECT json_extract(work.value, '$.memberId') AS member, COUNT(*) AS n FROM squad_runs, json_each(squad_runs.data, '$.works') AS work
+        WHERE json_extract(squad_runs.data, '$.squad.id') = ? AND json_extract(work.value, '$.state') = 'completed' GROUP BY member`
+    ).all(squadId)
+    return Object.fromEntries(rows.map((row) => [String(row.member), Number(row.n)]))
+  }
   run(id: string): SquadRun {
     const row = this.db.prepare('SELECT data FROM squad_runs WHERE id = ?').get(id)
     if (!row) throw new Rejection('squad-run-not-found')

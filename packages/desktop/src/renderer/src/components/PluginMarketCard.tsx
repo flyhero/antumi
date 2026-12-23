@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { statusText, type MarketRow } from '../plugin-market-view'
+import { cardDownloads, statusText, updatedText, type MarketRow } from '../plugin-market-view'
 import { PluginIconMark } from './PluginIconMark'
 
 // One entry as the grid shows it. Everything on it is a fact about the entry; nothing ranks it, so
@@ -12,6 +12,7 @@ export function PluginMarketCard({ row, busy, installing, onOpen, onInstall }: {
   onOpen: () => void
   onInstall: () => void
 }) {
+  const downloads = cardDownloads(row)
   return <div className="plugin-card">
     <div className="plugin-card-head">
       <span className="plugin-mark"><PluginIconMark icon={row.icon} /></span>
@@ -29,5 +30,9 @@ export function PluginMarketCard({ row, busy, installing, onOpen, onInstall }: {
       {row.code !== null && <span className="plugin-tag">{row.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode')}</span>}
       {row.kinds.map((kind) => <span className="plugin-tag" key={kind}>{kind}</span>)}
     </span>
+    {(row.updatedAt !== null || downloads !== null) && <span className="plugin-card-facts">
+      {row.updatedAt !== null && <span>{updatedText(row.updatedAt)}</span>}
+      {downloads !== null && <span>{t('PluginMarket.downloads', { count: downloads })}</span>}
+    </span>}
   </div>
 }

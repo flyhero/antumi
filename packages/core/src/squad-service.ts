@@ -169,6 +169,7 @@ export class SquadService {
       return task.status !== 'done' && task.status !== 'abandoned' && run && run.state !== 'cancelled' ? [this.view(run)] : []
     })
   }
+  finishedWorks(squadId: string): Record<string, number> { return this.store.finishedWorks(squadId) }
   runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId).map((run, i) => i === 0 ? this.view(run) : run) }
   private view(run: SquadRun): SquadRun {
     if (run.allowBypass || (run.state !== 'running' && run.state !== 'paused') || this.snapshot(run.taskId)) return run

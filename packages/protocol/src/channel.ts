@@ -191,7 +191,8 @@ export type ChannelToolCall = z.infer<typeof ChannelToolCall>
 // open: set by core when the conversation is opened, from what its channel sets for that asker at
 // that moment, and never changed after: once that differs, the asker's next question opens another.
 // Absent, it is locked down and only core speaks in it. owner: the asker was the paired owner then.
-export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(), open: z.boolean().optional(), owner: z.boolean().optional() })
+// thread: the message its thread hangs from, in a group chat.
+export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(), thread: z.string().optional(), open: z.boolean().optional(), owner: z.boolean().optional() })
 export type ConversationChannel = z.infer<typeof ConversationChannel>
 
 // Whether a conversation runs locked down for a platform's asker: no tools but core's, nothing of

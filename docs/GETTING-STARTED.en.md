@@ -730,6 +730,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Look through archived conversations and delete several for good | Settings → Chats → “Archived” |
 | Save frequently used prompts as chat commands | Settings → Chats → “Chat commands” |
 | Bring in a half-finished terminal session | “Import sessions” at the top right of the Chats page |
+| Bring in projects and sessions from Orca or T3 Code | “Import from other tools” at the top right of the Projects page |
 | Dictate with the microphone: local offline model or an OpenAI-compatible API, hold to talk or toggle, which microphone | [Settings → Voice input](antumi:settings/voice) |
 | On Windows, run the backend inside WSL, or on a Linux server or a Mac | [Settings → Runtime location](antumi:settings/backend-location) |
 

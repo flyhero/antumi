@@ -113,6 +113,25 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.19.0：额度的窗口名称和读取间隔
+
+额度读数多两个可选字段，原有的不变，旧插件不用改。
+
+```ts
+return {
+  windows: [
+    { windowMinutes: 43_200, usedPercent: 62 },
+    { windowMinutes: 43_200, usedPercent: 10, label: '加量包' }
+  ],
+  nextReadMinutes: Number(settings.every) || 15
+}
+```
+
+- `windows[].label` 是窗口的名字，最多 24 个字符，代替按时长起的「本月」这类叫法。时长和模型都相同的窗口靠它区分。
+- `nextReadMinutes` 是过多少分钟再读，不写就是 15。小于 5 按 5 算，大于 1440 按 1440 算。
+
+不认识它们的旧 Antumi 会忽略这两项；但读数里有两个只靠 `label` 区分的窗口时，旧 Antumi 会判整份读数无效，这时 `engines.antumi` 要从 `>=0.23.4-beta.4` 写起。
+
 ## 0.18.0：每日签到
 
 `runPlugin` 多一个可选参数 `checkins`，对应 manifest 的 `contributes.checkins`，两边必须一一对应，每项都要有 `inspect` 和 `claim`；额度读数多一个可选的 `subject`。原有的不变，旧插件不用改。
@@ -315,7 +334,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.18.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.19.0.tgz
 pnpm verify:plugin-sdk
 ```
 

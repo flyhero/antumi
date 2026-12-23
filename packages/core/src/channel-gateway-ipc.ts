@@ -33,6 +33,8 @@ export const ChannelDelivery = z.object({
   target: Ref.nullable(),
   text: z.string().nullable(),
   emoji: z.string().nullable(),
+  // The bot's earlier reaction on target, taken off once emoji is on.
+  replaces: z.object({ emoji: z.string(), id: Ref.nullable() }).optional(),
   // A user to notify with the post, named by core: the asker a task's progress is for.
   mention: Ref.nullable().optional(),
   // The platform's own card, drawn by core.

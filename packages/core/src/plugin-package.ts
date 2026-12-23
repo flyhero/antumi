@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fromBuffer } from 'yauzl'
 import { prerelease, rcompare, satisfies, valid, validRange } from 'semver'
 import { createHash } from 'node:crypto'
-import { checkinEnginesReady, PLUGIN_CHECKINS_SINCE, PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
+import { checkinEnginesReady, PLUGIN_CHECKINS_SINCE, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
@@ -394,4 +394,10 @@ export async function fetchMarketIndex(etag: string | null): Promise<{ unchanged
   }
   const body: unknown = JSON.parse((await read(PLUGIN_MARKET_INDEX_URL, response, MAX_INDEX_BYTES)).toString('utf8'))
   return { unchanged: false, body, etag: response.headers.get('etag') }
+}
+
+// The market's download counts and dates. Decoration, so it gives up long before the index would.
+export async function fetchMarketStats(): Promise<unknown> {
+  const response = await request(PLUGIN_MARKET_STATS_URL, { redirect: 'error', headers: { Accept: 'application/json' } }, 5_000)
+  return JSON.parse((await read(PLUGIN_MARKET_STATS_URL, response, MAX_INDEX_BYTES)).toString('utf8'))
 }

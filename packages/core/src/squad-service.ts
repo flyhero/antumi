@@ -92,8 +92,8 @@ export class SquadService {
   private profileFor: ((id: string) => AgentProfile) | null = null
   setProfiles(resolve: (id: string) => AgentProfile): void { this.profileFor = resolve }
   // The remote member check at save time (FR-02): set once the peer store and agent profiles exist.
-  // A team with no remote member passes without it; a remote member is held to its node being
-  // paired and its agent existing, or the save is refused with the reason.
+  // A team with no remote member passes without it; a remote member's node must be paired. Whether
+  // its agent exists on that node is checked by the executor at dispatch time (FR-03).
   private remoteCheck: ((squad: Squad) => void) | null = null
   setRemoteMemberCheck(check: (squad: Squad) => void): void { this.remoteCheck = check }
   resolve(squad: Squad): Squad {

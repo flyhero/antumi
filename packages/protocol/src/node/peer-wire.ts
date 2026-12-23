@@ -40,8 +40,12 @@ export const PeerPairConfirm = z.object({
 })
 export type PeerPairConfirm = z.infer<typeof PeerPairConfirm>
 
-// The other node's refusal: the request it will not answer.
-export const PeerPairRefuse = z.object({ requestId: z.string().trim().min(1).max(200) })
+// The other node's refusal: the request it will not answer. `revoked` says the far node no longer
+// trusts this pairing, so the caller revokes its own record and drops that node's synced copies.
+export const PeerPairRefuse = z.object({
+  requestId: z.string().trim().min(1).max(200),
+  reason: z.enum(['refused', 'revoked']).optional()
+})
 export type PeerPairRefuse = z.infer<typeof PeerPairRefuse>
 
 export type PeerWireFrame = { type: number; payload: unknown }

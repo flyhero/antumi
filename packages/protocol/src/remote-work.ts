@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { AgentKind } from './agent'
+import { ChatPermissionMode } from './chat'
+import { ModelProviderId } from './model-provider-id'
 
 // A piece of work a team's leader handed to a member on another node (docs/PRD 跨主机智能体团队,
 // FR-03/FR-06). It runs as a conversation of its own on the executor's node; the initiator holds its
@@ -13,7 +15,7 @@ export type RemoteWorkState = z.infer<typeof RemoteWorkState>
 // or internal detail never rides along.
 export const RemoteWorkFailure = z.enum([
   'agent-missing', 'project-missing', 'project-not-git', 'project-ambiguous', 'project-dirty',
-  'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'
+  'agent-failed', 'refused', 'timeout', 'offline', 'node-revoked', 'rate-limited'
 ])
 export type RemoteWorkFailure = z.infer<typeof RemoteWorkFailure>
 export const RemoteWorkError = z.object({ reason: RemoteWorkFailure, detail: z.string().max(500) })
@@ -52,6 +54,13 @@ export const RemoteWork = z.object({
   // The agent this work runs with on the executor, kept so a retry can hand the work back under a
   // new ref without asking the leader to name it again (FR-06). Optional for older records.
   agent: AgentKind.optional(),
+  // The member's permission mode and local profile match, so the executor starts the session with
+  // the team's permission and its own local LLM config (FR-07/FR-09). Optional for older records.
+  permissionMode: ChatPermissionMode.nullable().optional(),
+  model: z.string().trim().min(1).max(200).nullable().optional(),
+  modelProvider: ModelProviderId.nullable().optional(),
+  effort: z.string().trim().min(1).max(200).nullable().optional(),
+  memberName: z.string().trim().min(1).max(60).optional(),
   // The work a retry replaces, for a leader that retried by hand.
   retryOf: z.string().uuid().nullable(),
   // Attempts so far, the first one included.
@@ -83,7 +92,15 @@ export const RemoteWorkDispatch = z.object({
   // Which agent the executor runs the work with, and which repository it is about. The executor
   // checks both exist on its own node before it takes the work (FR-03).
   agent: AgentKind.optional(),
-  repoPath: z.string().trim().min(1).max(2000).optional()
+  repoPath: z.string().trim().min(1).max(2000).optional(),
+  // The member's permission mode (FR-07), and the member's name and LLM snapshot. The executor
+  // prefers its own local profile for the agent+name pair (FR-09: LLM follows the remote node's
+  // config), falling back to the snapshot only when no local profile matches.
+  permissionMode: ChatPermissionMode.nullable().optional(),
+  model: z.string().trim().min(1).max(200).nullable().optional(),
+  modelProvider: ModelProviderId.nullable().optional(),
+  effort: z.string().trim().min(1).max(200).nullable().optional(),
+  memberName: z.string().trim().min(1).max(60).optional()
 })
 export type RemoteWorkDispatch = z.infer<typeof RemoteWorkDispatch>
 
@@ -114,9 +131,11 @@ const MOVES: Record<RemoteWorkState, readonly RemoteWorkState[]> = {
   queued: ['running', 'failed', 'cancelled'],
   running: ['awaiting', 'completed', 'failed', 'cancelled', 'unreachable'],
   awaiting: ['running', 'failed', 'cancelled', 'autoConfirmed'],
-  unreachable: ['running', 'failed'],
+  // A result that arrives after the channel comes back settles an unreachable work too (FR-06).
+  unreachable: ['running', 'completed', 'failed', 'cancelled', 'autoConfirmed'],
   completed: ['delivered', 'running'],
-  delivered: ['running'],
+  // A send-back whose remote session is gone records the work as unable to continue (FR-05).
+  delivered: ['running', 'failed'],
   failed: [],
   cancelled: [],
   autoConfirmed: []

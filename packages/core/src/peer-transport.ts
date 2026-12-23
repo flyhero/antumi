@@ -30,6 +30,9 @@ export type PeerTransportOptions = {
   // in-flight works unreachable and reconnect them on recovery (FR-06).
   onConnected?: (peerId: string) => void
   onDisconnected?: (peerId: string) => void
+  // The far node answered a handshake saying this pairing is revoked (FR-09/MC-04): drop the local
+  // copy of that node's teams and its pending pushes too.
+  onRevoked?: (peerId: string) => void
 }
 
 // The handshake wait for the owner's pairing decision (PRD FR-01): 60 seconds by default,
@@ -47,6 +50,17 @@ export function handshakeTimeoutFromEnv(): number {
 // A call the transport made and is waiting on: the peer's answer settles it, a dropped channel fails
 // it. `method` rides along only for the failure's message, never the payload.
 type PendingCall = { resolve: (value: unknown) => void; reject: (error: Error) => void; method: string }
+
+// The peer's error frame keeps the rejection it threw: `{ code, message, data: { reason, payload } }`
+// (FR-07/FR-09). Unpack it so callers see the business reason (project-dirty, config-conflict,
+// session-gone) instead of a generic transport failure; an older peer without `data.reason` still
+// reads as `peer-error`.
+function remoteRejection(error: unknown, method: string): Rejection {
+  const frame = (error ?? {}) as { message?: unknown; data?: { reason?: unknown; payload?: unknown } }
+  const reason = typeof frame.data?.reason === 'string' && frame.data.reason ? frame.data.reason : 'peer-error'
+  const message = typeof frame.message === 'string' && frame.message ? frame.message : `对端调用 ${method} 失败`
+  return new Rejection(reason, message, undefined, frame.data?.payload)
+}
 
 export class PeerTransport {
   private peerId: string | null = null
@@ -67,6 +81,10 @@ export class PeerTransport {
   private nextSeq = 1
   // The route that reads rpc frames off the channel once the handshake is done.
   private routing: ((chunk: Buffer) => void) | null = null
+  // The tail of ssh's stderr, so a refused login or unconfirmed host key is reported at once
+  // with a useful hint instead of a bare channel timeout (FR-01).
+  private stderrText = ''
+  private abortHandshake: ((error: Error) => void) | null = null
 
   constructor(private readonly service: PeerService, private readonly options: PeerTransportOptions) {}
 
@@ -86,10 +104,19 @@ export class PeerTransport {
     this.stdin = streams.stdin
     this.stdout = streams.stdout
     this.buffer = Buffer.alloc(0)
+    this.stderrText = ''
     this.down = false
     this.closedSettled = false
     this.closed = new Promise<void>((resolve) => { this.closedNow = resolve })
-    streams.stderr?.on('data', () => {})
+    streams.stderr?.on('data', (chunk: Buffer) => {
+      this.stderrText = (this.stderrText + chunk.toString('utf8')).slice(-2000)
+      const failure = this.sshFailure()
+      if (failure && this.abortHandshake) {
+        const abort = this.abortHandshake
+        this.abortHandshake = null
+        abort(failure)
+      }
+    })
     streams.stdin.on('error', () => {})
     streams.stdout.on('error', () => this.onClosed())
     streams.stdout.on('end', () => this.onClosed())
@@ -115,6 +142,7 @@ export class PeerTransport {
       const finish = (error?: Error) => {
         if (done) return
         done = true
+        this.abortHandshake = null
         this.stdout?.off('data', onData)
         clearTimeout(timer)
         if (error) reject(error)
@@ -124,6 +152,10 @@ export class PeerTransport {
           if (this.peerId) this.options.onConnected?.(this.peerId)
           resolve()
         }
+      }
+      this.abortHandshake = (error: Error) => {
+        this.drop()
+        finish(error)
       }
       const onData = (chunk: Buffer) => {
         let decoded: ReturnType<typeof decodeFrames>
@@ -150,6 +182,16 @@ export class PeerTransport {
           if (frame.type === PEER_WIRE_PAIR_REFUSE) {
             const refusal = PeerPairRefuse.safeParse(frame.payload)
             if (!refusal.success) { finish(new Rejection('invalid-refusal', '对端拒绝信息不完整')); return }
+            if (refusal.data.reason === 'revoked') {
+              // The far node revoked this pairing: revoke here and drop its synced copies too
+              // (FR-09/MC-04), so an offline peer that dials in cleans itself up.
+              const peerId = refusal.data.requestId
+              try { this.service.markRevoked(peerId) } catch { /* record gone */ }
+              this.options.onRevoked?.(peerId)
+              this.drop()
+              finish(new Rejection('peer-revoked', '对端已撤销互信'))
+              return
+            }
             try {
               this.service.refuse({ requestId: refusal.data.requestId })
               finish()
@@ -160,13 +202,30 @@ export class PeerTransport {
       }
       const timer = setTimeout(() => {
         this.drop()
-        finish(new Rejection('channel-timeout', '节点通道握手超时'))
+        finish(this.sshFailure() ?? new Rejection('channel-timeout', '节点通道握手超时'))
       }, this.options.handshakeTimeoutMs ?? handshakeTimeoutFromEnv())
       timer.unref()
       this.stdout?.on('data', onData)
       // A channel that drops mid-handshake fails it rather than waiting for an answer that cannot come.
-      void this.closed.then(() => finish(new Rejection('channel-lost', '节点通道已断开')))
+      void this.closed.then(() => finish(this.sshFailure() ?? new Rejection('channel-lost', '节点通道已断开')))
     })
+  }
+
+  // ssh's own words when the connection failed before a handshake could happen: a refused login
+  // or an unconfirmed host key is reported at once with what the operator should do (FR-01).
+  private sshFailure(): Rejection | null {
+    const text = this.stderrText.toLowerCase()
+    if (!text) return null
+    if (text.includes('host key verification failed') || text.includes('remote host identification has changed')) {
+      return new Rejection('ssh-host-key', '远端主机指纹未确认，请先在终端执行 ssh 登录一次该节点后重试')
+    }
+    if (text.includes('permission denied') || text.includes('too many authentication failures') || text.includes('no supported authentication methods')) {
+      return new Rejection('ssh-auth-failed', 'SSH 认证失败，请先在终端配置免密登录并执行 ssh 登录一次该节点后重试')
+    }
+    if (text.includes('connection refused') || text.includes('could not resolve hostname') || text.includes('timed out') || text.includes('no route to host')) {
+      return new Rejection('ssh-unreachable', '无法连接远端节点，请确认网络与 SSH 配置')
+    }
+    return null
   }
 
   // Once the pair is written, the channel's frames are rpc answers: route them to the pending call
@@ -189,7 +248,7 @@ export class PeerTransport {
         const held = this.pending.get(answer.id)
         if (!held) continue
         this.pending.delete(answer.id)
-        if (answer.error !== undefined) held.reject(new Rejection('peer-error', `对端调用 ${held.method} 失败`, undefined, answer.error))
+        if (answer.error !== undefined) held.reject(remoteRejection(answer.error, held.method))
         else held.resolve(answer.result)
       }
     }

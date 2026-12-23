@@ -1726,9 +1726,21 @@ const remoteWorks = new RemoteWorkService(remoteWorkStore, peerStore, peerAudit,
 const remoteSessions = new RemoteSessionStore(paths.database)
 const remoteExecutor = new RemoteWorkExecutorService(
   {
-    // Builds the work's session here, deferred-free, read-only when the work only reads.
+    // Builds the work's session here, deferred-free, read-only when the work only reads. The
+    // member's permission mode rides from the dispatch (FR-07); its LLM fields come from this
+    // node's local profile when one matches the member's agent+name (FR-09: LLM follows the
+    // remote node), falling back to the snapshot the initiator sent only when none matches.
     create: async (agent, projects, allowBypass, start) => {
-      const conversation = await conversations.create(agent, projects, allowBypass, start)
+      const matches = start.memberName ? localProfileMatches({ agent, name: start.memberName }) : []
+      const profile = matches.length === 1 ? matches[0] : undefined
+      const conversation = await conversations.create(agent, projects, allowBypass, {
+        ...start,
+        ...(profile ? {
+          model: profile.model ?? undefined,
+          modelProvider: profile.modelProvider ?? undefined,
+          effort: profile.effort ?? undefined
+        } : {})
+      })
       return { id: conversation.id }
     },
     // Puts the work's first message into the session it built.
@@ -1751,6 +1763,12 @@ const remoteExecutor = new RemoteWorkExecutorService(
   },
   {
     now: Date.now,
+    // FR-03: the executor checks the named agent exists and is enabled on this node before taking
+    // the work, so a missing agent fails the work instead of throwing mid-session.
+    agentExists: (agent) => {
+      const check = environment.current()?.checks.find((entry) => entry.tool === agent)
+      return Boolean(check && check.status === 'ok' && !check.problem && !chatSettings.current().disabledAgents?.includes(agent))
+    },
     // A settled work (FR-05): the executor's settle rides the work service's own deliverResult, so
     // the settled state, result and git facts land on the work record here, and the result is pushed
     // back to the initiator over the paired channel (FR-05/FR-06/HC-04).
@@ -1774,13 +1792,23 @@ const remoteExecutor = new RemoteWorkExecutorService(
     }
   }
 )
+// A restarted executor rebuilds its ref→session map from the persisted sessions, so in-flight
+// works still settle and a leader's send-back finds its session (FR-03/FR-05).
+remoteExecutor.restore((workId) => {
+  try {
+    const work = remoteWorks.get(workId)
+    return { state: work.state, repoPath: work.repoPath }
+  } catch {
+    return null
+  }
+})
 // The cross-host source rides the delivery service to the leader conversation (FR-05). Registered
 // here, after both the delivery service and the work service exist.
 remoteWorkDelivery = remoteWorks.deliverySource()
 delivery.register(remoteWorkDelivery)
 // A synced member names its agent by engine + display name; only a unique local match may receive
 // config edits, so two same-name same-engine profiles never cross-contaminate.
-const localProfileMatches = (member: SyncedMember) =>
+const localProfileMatches = (member: Pick<SyncedMember, 'agent' | 'name'>) =>
   profiles.list().filter((item) => item.agent === member.agent && item.name === member.name)
 const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, peerAudit, {
   onChanged: (copy) => server?.broadcast('teamSync.changed', { copy }),
@@ -1807,8 +1835,13 @@ const teamSync = new TeamSyncService(syncedTeamStore, remotePermissionStore, pee
     const matches = localProfileMatches(member)
     if (matches.length !== 1) return
     const profile = matches[0]!
-    if (profile.model === member.model && profile.modelProvider === member.modelProvider && profile.effort === member.effort) return
-    profiles.save({ ...profile, model: member.model, modelProvider: member.modelProvider, effort: member.effort }, profile.id)
+    // FR-09: LLM follows the remote node's local config. A null snapshot field (the initiator left
+    // it unset) never clears what the owner configured here.
+    const model = member.model ?? profile.model
+    const modelProvider = member.modelProvider ?? profile.modelProvider
+    const effort = member.effort ?? profile.effort
+    if (profile.model === model && profile.modelProvider === modelProvider && profile.effort === effort) return
+    profiles.save({ ...profile, model, modelProvider, effort }, profile.id)
     peerAudit.record({ kind: 'remote_config_edit', peerId: null, data: { memberId: member.id, agentId: profile.id, fields: ['model', 'modelProvider', 'effort'], version } })
   }
 })
@@ -1945,16 +1978,54 @@ const peerChannels = new PeerChannelHub({
     // A node that was offline while a team changed or a copy was scheduled for cleanup gets the
     // pending pushes/removes now (FR-09/MC-04).
     flushPendingTeamOps?.(peerId)
+    void flushPendingResults(peerId)
     delegationDelivery?.tick()
+  },
+  // The far node revoked this pairing (FR-09/MC-04): drop its read-only team copies and pending
+  // pushes here too, so no hanging copy stays on a node that was offline at revoke time.
+  onRevoked: (peerId) => {
+    const peer = peers.list().find((item) => item.id === peerId)
+    if (peer?.nodeId) dropSyncedCopiesFrom(peer.nodeId, peerId)
+    pendingTeamOps.delete(peerId)
+    persistSyncState()
   }
 })
 
 // Sends a settled work back to the node that dispatched it (FR-05/FR-06/HC-04). The pair is
 // symmetric (D4), so the executor dials the initiator's own target through the same channel hub.
+// Once the initiator has accepted the result, the executor's local record is marked delivered so
+// a later reconnect does not replay it.
 async function pushRemoteWorkResult(work: RemoteWork, result: RemoteWorkResult): Promise<void> {
   const transport = await peerChannels.channel(work.peerId)
   await transport.connect(work.peerId)
   await transport.call('remoteWorks.deliverResult', result)
+  try { remoteWorks.markResultDelivered(work.id) } catch { /* work pruned meanwhile */ }
+}
+
+// A settled work on this node that the initiator has not acknowledged yet: the executor replays
+// it when the channel comes back or on the next sweep (FR-06). Only works this node executed (a
+// local session exists for the ref) qualify; the initiator's own settled works have none.
+function pendingResultOf(work: RemoteWork): RemoteWorkResult | null {
+  if (work.delivered) return null
+  if (!remoteSessions.forRef(work.squadRunId, work.ref)) return null
+  if (work.state !== 'completed' && work.state !== 'failed' && work.state !== 'cancelled' && work.state !== 'autoConfirmed') return null
+  return { workId: work.id, state: work.state, result: work.result, error: work.error, git: work.git }
+}
+
+async function flushPendingResults(peerId?: string): Promise<void> {
+  for (const work of remoteWorkStore.list()) {
+    if (peerId !== undefined && work.peerId !== peerId) continue
+    const result = pendingResultOf(work)
+    if (!result) continue
+    try {
+      await pushRemoteWorkResult(work, result)
+    } catch (error) {
+      // The initiator already settled this work (or no longer trusts this node): stop replaying.
+      if (error instanceof Rejection && ['not-running', 'invalid-transition', 'not-paired', 'peer-revoked'].includes(error.reason)) {
+        try { remoteWorks.markResultDelivered(work.id) } catch { /* pruned */ }
+      }
+    }
+  }
 }
 
 // The initiator's one-shot read-only branch fetch after a result arrives (FR-05/HC-01): never
@@ -2102,6 +2173,15 @@ const sendTeamOp = async (peerId: string, op: TeamSyncOp, options: { dropOnFailu
       persistSyncState()
     }
   } catch (error) {
+    // FR-09/HC-05: a config-conflict carries the remote's latest version. Refresh the base so the
+    // next edit after the user reloads is not refused forever; the team editor is told to reload.
+    if (op.kind === 'push' && error instanceof Rejection && error.reason === 'config-conflict') {
+      const payload = error.payload as { memberId?: string; currentVersion?: number } | undefined
+      if (payload?.memberId && typeof payload.currentVersion === 'number') {
+        remoteConfigVersions.set(payload.memberId, payload.currentVersion)
+        persistSyncState()
+      }
+    }
     // A channel or peer failure is the node's state, not the team's: keep the op so the next change
     // or reconnect carries the newest copy / cleanup to the node (RK-08/MC-04). A cleanup for a peer
     // being revoked is dropped instead, so it cannot revive after the pairing is gone.
@@ -2160,6 +2240,19 @@ const onRemoteEditChanged = (memberId: string): void => {
   const squad = squadStore.list().find((item) => item.archivedAt === null && item.members.some((member) => member.id === memberId))
   if (squad) pushSquadSync?.(squad)
 }
+// Drops every synced team copy whose origin is this node's peer (FR-09/MC-04), and forgets the
+// peer as a sync target. Shared by local revoke and by a far node revoking this pairing.
+function dropSyncedCopiesFrom(nodeId: string, peerId: string | null): void {
+  for (const copy of teamSync.list()) {
+    if (copy.team.originPeerId === nodeId) teamSync.remove(copy.team.id, undefined, peerId)
+  }
+  for (const [squadId, targets] of syncedTargets) {
+    if (peerId && targets.has(peerId)) syncedTargets.set(squadId, new Set([...targets].filter((id) => id !== peerId)))
+  }
+  if (peerId) pendingTeamOps.delete(peerId)
+  persistSyncState()
+}
+
 // Revoking trust clears both sides' copies before the channel goes away (FR-09/MC-04/FR-11).
 const onPeerRemoved = async (peerId: string, nodeId: string | null): Promise<void> => {
   const removes: Promise<void>[] = []
@@ -2171,13 +2264,12 @@ const onPeerRemoved = async (peerId: string, nodeId: string | null): Promise<voi
     syncedTargets.set(squadId, new Set([...targets].filter((id) => id !== peerId)))
   }
   // Give the cleanup a short window to land before the pairing is revoked; pending ops for a dead
-  // peer are dropped once the pairing is gone.
+  // peer are dropped once the pairing is gone. An offline peer gets the same cleanup when it next
+  // dials in and is told the pairing is revoked (PeerBridge/PeerTransport).
   await Promise.race([Promise.allSettled(removes), new Promise((resolve) => setTimeout(resolve, 2000))])
   pendingTeamOps.delete(peerId)
   persistSyncState()
-  for (const copy of teamSync.list()) {
-    if (nodeId && copy.team.originPeerId === nodeId) teamSync.remove(copy.team.id, undefined, peerId)
-  }
+  if (nodeId) dropSyncedCopiesFrom(nodeId, peerId)
 }
 // FR-09/D7: the owner's own role/SOP edit on their node rides back into the initiator's team
 // definition, regardless of the allow-remote-edit switch, and pushes a fresh version back out.
@@ -2188,7 +2280,8 @@ const onOwnerRoleSync = (fields: { squadId: string; memberId: string; role: stri
   if (!member || member.nodeId !== peerId) throw new Rejection('not-allowed', '该成员不在此节点')
   if (member.role === fields.role) return
   const next = squadStore.setMemberRole(squad.id, fields.memberId, fields.role)
-  teamSync.bumpConfigVersion(fields.memberId)
+  // The owner's role/SOP edit travels back as a new team version; the remote copy accepts an
+  // owner-only change without a version conflict (FR-09) and returns its configVersion.
   server?.broadcast('squads.changed', { squad: next })
   pushSquadSync?.(next)
 }
@@ -2377,6 +2470,7 @@ setInterval(() => void conversations.releaseIdle(), 60_000).unref()
 setInterval(() => {
   try {
     void remoteExecutor.drain().catch((error: unknown) => console.error('[antumi-core] draining remote capacity queue failed', error))
+    void flushPendingResults()
     const failed = remoteWorks.sweep()
     if (failed.length > 0) console.log(`[antumi-core] remote work sweep settled ${failed.length} work(s)`)
     // FR-06/MC-01: queue timeouts and lost works are the initiator's human's notices.
@@ -2409,7 +2503,13 @@ setInterval(() => {
           waitedMs: Math.max(0, (wait.endedAt ?? Date.now()) - wait.startedAt), outcome: 'expired' })
         continue
       }
-      const work = remoteWorkStore.get(wait.workId)
+      let work: RemoteWork
+      try {
+        work = remoteWorkStore.get(wait.workId)
+      } catch {
+        // The work was pruned or never reached this node; one missing work must not stop the sweep.
+        continue
+      }
       const meta = remoteNoticeMeta(wait.workId, work.peerId)
       void (async () => {
         const git = await remoteExecutor?.stopByWork(wait.workId)

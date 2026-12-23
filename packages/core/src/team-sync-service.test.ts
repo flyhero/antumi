@@ -186,6 +186,41 @@ describe('TeamSyncService config authority (HC-05)', () => {
     expect(second.team.members[1]?.configVersion).toBe(3)
   })
 
+  it('accepts an owner-only role change despite a stale baseVersion (FR-09)', () => {
+    const first = service.push(team({}, { baseVersion: 0 }))
+    expect(first.team.members[1]?.configVersion).toBe(1)
+    externalVersion = 101
+    // The owner edited the role on their own node; the initiator pushes the new role with the
+    // baseVersion it last saw. Owner fields are never refused as a remote config conflict.
+    const next = service.push(team({ version: 2 }, { baseVersion: 0, role: '负责构建' }))
+    expect(next.team.members[1]?.role).toBe('负责构建')
+    expect(audit.list({ kind: 'config_conflict' })).toHaveLength(0)
+  })
+
+  it('only checks and applies the member bound to this node in a multi-node team (FR-09)', () => {
+    const checked: string[] = []
+    const applied: string[] = []
+    const multi = new TeamSyncService(teams, permissions, audit, {
+      agentConfig: (member) => {
+        checked.push(member.id)
+        return { externalVersion: 100, offered: ['ask', 'acceptEdits'], ceiling: 'acceptEdits' }
+      },
+      applyAgentConfig: (member) => applied.push(member.id)
+    })
+    const base = team()
+    const pushed = multi.push({
+      ...base,
+      members: [
+        base.members[0]!,
+        base.members[1]!,
+        { id: id(5), name: 'Other', agent: 'codex', model: null, effort: null, capability: 'develop', nodeId: id(10), allowRemoteEdit: true }
+      ]
+    }, { localPeerId: id(9) })
+    expect(pushed.team.members).toHaveLength(3)
+    expect([...new Set(checked)]).toEqual([id(3)])
+    expect(applied).toEqual([id(3)])
+  })
+
   it('applies whitelisted LLM fields to the owner\'s local config only when allowed (FR-09)', () => {
     const applied: string[] = []
     const local = new TeamSyncService(teams, permissions, audit, {

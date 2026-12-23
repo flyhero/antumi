@@ -22,6 +22,8 @@ export type PeerChannelHubOptions = {
   // Called when a channel comes up or drops (FR-06).
   onConnected?: (peerId: string) => void
   onDisconnected?: (peerId: string) => void
+  // Called when the far node refused a handshake saying the pairing is revoked (FR-09/MC-04).
+  onRevoked?: (peerId: string) => void
   host?: PeerSshHost
 }
 
@@ -66,6 +68,7 @@ export class PeerChannelHub {
       handshakeTimeoutMs: this.options.handshakeTimeoutMs,
       onConnected: this.options.onConnected,
       onDisconnected: this.options.onDisconnected,
+      onRevoked: this.options.onRevoked,
       spawn: (target) => {
         const child = spawnPeerBridge(this.host, target, command, config)
         return { stdin: child.stdin as Writable, stdout: child.stdout as Readable, stderr: child.stderr as Readable | null }

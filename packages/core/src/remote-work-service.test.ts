@@ -236,12 +236,13 @@ describe('RemoteWorkService', () => {
     expect(sent.result).toBeNull()
   })
 
-  it('keeps a delivered work delivered when the session is gone, never rewrites a terminal state (HC-03)', () => {
+  it('marks a delivered work failed when its remote session is gone (FR-05 acceptance)', () => {
     const work = dispatch()
     service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
     service.deliver(work.id)
     expect(() => service.sendBack(work.id, '再改一下', { sessionGone: true })).toThrow(/session-gone|无法继续/)
-    expect(works.get(work.id).state).toBe('delivered')
+    expect(works.get(work.id).state).toBe('failed')
+    expect(works.get(work.id).error).toMatchObject({ reason: 'offline' })
     expect(audit.list({ kind: 'remote_work_refused' })).toHaveLength(1)
   })
 
@@ -251,6 +252,14 @@ describe('RemoteWorkService', () => {
     service.cancel(work.id)
     expect(() => service.sendBack(work.id, '再改一下')).toThrow(/待验收/)
     expect(works.get(work.id).state).toBe('cancelled')
+  })
+
+  it('settles an unreachable work when its result arrives after the channel comes back (FR-06)', () => {
+    const work = dispatch()
+    service.markUnreachable(work.id)
+    const settled = service.deliverResult({ workId: work.id, state: 'completed', result: 'done', error: null, git: null })
+    expect(settled.state).toBe('completed')
+    expect(settled.result).toBe('done')
   })
 
   it('lists works by run and reads one by id', () => {

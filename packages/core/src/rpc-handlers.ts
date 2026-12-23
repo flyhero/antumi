@@ -20,7 +20,7 @@ import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
+import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, RemoteWorkFailure, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams, type RemoteWork, type RemoteWorkDispatch, type RemoteWorkError, type RemoteWorkResult, remoteWorkStateAllows, type SquadWork } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -926,7 +926,20 @@ export function createRpcHandlers(
     'taskCalls.ofConversation': ({ id }) => handedOutTasks().ofConversation(id),
     'squads.list': () => squadService().list(),
     'squads.create': (fields) => squadService().create(fields),
-    'squads.update': ({ id, ...fields }) => squadService().update(id, fields),
+    'squads.update': ({ id, ...fields }) => {
+      // An older desktop does not know `nodeId` and strips it on save; keep the existing remote
+      // binding (and its repo path) rather than silently turning a remote member into a local one
+      // (FR-08). A new desktop clearing the binding sends null explicitly.
+      const existing = squadService().get(id)
+      const members = existing
+        ? fields.members.map((member) => {
+          if (member.nodeId !== undefined) return member
+          const previous = existing.members.find((item) => item.id === member.id)
+          return previous?.nodeId ? { ...member, nodeId: previous.nodeId, repoPath: member.repoPath ?? previous.repoPath } : member
+        })
+        : fields.members
+      return squadService().update(id, { ...fields, members })
+    },
     'squads.archive': ({ id, archived }) => squadService().archive(id, archived),
     'squads.activeRuns': () => squadService().activeRuns(),
     'squads.runs': ({ id }) => squadService().runs(id),
@@ -959,7 +972,12 @@ export function createRpcHandlers(
           ref: `squad:${run.id}:${memberId}:${randomUUID().slice(0, 8)}`, instruction, capability,
           // FR-03/HC-02: only a path declared by the executor may go over the wire. The
           // initiator's own primaryRepoPath is never sent to the other node.
-          agent: member.agent, repoPath: member.repoPath ?? undefined
+          agent: member.agent, repoPath: member.repoPath ?? undefined,
+          // FR-07/FR-09: carry the member's permission mode and identity so the executor starts
+          // the session with it and resolves its own local LLM profile.
+          permissionMode: member.permissionMode ?? null, model: member.model ?? member.profile?.model ?? null,
+          modelProvider: member.modelProvider ?? member.profile?.modelProvider ?? null,
+          effort: member.effort ?? member.profile?.effort ?? null, memberName: member.name
         }
         // Forward first so a validation refusal from the peer rejects to the leader without
         // leaving a work behind. A channel that is simply down is different (FR-06): the work
@@ -1101,8 +1119,8 @@ export function createRpcHandlers(
       peerService().remove(id)
       return OK
     },
-    'peers.confirm': ({ requestId, nodeId, publicKeyFingerprint }) => { peerService().confirm({ requestId, nodeId, publicKeyFingerprint }); pairPusher?.(requestId, 'confirm'); return OK },
-    'peers.refuse': ({ requestId }) => { peerService().refuse({ requestId }); pairPusher?.(requestId, 'refuse'); return OK },
+    'peers.confirm': ({ requestId, nodeId, publicKeyFingerprint }, connection) => { guardPeerCall(connection, 'peers.confirm'); peerService().confirm({ requestId, nodeId, publicKeyFingerprint }); pairPusher?.(requestId, 'confirm'); return OK },
+    'peers.refuse': ({ requestId }, connection) => { guardPeerCall(connection, 'peers.refuse'); peerService().refuse({ requestId }); pairPusher?.(requestId, 'refuse'); return OK },
     // The bridge on this node's machine tells core about an inbound pairing request the other node
     // dialed in with (design-T9b §3.3): core holds the record for this node's owner to confirm or
     // refuse. Local-only — the bridge reaches it over loopback, never over a peer channel.
@@ -1164,10 +1182,14 @@ export function createRpcHandlers(
           if (error.reason === 'cancelled') {
             try { return remoteWorkService().cancel(work.id) } catch { return remoteWorkService().get(work.id) }
           }
-          const reason: RemoteWorkError['reason'] = error.reason === 'agent-capacity' ? 'timeout' : error.reason as RemoteWorkError['reason']
-          remoteWorkService().fail(work.id, { reason, detail: error.message })
+          // Any other refusal is mapped into the protocol's failure enum; a reason outside it
+          // would fail RemoteWork parsing and leave the work stuck in running.
+          const mapped = RemoteWorkFailure.safeParse(error.reason === 'agent-capacity' ? 'timeout' : error.reason)
+          remoteWorkService().fail(work.id, { reason: mapped.success ? mapped.data : 'refused', detail: error.message })
           throw error
         }
+        // An unexpected executor failure still settles the work, so it never hangs in running.
+        remoteWorkService().fail(work.id, { reason: 'agent-failed', detail: '远端执行失败' })
         throw error
       }
       return work
@@ -1187,11 +1209,27 @@ export function createRpcHandlers(
       // forwarder, whose query misses the new ref and whose dispatch takes a fresh session (FR-06).
       // Without a forwarder the local record still moves, as before channel hubs existed.
       if (forward && retry.state === 'running') {
-        await forward(retry.peerId, {
-          squadRunId: retry.squadRunId, memberId: retry.memberId, peerId: retry.peerId,
-          workId: retry.id, ref: retry.ref, instruction: retry.instruction, capability: retry.capability,
-          agent: retry.agent, repoPath: retry.repoPath ?? undefined
-        })
+        try {
+          await forward(retry.peerId, {
+            squadRunId: retry.squadRunId, memberId: retry.memberId, peerId: retry.peerId,
+            workId: retry.id, ref: retry.ref, instruction: retry.instruction, capability: retry.capability,
+            agent: retry.agent, repoPath: retry.repoPath ?? undefined,
+            permissionMode: retry.permissionMode, model: retry.model, modelProvider: retry.modelProvider,
+            effort: retry.effort, memberName: retry.memberName
+          })
+        } catch (error) {
+          const transient = !(error instanceof Rejection) || ['offline', 'channel-lost', 'peer-bridge-missing', 'channel-timeout'].includes(error.reason)
+          // A channel that could not be opened leaves the retry queued for the sweep; a refusal
+          // settles it failed with the protocol's reason instead of leaving it running.
+          if (transient) return remoteWorkService().requeue(retry.id)
+          if (error instanceof Rejection) {
+            const mapped = RemoteWorkFailure.safeParse(error.reason === 'agent-capacity' ? 'timeout' : error.reason)
+            remoteWorkService().fail(retry.id, { reason: mapped.success ? mapped.data : 'refused', detail: error.message })
+          } else {
+            remoteWorkService().fail(retry.id, { reason: 'agent-failed', detail: '远端执行失败' })
+          }
+          throw error
+        }
       }
       return retry
     },
@@ -1236,7 +1274,18 @@ export function createRpcHandlers(
         if (remoteExecutor) await remoteExecutor.resumeByWork(id, text)
         return remoteWorkService().reopen(id)
       }
-      if (sendBackPusher) await sendBackPusher(remoteWorkService().get(id).peerId, id, text)
+      if (sendBackPusher) {
+        try {
+          await sendBackPusher(remoteWorkService().get(id).peerId, id, text)
+        } catch (error) {
+          // The executor's session is gone: record the work as unable to continue (FR-05) and tell
+          // the leader why, rather than leaving it delivered with nowhere for the word to go.
+          if (error instanceof Rejection && error.reason === 'session-gone') {
+            remoteWorkService().sendBack(id, text, { sessionGone: true })
+          }
+          throw error
+        }
+      }
       return remoteWorkService().sendBack(id, text)
     },
     'remoteWorks.deliverResult': (result, connection) => {
@@ -1309,7 +1358,7 @@ export function createRpcHandlers(
       if (connection.peer && team.originPeerId !== connection.peer.nodeId) {
         throw new Rejection('not-allowed', '该团队副本不属于此节点')
       }
-      return teamSyncService().push(team)
+      return teamSyncService().push(team, { localPeerId: connection.peer?.peerId })
     },
     // FR-09/MC-04: drop a read-only copy on archive, member removal or revoked trust. Only the
     // origin node's peer may order a copy with its originPeerId removed.
@@ -1959,7 +2008,7 @@ export function createRpcHandlers(
       return OK
     },
     'projects.recent': () => projects.recent(),
-    'projects.list': () => projects.recent(),
+    'projects.list': (_, connection) => { guardPeerCall(connection, 'projects.list'); return projects.recent() },
     'projects.suggestions': () => projects.suggestions(),
     'projects.describe': ({ paths }) => describeProjects(paths, (choice) => projects.rememberChoices([choice]), projects.suggestions().choices),
     'worktrees.list': ({ conversationIds }) => worktrees.list(conversationIds),

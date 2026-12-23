@@ -105,6 +105,33 @@ describe('PeerTransport', () => {
     await t.close()
   })
 
+  it('revokes the local pairing and drops copies when the far node answers refused-revoked (FR-09/MC-04)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    const revoked: string[] = []
+    const t = transport({ onRevoked: (peerId) => revoked.push(peerId) })
+    node({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: peer.id, reason: 'revoked' } })
+    await expect(t.connect(peer.id)).rejects.toMatchObject({ reason: 'peer-revoked' })
+    expect(store.get(peer.id).status).toBe('revoked')
+    expect(revoked).toEqual([peer.id])
+    await t.close()
+  })
+
+  it('reports an ssh authentication failure at once with a hint instead of waiting for the timeout (FR-01)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const stderr = new PassThrough()
+    const t = new PeerTransport(service, {
+      identity: () => ({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }),
+      spawn: () => ({ stdin: toNode, stdout: fromNode, stderr }),
+      now: () => now,
+      handshakeTimeoutMs: 5_000
+    })
+    const connecting = t.connect(peer.id)
+    stderr.write('Permission denied (publickey).\n')
+    await expect(connecting).rejects.toMatchObject({ reason: 'ssh-auth-failed', message: expect.stringContaining('ssh') })
+    await t.close()
+  })
+
   it('waits the configured handshake timeout for the owner, not the old 15 seconds (FR-01/MC-03)', async () => {
     // The owner may take a while to confirm (PRD FR-01/MC-03): the handshake waits the configured
     // timeout before dropping the channel, and a short override is honoured.
@@ -245,7 +272,7 @@ describe('PeerTransport rpc forwarding (T9b-4)', () => {
   // Confirms the handshake, then answers every rpc frame the transport sends with the given result.
   // With `endAfter`, the channel drops instead of answering: pending calls must fail, not resolve.
   // Returns the frames the fake node saw, so a test can assert what went over the wire.
-  const answeringNode = (result: unknown, options: { endAfter?: boolean } = {}) => {
+  const answeringNode = (result: unknown, options: { endAfter?: boolean; error?: unknown } = {}) => {
     const seen: unknown[] = []
     let buffer: Buffer = Buffer.alloc(0)
     toNode.on('data', (chunk: Buffer) => {
@@ -261,12 +288,40 @@ describe('PeerTransport rpc forwarding (T9b-4)', () => {
         }
         if (frame.type === PEER_WIRE_RPC && !options.endAfter) {
           const rpc = (frame.payload as { rpc?: { id?: number } }).rpc
-          fromNode.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id: rpc?.id ?? 0, result } } }))
+          fromNode.write(encodeFrame({ type: PEER_WIRE_RPC, payload: { rpc: { jsonrpc: '2.0', id: rpc?.id ?? 0, ...(options.error !== undefined ? { error: options.error } : { result }) } } }))
         }
       }
     })
     return seen
   }
+
+  it('unpacks the peer\'s rejection reason and payload instead of a generic peer-error (FR-07/FR-09)', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    answeringNode(undefined, {
+      error: {
+        code: -32000,
+        message: '团队配置版本已变化',
+        data: { reason: 'config-conflict', payload: { currentVersion: 7 } }
+      }
+    })
+    await t.connect(peer.id)
+    await expect(t.call('teamSync.push', {})).rejects.toMatchObject({
+      reason: 'config-conflict',
+      message: '团队配置版本已变化',
+      payload: { currentVersion: 7 }
+    })
+    await t.close()
+  })
+
+  it('keeps an older peer\'s error without a reason as peer-error', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const t = transport()
+    answeringNode(undefined, { error: { code: -32601, message: 'method not found' } })
+    await t.connect(peer.id)
+    await expect(t.call('remoteWorks.query', {})).rejects.toMatchObject({ reason: 'peer-error', message: 'method not found' })
+    await t.close()
+  })
 
   it('forwards a call over the channel and resolves with the peer\'s result', async () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })

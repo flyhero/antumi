@@ -18,7 +18,10 @@ import { Rejection } from './rejection'
 // into the session the work rides on, and the session goes on from there.
 export type RemoteSessionDeps = {
   // Builds a session of its own on this node, deferred or not, read-only or not.
-  create: (agent: AgentKind, projects: readonly string[], allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; title?: string }) => Promise<{ id: string }>
+  create: (agent: AgentKind, projects: readonly string[], allowBypass: boolean | undefined, start: {
+    deferStart?: boolean; readOnly?: boolean; title?: string
+    permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string
+  }) => Promise<{ id: string }>
   // Puts the work's first message into the session it built.
   send: (conversationId: string, text: string, ref: string) => Promise<void>
   // Whether this node can take one more session of the agent's kind.
@@ -39,6 +42,8 @@ export type RemoteWorkSessionDeps = {
   forRef: (squadRunId: string, ref: string) => { ref: string; conversationId: string } | null
   // Records the session a ref took, so the next dispatch under the same ref finds it.
   save: (squadRunId: string, ref: string, conversationId: string) => { ref: string; conversationId: string }
+  // Every session this node ever took, so a restart restores the ref→session map (FR-03).
+  list?: () => { squadRunId: string; ref: string; conversationId: string; workId: string | null }[]
 }
 
 export type RemoteWorkExecutorOptions = {
@@ -133,6 +138,18 @@ export class RemoteWorkExecutorService {
     this.works.set(`${squadRunId}:${ref}`, { squadRunId, ref, workId })
   }
 
+  // Rebuilds the in-memory ref→session map from the persisted sessions after a restart, so
+  // observe and a leader's send-back still find the sessions of works that were in flight.
+  restore(workOf?: (workId: string) => { state: string; repoPath?: string } | null): void {
+    for (const session of this.sessionsStore.list?.() ?? []) {
+      if (!session.workId) continue
+      this.works.set(`${session.squadRunId}:${session.ref}`, { squadRunId: session.squadRunId, ref: session.ref, workId: session.workId })
+      const work = workOf?.(session.workId) ?? null
+      if (work?.repoPath) this.sessions.set(session.conversationId, { repoPath: work.repoPath, base: null })
+      if (work && ['completed', 'failed', 'cancelled', 'delivered', 'autoConfirmed'].includes(work.state)) this.settled.add(session.workId)
+    }
+  }
+
   // The work a taken ref's session belongs to, null when none was tied to it.
   workFor(squadRunId: string, ref: string): { squadRunId: string; ref: string; workId: string } | null {
     return this.works.get(`${squadRunId}:${ref}`) ?? null
@@ -220,7 +237,14 @@ export class RemoteWorkExecutorService {
       ? (workId ? await createRemoteWorkBranch(dispatch.repoPath, remoteWorkBranch(dispatch.squadRunId, workId)) : currentBranch)
       : null
     const projects = dispatch.repoPath ? [dispatch.repoPath] : []
-    const conversation = await this.chats.create(agent, projects, undefined, { readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}` })
+    const conversation = await this.chats.create(agent, projects, undefined, {
+      readOnly: dispatch.capability === 'readOnly', title: `跨机团队工作 ${dispatch.ref}`,
+      ...(dispatch.permissionMode ? { permissionMode: dispatch.permissionMode } : {}),
+      ...(dispatch.model ? { model: dispatch.model } : {}),
+      ...(dispatch.modelProvider ? { modelProvider: dispatch.modelProvider } : {}),
+      ...(dispatch.effort ? { effort: dispatch.effort } : {}),
+      ...(dispatch.memberName ? { memberName: dispatch.memberName } : {})
+    })
     await this.chats.send(conversation.id, remoteWorkPrompt(dispatch, branch, currentBranch), `remote-work:${dispatch.ref}`)
     this.sessionsStore.save(dispatch.squadRunId, dispatch.ref, conversation.id)
     // The commit the work starts from, so its git facts count what the member added since (FR-05).
@@ -248,7 +272,7 @@ export class RemoteWorkExecutorService {
     } catch {
       // The session is gone: the work cannot go on, and the leader is told as much (FR-05).
       this.settled.add(work.workId)
-      this.options.settles?.(work.workId, { state: 'failed', result: null, error: { reason: 'refused', detail: '远端会话已结束，无法继续' }, git: null })
+      this.options.settles?.(work.workId, { state: 'failed', result: null, error: { reason: 'agent-failed', detail: '远端会话已结束，无法继续' }, git: null })
       return
     }
     // A turn waiting on a request the remote human must answer is not the end of the work.
@@ -258,7 +282,9 @@ export class RemoteWorkExecutorService {
 
     let error: { reason: string; detail: string } | null = null
     if (item.state === 'failed') {
-      error = { reason: 'refused', detail: item.error ?? '远端会话的回合失败' }
+      // A failed turn is the member's run failing, not the remote owner refusing the dispatch
+      // (FR-06): keep the two apart in the protocol's reason.
+      error = { reason: 'agent-failed', detail: item.error ?? '远端会话的回合失败' }
     } else {
       result = resultText(items)
     }

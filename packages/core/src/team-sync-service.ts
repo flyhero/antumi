@@ -12,6 +12,18 @@ import { Rejection } from './rejection'
 const MEMBER_KEYS = new Set<string>([...SYNC_FIELDS, 'id', 'name', 'nodeId', 'allowRemoteEdit', 'baseVersion', 'configVersion'])
 const TEAM_KEYS = new Set<string>(['id', 'name', 'description', 'instructions', 'members', 'leaderId', 'originPeerId', 'version', 'syncedAt'])
 
+// Whether two members differ only in the owner's own fields (role/SOP) and the version stamps.
+// The owner's local edit is never refused as config-conflict (FR-09): it is not a remote edit.
+function ownerFieldsOnly(previous: SyncedMember, next: SyncedMember): boolean {
+  if (previous.role === next.role) return false
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)])
+  for (const key of keys) {
+    if (key === 'role' || key === 'baseVersion' || key === 'configVersion') continue
+    if (JSON.stringify((previous as Record<string, unknown>)[key]) !== JSON.stringify((next as Record<string, unknown>)[key])) return false
+  }
+  return true
+}
+
 // What this node knows of a remote member's agent config before a push lands (FR-09/HC-05).
 export type AgentConfigPolicy = {
   // A stamp of the owner's local agent config (updatedAt); when it changes, the config version
@@ -73,21 +85,28 @@ export class TeamSyncService {
   // A push from the initiator: the fields are checked against the whitelist first, then each
   // member's baseVersion and permission mode are checked against this node's own agent config
   // (HC-05), and finally the copy is kept at the newer version (RK-08). A refused field, a stale
-  // version or a widened mode never reaches the store.
-  push(team: SyncedTeam): SyncedTeamCopy {
+  // version or a widened mode never reaches the store. `localPeerId` is this node's pairing id on
+  // the sending side: a multi-node team carries members of other nodes too, and only the members
+  // whose `nodeId` matches it have a local agent config here.
+  push(team: SyncedTeam, options: { localPeerId?: string } = {}): SyncedTeamCopy {
     this.checkFields(team)
     let checked = team
     const nextVersions = new Map<string, number>()
+    const localMember = (member: SyncedMember): boolean =>
+      Boolean(member.nodeId) && (options.localPeerId === undefined || member.nodeId === options.localPeerId)
     if (this.options.agentConfig) {
+      const heldMembers = this.teams.get(team.id)?.team.members ?? []
       const members = team.members.map((member) => {
         // Only a member that actually runs on this node has a local agent config to check against;
         // local members and legacy callers pass through unchanged.
-        const policy = member.nodeId ? this.options.agentConfig!(member) : null
+        const policy = localMember(member) ? this.options.agentConfig!(member) : null
         if (!policy) return member
         if (policy.conflict) {
           this.audit.record({ kind: 'config_conflict', peerId: null, data: { squadId: team.id, memberId: member.id, reason: policy.conflict } })
           throw new Rejection('config-conflict', policy.conflict, undefined, { memberId: member.id })
         }
+        const previous = heldMembers.find((item) => item.id === member.id)
+        const ownerOnly = previous !== undefined && ownerFieldsOnly(previous, member)
         let version = this.versions.get(member.id) ?? 0
         if (policy.externalVersion !== undefined && this.externalSeen.get(member.id) !== policy.externalVersion) {
           // The first sight of an agent's config sets the baseline; a later change by the owner
@@ -95,7 +114,7 @@ export class TeamSyncService {
           if (this.externalSeen.has(member.id)) version += 1
           this.externalSeen.set(member.id, policy.externalVersion)
         }
-        if (member.baseVersion !== undefined && member.baseVersion !== version) {
+        if (!ownerOnly && member.baseVersion !== undefined && member.baseVersion !== version) {
           // Publish the latest version so a refresh followed by a push on that version succeeds;
           // the refusal carries it in the payload for the initiator to reload (HC-05).
           this.versions.set(member.id, version)
@@ -104,7 +123,7 @@ export class TeamSyncService {
           throw new Rejection('config-conflict', '远端配置已更新，请刷新后重新编辑', undefined, { memberId: member.id, currentVersion: version })
         }
         let permissionMode = member.permissionMode
-        if (permissionMode) {
+        if (!ownerOnly && permissionMode) {
           const narrowed = narrowPermissionMode(permissionMode, policy.offered, policy.ceiling)
           if (narrowed.widened) {
             this.audit.record({ kind: 'permission_widened', peerId: null, data: { squadId: team.id, memberId: member.id, wanted: permissionMode, ceiling: policy.ceiling } })
@@ -122,7 +141,7 @@ export class TeamSyncService {
     this.persistVersions()
     if (this.options.applyAgentConfig) {
       for (const member of checked.members) {
-        if (!member.nodeId || !member.allowRemoteEdit) continue
+        if (!localMember(member) || !member.allowRemoteEdit) continue
         this.options.applyAgentConfig(member, this.versions.get(member.id) ?? 0)
         // Writing the local profile advances its updatedAt; keep the baseline so the owner's own
         // save is not mistaken for a concurrent edit on the next push.

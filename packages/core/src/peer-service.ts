@@ -151,6 +151,18 @@ export class PeerService {
     return peer
   }
 
+  // The far node revoked this pairing and said so on the channel (FR-09/MC-04): mark the local
+  // record revoked whether it was paired or merely disconnected, so its teams' copies can be
+  // dropped and no channel is opened again.
+  markRevoked(id: string): Peer {
+    const peer = this.peers.get(id)
+    if (peer.status === 'revoked') return peer
+    const revoked = this.peers.setStatus(id, 'revoked', this.now())
+    this.trail('peer_pair_removed', id, { direction: peer.direction })
+    this.onChanged()
+    return revoked
+  }
+
   // The operator's manual bridge path for a paired peer (design-T9b §5.2 fallback). Persists the
   // path on the record and tells the channel hub to drop its cached command for that target.
   setBridgePath(id: string, path: string | null): Peer {

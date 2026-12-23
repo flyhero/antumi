@@ -271,6 +271,13 @@ export class PeerBridge {
       this.write(encodeFrame({ type: PEER_WIRE_PAIR_CONFIRM, payload: confirm }))
       return
     }
+    // The record was revoked on this node: tell the dialing node the pairing is revoked, so it
+    // revokes its own record and drops this node's synced copies (FR-09/MC-04).
+    if (answerResult?.status === 'revoked') {
+      this.write(encodeFrame({ type: PEER_WIRE_PAIR_REFUSE, payload: { requestId: request.requestId, reason: 'revoked' } satisfies PeerPairRefuse }))
+      this.finish(null)
+      return
+    }
     // Hold the request open for the owner; the answer follows their decision.
     if (!this.options.decide) return
     const decision = await this.options.decide({ requestId: request.requestId, home: this.home, stop: this.stopped })

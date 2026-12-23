@@ -357,6 +357,15 @@ describe('cross-host assembly in createRpcHandlers', () => {
     expect(worksStore.get(dispatched.id).result).toBe('做完了')
   })
 
+  it('marks the delivered work failed when the executor answers session-gone on send-back (FR-05 acceptance)', async () => {
+    const pushed = vi.fn(async () => { throw new Rejection('session-gone', '远端会话已结束，无法继续') })
+    const h = handlers(false, pushed)
+    worksStore.patch(work.id, { state: 'delivered', delivered: true, result: '做完了' })
+    await expect(h['remoteWorks.sendBack']({ id: work.id, text: '再改一下' }, localConnection())).rejects.toMatchObject({ reason: 'session-gone' })
+    expect(worksStore.get(work.id).state).toBe('failed')
+    expect(worksStore.get(work.id).error).toMatchObject({ reason: 'offline', detail: expect.stringContaining('无法继续') })
+  })
+
   it('carries a channel refusal as the work being unable to continue (FR-06)', async () => {
     const pushed = vi.fn(async (_peerId: string, _workId: string, _text: string) => { throw new Rejection('channel-lost', '节点通道不可用') })
     const h = handlers(false, pushed)

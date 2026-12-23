@@ -24,14 +24,14 @@ describe('remote work executor service (FR-03)', () => {
   // The session a test stands in for the conversation service: which conversation was made, with
   // what, and what the first message said.
   const session = (opts: { capacity?: boolean } = {}) => {
-    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean }[] = []
+    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }[] = []
     const sent: { id: string; text: string; ref: string }[] = []
     let next = 0
     return {
       made, sent,
-      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean }) => {
+      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }) => {
         if (!opts.capacity && made.length === 0 && opts.capacity === false) throw new Rejection('agent-capacity', 'no capacity')
-        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly) })
+        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly), permissionMode: start.permissionMode, model: start.model, modelProvider: start.modelProvider, effort: start.effort, memberName: start.memberName })
         return { id: id(++next) } as never
       },
       send: async (conversationId: string, text: string, _images: readonly string[], _queue: boolean, _steer: boolean, ref?: string) => {
@@ -144,6 +144,13 @@ describe('remote work executor service (FR-03)', () => {
     await expect(service(chats, store).take(dispatch({ agent: undefined }))).rejects.toMatchObject({ reason: 'agent-missing' })
   })
 
+  it('starts the session with the member permission mode and LLM fields from the dispatch (FR-07/FR-09)', async () => {
+    const chats = session()
+    const store = works()
+    await service(chats, store).take(dispatch({ permissionMode: 'acceptEdits', model: 'gpt-5', modelProvider: 'openai', effort: 'high', memberName: 'Build' }))
+    expect(chats.made[0]).toMatchObject({ permissionMode: 'acceptEdits', model: 'gpt-5', modelProvider: 'openai', effort: 'high', memberName: 'Build' })
+  })
+
   it('a dispatch whose agent this node cannot run is refused with the protocol reason (FR-03)', async () => {
     const chats = session()
     const store = works()
@@ -179,14 +186,14 @@ describe('remote work executor service (FR-05 completion)', () => {
     chat?: { turn: 'idle' | 'running' | 'awaiting'; request?: { async?: boolean } | null } | null
     items?: ChatItem[]
   } = {}) => {
-    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean }[] = []
+    const made: { agent: AgentKind; projects: string[]; deferStart: boolean; readOnly: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }[] = []
     const sent: { id: string; text: string; ref: string }[] = []
     const chats: { id: string; chat: typeof opts.chat; items: ChatItem[] }[] = []
     let next = 0
     return {
       made, sent, chats,
-      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean }) => {
-        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly) })
+      create: async (agent: AgentKind, projects: string[], _allowBypass: boolean | undefined, start: { deferStart?: boolean; readOnly?: boolean; permissionMode?: string; model?: string; modelProvider?: string; effort?: string; memberName?: string }) => {
+        made.push({ agent, projects, deferStart: Boolean(start.deferStart), readOnly: Boolean(start.readOnly), permissionMode: start.permissionMode, model: start.model, modelProvider: start.modelProvider, effort: start.effort, memberName: start.memberName })
         const madeId = id(++next)
         chats.push({ id: madeId, chat: opts.chat ?? null, items: opts.items ?? [] })
         return { id: madeId }
@@ -260,7 +267,7 @@ describe('remote work executor service (FR-05 completion)', () => {
     expect(out.settled).toHaveLength(1)
     expect(out.settled[0]).toMatchObject({ workId: id(5), state: 'failed' })
     // The reason stays the protocol's enum; the turn's own words ride in the detail (FR-07).
-    expect(out.settled[0]!.error?.reason).toBe('refused')
+    expect(out.settled[0]!.error?.reason).toBe('agent-failed')
     expect(out.settled[0]!.error?.detail).toContain('崩了')
   })
 
@@ -276,7 +283,7 @@ describe('remote work executor service (FR-05 completion)', () => {
     await executor.observe(taken.conversationId, chatItem({ kind: 'turn', state: 'completed' }))
     expect(out.settled).toHaveLength(1)
     expect(out.settled[0]).toMatchObject({ workId: id(5), state: 'failed' })
-    expect(out.settled[0]!.error?.reason).toBe('refused')
+    expect(out.settled[0]!.error?.reason).toBe('agent-failed')
   })
 
   it('does not settle a work whose turn is still waiting on a request (FR-05)', async () => {
@@ -344,6 +351,24 @@ describe('remote work executor service (FR-05 completion)', () => {
     const executor = new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000 })
     // No take, no tie: the work id names nothing this node holds.
     await expect(executor.resumeByWork(id(5), '再改一下')).rejects.toMatchObject({ reason: 'session-gone' })
+  })
+
+  it('restores its ref→session map from persisted sessions after a restart (FR-03/FR-05)', async () => {
+    const chats = session({ chat: { turn: 'idle' } })
+    chats.chats.push({ id: id(6), chat: { turn: 'idle' }, items: [] })
+    const persisted = [{ squadRunId: id(2), ref: 'r-1', conversationId: id(6), workId: id(5) }]
+    const store = {
+      forRef: (squadRunId: string, ref: string) => persisted.find((entry) => entry.squadRunId === squadRunId && entry.ref === ref) ?? null,
+      save: () => ({ ref: 'r-1', conversationId: id(6) }),
+      list: () => persisted
+    }
+    const out = settles()
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, { now: () => 1_000, settles: out.settle })
+    executor.restore((workId) => workId === id(5) ? { state: 'running' } : null)
+    expect(executor.workFor(id(2), 'r-1')).toMatchObject({ workId: id(5) })
+    await executor.resumeByWork(id(5), '继续')
+    expect(chats.sent).toHaveLength(1)
+    expect(chats.sent[0]).toMatchObject({ id: id(6), text: '继续' })
   })
 
   it('refuses a leader word when the session is gone, with session-gone (FR-05)', async () => {

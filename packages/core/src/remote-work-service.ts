@@ -66,6 +66,8 @@ export class RemoteWorkService {
       ref: fields.ref, state: peer.status === 'paired' ? 'running' : 'queued',
       repoPath: fields.repoPath,
       instruction: fields.instruction, capability: fields.capability, agent: fields.agent,
+      permissionMode: fields.permissionMode, model: fields.model, modelProvider: fields.modelProvider,
+      effort: fields.effort, memberName: fields.memberName,
       retryOf: null, attempts: 1,
       result: null, error: null, git: null, delivered: false, createdAt: at, updatedAt: at
     }
@@ -133,7 +135,7 @@ export class RemoteWorkService {
   // settled is refused — the states move forward only.
   deliverResult(result: RemoteWorkResult): RemoteWork {
     const work = this.works.get(result.workId)
-    if (!remoteWorkOpen(work) || work.state === 'queued' || work.state === 'unreachable') {
+    if (!remoteWorkOpen(work) || work.state === 'queued') {
       throw new Rejection('not-running', '这项工作不在运行，不能回传结果')
     }
     if (!remoteWorkStateAllows(work.state, result.state)) {
@@ -155,13 +157,15 @@ export class RemoteWorkService {
 
   // A leader's word back into a delivered work's conversation (FR-05/HC-03): the explicit
   // `delivered→running` recovery is the only way out of delivered. When the executor's session is
-  // gone, delivered stays delivered — a terminal state is never rewritten to failed — and the
-  // caller tells the leader the word could not be carried.
+  // gone, the work is recorded as failed and unable to continue (FR-05 acceptance), and the caller
+  // tells the leader the word could not be carried.
   sendBack(id: string, text: string, options: { sessionGone?: boolean } = {}): RemoteWork {
     const work = this.works.get(id)
     if (work.state !== 'delivered') throw new Rejection('not-delivered', '只有待验收的远端工作可以打回')
     if (options.sessionGone) {
+      const failed = this.works.patch(id, { state: 'failed', error: { reason: 'offline', detail: '远端会话已结束，无法继续' } })
       this.trail('remote_work_refused', work.peerId, { workId: id, reason: 'session-gone' })
+      this.onChanged(failed)
       throw new Rejection('session-gone', '远端会话已结束，无法继续')
     }
     if (!remoteWorkStateAllows(work.state, 'running')) throw new Rejection('invalid-transition', '工作状态不允许打回')
@@ -297,6 +301,26 @@ export class RemoteWorkService {
       active: (id) => this.works.list().some((work) => parentOf(work) === id && remoteWorkActive(work)),
       writing: () => false
     }
+  }
+
+  // A settled result has reached the initiator: the executor stops replaying it after a reconnect.
+  markResultDelivered(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (work.delivered) return work
+    const marked = this.works.patch(id, { delivered: true })
+    this.onChanged(marked)
+    return marked
+  }
+
+  // A retry whose channel could not be opened goes back to the queue instead of hanging in
+  // running; the queue sweep fails it after the configured timeout if the peer stays offline.
+  requeue(id: string): RemoteWork {
+    const work = this.works.get(id)
+    if (!remoteWorkOpen(work)) throw new Rejection('not-open', '这项工作已结束')
+    if (work.state === 'queued') return work
+    const queued = this.works.patch(id, { state: 'queued' })
+    this.onChanged(queued)
+    return queued
   }
 
   // Settles a work as failed from the executor's side (a validation refusal, a run that died): the

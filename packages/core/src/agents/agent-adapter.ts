@@ -68,6 +68,10 @@ export type AgentLaunch = {
   // reads nor adds to it. Project files (CLAUDE.md, AGENTS.md) still load. An adapter whose CLI
   // has no switch for it ignores this.
   nativeMemory?: 'off'
+  // Without the project's own configuration of its CLI (hooks, MCP servers, plugins, allow rules): a
+  // run that only reads and that nobody watches, where one of them would run a program unasked. The
+  // user's own configuration still loads. Set only for an adapter that has skipsProjectConfig.
+  skipProjectConfig?: boolean
   isolatedHistory?: boolean
 }
 
@@ -208,6 +212,8 @@ export type TurnRequestContext = {
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
 // writing one and registering it (agents/index.ts).
 export interface AgentAdapter {
+  // Its CLI can start without the project's own configuration (AgentLaunch.skipProjectConfig).
+  skipsProjectConfig?: true
   readonly maintenance?: {
     // The adapter detects its app-managed runtime and already knows its pinned version.
     managedRuntime?: boolean

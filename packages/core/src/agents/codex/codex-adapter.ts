@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { probeChatCatalog } from '../../chat-catalog'
@@ -6,7 +7,7 @@ import { codexWarmupArgs } from './codex-warmup'
 import type { AgentAdapter } from '../agent-adapter'
 import { CODEX_MODES, CodexAppServer } from './codex-app-server'
 import { codexAccounts, codexDefaultHome } from './codex-account'
-import { codexCommand } from './codex-command'
+import { codexCommand, withUntrustedProject } from './codex-command'
 import { codexExecutable, detectCodex, findCodexCli } from './codex-cli'
 import { prepareCodexLockdown } from './codex-lockdown'
 import { prepareCodexHistory } from './codex-history'
@@ -17,6 +18,7 @@ import { codexTranscripts } from './codex-transcripts'
 import { codexAuthentication, hasCodexCredentials, readCodexUsage, useCodexResetCredit } from './codex-usage'
 
 export const codex: AgentAdapter = {
+  skipsProjectConfig: true,
   warmup: {
     // A desktop-only CLI is not on the daemon's PATH, and its folder moves with every update.
     probe: async () => {
@@ -46,7 +48,7 @@ export const codex: AgentAdapter = {
       const cli = process.platform === 'win32' || launch.lockdown ? await findCodexCli(process.env.PATH ?? '', process.platform) : null
       const prepared: { env?: Record<string, string>; args?: readonly string[] } = launch.lockdown
         ? await prepareCodexLockdown(stage, launch, { command: cli?.path })
-        : await prepareCodexHistory(stage, launch)
+        : withUntrustedProject(await prepareCodexHistory(stage, launch), launch.skipProjectConfig && launch.cwd ? await realpath(launch.cwd) : null)
       const catalog = launch.provider ? await prepareCodexProviderCatalog(stage, launch.provider, { command: cli?.path ?? await codexExecutable() }) : {}
       const withCatalog = catalog.args ? { ...prepared, args: [...(prepared.args ?? []), ...catalog.args] } : prepared
       return cli && (cli.desktop || launch.lockdown) ? { ...withCatalog, command: cli.path } : withCatalog

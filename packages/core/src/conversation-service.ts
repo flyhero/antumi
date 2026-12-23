@@ -37,7 +37,7 @@ import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, typ
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { buildHelperContext, HELPER_CONTEXT_MESSAGES } from './helper-context'
-import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, PROJECT_RULES_NOTE, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, refusal, unattendedAnswer } from './unattended-answer'
 import { antumiAllowsTool, antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
@@ -2600,12 +2600,14 @@ export class ConversationService {
     const catalog = configuredModel ? await this.chatCatalog(agent, undefined, false, stage.account ?? undefined).catch(() => null) : null
     const effectiveDefault = configuredDefault && (!isAuthoritativeCatalog(catalog) || catalog!.models.some((model) => model.id === configuredModel)) ? configuredDefault : null
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
-    const { launch } = adapterOf(agent)
+    const { launch, skipsProjectConfig } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
     const agentStage = this.agentStage(id, stage)
     const pastedText = this.attachments.pastedTextDir(id)
     const referencePaths = [...current.referencePaths ?? [], ...(current.discussionId ? [pastedText] : [])]
     const nativeMemory = this.withoutNativeMemory(current) ? { nativeMemory: 'off' as const } : {}
+    // Nobody is there to notice what a project's own hooks and MCP servers do as the agent starts.
+    const skipProjectConfig = Boolean(skipsProjectConfig && this.unattendedRun(id)?.reads)
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
@@ -2623,7 +2625,8 @@ export class ConversationService {
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
       ...(stage.backend ? { backend: stage.backend } : {}),
-      instructions: this.roleInstructions(current, agent, undefined, stage.id),
+      instructions: [this.roleInstructions(current, agent, undefined, stage.id), skipProjectConfig ? PROJECT_RULES_NOTE : ''].filter(Boolean).join('\n\n'),
+      ...(skipProjectConfig ? { skipProjectConfig } : {}),
       providerSessionId: stage.providerSessionId,
       resume,
       handoffPath: handoff?.path ?? null,
@@ -4158,7 +4161,11 @@ export class ConversationService {
 
   // Whether nobody watches the run it is in now: what its agent decides there, the user has not seen.
   isUnattended(id: string): boolean {
-    return this.unattended.has(id) || Boolean(this.automaticInvestigation?.unattended?.(id))
+    return Boolean(this.unattendedRun(id))
+  }
+
+  private unattendedRun(id: string): UnattendedRun | null {
+    return this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id) ?? null
   }
 
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.
@@ -4234,7 +4241,7 @@ export class ConversationService {
   // An automatic investigation is such a run for as long as it owns its conversation, restarts included.
   private answerUnattended(conversationId: string, items: readonly ChatItem[]): void {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
-    const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
+    const run = this.unattendedRun(conversationId)
     if (!run || run.waits) return
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue

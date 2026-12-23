@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentLaunch } from '../agent-adapter'
 import { codex } from './codex-adapter'
-import { codexCommand } from './codex-command'
+import { codexCommand, withUntrustedProject } from './codex-command'
 
 const host = vi.hoisted(() => ({ threadEnv: undefined as Record<string, string> | undefined }))
 vi.mock('./codex-threads', () => ({ codexThreadEnv: () => host.threadEnv }))
@@ -32,6 +32,16 @@ describe('Codex thread limits', () => {
     host.threadEnv = THREAD_ENV
     expect((await codex.warmup?.probe())?.env).toEqual(THREAD_ENV)
     expect((await codex.quick?.command('hello', null, '/tmp/out'))?.env).toEqual(THREAD_ENV)
+  })
+})
+
+describe('withUntrustedProject', () => {
+  it('names the folder in a table, dots and quotes in its path kept, beside what was prepared', () => {
+    expect(withUntrustedProject({ env: { CODEX_HOME: '/h' }, args: ['-c', 'a=1'] }, '/work/my.app "x"')).toEqual({
+      env: { CODEX_HOME: '/h' },
+      args: ['-c', 'a=1', '-c', 'projects={"/work/my.app \\"x\\""={trust_level="untrusted"}}']
+    })
+    expect(withUntrustedProject({}, null)).toEqual({})
   })
 })
 

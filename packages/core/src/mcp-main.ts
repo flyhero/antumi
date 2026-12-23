@@ -4,6 +4,7 @@ import { serveMcp } from './mcp-server'
 import { antumiHome, writePrivateJson } from '@antumi/protocol/node'
 import { runUserMcp } from './user-mcp-launch'
 import { serveChannelMcp } from './mcp-channel-tools'
+import { servePluginTools } from './mcp-plugin-tools'
 
 // Antumi's MCP server, a process of its own that an agent starts over stdio: core configures it
 // for every chat (see mcpCommand), and it reaches core over RPC like any other client.
@@ -25,6 +26,7 @@ const { values } = parseArgs({
     // read-only tools under --read-only.
     run: { type: 'string' },
     // channel: for a conversation opened for a chat platform's asker, only the tools it may have.
+    // plugins: every plugin's tools the conversation may use, and nothing of Antumi's own.
     'tool-set': { type: 'string' },
     'read-only': { type: 'boolean' }
   }
@@ -38,10 +40,13 @@ const off = (values.off ?? '').split(',').flatMap((each) => {
   const group = AntumiToolGroup.safeParse(each.trim())
   return group.success ? [group.data] : []
 })
-const channelConversation = values['tool-set'] === 'channel' ? values.conversation : undefined
+const toolSet = values['tool-set']
+const conversation = values.conversation
 // An unknown tool set serves nothing rather than everything.
-const served = values['tool-set'] !== undefined
-  ? channelConversation ? serveChannelMcp(values.home, channelConversation, ready) : Promise.reject(new Error(`unknown tool set ${values['tool-set']}`))
+const served = toolSet !== undefined
+  ? conversation && toolSet === 'channel' ? serveChannelMcp(values.home, conversation, ready)
+  : conversation && toolSet === 'plugins' ? servePluginTools(values.home, conversation)
+  : Promise.reject(new Error(`unknown tool set ${toolSet}`))
   : values.run
   ? runUserMcp(values.home ?? antumiHome(), values.run, values['read-only'])
   : serveMcp(values.home, values.conversation, values['plan-only'], onList ? undefined : ready, values.history, !values['no-todos'], onList ? ready : undefined, off, values.fast)

@@ -14,7 +14,7 @@ export type BackendSessionParts<O, P, E> = {
   ensure(options: O): Promise<BackendStart<P, E>>
   coreEndpoint(place: P): Promise<CoreEndpoint | null>
   replaceDaemon(place: P, version: string): Promise<void>
-  link(place: P, log?: (line: string) => void): { connect(ends: BackendLinkEnds): Promise<boolean>; corePort(): number | null; socksPort?(): Promise<number>; stop(): void }
+  link(place: P, log?: (line: string) => void): { connect(ends: BackendLinkEnds): Promise<boolean>; corePort(): number | null; socksPort?(): Promise<number | null>; stop(): void }
   now(): number
 }
 

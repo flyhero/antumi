@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import { useContext, useState } from 'react'
-import { isPreviewImage, previewLayout, previewRequest, type ChatImage, type ChatItem } from '@antumi/protocol'
+import { isPreviewImage, previewLayout, previewRefused, previewRequest, type ChatImage, type ChatItem } from '@antumi/protocol'
 import { openFileInBrowser } from '../browser-state'
 import { useBrowserSupported } from '../core-store'
 import { canRevealFile, revealFile } from '../desktop-bridge'
@@ -9,7 +9,7 @@ import { ChatPaths } from './ChatToolCard'
 import { RefreshIcon } from './icons'
 import { ChatToolIcon } from './ChatToolIcon'
 import { ChatPreviewSet, PreviewPermission, StoredPicture } from './ChatPreviewSet'
-import { previewCanRetry, useAgentPreviews } from '../agent-preview'
+import { useAgentPreviews } from '../agent-preview'
 import { withStoredImages } from '../preview-images'
 import { toolRunStatus } from '../chat-tools'
 
@@ -65,7 +65,7 @@ function SinglePreview({ conversationId, item, path, title, stored }: { conversa
   // A page's script may focus a field as it loads, which pulls the chat to the card every time the
   // conversation opens. The frame takes no focus until the pointer first comes over the card.
   const [awake, setAwake] = useState(false)
-  const refused = item.status === 'denied' || (item.status === 'failed' && !previewCanRetry(item.output))
+  const refused = previewRefused(item)
   // The call arrives before it runs, and the file it names may still be on its way (written by a
   // call beside it); the tool checks it is there, so the page loads once the call is done.
   const pending = item.status === 'running'

@@ -9,6 +9,7 @@ import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { useProviderProbes } from '../provider-probes'
 import { openSetup, updateSetup } from '../setup-controller'
+import { useFeatureTour } from '../feature-tour-controller'
 import { SetupProgress } from '../setup-progress'
 import { SetupGuide } from './SetupGuide'
 import { ProviderPicker } from './ProviderPicker'
@@ -44,7 +45,7 @@ beforeEach(() => {
 describe('ProviderPicker', () => {
   it('offers local configuration before any Antumi provider has been added', () => {
     const html = renderToStaticMarkup(createElement(ProviderPicker, { agent: 'codex', value: null, onChange: () => {} }))
-    expect(html).toContain('aria-label="服务商：本机配置"')
+    expect(html).toContain('aria-label="模型服务商：本机配置"')
   })
 
   it('can hide the picker until the current agent has a usable provider', () => {
@@ -54,12 +55,12 @@ describe('ProviderPicker', () => {
     expect(renderPicker('codex')).toBe('')
     useCore.setState({ modelProviders: [codexProvider] })
     expect(renderPicker('claude')).toBe('')
-    expect(renderPicker('codex')).toContain('aria-label="服务商：本机配置"')
+    expect(renderPicker('codex')).toContain('aria-label="模型服务商：本机配置"')
   })
 
   it('shows a missing selected provider rather than relabeling it as local configuration', () => {
     const html = renderToStaticMarkup(createElement(ProviderPicker, { agent: 'codex', value: '00000000-0000-4000-8000-000000000123', hideWhenLocalOnly: true, onChange: () => {} }))
-    expect(html).toContain('服务商不可用')
+    expect(html).toContain('模型服务商不可用')
   })
 })
 
@@ -206,5 +207,13 @@ describe('SetupGuide', () => {
     useCore.setState({ newTaskOpen: true })
     expect(render()).toContain('Sign in to an account')
     expect(render()).toContain('data-blocked="true"')
+  })
+
+  it('steps aside while the feature tour is showing, and is back once it is over', () => {
+    expect(render()).not.toBe('')
+    useFeatureTour.setState({ step: 0, missing: 0 })
+    expect(render()).toBe('')
+    useFeatureTour.setState({ step: null, missing: 0 })
+    expect(render()).not.toBe('')
   })
 })

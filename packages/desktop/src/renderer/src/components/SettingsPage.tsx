@@ -8,7 +8,7 @@ import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
-import { openProjectCodingRules, perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported } from '../core-store'
+import { openProjectCodingRules, perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useWorkbenchImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported } from '../core-store'
 import { MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
 import { renameProject } from '../project-names'
 import { ProjectColorPicker } from './ProjectColorPicker'
@@ -20,13 +20,14 @@ import { modeLabel } from './ChatOptionsBar'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
 import { PluginSettings } from './PluginSettings'
 import { InstalledAgentsSettings } from './InstalledAgentsSettings'
+import { PromptEnhanceSettings } from './PromptEnhanceSettings'
 import { TitleNamingSettings } from './TitleNamingSettings'
 import { AutoArchiveSettings } from './AutoArchiveSettings'
 import { WorktreeCleanSettings } from './WorktreeCleanSettings'
 import { WorktreeRootSettings } from './WorktreeRootSettings'
 import { PullRequestSettings } from './PullRequestSettings'
 import { agentLabel, agoText } from '../labels'
-import { appVersion, canManageLoginItem, canNotify, canShowIsland, canShowRequestPopup, getLoginItem, setLoginItem } from '../desktop-bridge'
+import { appVersion, canManageLoginItem, canNotify, canShowIsland, canShowPet, canShowRequestPopup, getLoginItem, setLoginItem } from '../desktop-bridge'
 import { updateCloseBehavior, useCloseBehavior, useCloseBehaviorSupported } from '../close-behavior'
 import type { CloseBehavior } from '../../../shared/close-behavior'
 import { nativeLanguageName, OFFERED_LANGUAGES } from '../../../shared/ui-languages'
@@ -67,6 +68,7 @@ import { WORKBUDDY_PLUGINS_TAB } from './WorkbuddyPlugins'
 import { McpSettingsSection } from './McpSettingsSection'
 import { ConfigTransferSettings } from './ConfigTransferSettings'
 import { SessionImportSettings } from './SessionImportSettings'
+import { WorkbenchImportSettings } from './WorkbenchImportSettings'
 import { ArchivedConversationSettings } from './ArchivedConversationSettings'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
@@ -80,6 +82,8 @@ import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { WebhookSettings } from './WebhookSettings'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
+import { BrowserNotificationsRow, useWebAccessSupported, WebAccessSettings } from './WebAccessSettings'
+import { canUseVoiceBridge } from '../voice/voice-bridge'
 import { StorageSettings, useAttachmentSweepSupported } from './StorageSettings'
 import { BackendLocationSettings } from './BackendLocationSettings'
 import { useBackendLocationShown } from '../backend-location-state'
@@ -111,6 +115,7 @@ function NativeNotificationRows() {
           control={(labelId) => <Toggle labelId={labelId} checked={notifications} onChange={(next) => setPreference('notifications', next)} />}
         />
       )}
+      <BrowserNotificationsRow />
       {canShowRequestPopup() && (
         <SettingsRow
           label={t('SettingsPage.islandLabel')}
@@ -607,6 +612,7 @@ function ConversationGeneralSettings() {
       <WorktreeCleanSettings />
       <PullRequestSettings />
       <TranslationRows />
+      <PromptEnhanceSettings />
       <SettingsRow
         label={t('SettingsPage.modelForQuickTasks_1609')}
         description={t('SettingsPage.useThisAgentSModelForTranslationCommit')}
@@ -811,7 +817,8 @@ type Section = SettingsPanel & {
   group: string
   Icon: () => ReactElement
   tabs?: readonly SettingsPanel[]
-  action?: SettingsPanel
+  // A page the section's heading opens; back names the way out of it.
+  action?: SettingsPanel & { back: string }
   // Parts of the page that search and links reach by their own id (settings-search.ts).
   rows?: readonly SettingsPanel[]
 }
@@ -907,7 +914,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.usageQuota'),
     description: t('SettingsPage.agentSubscriptionQuotaInTheStatusBar'),
-    keywords: [t('SettingsPage.statusBar'), t('SettingsPage.quota'), t('SettingsPage.percentage'), t('SettingsPage.used'), t('SettingsPage.remaining'), t('SettingsPage.reset'), t('SettingsPage.serviceWideReset'), t('SettingsPage.announcement'), 'limitreset', ...AGENT_KINDS],
+    keywords: [t('SettingsPage.statusBar'), t('SettingsPage.quota'), t('SettingsPage.usageKeyword'), t('SettingsPage.percentage'), t('SettingsPage.used'), t('SettingsPage.remaining'), t('SettingsPage.reset'), t('SettingsPage.serviceWideReset'), t('SettingsPage.announcement'), 'limitreset', ...AGENT_KINDS],
     Icon: GaugeIcon,
     Body: UsageSettings,
     grouped: true
@@ -1050,7 +1057,7 @@ const CONVERSATION_SECTION: Section = localized(() => ({
     t('SettingsPage.chinese'), t('SettingsPage.english'), 'english', t('SettingsPage.japanese'),
     t('SettingsPage.korean'), t('SettingsPage.autoTranslate'), t('SettingsPage.original'),
     t('SettingsPage.translation'), t('AgentModelPicker.model'), t('SettingsPage.quick'),
-    t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), 'haiku'
+    t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), t('PromptEnhance.enhance'), t('PromptEnhance.requirements'), 'prompt', 'haiku'
   ],
   Icon: ChatIcon,
   Body: ConversationGeneralSettings
@@ -1126,7 +1133,7 @@ const CONFIG_TRANSFER_SECTION: Section = localized(() => ({
   group: t('SettingsPage.extensions'),
   title: t('SettingsPage.configTransfer'),
   description: t('SettingsPage.configTransferDescription'),
-  keywords: ['export', 'import', 'config', 'migration', 'backup', '配置', '导出', '导入', '迁移', '备份', '智能体', '团队', 'MCP', '服务商', t('SettingsPage.import'), ...AGENT_KINDS],
+  keywords: ['export', 'import', 'config', 'migration', 'backup', '配置', '导出', '导入', '迁移', '备份', '智能体', '团队', 'MCP', '模型服务商', t('SettingsPage.import'), ...AGENT_KINDS],
   Icon: DownloadIcon,
   Body: ConfigTransferSettings,
   grouped: true
@@ -1138,19 +1145,30 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
   group: t('AgentProfiles.title'),
   title: t('AgentAccounts.title'),
   description: t('AgentAccounts.description'),
-  keywords: [t('AgentAccounts.title'), 'account', 'login', t('AgentAccounts.signIn'), t('AgentAccounts.autoSwitch'), 'quota', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'claude', 'codex'],
+  keywords: [t('AgentAccounts.title'), 'account', 'login', t('AgentAccounts.signIn'), t('AgentAccounts.autoSwitch'), agentLabel('raccoon'), t('SettingsPage.raccoonLoginPoints'), 'quota', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'claude', 'codex'],
   Icon: PersonIcon,
   Body: AgentAccountSettings,
   grouped: true
 }))
 
 // Sessions the agents ran in a terminal, taken in as conversations.
-const SESSION_IMPORT_PANEL: SettingsPanel = localized(() => ({
+const SESSION_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
   id: 'session-import',
   title: t('SettingsPage.sessionImport'),
   description: t('SettingsPage.sessionImportDescription'),
   keywords: [t('SettingsPage.sessionImport'), t('SettingsPage.import'), t('BrowserPanel.conversation'), t('SettingsPage.terminal'), 'import', 'session', 'resume', 'terminal', 'cli', ...AGENT_KINDS],
+  back: t('SettingsPage.backToConversations'),
   Body: SessionImportSettings
+}))
+
+// Projects, their setups and sessions kept in another app that runs agents.
+const WORKBENCH_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
+  id: 'workbench-import',
+  title: t('WorkbenchImport.title'),
+  description: t('WorkbenchImport.description'),
+  keywords: [t('WorkbenchImport.title'), t('SettingsPage.import'), 'import', 'migrate', 'migration', '迁移', 'orca', 't3', 't3 code'],
+  back: t('WorkbenchImport.back'),
+  Body: WorkbenchImportSettings
 }))
 
 // On a core that keeps them: third-party coding plans agents can run on; it follows 账号.
@@ -1213,7 +1231,7 @@ const BACKEND_LOCATION_SECTION: Section = localized(() => ({
   group: t('SettingsPage.workspace'),
   title: t('BackendLocation.title'),
   description: t('BackendLocation.description'),
-  keywords: ['wsl', 'wsl 2', 'linux', 'ubuntu', 'debian', 'node', 'nvm', 'distro', 'backend location', '后端位置', '发行版', 'Windows', 'ssh', 'server', 'remote', '服务器', '远程', t('BackendLocation.local'), t('BackendLocation.choose'), t('BackendLocation.running')],
+  keywords: ['wsl', 'wsl 2', 'linux', 'ubuntu', 'debian', 'node', 'nvm', 'distro', 'backend location', '后端位置', '发行版', 'Windows', 'ssh', 'server', 'remote', '服务器', '远程', 'systemd', 'autostart', '开机', t('BackendAutostart.label'), t('BackendLocation.local'), t('BackendLocation.choose'), t('BackendLocation.running')],
   Icon: LaptopIcon,
   Body: BackendLocationSettings
 }))
@@ -1226,6 +1244,18 @@ const MOBILE_SECTION: Section = localized(() => ({
   keywords: ['微信', 'WeChat', 'iLink', 'phone', 'mobile', 'android', '鸿蒙', 'HarmonyOS', 'iPhone', 'Tailscale', 'WireGuard', 'Wi-Fi', 'ntfy', '手机', '配对', '二维码', '推送', '中转', '服务器', t('MobileSettings.addPhone'), t('MobileSettings.push'), t('MobileSettings.port'), t('MobileSettings.ways'), t('MobileSettings.extraHosts')],
   Icon: PhoneIcon,
   Body: MobileSettings,
+  grouped: true
+}))
+
+// On a core that serves the interface to browsers: who may sign in, or in a browser, its own sign-in.
+const WEB_ACCESS_SECTION: Section = localized(() => ({
+  id: 'web-access',
+  group: t('SettingsPage.integrations'),
+  title: t('WebAccess.title'),
+  description: t('WebAccess.description'),
+  keywords: ['web', 'browser', 'remote', 'https', 'Tailscale', 'SSH', 'Caddy', 'nginx', 'proxy', '网页', '浏览器', '远程', '反向代理', '登录', t('WebAccess.origins'), t('WebAccess.createLink'), t('WebAccess.browsers')],
+  Icon: GlobeIcon,
+  Body: WebAccessSettings,
   grouped: true
 }))
 
@@ -1271,6 +1301,7 @@ export function SettingsPage() {
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const browser = useBrowserSupported()
   const phones = useMobileSupported()
+  const webAccess = useWebAccessSupported()
   const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
   const storage = useAttachmentSweepSupported()
   const knowledge = useKnowledgeBaseSupported()
@@ -1278,6 +1309,7 @@ export function SettingsPage() {
   const mcp = useMcpServersSupported()
   const configTransfer = useConfigTransferSupported()
   const sessionImport = useSessionImportSupported()
+  const workbenchImport = useWorkbenchImportSupported()
   const archive = useConversationArchiveSupported()
   const isolation = useHistoryIsolationShown()
   const modelProviders = useModelProvidersSupported()
@@ -1292,16 +1324,19 @@ export function SettingsPage() {
   const backendLocation = useBackendLocationShown()
   const loginItem = canManageLoginItem()
   const closeBehavior = useCloseBehaviorSupported()
+  const pet = canShowPet()
+  const voice = canUseVoiceBridge()
   const sections = useMemo<Section[]>(() => {
     // 更新 leads the final utility pages; 调试 sits last, after every section a user visits by choice.
     const update = SECTIONS.filter((section) => section.id === 'about')
     const support = SECTIONS.filter((section) => section.id === 'support')
-    const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support')
+    const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (pet || section.id !== 'pet'))
       .flatMap((section) => {
         if (section.id === 'keyboard-shortcuts') return [section, generalSection(loginItem, closeBehavior, storage)]
-        if (section.id === 'projects' && codingRules) return [{
+        if (section.id === 'projects') return [{
           ...section,
-          tabs: [{ ...section, title: t('SettingsPage.projectList') }, CODING_RULES_PANEL]
+          ...(codingRules ? { tabs: [{ ...section, title: t('SettingsPage.projectList') }, CODING_RULES_PANEL] } : {}),
+          ...(workbenchImport ? { action: WORKBENCH_IMPORT_PANEL } : {})
         }]
         if (section.id === 'agents') {
           const agents = agentProxy ? {
@@ -1343,13 +1378,13 @@ export function SettingsPage() {
             }] : []),
             ...(backendLocation ? [BACKEND_LOCATION_SECTION] : []),
             { ...CONVERSATION_SECTION, tabs: conversationTabs, action: sessionImport ? SESSION_IMPORT_PANEL : undefined },
-            VOICE_SECTION
+            ...(voice ? [VOICE_SECTION] : [])
           ]
         }
         return [section]
       })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(webAccess ? [WEB_ACCESS_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
+  }, [sources, browser, phones, webAccess, pet, voice, storage, knowledge, skills, mcp, configTransfer, sessionImport, workbenchImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'
@@ -1447,7 +1482,7 @@ export function SettingsPage() {
                   <h2 id={`settings-${active.id}`}>{actionOpen ? panel?.title : active.title}</h2>
                   {action && (
                     <button type="button" className="button" onClick={() => select(actionOpen ? active.id : action.id)}>
-                      {actionOpen ? t('SettingsPage.backToConversations') : action.title}
+                      {actionOpen ? action.back : action.title}
                     </button>
                   )}
                 </div>

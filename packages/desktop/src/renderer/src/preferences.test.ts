@@ -47,6 +47,25 @@ it('remembers ignored Agent releases by backend after restarting', async () => {
   expect(usePreferences.getState().ignoredAgentUpdates).toEqual(ignored)
 })
 
+it('remembers monthly conversation grouping after restarting', async () => {
+  const { CONVERSATION_GROUPS, setPreference } = await import('./preferences')
+  expect(CONVERSATION_GROUPS).toContain('month')
+  setPreference('conversationGroup', 'month')
+  vi.resetModules()
+  const { usePreferences } = await import('./preferences')
+  expect(usePreferences.getState().conversationGroup).toBe('month')
+})
+
+it('defaults browserCaptureStyles to false and remembers opting in after restarting', async () => {
+  const { DEFAULT_PREFERENCES, setPreference, usePreferences } = await import('./preferences')
+  expect(DEFAULT_PREFERENCES.browserCaptureStyles).toBe(false)
+  expect(usePreferences.getState().browserCaptureStyles).toBe(false)
+  setPreference('browserCaptureStyles', true)
+  vi.resetModules()
+  const { usePreferences: reloaded } = await import('./preferences')
+  expect(reloaded.getState().browserCaptureStyles).toBe(true)
+})
+
 it('remembers a provider per agent, including native configuration and unavailable provider IDs', async () => {
   storage.set('antumi.preferences', JSON.stringify({ defaultProviders: { claude: 'gateway-123', codex: null } }))
   const { usePreferences, setPreference } = await import('./preferences')

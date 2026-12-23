@@ -2,10 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import type { AgentKind, AgentUsage, ModelProvider, ProviderPlanUsage } from '@antumi/protocol'
+import type { AgentKind, AgentUsage, ModelProvider, PluginInfo, ProviderPlanUsage } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
+import { usePluginQuotas } from '../plugin-quotas'
 import { UsageBar } from './UsageBar'
+import { UsageSettings } from './UsageSettings'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })
@@ -31,12 +33,29 @@ const provider = (planUsage?: ProviderPlanUsage): ModelProvider => ({
 })
 const plan = (changes: Partial<ProviderPlanUsage> = {}): ProviderPlanUsage => ({ status: 'ok', windows: [{ ...session, usedPercent: 35 }], plan: 'Plus', error: null, updatedAt: Date.now(), ...changes })
 
+const plugin: PluginInfo = {
+  id: 'demo.gateway', name: 'Gateway', version: '1.0.0', sources: [], pages: [], enabled: true, versions: ['1.0.0'], origin: { kind: 'local', path: '/p' }, problem: null,
+  icon: { path: 'M1 1h8' }, quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'extra', title: '加油包', icon: { path: 'M2 2h9' } }]
+}
+
 beforeEach(() => {
+  usePluginQuotas.setState({ quotas: [] })
   useCore.setState({ ...useCore.getInitialState(), usage: { claude: reading('claude'), codex: reading('codex') } }, true)
   usePreferences.setState({ ...DEFAULT_PREFERENCES, quotaAdvice: false }, true)
 })
 
 describe('status bar usage visibility', () => {
+  it('leaves out an agent turned off, in the bar and in settings', () => {
+    useCore.setState({ connection: 'connected', usage: { claude: reading('claude'), codex: reading('codex') } })
+    usePreferences.setState({ ...DEFAULT_PREFERENCES, disabledAgents: ['codex'] })
+    expect(render().match(/class="usage-segment"/g)).toHaveLength(1)
+    const settings = renderToStaticMarkup(createElement(UsageSettings))
+    expect(settings).toContain('Claude Code')
+    expect(settings).not.toContain('Codex')
+    usePreferences.setState({ ...DEFAULT_PREFERENCES, disabledAgents: ['claude', 'codex'] })
+    expect(render()).toBe('')
+  })
+
   it('shows every reported Agent by default and hides only the selected one', () => {
     expect(render()).toContain('aria-label="Claude Code"')
     expect(render()).toContain('aria-label="Codex"')
@@ -111,6 +130,35 @@ describe('status bar usage visibility', () => {
     expect(render()).toContain('usage-stale')
     expect(render()).toContain('$0.00')
     usePreferences.setState({ hiddenUsageProviders: ['ds'] })
+    expect(render()).toBe('')
+  })
+
+  it('shows the quotas plugins read, with their own mark or the plugin\'s, while the plugin is on', () => {
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
+    const odd = { ...session, kindFromLength: true as const }
+    usePluginQuotas.setState({ quotas: [
+      { plugin: 'demo.gateway', id: 'extra', usage: plan({ windows: [], plan: null, wallet: { balance: '$4.50', hasCredits: true, unlimited: false } }) },
+      { plugin: 'demo.gateway', id: 'plan', usage: plan({ windows: [{ ...odd, usedPercent: 35 }, { ...odd, windowMinutes: 90, usedPercent: 60 }] }) }
+    ] })
+    expect(render()).toBe('')
+    useCore.setState({ plugins: [plugin] })
+    const html = render()
+    expect(html.indexOf('网关套餐')).toBeLessThan(html.indexOf('加油包'))
+    // No agent signed in: the quotas there are take the hint's place.
+    usePreferences.setState({ hiddenUsageAgents: ['claude'] })
+    useCore.setState({ usage: { codex: reading('codex', 'signed-out') } })
+    expect(render()).toContain('网关套餐')
+    expect(render()).not.toContain('未检测到')
+    useCore.setState({ usage: { claude: reading('claude'), codex: reading('codex') } })
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
+    for (const text of ['M1 1h8', 'M2 2h9', '5h 35%', '1 小时 30 分 60%', '$4.50']) expect(html.replaceAll('<!-- -->', '')).toContain(text)
+    const settings = renderToStaticMarkup(createElement(UsageSettings))
+    expect(settings).toContain('来自插件 Gateway')
+    expect(settings.match(/quota-agent-row/g)).toHaveLength(4)
+    usePreferences.setState({ hiddenUsagePluginQuotas: ['demo.gateway/plan'] })
+    expect(render()).not.toContain('网关套餐')
+    expect(render()).toContain('加油包')
+    useCore.setState({ plugins: [{ ...plugin, enabled: false }] })
     expect(render()).toBe('')
   })
 

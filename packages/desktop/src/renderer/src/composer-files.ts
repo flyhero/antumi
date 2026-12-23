@@ -132,7 +132,7 @@ export function useComposerFiles({ conversationId, cwd, input, setValue, addImag
       if (pictures.includes(entry.file)) continue
       const kind = entry.directory ? 'directory' : 'file'
       const path = pathForFile(entry.file)
-      const put = path ? null : putDropped(entry.file)
+      const put = path ? null : putDropped(entry.file, entry.directory)
       if (path) targets.push(pathTarget(path, kind, cwd))
       else if (put) puts.push(put.then((answer) => {
         if ('path' in answer) return pathTarget(answer.path, kind, cwd)

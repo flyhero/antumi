@@ -341,6 +341,7 @@
 .settings-quota-value { color: var(--text); font-variant-numeric: tabular-nums; }
 .settings-quota-reset { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .quota-agent-row { display: grid; grid-template-columns: 144px minmax(0, 1fr) auto; align-items: center; gap: 20px; padding: 14px 0; }
+.quota-agent-row > .plugin-checkin { grid-column: 1 / -1; padding-left: 36px; }
 .quota-agent-row + .quota-agent-row { border-top: 1px solid var(--border); }
 .quota-agent-identity { display: flex; align-items: center; gap: 12px; min-width: 0; font-weight: 500; }
 .quota-agent-identity .agent-mark { flex-shrink: 0; width: 24px; height: 24px; }
@@ -475,6 +476,7 @@
   .quota-agent-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
   .quota-agent-row > .settings-quota-readout, .quota-agent-row > .settings-quota-note { grid-column: 1; grid-row: 2; }
   .quota-agent-row > .switch { grid-column: 2; grid-row: 1; }
+  .quota-agent-row > .plugin-checkin { grid-row: 3; padding-left: 0; }
   .account-entry-main { align-items: flex-start; }
   .account-entry-actions { flex-direction: column; align-items: flex-end; }
 }
@@ -501,9 +503,6 @@
 .mobile-pairing[role='alertdialog'] { flex-direction: column; align-items: flex-start; gap: 8px; }
 .mobile-pairing-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mobile-pairing-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
-.mobile-qr { width: 168px; height: 168px; flex-shrink: 0; color-scheme: light; border-radius: var(--radius-sm); }
-.mobile-qr-back { fill: var(--surface); }
-.mobile-qr-modules { fill: var(--text); }
 .mobile-code { margin: 4px 0; font-family: var(--mono); font-size: 28px; letter-spacing: 0.12em; color: var(--text); }
 .mobile-device-controls { display: flex; gap: 8px; align-items: center; }
 .mobile-device-name { display: inline-flex; align-items: center; gap: 6px; }
@@ -515,6 +514,16 @@
 .mobile-relay-codes { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 4px; }
 .mobile-relay-codes figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; }
 .mobile-relay-reveal { width: 168px; height: 168px; }
+.settings .mobile-bridge-lead { max-width: none; margin: 0; }
+.mobile-bridge-card { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.mobile-bridge-card h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; }
+.settings .mobile-bridge-card header p, .settings .mobile-bridge-facts + p { margin: 4px 0 0; }
+.mobile-bridge-facts { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.5; }
+.mobile-bridge-facts li { display: flex; align-items: flex-start; gap: 8px; }
+.mobile-bridge-facts svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 2px; color: var(--status-done); }
+.mobile-bridge-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px 24px; }
+.mobile-bridge-steps .mobile-hosts { flex: 1; width: auto; min-width: 0; }
+.mobile-bridge-self { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .mobile-bridge-status { padding: 12px 16px 16px; background: var(--fill); border-radius: var(--radius); }
 .settings .mobile-bridge-hint { max-width: none; }
 .mobile-bridge-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -530,7 +539,7 @@
 
 /* 运行位置: notes and diagnostics between settings rows. */
 .backend-location-block { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; padding: 14px 0; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.6; color: var(--text-muted); }
-.backend-location-block + .settings-row { border-top: 1px solid var(--border); }
+.backend-location-block + .settings-row, .backend-location-connect + .settings-row { border-top: 1px solid var(--border); }
 .backend-location-block p { margin: 0; }
 .backend-location-block[data-failed] { color: var(--danger); }
 .backend-location-block code { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
@@ -618,3 +627,12 @@
 .webhook-kinds { display: grid; gap: 8px; padding: 0; margin: 0; border: none; }
 .webhook-kinds legend { padding: 0 0 8px; }
 .webhook-fields input[type="checkbox"] { accent-color: var(--accent); }
+
+/* 设置 → 网页访问, which shares its rows with 设置 → 手机. */
+.web-access-warning { display: block; margin-top: 4px; color: var(--warning-text); }
+.web-access-links { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.web-access-links p { margin: 0; }
+.web-access-link { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.web-access-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.web-access-link-row a.button { text-decoration: none; }
+.web-access-address { overflow-wrap: anywhere; user-select: text; }

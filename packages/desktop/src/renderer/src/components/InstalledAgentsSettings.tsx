@@ -17,24 +17,26 @@ import { agentReadinessText } from '../agent-readiness-text'
 import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
 import { ClaudeRuntimeFields, claudeRuntimeShown } from './ClaudeRuntimeSettings'
-import { CodexRuntimeFields, promptSuggestionsShown } from './PromptSuggestionsSetting'
+import { CodexRuntimeFields, codexRuntimeShown } from './CodexRuntimeSettings'
 import { useAgentCatalog } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { StatusDot, type RowStatus } from './RowStatus'
+import { StartupTimeoutControl } from './StartupTimeoutSetting'
 
 // Settings only some agents have, shown in their runtime dialog under the default model.
 const agentRunFields: Partial<Record<AgentKind, { Fields: () => ReactNode; shown: (settings: ChatSettings) => boolean }>> = {
   claude: { Fields: ClaudeRuntimeFields, shown: claudeRuntimeShown },
-  codex: { Fields: CodexRuntimeFields, shown: (settings) => promptSuggestionsShown('codex', settings) }
+  codex: { Fields: CodexRuntimeFields, shown: codexRuntimeShown }
 }
 
 // How an agent runs, behind the gear on its row: which backend (`backend` is the check's runtime,
-// null when unknown, absent for a single-backend agent), the default model, then its own fields.
-export function RunSettingsDialog({ kind, model, backend, extra, fetchCatalog, onClose }: {
+// null when unknown, absent for a single-backend agent), the default model, the startup timeout, then its own fields.
+export function RunSettingsDialog({ kind, model, backend, extra, timeout = false, fetchCatalog, onClose }: {
   kind: AgentKind
   model: boolean
   backend?: EnvironmentCheck['runtime'] | null
   extra: boolean
+  timeout?: boolean
   fetchCatalog: boolean
   onClose: () => void
 }) {
@@ -58,6 +60,7 @@ export function RunSettingsDialog({ kind, model, backend, extra, fetchCatalog, o
         </header>
         {backend !== undefined && <BackendControl kind={kind} runtime={backend ?? undefined} />}
         {model && <DefaultModelControl kind={kind} fetchCatalog={fetchCatalog} />}
+        {timeout && <StartupTimeoutControl kind={kind} />}
         {Fields && <Fields />}
       </div>
     </dialog>
@@ -408,6 +411,7 @@ function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check
   const runFields = agentRunFields[kind]
   const extraRunSettings = useCore((s) => Boolean(runFields && s.chatSettings && runFields.shown(s.chatSettings))) && !check.requiresStandaloneCli
   const modelSetting = useCore((s) => Boolean(s.chatSettings?.agentDefaultModels)) && enabled && check.status === 'ok' && !check.problem
+  const timeoutSetting = useCore((s) => s.chatSettings?.agentStartTimeoutSeconds !== undefined) && enabled
   const backendSetting = useCore((s) => Boolean(s.chatSettings?.agentBackends)) && backendChoices(kind).length > 0
   const backendHint = useCore((s) => backendSetting && s.chatSettings ? preferredBackend(kind, s.chatSettings, check.runtime) : null)
   const [runSettingsOpen, setRunSettingsOpen] = useState(false)
@@ -472,7 +476,7 @@ function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check
         </div>
         <div className="agent-item-actions">
           {action}
-          {(modelSetting || backendSetting || extraRunSettings) && (
+          {(modelSetting || backendSetting || timeoutSetting || extraRunSettings) && (
             <button
               type="button"
               className="icon-button agent-item-run"
@@ -528,7 +532,7 @@ function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check
         <CliMaintenance kind={kind} check={check} cli={cli} updateShown={status.update === true} />
       </div>
       {runSettingsOpen && (
-        <RunSettingsDialog kind={kind} model={modelSetting} extra={extraRunSettings} {...(backendSetting ? { backend: check.runtime ?? null } : {})}
+        <RunSettingsDialog kind={kind} model={modelSetting} extra={extraRunSettings} timeout={timeoutSetting} {...(backendSetting ? { backend: check.runtime ?? null } : {})}
           fetchCatalog={!checkNative || nativeModels.state === 'listed'} onClose={() => setRunSettingsOpen(false)} />
       )}
     </div>

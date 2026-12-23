@@ -42,12 +42,18 @@ describe('group chat helpers', () => {
     expect(mentionedMembers('@所有人 再想想', members)).toEqual(['a', 'c'])
   })
 
-  it('finds the @ being typed at the caret, as one word after a space or at the start', () => {
+  it('finds the @ being typed at the caret, as one word that is no address', () => {
     expect(mentionQuery('@Cl', 3)).toEqual({ start: 0, query: 'Cl' })
     expect(mentionQuery('好的 @', 4)).toEqual({ start: 3, query: '' })
     expect(mentionQuery('a@b', 3)).toBeNull()
     expect(mentionQuery('@Claude 你', 9)).toBeNull()
     expect(mentionQuery('@Claude 你', 4)).toEqual({ start: 0, query: 'Cla' })
+  })
+
+  it('takes the full-width @ of a Chinese keyboard, and one right after Chinese words', () => {
+    expect(mentionQuery('先看一下＠小', 6)).toEqual({ start: 4, query: '小' })
+    expect(mentionQuery('先看一下@', 5)).toEqual({ start: 4, query: '' })
+    expect(mentionedMembers('＠小柯 看看', [{ id: 'a', name: '小柯' }, { id: 'b', name: '小码' }])).toEqual(['a'])
   })
 
   it('offers everyone first, then the members a query matches', () => {

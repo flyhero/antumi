@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { agentCallOpen, checkResumeAgentCall, openQuestion, type AgentCall } from '@antumi/protocol'
-import { openAgentCall, showAgentCalls } from '../agent-calls'
+import { callDoingText, openAgentCall, showAgentCalls } from '../agent-calls'
 import { callAvatarMotion } from '../avatar-motion'
 import { useJustFinished } from '../chat-motion'
 import { workedFor } from '../chat-tools'
@@ -8,7 +8,9 @@ import { perform, useCore } from '../core-store'
 import { callModelText, worktreeStatusText } from '../delegation-worktree'
 import { scopeDirs } from '../delegation-scope'
 import { t } from '../i18n'
+import { timeOfDay } from '../labels'
 import { ChatCopyRegion } from './ChatCopyRegion'
+import { ChatPaths } from './ChatToolCard'
 import { useChatSurface } from './chat-surface'
 import { useConversationPane } from './conversation-pane'
 import { ProfileAvatar } from './AgentAvatar'
@@ -51,12 +53,17 @@ export function ChatDelegationCard({ call, fresh = false }: { call: AgentCall; f
   const active = call.state === 'running' || call.state === 'starting'
   const open = agentCallOpen(call)
   const finished = useJustFinished(open) && call.state === 'completed'
+  const silentSince = useCore((state) => call.state === 'running' ? state.conversations[call.conversationId]?.chat?.silentSince : undefined)
+  const doing = useCore((state) => call.state === 'running' ? state.conversations[call.conversationId]?.chat?.doing : undefined)
+  const shorten = useContext(ChatPaths)
   const status = t(`AgentProfiles.callState.${call.state}`)
   const inspect = () => { pane?.focus(); showAgentCalls(surface.inspector, call.id) }
   // Whether it can go on where it stopped; core has the last word, with what changed since.
   const resumable = useCore((state) => state.rpc?.features.includes('agent-call-resume') ?? false) && call.workspace !== 'worktree' && checkResumeAgentCall(call, { readOnly: false }) === null
   // Waiting on its caller's answer rather than on the user's approval in its own conversation.
   const asking = useCallQuestions() && openQuestion(call) !== null
+  const silent = silentSince !== undefined && !asking
+  const activity = call.state === 'running' && !asking && !silent ? callDoingText(doing, shorten, call.worktree?.dir) : null
   const worktree = worktreeStatusText(call)
   const callerProjects = useCore((state) => state.conversations[call.parentId]?.projectPaths)
   const scope = scopeDirs(call, callerProjects ?? [])
@@ -73,7 +80,7 @@ export function ChatDelegationCard({ call, fresh = false }: { call: AgentCall; f
       <p className="chat-delegation-goal" title={call.instruction}>{call.instruction.split('\n').filter((line) => line.trim()).slice(0, 2).join(' · ')}</p>
       {worktree && <p className="chat-delegation-worktree" data-warn={worktree.warn || undefined}><span className="chat-delegation-badge">{t('AgentProfiles.worktreeBadge')}</span>{call.worktree && <span className="mono" title={call.worktree.dir}>{call.worktree.branch}</span>}{worktree.text && <span>{worktree.text}</span>}</p>}
       {scope && <p className="chat-delegation-worktree"><span className="chat-delegation-badge">{t('AgentProfiles.scopeBadge')}</span><span className="mono" title={call.scope?.join('\n')}>{scope.join(' · ')}</span></p>}
-      {call.error ? <p className="chat-delegation-error">{call.error}</p> : call.result ? <div className="chat-delegation-preview">{call.state === 'completed' ? <CheckIcon /> : <ChatIcon />}<p>{call.result}</p></div> : <p className="chat-delegation-hint">{call.state === 'queued' ? t(QUEUED_HINT[call.waiting ?? 'unknown']) : asking ? t('AgentProfiles.questionWaiting') : call.state === 'awaiting' ? t('AgentProfiles.needsAttention') : call.state === 'starting' ? t('AgentProfiles.startingHint') : open ? t('AgentProfiles.workingHint') : t('AgentProfiles.noResult')}</p>}
+      {call.error ? <p className="chat-delegation-error">{call.error}</p> : call.result ? <div className="chat-delegation-preview">{call.state === 'completed' ? <CheckIcon /> : <ChatIcon />}<p>{call.result}</p></div> : <p className={silent ? 'chat-delegation-hint chat-delegation-waiting-note' : activity ? 'chat-delegation-hint chat-delegation-doing' : 'chat-delegation-hint'} title={activity ?? undefined}>{call.state === 'queued' ? t(QUEUED_HINT[call.waiting ?? 'unknown']) : asking ? t('AgentProfiles.questionWaiting') : call.state === 'awaiting' ? t('AgentProfiles.needsAttention') : call.state === 'starting' ? t('AgentProfiles.startingHint') : silent ? t('AgentProfiles.silenceHint', { time: timeOfDay(silentSince) }) : activity ? activity : open ? t('AgentProfiles.workingHint') : t('AgentProfiles.noResult')}</p>}
       <AgentCallQuestions call={call} name={call.profile.name} />
       <DelegationDelivery id={call.parentId} callId={call.id} />
       <footer className="chat-delegation-footer"><span className="chat-delegation-meta"><DelegationTime call={call} />{call.attempt > 0 && <span className="chat-delegation-attempt">{t('AgentCallResume.attempt', { count: call.attempt + 1 })}</span>}<AgentCallMemoryCount call={call} /></span><div className="chat-delegation-actions"><button type="button" className="link-button chat-delegation-details-link" aria-pressed={focused} onClick={inspect}>{t('AgentProfiles.details')}</button>{call.state === 'awaiting' && !asking && <button type="button" className="link-button" onClick={() => void openAgentCall(call)}>{t('AgentProfiles.handleRequest')}</button>}{resumable && <AgentCallResume call={call} inspector={surface.inspector} />}<AgentCallMemoryNote call={call} />{open && <button type="button" className="link-button" disabled={cancelling} onClick={() => void cancel()}>{t('AgentProfiles.cancelCall')}</button>}</div></footer>

@@ -83,7 +83,7 @@ vi.hoisted(() => {
 })
 
 import { useCore } from '../core-store'
-import { AccountCheckinRow } from './AccountCheckin'
+import { AccountCheckinRow, NativeAccountCheckinRow } from './AccountCheckin'
 
 // A core that answers the page's reading of today's check-in, and can push what it read or claimed meanwhile.
 function connect(today: AccountCheckin, deferred = false) {
@@ -153,5 +153,47 @@ describe('today’s check-in row on an open account page', () => {
     expect(row.textContent).toContain('今日已签到')
     expect(button(row)).toBe(false)
     expect(core.asked).toEqual(['accounts.checkinStatus'])
+  })
+})
+
+describe('today’s check-in of an agent whose app claims it', () => {
+  const listen = () => {
+    const heard = new Set<() => void>()
+    vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: unknown) => { if (type === 'focus' && typeof listener === 'function') heard.add(() => listener()) })
+    return () => heard.forEach((each) => each())
+  }
+  async function mountNative(answers: AccountCheckin[]) {
+    const asked: string[] = []
+    const client = createRpcClient((frame) => {
+      const request: { id: number; method: string } = JSON.parse(frame)
+      asked.push(request.method)
+      const result = request.method === 'usage.refresh' ? [] : answers.shift()
+      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result })))
+    })
+    const rpc: RpcConnection = { ...client, features: ['account-native-checkin-status'], close() {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc, connection: 'connected' })
+    const row = document.createElement('div')
+    container = row
+    root = createRoot(row)
+    await act(async () => { root?.render(createElement(NativeAccountCheckinRow, { agent: 'doubao' })) })
+    return { row, asked }
+  }
+  afterEach(() => { vi.restoreAllMocks(); Reflect.deleteProperty(window, 'antumi') })
+
+  it('reads the day and the balance again when the user comes back from the app', async () => {
+    const focus = listen()
+    Object.assign(window, { antumi: { openCheckinApp: vi.fn() } })
+    const { row, asked } = await mountNative([read('available'), read('checked-in')])
+    expect(row.textContent).toContain('打开豆包')
+    await act(async () => { focus() })
+    expect(row.textContent).toContain('今日已签到')
+    expect(row.textContent).not.toContain('打开豆包')
+    expect(asked).toEqual(['accounts.nativeCheckinStatus', 'accounts.nativeCheckinStatus', 'usage.refresh'])
+  })
+
+  it('says what is missing without a retry where the app is not installed', async () => {
+    const { row } = await mountNative([{ ...read('unsupported'), day: null, blocked: 'device-missing' }])
+    expect(row.textContent).toContain('安装豆包桌面端')
+    expect(button(row)).toBe(false)
   })
 })

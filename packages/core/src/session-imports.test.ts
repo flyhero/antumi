@@ -91,6 +91,15 @@ describe('SessionImports', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('lists every session run within given folders, whatever its age, under the nearest one', async () => {
+    now = 100 * 24 * 60 * 60 * 1000
+    const inner = path.join(project, 'trees', 'fix')
+    mkdirSync(inner, { recursive: true })
+    summaries = [summary('old', { modifiedAt: 1 }), summary('inner', { cwd: inner, modifiedAt: 2 }), summary('elsewhere', { cwd: root, modifiedAt: now })]
+    const listed = await imports.listWithin(new Map([[project, project], [inner, '/other']]))
+    expect(listed.map((session) => [session.sessionId, session.projectGroupPath])).toEqual([['inner', '/other'], ['old', project]])
+  })
+
   it('lists sessions active in the last 30 days, including older conversations recently used', async () => {
     const day = 24 * 60 * 60 * 1000
     now = Date.UTC(2026, 10, 1)

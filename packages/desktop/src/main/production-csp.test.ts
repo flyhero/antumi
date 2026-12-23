@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { productionCsp } from '../../electron.vite.config'
 import { WALLPAPER_SCHEME } from '../shared/wallpaper'
+import { webBuildId } from '../../web-build.vite'
 
 function parseDirectives(policy: string): Map<string, string[]> {
   const directives = new Map<string, string[]>()
@@ -44,5 +45,21 @@ describe('production renderer CSP', () => {
     expect(directives.get('img-src')).not.toContain('https:')
     expect(directives.get('img-src')).not.toContain('*')
     expect(directives.get('frame-src')).not.toContain(`${WALLPAPER_SCHEME}:`)
+  })
+
+  it('leaves the page browsers get to the policy its gateway sends', () => {
+    const hook = productionCsp().transformIndexHtml
+    if (typeof hook !== 'function') throw new Error('Expected transformIndexHtml hook')
+    expect(Reflect.apply(hook, undefined, ['<!doctype html>', { path: '/web.html', filename: 'web.html' }])).toEqual([])
+  })
+})
+
+describe('web build id', () => {
+  it('follows the version and the hashed assets, in any order, and nothing else', () => {
+    const id = webBuildId('1.0.0', ['assets/a-1.js', 'index.html', 'assets/b-2.css'])
+    expect(id).toMatch(/^[a-f0-9]{16}$/)
+    expect(webBuildId('1.0.0', ['assets/b-2.css', 'assets/a-1.js', 'web.html'])).toBe(id)
+    expect(webBuildId('1.0.1', ['assets/a-1.js', 'assets/b-2.css'])).not.toBe(id)
+    expect(webBuildId('1.0.0', ['assets/a-3.js', 'assets/b-2.css'])).not.toBe(id)
   })
 })

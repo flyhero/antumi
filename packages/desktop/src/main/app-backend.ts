@@ -7,7 +7,7 @@ import { ensureBackend, replaceOldDaemon, restoreCore } from './backend'
 import { readBackendLocation, writeBackendLocation } from './backend-location'
 import { readSavedServers, SAVED_SERVER_LIMIT, writeSavedServers } from './backend-servers'
 import { backendAccess, type BackendElsewhere, type BackendFiles } from './linux-backend/backend-elsewhere'
-import { bundledLinuxBackend, type LinuxArch } from './linux-backend/bundled-archive'
+import { bundledRemoteBackend, REMOTE_PLATFORMS, type RemotePlatform } from './linux-backend/bundled-archive'
 import type { LinuxBackendArchive } from './linux-backend/linux-backend'
 import { fetchNodeInto } from './linux-backend/managed-node'
 import { nodeSshHost, sshExecutable } from './ssh/ssh-command'
@@ -32,8 +32,8 @@ export type AppBackendOptions = {
   packaged: boolean
   platform: NodeJS.Platform
   resources: string
-  // Where the Linux archives are in a build that does not carry them: one made from source, pointed
-  // at pack-linux-backend's output to try a remote backend.
+  // Where the remote archives are in a build that does not carry them: one made from source, pointed
+  // at pack-linux-backend's and pack-mac-backend's output to try a remote backend.
   linuxBackendFolder?: string
   // An ssh config in place of ~/.ssh/config, from source only: to reach a throwaway server.
   sshConfig?: string
@@ -60,22 +60,25 @@ export class AppBackend {
 
   constructor(private readonly options: AppBackendOptions) {}
 
-  // The archive a Linux machine of this architecture takes, where the installer put it; null in a
-  // build without it.
-  private linuxArchive(arch: LinuxArch): Promise<LinuxBackendArchive | null> {
-    if (this.options.packaged) return bundledLinuxBackend(this.options.resources, arch)
+  // The archive a machine of this system and architecture takes, where the installer put it; null
+  // in a build without it.
+  private remoteArchive(platform: RemotePlatform): Promise<LinuxBackendArchive | null> {
+    if (this.options.packaged) return bundledRemoteBackend(this.options.resources, platform)
     const folder = this.options.linuxBackendFolder
-    return folder ? bundledLinuxBackend(folder, arch, '') : Promise.resolve(null)
+    return folder ? bundledRemoteBackend(folder, platform, '') : Promise.resolve(null)
   }
 
   // The archive a WSL distro takes; null off Windows or in a build without it.
   private archive(): Promise<LinuxBackendArchive | null> {
-    return this.options.platform === 'win32' ? this.linuxArchive('x64') : Promise.resolve(null)
+    return this.options.platform === 'win32' ? this.remoteArchive('linux-x64') : Promise.resolve(null)
   }
 
   private async sshSupported(): Promise<boolean> {
     if (!sshExecutable(nodeSshHost(null))) return false
-    return (await this.linuxArchive('x64')) !== null || (await this.linuxArchive('arm64')) !== null
+    for (const platform of REMOTE_PLATFORMS) {
+      if (await this.remoteArchive(platform)) return true
+    }
+    return false
   }
 
   // Starts the backend where the user chose, once. One in WSL that will not start leaves the app
@@ -110,7 +113,7 @@ export class AppBackend {
         session = new SshSession({
           destination: chosen.host,
           version: this.options.version,
-          archive: (arch) => this.linuxArchive(arch),
+          archive: (platform) => this.remoteArchive(platform),
           host,
           fetchNode: fetchNodeInto(this.options.nodeCache),
           allowSharedStorage: chosen.allowSharedStorage === true,
@@ -342,7 +345,7 @@ export class AppBackend {
     return new WatchedSsh({
       destination: location.host,
       version: this.options.version,
-      archive: (arch) => this.linuxArchive(arch),
+      archive: (platform) => this.remoteArchive(platform),
       host,
       fetchNode: fetchNodeInto(this.options.nodeCache),
       allowSharedStorage: location.allowSharedStorage === true

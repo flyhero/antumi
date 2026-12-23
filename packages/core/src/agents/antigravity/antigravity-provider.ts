@@ -48,7 +48,7 @@ export function antigravityProviderOptions(options: ChatStageOptions): ChatStage
 
 function requireProvider(launch: AgentLaunch): ProviderLaunch {
   const provider = launch.provider
-  if (!provider || provider.endpoint.wire !== 'gemini') throw new Rejection('model-provider-agent-unsupported', '本机 agy 需要 Gemini API 服务商')
+  if (!provider || provider.endpoint.wire !== 'gemini') throw new Rejection('model-provider-agent-unsupported', '本机 agy 需要 Gemini API 模型服务商')
   return provider
 }
 

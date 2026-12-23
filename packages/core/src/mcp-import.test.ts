@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { McpImportCandidate } from '@antumi/protocol'
 import { CredentialStore } from './credential-store'
 import { findAgentMcpServers, importCandidate, runCodex, suggestedMcpName } from './mcp-import'
 import { McpServerStore } from './mcp-servers'
@@ -145,6 +146,46 @@ describe('the agents\' own MCP servers', () => {
     expect(store.resolve('linear')?.transport).toMatchObject({ headers: { Authorization: 'Bearer lin' } })
     expect((await store.importable()).find((each) => each.name === 'linear')?.suggestedName).toBeNull()
     await expect(store.import([{ source: 'codex', name: 'sentry', as: 'sentry' }], ['claude'])).rejects.toMatchObject({ reason: 'mcp-import-unsupported' })
+  })
+  // The client checks the whole answer at once, so one entry past a limit would hide them all.
+  it('lists an entry it cannot take with why, beside the ones it can', async () => {
+    mkdirSync(path.join(home, '.cursor'))
+    writeFileSync(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: {
+      good: { command: 'npx' },
+      sse: { type: 'sse', url: 'https://example.com/sse' },
+      token: { url: 'https://example.com/mcp', bearerTokenEnvVar: 'TOKEN' },
+      empty: {},
+      envname: { command: 'node', env: { 'ProgramFiles(x86)': 'x' } },
+      header: { url: 'https://example.com/mcp', headers: { 'X Api Key': 'x' } },
+      placeholder: { url: '${MCP_URL}/mcp' },
+      socket: { url: 'ws://example.com/mcp' },
+      args: { command: 'node', args: Array(65).fill('a') }
+    } }))
+    const found = async () => findAgentMcpServers({ env: {}, homedir: home, codex: async () => '[]' })
+    const store = new McpServerStore(path.join(home, 'mcp-servers.json'), new CredentialStore(path.join(home, 'credentials.json')), () => {}, found)
+
+    const listed = McpImportCandidate.array().parse(await store.importable())
+    expect(listed.filter((each) => !each.problem).map((each) => each.name)).toEqual(['good'])
+    expect(listed).toHaveLength(9)
+    for (const { name } of listed.slice(1)) {
+      await expect(store.import([{ source: 'cursor', name, as: name }], ['claude']), name).rejects.toMatchObject({ reason: 'mcp-import-unsupported' })
+    }
+    await store.import([{ source: 'cursor', name: 'good', as: 'good' }], ['claude'])
+    expect(store.list().map((each) => each.name)).toEqual(['good'])
+  })
+  it('keeps a header named with an underscore, across a reload', async () => {
+    mkdirSync(path.join(home, '.cursor'))
+    writeFileSync(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: {
+      docs: { url: 'https://example.com/mcp', headers: { CONTEXT7_API_KEY: 'test-only' } }
+    } }))
+    const file = path.join(home, 'mcp-servers.json')
+    const credentials = new CredentialStore(path.join(home, 'credentials.json'))
+    const found = async () => findAgentMcpServers({ env: {}, homedir: home, codex: async () => '[]' })
+    await new McpServerStore(file, credentials, () => {}, found).import([{ source: 'cursor', name: 'docs', as: 'docs' }], ['claude'])
+
+    const reloaded = new McpServerStore(file, credentials, () => {}, found)
+    await reloaded.load()
+    expect(reloaded.resolve('docs')?.transport).toMatchObject({ headers: { CONTEXT7_API_KEY: 'test-only' } })
   })
 })
 

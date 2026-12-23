@@ -18,6 +18,10 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'modelProviders.list': 'view',
   'attachments.stat': 'view',
   'attachments.read': 'view',
+  // Only what the conversation's show_preview calls showed (core checks); previews.read, which
+  // reads any page, script or JSON in the project, stays on the computer.
+  'mobile.openPreview': 'view',
+  'mobile.readPreview': 'view',
   'tasks.list': 'view',
   'mobile.routines': 'view',
   'routines.runs': 'view',
@@ -35,6 +39,17 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'agentProfiles.list': 'view',
   'agentProfiles.work': 'view',
   'taskCalls.list': 'view',
+  // Group chats (mobile-discussions): read, spoken in and steered. Starting one, its members,
+  // projects and saved setups stay on the computer.
+  'discussions.list': 'view',
+  'discussions.get': 'view',
+  'discussions.posts': 'view',
+  'discussions.readText': 'view',
+  'discussions.post': 'operate',
+  'discussions.control': 'operate',
+  'discussions.setPinned': 'operate',
+  'discussions.setArchived': 'operate',
+  'discussions.delete': 'operate',
   // A phone that only views is told of conversations too.
   'mobile.pushKey': 'view',
   'mobile.setPush': 'view',
@@ -42,6 +57,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'mobile.revoke': 'view',
   'mobile.setOfflineAlerts': 'view',
   'mobile.chatDefaults': 'view',
+  // Names and which is active; adding, signing in and switching the active one stay on the computer.
+  'mobile.accounts': 'view',
   'conversations.respond': 'operate',
   // An agent's home conversation, only where it has one: opening one anew stays on the computer.
   'agentProfiles.openHome': 'operate',
@@ -61,6 +78,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'conversations.continue': 'operate',
   'conversations.setOption': 'operate',
   'conversations.setModelProvider': 'operate',
+  'conversations.setAccount': 'operate',
   // A free conversation only, as on the computer (core refuses a task's chat).
   'conversations.handoff': 'operate',
   'conversations.setArchived': 'operate',
@@ -89,6 +107,9 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // Only ever to done (manualMoves).
   'tasks.move': 'operate',
   'tasks.cancel': 'operate',
+  // Letting in a browser whose page shows this code: it then does what the desktop does.
+  'web.scanRequest': 'operate',
+  'web.answerScan': 'operate',
   'attachments.begin': 'operate',
   'attachments.append': 'operate',
   'attachments.commit': 'operate',
@@ -97,6 +118,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
 
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([
   'mobile.chatDefaultsChanged',
+  'mobile.accountsChanged',
   'modelProviders.changed',
   'conversations.changed',
   'conversations.workFailed',
@@ -113,7 +135,10 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'agentProfiles.changed',
   'agentProfiles.deleted',
   'taskCalls.changed',
-  'todos.changed'
+  'todos.changed',
+  'discussions.changed',
+  'discussions.deleted',
+  'discussions.posts'
 ])
 
 // Whether a device with this access may call the method.

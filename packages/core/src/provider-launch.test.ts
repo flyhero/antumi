@@ -35,6 +35,13 @@ describe('starting an agent on a model provider', () => {
     expect(command.env?.[PROVIDER_MARK_ENV]).toBe('glm-1')
   })
 
+  it('sets WebSocket support only for an opted-in Codex provider', () => {
+    const provider = launchOn('codex')
+    expect(start('codex', provider).args.join(' ')).not.toContain('supports_websockets')
+    expect(start('codex', { ...provider, codexWebSocket: true }).args.join(' ')).toContain('wire_api="responses",supports_websockets=true')
+    expect(start('codex', { ...provider, codexWebSocket: false }).args).toEqual(start('codex', provider).args)
+  })
+
   it('starts ZCode as ever, the key nowhere on its command', () => {
     const command = start('zcode', launchOn('zcode'))
     expect(command).toEqual({ command: 'zcode', args: ['app-server', '--stdio'] })
@@ -67,6 +74,14 @@ describe('starting an agent on a model provider', () => {
       provider: launchOn('claude', preset), claudeAutoCompactWindow: 200_000
     })
     expect(command.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(expected)
+  })
+
+  it('keeps the provider window when Codex context settings are configured', () => {
+    const args = adapterOf('codex').command({
+      providerSessionId: null, resume: false, handoffPath: null, extraProjects: [],
+      provider: launchOn('codex'), codexContext: { window: 871_000, compactLimit: 399_000 }
+    }).args.join(' ')
+    expect(args).not.toMatch(/871000|399000/)
   })
 
   it.each([null, 1_000_000])('launches Claude with a single lowercase 1M suffix for context %s', (contextWindow) => {

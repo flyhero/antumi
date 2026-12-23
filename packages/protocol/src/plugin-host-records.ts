@@ -185,6 +185,7 @@ const Ids = z.array(Id).max(20)
 // What a start or an accept answers: the task's id and status, what the write itself tells, and
 // the whole task only to a plugin that may read tasks (tasks:read).
 const PluginTaskWritten = pluginWriteResult({ id: Id, status: PluginTaskStatus, task: PluginTask.optional() })
+const PluginConversationWritten = pluginWriteResult({ conversation: PluginConversation.optional() })
 const Projects = z.array(Path).max(MAX_TASK_REPOS)
 const Paging = { limit: z.number().int().min(1).max(PLUGIN_LIST_LIMIT).optional(), offset: z.number().int().min(0).max(1_000_000).optional() }
 const WorkspaceTarget = z.union([z.object({ taskId: Id }), z.object({ conversationId: Id })])
@@ -203,6 +204,12 @@ export const pluginDataMethods = {
   'tasks.start': { params: z.object({ id: Id }), result: PluginTaskWritten, scope: 'tasks:write' },
   // Accepts it as done, where the user could.
   'tasks.complete': { params: z.object({ id: Id }), result: PluginTaskWritten, scope: 'tasks:write' },
+  // The title, the details or both, of a task that has not started (else not-pending).
+  'tasks.update': {
+    params: z.object({ id: Id, title: z.string().trim().min(1).max(200).optional(), details: z.string().max(20_000).optional() })
+      .refine(({ title, details }) => title !== undefined || details !== undefined, { message: 'title or details is required' }),
+    result: PluginTaskWritten, scope: 'tasks:edit'
+  },
   // tasks: also those running a task. archived: only those put away, else none of them.
   'conversations.list': { params: z.object({ tasks: z.boolean().optional(), archived: z.boolean().optional(), ...Paging }), result: z.object({ conversations: z.array(PluginConversation), total: z.number().int() }), scope: 'conversations:read' },
   'conversations.get': { params: z.object({ id: Id }), result: z.object({ conversation: PluginConversation }), scope: 'conversations:read' },
@@ -223,6 +230,13 @@ export const pluginDataMethods = {
     params: z.object({ id: Id, text: z.string().trim().min(1).max(PLUGIN_TEXT_LIMIT) }),
     result: pluginWriteResult({ ref: z.string().max(100) }), scope: 'conversations:send'
   },
+  // The user's own archive, rename and stop. conversation: as it is after, only to a plugin that may
+  // read conversations. Archiving refuses what the desktop would ask the user about first
+  // (terminals-running, worktree-kept), and nothing takes a conversation back out.
+  'conversations.archive': { params: z.object({ id: Id }), result: PluginConversationWritten, scope: 'conversations:manage' },
+  'conversations.rename': { params: z.object({ id: Id, title: z.string().trim().min(1).max(200) }), result: PluginConversationWritten, scope: 'conversations:manage' },
+  // Stops the running turn and what it handed out; refused (no-turn) when none runs.
+  'conversations.interrupt': { params: z.object({ id: Id }), result: PluginConversationWritten, scope: 'conversations:manage' },
   'workspace.changes': { params: WorkspaceTarget, result: z.object({ projects: z.array(PluginProjectChanges) }), scope: 'workspace:read' },
   'workspace.diff': {
     params: z.intersection(WorkspaceTarget, z.object({ project: Path, file: Path })),
@@ -263,6 +277,10 @@ export const PLUGIN_NOTIFICATIONS_READ = 'plugin-notifications'
 export const PLUGIN_VIEWS_READ = 'plugin-views'
 export const PLUGIN_BADGES_READ = 'plugin-badges'
 export const PLUGIN_CHAT_CARDS_READ = 'plugin-chat-cards'
+// plugins.quotasChanged, on the same terms.
+export const PLUGIN_QUOTAS_READ = 'plugin-quotas'
+// plugins.checkinsChanged, on the same terms.
+export const PLUGIN_CHECKINS_READ = 'plugin-checkins'
 // plugins.pageEvents, to the connection that subscribed with plugins.subscribe and to no other.
 export const PLUGIN_PAGE_EVENTS_READ = 'plugin-page-events'
 export const PluginNotification = z.object({

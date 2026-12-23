@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { File as ExpoFile } from 'expo-file-system'
-import { Brain, Cpu, Folder, GitBranch, Plus, ShieldCheck, X, Zap } from 'lucide-react-native'
+import { Brain, CircleUser, Cpu, Folder, GitBranch, Plus, ShieldCheck, X, Zap } from 'lucide-react-native'
 import { MAX_CHAT_FILES, type AgentKind } from '@antumi/protocol'
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
@@ -15,6 +15,7 @@ import { t } from '../i18n'
 import { agentName, effortName, folderName, modeName } from '../labels'
 import { serviceTierName } from '../service-tier'
 import { pop, push } from '../navigation'
+import { startUsage } from '../account-choice'
 import { exhaustedText } from '../quota-text'
 import { createTask, isGitProject, startConversation, useSession } from '../session'
 import { NEW_IMAGE_LIMIT, carriedAttachments, filesOffered, taskImageRefs, type NewImage, type NewKind, type PickedFile } from '../new-attachments'
@@ -41,7 +42,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
   const saved = useSavedCommands(picked)
   const defaultPermissionMode = useSession((s) => s.defaultPermissionMode)
   const status = useSession((s) => s.status)
-  const options = useStartOptions(agent, task ? {} : { defaultMode: defaultPermissionMode, backend })
+  const options = useStartOptions(agent, task ? {} : { defaultMode: defaultPermissionMode, backend, accounts: true })
   const [worktree, setWorktree] = useState(false)
   // What the computer said of each project; one it has not answered for yet counts as git, so the
   // choice does not flicker away while it is asked.
@@ -76,10 +77,11 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
   const browse = useSession((s) => s.welcome?.access === 'operate' && s.welcome.features.includes('mobile-project-folders'))
   const usage = useSession((s) => s.usage)
   const providers = useSession((s) => s.providers)
+  const accounts = useSession((s) => s.accounts)
   const now = useNow()
   const exhausted = options?.modelProvider
     ? exhaustedText(providers.find((each) => each.id === options.modelProvider)?.planUsage, modelText(options.model), now)
-    : agent ? exhaustedText(usage?.find((each) => each.agent === agent), modelText(options?.model), now) : null
+    : agent ? exhaustedText(startUsage(usage, accounts, agent, options?.account), modelText(options?.model), now) : null
   const unasked = task ? undefined : picked.find((path) => !(path in git))
   useEffect(() => {
     if (!unasked) return
@@ -98,7 +100,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
   const note = agent && options && modeShown ? startModeNote(agent, options) : null
   const ready = !picker.uploading && (task
     ? status === 'online' && primary !== null && agent !== null && title.trim() !== '' && !busy
-    : status === 'online' && defaultPermissionMode !== undefined && primary !== null && agent !== null && options !== null && (text.trim() !== '' || attachedSome) && !busy)
+    : status === 'online' && defaultPermissionMode !== undefined && primary !== null && agent !== null && options !== null && !options.unsettled && (text.trim() !== '' || attachedSome) && !busy)
   const submit = async () => {
     if (!ready || !agent || picker.busy()) return
     confirmTap()
@@ -120,7 +122,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
     const id = await startConversation({
       agent, projectPaths: picked, worktree: worktree && worktreeOffered, text: expandSaved(text, saved) ?? text.trim(), images: carried.images.map((image) => image.id),
       files: carried.files.map((file) => ({ name: file.name, read: () => new ExpoFile(file.uri).bytes() })),
-      permissionMode: options.mode, ...options.picked, ...(options.serviceTier ? { serviceTier: options.serviceTier } : {})
+      permissionMode: options.mode, ...options.picked, account: options.account, ...(options.serviceTier ? { serviceTier: options.serviceTier } : {})
     })
     setBusy(false)
     if (id) {
@@ -178,6 +180,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
                   <Chip leading={agent ? <AgentMark agent={agent} size={14} color={theme.textMuted} /> : undefined} label={task ? t('assignee') : undefined}
                     value={agent ? agentName(agent) : '…'} spoken={`${t(task ? 'assignee' : 'agent')} ${agent ? agentName(agent) : '…'}`} onPress={() => setSheet('agent')} />
                   {agent && options ? <ProviderChoice chip agent={agent} value={options.modelProvider} onChange={options.pickProvider} /> : null}
+                  {options?.accounts ? <Chip icon={CircleUser} label={t('account')} value={options.accounts.name} onPress={() => setSheet('account')} /> : null}
                   {options && (options.loading || options.models.length > 0) ? (
                     <Chip icon={Cpu} label={t('chipModel')} value={options.model?.label ?? '…'} disabled={options.models.length === 0} onPress={() => setSheet('model')} />
                   ) : null}
@@ -221,7 +224,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
             onPick={(value) => { const found = agents?.find((each) => each === value); if (found) setAgent(found); setSheet(null) }} />
         </Sheet>
       ) : null}
-      {agent && options && (sheet === 'mode' || sheet === 'model' || sheet === 'effort' || sheet === 'serviceTier') ? (
+      {agent && options && (sheet === 'mode' || sheet === 'model' || sheet === 'effort' || sheet === 'serviceTier' || sheet === 'account') ? (
         <StartOptionSheet agent={agent} options={options} picking={sheet} onClose={() => setSheet(null)} modes={task ? runModesOf(options.modes) : options.modes} />
       ) : null}
     </View>

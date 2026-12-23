@@ -15,7 +15,7 @@ import { ContextUsage } from './ContextUsage'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { RouteBadge, routeText } from './RouteBadge'
 import { agentLabel } from '../labels'
-import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon } from './icons'
+import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon, ShieldXIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
 // The fixed provider's row in the route's column; never sent, as nothing there can be picked.
@@ -63,6 +63,7 @@ export function modeIcon(mode: string | null): ReactNode {
     case 'auto': return <ShieldCheckIcon />
     case 'plan': return <ShieldEllipsisIcon />
     case 'readOnly': return <LockIcon />
+    case 'dontAsk': return <ShieldXIcon />
     case 'bypass': case 'fullAccess': case 'danger-full-access': return <ShieldOffIcon />
     default: return undefined
   }
@@ -181,6 +182,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const providerModelsCurrent = useCore((s) => s.rpc?.features.includes('provider-models-current') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
+  const [pendingEffort, setPendingEffort] = useState<{ id: string; model: string | null; value: string } | null>(null)
   const providers = useCore((s) => s.modelProviders)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const accountsOn = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
@@ -206,8 +208,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const idle = !running || conversation.chat?.turn === 'idle' || Boolean(conversation.chat?.betweenTurns)
   const set = (option: ChatOption, value: string) => {
     if (option !== 'permissionMode' || !running) {
-      void perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
-      return
+      return perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
     }
     beginPermissionSwitch(id, value)
     void perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
@@ -302,10 +303,17 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     }),
     model: modelId,
     resolvedModel: defaultModelId,
-    effort,
+    effort: pendingEffort?.id === id && pendingEffort.model === modelId ? pendingEffort.value : effort,
     tier: serviceTier ?? (activeProvider ? 'inherit' : null),
     onModel: (value: string) => set('model', value),
-    onEffort: (value: string) => set('effort', value),
+    // The released mark stays in place until the agent reports the level: Claude Code does so a moment
+    // after core has answered. Refused, it goes back at once; never reported, a second later.
+    onEffort: (value: string) => {
+      const choice = { id, model: modelId, value }
+      const settle = () => setPendingEffort((latest) => latest === choice ? null : latest)
+      setPendingEffort(choice)
+      void Promise.resolve(set('effort', value)).then((saved) => { if (saved) setTimeout(settle, 1000); else settle() })
+    },
     onTier: (value: string) => set('serviceTier', value),
     onRefresh: !routeLocked && optionsSupported ? refreshCatalog : undefined,
     refreshing: refreshingCatalog,

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AccountCheckin, AgentAccount } from '@antumi/protocol'
+import type { AccountCheckin, AgentAccount, AgentKind } from '@antumi/protocol'
 import { t } from '../i18n'
-import { accountCheckinStatus, claimAccountCheckin, useCore } from '../core-store'
+import { accountCheckinStatus, claimAccountCheckin, nativeAccountCheckinStatus, refreshUsage, showError, useCore } from '../core-store'
 import { canClaimCheckin, canRetryCheckin, checkinDayChanged, checkinOutcomeText, checkinStatusText } from '../account-checkin'
+import { canOpenCheckinApp, openCheckinApp } from '../desktop-bridge'
+import { agentLabel } from '../labels'
 import { useNow } from '../usage-format'
 import { SettingsRow } from './SettingsControls'
 
@@ -62,6 +64,76 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
       </>}
       control={() => canClaim
         ? <button type="button" className="button" disabled={claiming} onClick={() => void claim()}>{claiming ? t('AgentAccounts.checkinClaiming') : t('AgentAccounts.checkinClaim')}</button>
+        : canRetry
+          ? <button type="button" className="button ghost" onClick={() => setStatus(undefined)}>{t('AgentAccounts.checkinRetry')}</button>
+          : null}
+    />
+  )
+}
+
+// Today's check-in of a single-account agent (Doubao): read only, never claimed here. When the day is
+// open the user opens the app and checks in there.
+export function NativeAccountCheckinRow({ agent }: { agent: AgentKind }) {
+  const [status, setStatus] = useState<AccountCheckin | null>()
+  const [opening, setOpening] = useState(false)
+  const now = useNow(60_000)
+  const lifetime = useRef<AbortSignal>(null)
+  useEffect(() => {
+    const mounted = new AbortController()
+    lifetime.current = mounted.signal
+    return () => mounted.abort()
+  }, [])
+
+  const reading = status === undefined || checkinDayChanged(status, now)
+  useEffect(() => {
+    if (!reading) return
+    const signal = lifetime.current
+    void nativeAccountCheckinStatus(agent).then((result) => {
+      if (!signal?.aborted) setStatus(result)
+    })
+  }, [agent, reading])
+
+  // The day is checked in, or the app installed, outside Antumi: asked again when the user comes back to the window, the
+  // balance with it once the day is done.
+  const awaiting = status?.state === 'available' || status?.blocked === 'device-missing'
+  useEffect(() => {
+    if (!awaiting) return
+    const signal = lifetime.current
+    let asking = false
+    const again = () => {
+      if (asking) return
+      asking = true
+      void nativeAccountCheckinStatus(agent).then((result) => {
+        asking = false
+        if (signal?.aborted || !result || result.state === 'error') return
+        setStatus(result)
+        if (result.state === 'checked-in') void refreshUsage()
+      })
+    }
+    window.addEventListener('focus', again)
+    return () => window.removeEventListener('focus', again)
+  }, [agent, awaiting])
+
+  if (status?.state === 'unsupported' && status.blocked !== 'device-missing') return null
+
+  const openApp = async () => {
+    setOpening(true)
+    try {
+      if (!await openCheckinApp(agent)) showError(t('AgentAccounts.checkinOpenAppFailed', { value1: agentLabel(agent) }))
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  const base = status === null ? t('AgentAccounts.checkinFailed') : checkinStatusText(status, now, agent)
+  const text = status?.state === 'available' ? `${base} · ${t('AgentAccounts.checkinReadOnlyHint', { value1: agentLabel(agent) })}` : base
+  const canRetry = status !== undefined && (status === null || status.state === 'error')
+  return (
+    <SettingsRow
+      label={t('AgentAccounts.checkinStatus')}
+      description={text}
+      control={() => status?.state === 'available'
+        ? canOpenCheckinApp() && <button type="button" className="button" disabled={opening} onClick={() => void openApp()}>{t('AgentAccounts.checkinOpenApp', { value1: agentLabel(agent) })}</button>
         : canRetry
           ? <button type="button" className="button ghost" onClick={() => setStatus(undefined)}>{t('AgentAccounts.checkinRetry')}</button>
           : null}

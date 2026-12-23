@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import {
-  agentDescriptor, agentSupportsReadOnly, pluginJsonBytes, resolveDefaultPermissionMode,
+  agentDescriptor, agentSupportsReadOnly, cleanableOnceAway, pluginJsonBytes, resolveDefaultPermissionMode,
   PLUGIN_ITEMS_PAGE_BYTES, PLUGIN_TEXT_LIMIT, PLUGIN_TOOL_EXCERPT,
-  type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type PluginChatItem,
-  type PluginConversation, type PluginConversationState, type PluginManifest, type PluginRefusal, type PluginTurnState
+  type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type ManagedWorktree, type PluginChatItem,
+  type PluginConversation, type PluginConversationState, type PluginManifest, type PluginRefusal, type PluginTurnState, type Terminal
 } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { PluginHostError, type PluginHostHandlers } from './plugin-host'
@@ -142,9 +142,34 @@ export function pluginStartMode(agent: AgentKind, choice: { held: ChatPermission
   return resolveDefaultPermissionMode(agent, choice.globalDefault, choice.offered).mode
 }
 
+// What the desktop asks the user before archiving a conversation: whether to stop the commands its
+// agents left running, and to clean the worktrees it goes by. A plugin has nobody to ask, so there
+// its archive is refused. Null where the desktop would archive without a word.
+export type ArchiveQuestionDeps = {
+  // Its delegated members, which are put away with it.
+  delegatesOf(ids: readonly string[]): string[]
+  terminals(): readonly Pick<Terminal, 'conversationId' | 'exited'>[]
+  worktrees(ids: readonly string[]): Promise<readonly ManagedWorktree[]>
+}
+export async function archiveQuestion(deps: ArchiveQuestionDeps, id: string): Promise<{ reason: string; message: string } | null> {
+  const delegates = deps.delegatesOf([id])
+  const going = new Set([id, ...delegates])
+  if (deps.terminals().some((terminal) => terminal.conversationId != null && going.has(terminal.conversationId) && !terminal.exited)) {
+    return { reason: 'terminals-running', message: '会话里还有智能体启动的命令在运行，归档前要由用户决定是否停下' }
+  }
+  const list = await deps.worktrees([...going])
+  if (cleanableOnceAway(list, id).length > 0 || delegates.some((each) => cleanableOnceAway(list, each, true).length > 0)) {
+    return { reason: 'worktree-kept', message: '会话还有自己的 worktree，归档前要由用户决定是否清理' }
+  }
+  return null
+}
+
 export type PluginConversationDeps = {
   // The service itself: send and create go through the same calls the user's do.
-  chats: Pick<ConversationService, 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor'>
+  chats: Pick<ConversationService, 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'rename' | 'setArchived'>
+  // The user's own stop: the running turn, with what it handed out.
+  interrupt(id: string): Promise<void>
+  archiveQuestion(id: string): Promise<{ reason: string; message: string } | null>
   origins: Pick<PluginOrigins, 'recordMessage' | 'forgetMessage' | 'messagePlugin'>
   profiles: { saved(id: string): AgentProfile | null; heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> }
   settings(): { defaultPermissionMode?: ChatPermissionMode | null; disabledAgents?: readonly AgentKind[] }
@@ -165,16 +190,25 @@ export const SEND_BLOCKED: Record<string, string> = {
   'conversation-preparing': '问题仍在准备中'
 }
 
+const reads = (manifest: PluginManifest) => Boolean(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read'))
+
 // A refused send or card, by pluginSendBlocker's reason. To a plugin that may not read
 // conversations, one it did not open is not described by why it was refused: one reason for all.
 export function sendRefusal(blocker: string, conversation: Pick<Conversation, 'plugin'>, manifest: PluginManifest): PluginRefusal {
-  const described = conversation.plugin === manifest.id || Boolean(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read'))
-  return described ? refusal(blocker, SEND_BLOCKED[blocker]) : refusal('conversation-unavailable', '这个会话不接受插件消息')
+  return conversation.plugin === manifest.id || reads(manifest) ? refusal(blocker, SEND_BLOCKED[blocker]) : refusal('conversation-unavailable', '这个会话不接受插件消息')
 }
 
 export function pluginConversationMethods(deps: PluginConversationDeps): PluginHostHandlers {
   const { chats } = deps
   const visible = (id: string) => pluginVisibleConversation(id, (each) => chats.get(each))
+  // An archive, a rename or a stop: refused as the user's own would be, saying why only where the
+  // plugin may know (sendRefusal), and answering with the conversation only where it may read it.
+  const manage = async (id: string, manifest: PluginManifest, act: (conversation: Conversation) => Promise<Conversation | PluginRefusal>) => {
+    const conversation = await visible(id)
+    const done = await refusing(() => act(conversation))
+    if (!('ok' in done)) return { ok: true as const, ...(reads(manifest) ? { conversation: pluginConversation(done) } : {}) }
+    return conversation.plugin === manifest.id || reads(manifest) ? done : refusal('conversation-unavailable', '现在不能这样改这个会话')
+  }
   return {
     'conversations.list': async ({ tasks = false, archived = false, limit = 50, offset = 0 }) => {
       const listed = chats.list(tasks).filter((conversation) => pluginVisible(conversation) && (conversation.archivedAt != null) === archived)
@@ -239,6 +273,26 @@ export function pluginConversationMethods(deps: PluginConversationDeps): PluginH
           throw error
         }
         return { ok: true as const, ref }
+      })
+    },
+    'conversations.archive': async ({ id }, { manifest }) => {
+      deps.limits.take(manifest.id, 'conversationEdit')
+      return manage(id, manifest, async (conversation) => {
+        const question = conversation.archivedAt == null ? await deps.archiveQuestion(id) : null
+        return question ? refusal(question.reason, question.message) : chats.setArchived(id, true)
+      })
+    },
+    'conversations.rename': async ({ id, title }, { manifest }) => {
+      deps.limits.take(manifest.id, 'conversationEdit')
+      return manage(id, manifest, async () => chats.rename(id, title))
+    },
+    'conversations.interrupt': async ({ id }, { manifest }) => {
+      deps.limits.take(manifest.id, 'interrupt')
+      return manage(id, manifest, async (conversation) => {
+        const state = stateOf(conversation)
+        if (state === 'idle' || state === 'stopped') return refusal('no-turn', '会话没有正在进行的一轮')
+        await deps.interrupt(id)
+        return chats.get(id)
       })
     }
   }

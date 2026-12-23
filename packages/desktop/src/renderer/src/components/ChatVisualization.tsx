@@ -46,7 +46,7 @@ export function ChatVisualization({ scope, reference }: { scope: VisualizationSc
       if (canceled || !container.current) return
       const document = visualizationDocument(file.contents, bridge, visualizationTheme(container.current), restored(key))
       const url = await window.antumi?.visualizationCreate?.(document)
-      if (typeof url !== 'string' || !/^antumi-visualization:\/\/document\/[a-f0-9-]+$/.test(url)) throw new Error('Visualization host unavailable')
+      if (typeof url !== 'string' || !(window.antumi?.web?.isFrameUrl(url) ?? /^antumi-visualization:\/\/document\/[a-f0-9-]+$/.test(url))) throw new Error('Visualization host unavailable')
       if (canceled) { void window.antumi?.visualizationRemove?.(url); return }
       pageUrl = url
       setSrc(url)

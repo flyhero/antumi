@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SquadRun } from '@antumi/protocol'
 import { SquadStore } from './squad-store'
 import { MIGRATIONS, TaskStore } from './task-store'
 import { applyLegacyMigrations } from './legacy-database'
@@ -39,6 +41,23 @@ describe('squad persistence', () => {
     expect(squads.get(squad.id).archivedAt).not.toBeNull()
     squads.archive(squad.id, false)
     expect(squads.get(squad.id).archivedAt).toBeNull()
+    squads.close(); tasks.close()
+  })
+  it('counts the works each member finished over every run of the team', () => {
+    const file = path.join(root, 'db')
+    const tasks = new TaskStore(file)
+    const squads = new SquadStore(file)
+    const lead = '00000001-0000-4000-8000-000000000000'
+    const dev = '00000002-0000-4000-8000-000000000000'
+    const members = [{ id: lead, name: 'Lead', agent: 'claude' as const }, { id: dev, name: 'Dev', agent: 'codex' as const, capability: 'develop' as const }]
+    const [squad, other] = ['Team', 'Other'].map((name) => squads.create({ name, leaderId: lead, members }))
+    const run = (team: typeof squad, states: Array<[string, 'completed' | 'failed']>) => squads.saveRun(SquadRun.parse({
+      id: randomUUID(), taskId: 'task', squad: team, leaderConversationId: null, state: 'review', permissionMode: 'ask', allowBypass: false, summary: null, createdAt: 1, updatedAt: 1,
+      works: states.map(([memberId, state]) => ({ id: randomUUID(), memberId, conversationId: null, instruction: 'x', capability: 'readOnly', state, result: null, error: null, delivered: true, createdAt: 1, updatedAt: 1 }))
+    }))
+    run(squad, [[dev, 'completed'], [dev, 'failed'], [lead, 'completed']]); run(squad, [[dev, 'completed']]); run(other, [[dev, 'completed']])
+    expect(squads.finishedWorks(squad!.id)).toEqual({ [dev]: 2, [lead]: 1 })
+    expect(squads.finishedWorks(randomUUID())).toEqual({})
     squads.close(); tasks.close()
   })
 })

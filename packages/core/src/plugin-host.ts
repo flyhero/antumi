@@ -20,12 +20,18 @@ type Dispatch = (params: unknown, caller: PluginHostCaller) => Promise<unknown>
 
 // Where a plugin's host calls land. The method table and its scopes are the protocol's
 // (pluginHostMethods); each service registers handlers for its methods, and a method in the table
-// that nothing registered reads as unknown, as one outside it does.
+// that nothing registered reads as unknown, as one outside it does. A handler never waits on a call
+// into a plugin: its caller holds one of the few process slots (plugin-process-slots.ts).
 export class PluginHost {
   private readonly handlers = new Map<string, Dispatch>()
 
   register(handlers: PluginHostHandlers): void {
     for (const method of Object.keys(pluginHostSchemas)) if (isPluginHostMethod(method)) this.add(method, handlers)
+  }
+
+  // What call dispatches: a method of the table nothing registered is not one.
+  get methods(): string[] {
+    return [...this.handlers.keys()]
   }
 
   private add<M extends PluginHostMethod>(method: M, handlers: PluginHostHandlers): void {

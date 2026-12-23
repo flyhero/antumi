@@ -1,5 +1,6 @@
 import { agentDescriptor } from './agents'
 import type { AgentKind } from './agent'
+import type { ChannelFields } from './channel'
 
 export type ChannelProfileBlocker = 'agent-no-lockdown' | 'agent-unattended-unsupported'
 
@@ -14,6 +15,15 @@ export function checkChannelProfile(profile: Answering, open: boolean): ChannelP
   const { capabilities } = agentDescriptor(profile.agent)
   if (!open) return capabilities.lockdown ? null : 'agent-no-lockdown'
   return capabilities.unattended ? null : 'agent-unattended-unsupported'
+}
+
+// The ways a connection's conversations may run, as it is set: everyone else's (open) and, where it
+// sets one, the owner's. With nobody else named only the owner's counts, so an agent kind that
+// cannot be locked down can still answer its owner alone.
+export function channelOpenings(channel: Pick<ChannelFields, 'open' | 'ownerOpen'> & { allowedUsers?: readonly string[] }): boolean[] {
+  const others = channel.open === true
+  if (channel.ownerOpen === undefined) return [others]
+  return channel.allowedUsers?.length ? [channel.ownerOpen, others] : [channel.ownerOpen]
 }
 
 // What keeps an agent from answering on the connections it has, each as it is set (the first

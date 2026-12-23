@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentCall } from '@antumi/protocol'
 import { AgentProfileStore } from './agent-profile-store'
 import { TaskStore } from './task-store'
 
@@ -38,5 +40,17 @@ describe('AgentProfileStore unreadable rows', () => {
     expect(store.find(saved.id)?.name).toBe('Reviewer')
     expect(() => store.get(bad)).toThrow('智能体不存在')
     expect(warned).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts the delegations an agent finished, and no one else\'s', () => {
+    const mine = store.save({ name: 'Drawer', agent: 'codex' })
+    const other = store.save({ name: 'Other', agent: 'claude' })
+    const call = (profile: typeof mine, state: 'completed' | 'failed' | 'running') => store.saveCall(AgentCall.parse({
+      id: randomUUID(), parentId: randomUUID(), conversationId: randomUUID(), profile, instruction: 'x', permissionMode: 'ask', readOnly: false,
+      state, result: null, error: null, delivered: true, createdAt: 1, updatedAt: 1
+    }))
+    call(mine, 'completed'); call(mine, 'completed'); call(mine, 'failed'); call(mine, 'running'); call(other, 'completed')
+    expect(store.finishedCalls(mine.id)).toBe(2)
+    expect(store.finishedCalls(randomUUID())).toBe(0)
   })
 })

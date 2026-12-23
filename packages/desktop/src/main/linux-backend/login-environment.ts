@@ -13,10 +13,15 @@ export type AskOptions = { timeoutMs?: number }
 const LOGIN_TIMEOUT_MS = 20_000
 
 // Finds the user's shell and runs it as a login shell; bash and zsh read ~/.bashrc or ~/.zshrc,
-// where nvm and the like add themselves, only when interactive too. $1 marks the shell's line,
-// $2 is what the shell runs.
+// where nvm and the like add themselves, only when interactive too. macOS has no getent: its
+// directory service names the shell, else sshd's $SHELL does. $1 marks the shell's line, $2 is
+// what the shell runs.
 const LOGIN_SCRIPT = [
   'shell=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7)',
+  'if [ ! -x "$shell" ] && [ "$(uname)" = Darwin ]; then',
+  '  shell=$(dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null | sed -n "s/^UserShell: *//p")',
+  '  [ -x "$shell" ] || shell=${SHELL:-}',
+  'fi',
   '[ -x "$shell" ] || shell=/bin/sh',
   'printf \'%s%s\\n\' "$1" "$shell"',
   'case "${shell##*/}" in',

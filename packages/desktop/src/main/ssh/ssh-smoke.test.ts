@@ -1,17 +1,17 @@
-// This folder's modules against a real ssh and a real Linux server: what the unit tests can only
+// This folder's modules against a real ssh and a real Linux or macOS server: what the unit tests can only
 // assume (the login shell, detaching from the session, the tunnel over ssh's stdio). Skipped
 // unless pointed at a server it may install a backend on:
 //
-//   ANTUMI_SSH_SMOKE=<destination> ANTUMI_SSH_SMOKE_BACKEND=<pack-linux-backend's output folder> \
+//   ANTUMI_SSH_SMOKE=<destination> ANTUMI_SSH_SMOKE_BACKEND=<pack-linux-backend's or pack-mac-backend's output folder> \
 //   [ANTUMI_SSH_SMOKE_CONFIG=<ssh config file>] pnpm vitest run packages/desktop/src/main/ssh/ssh-smoke.test.ts
 //
 // The config file stands in for ~/.ssh/config, to reach a throwaway server (docs/REMOTE.md 验证).
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { coreUrl, PROTOCOL_VERSION, type CoreEndpoint } from '@antumi/protocol'
-import { bundledLinuxBackend, type LinuxArch } from '../linux-backend/bundled-archive'
+import { bundledRemoteBackend, type RemotePlatform } from '../linux-backend/bundled-archive'
 import { fetchNodeInto } from '../linux-backend/managed-node'
 import { ensureSshBackend, sshCoreEndpoint, sshTarget, type SshBackendPlace } from './ssh-backend'
 import { nodeSshHost, runOverSsh, type SshHost } from './ssh-command'
@@ -27,7 +27,7 @@ let controlDir = ''
 let nodeCache = ''
 let host: SshHost
 let version = ''
-const archive = (arch: LinuxArch) => bundledLinuxBackend(folder, arch, '')
+const archive = (platform: RemotePlatform) => bundledRemoteBackend(folder, platform, '')
 let options: Parameters<typeof ensureSshBackend>[0]
 
 function rpc(endpoint: Pick<CoreEndpoint, 'port' | 'token'>, method: string, params: unknown): Promise<unknown> {
@@ -62,7 +62,8 @@ describe.skipIf(!destination || !folder)('a backend on a real SSH host', () => {
     controlDir = mkdtempSync(join(temporaryRoot, 'antumi-ssh-'))
     const real = nodeSshHost(controlDir)
     host = config ? { ...real, spawn: (file, args, options) => real.spawn(file, ['-F', config, ...args], options) } : real
-    version = String(JSON.parse(readFileSync(join(folder, `backend-linux-${process.arch === 'x64' ? 'x64' : 'arm64'}.json`), 'utf8')).version)
+    const manifest = readdirSync(folder).find((name) => /^backend-(?:linux|darwin)-(?:x64|arm64)\.json$/.test(name))
+    version = String(JSON.parse(readFileSync(join(folder, manifest ?? 'backend-linux-x64.json'), 'utf8')).version)
     nodeCache = mkdtempSync(join(temporaryRoot, 'antumi-node-'))
     options = { destination, version, archive, host, fetchNode: fetchNodeInto(nodeCache) }
   })

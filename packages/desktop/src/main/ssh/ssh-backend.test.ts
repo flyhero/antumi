@@ -83,8 +83,26 @@ describe('findSshBackendPlace', () => {
   it('takes the archive for the server\'s architecture', async () => {
     const asked: string[] = []
     const { host } = ready((script) => (script.includes('uname -s') ? { code: 0, stdout: 'os=Linux\narch=aarch64\n' } : undefined))
-    await find(host, (arch) => { asked.push(arch); return ARCHIVE })
-    expect(asked).toEqual(['arm64'])
+    await find(host, (platform) => { asked.push(platform); return ARCHIVE })
+    expect(asked).toEqual(['linux-arm64'])
+  })
+
+  it('takes a Mac as a server, with the archive and Node built for it', async () => {
+    const asked: string[] = []
+    const installs: string[] = []
+    const { host } = ready((script) => {
+      if (script.includes('uname -s')) return { code: 0, stdout: 'os=Darwin\narch=arm64\ndataFs=apfs\n' }
+      if (script.includes('command -v "$1"')) return { code: 1 }
+      if (script.includes('.archive.')) {
+        installs.push(script)
+        return { code: 0, stdout: '/Users/dev/.antumi/node/v24/node\n' }
+      }
+      return undefined
+    })
+    const found = await find(host, (platform) => { asked.push(platform); return ARCHIVE })
+    expect(found.ok && found.place.node).toBe('/Users/dev/.antumi/node/v24/node')
+    expect(asked).toEqual(['darwin-arm64'])
+    expect(installs[0]).toContain('darwin-arm64.tar.gz')
   })
 
   it.each([
@@ -115,7 +133,8 @@ describe('findSshBackendPlace', () => {
     expect(await problem((s) => (s.includes('uname -s') ? { code: 255, stderr: 'dev@box: Permission denied (publickey).' } : undefined))).toMatchObject({ kind: 'ssh-auth' })
     expect(await problem((s) => (s.includes('uname -s') ? { code: 255, stderr: 'Host key verification failed.' } : undefined))).toMatchObject({ kind: 'ssh-host-key' })
     expect(await problem((s) => (s.includes('uname -s') ? { code: 255, stderr: 'ssh: Could not resolve hostname box' } : undefined))).toMatchObject({ kind: 'ssh-unreachable' })
-    expect(await problem((s) => (s.includes('uname -s') ? { code: 0, stdout: 'os=Darwin\narch=arm64\n' } : undefined))).toEqual({ kind: 'os', os: 'Darwin' })
+    expect(await problem((s) => (s.includes('uname -s') ? { code: 0, stdout: 'os=MINGW64_NT-10.0-26100\narch=x86_64\n' } : undefined))).toEqual({ kind: 'os', os: 'MINGW64_NT-10.0-26100' })
+    expect(await problem((s) => (s.includes('uname -s') ? { code: 0, stdout: 'os=Darwin\narch=x86_64\n' } : undefined), (platform) => (platform === 'darwin-x64' ? null : ARCHIVE))).toEqual({ kind: 'arch', arch: 'x86_64' })
     expect(await problem((s) => (s.includes('uname -s') ? { code: 0, stdout: 'os=Linux\narch=riscv64\n' } : undefined))).toEqual({ kind: 'arch', arch: 'riscv64' })
     expect(await problem(() => undefined, () => null)).toEqual({ kind: 'arch', arch: 'x86_64' })
     expect(await problem((s) => (s.includes('uname -s') ? { code: 0, stdout: 'os=Linux\narch=x86_64\nkill=b true\nlinger=no\nuid=1000\n' } : undefined))).toEqual({ kind: 'linger' })
@@ -152,6 +171,10 @@ describe('parseProbe', () => {
   it('reports a data home or database on a shared filesystem', () => {
     expect(parseProbe('os=Linux\narch=x86_64\ndataFs=parastor\ndatabaseFs=parastor\n')).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false, sharedFilesystem: 'parastor' })
     expect(parseProbe('os=Linux\narch=x86_64\ndatabaseFs=nfs4\n')).toMatchObject({ sharedFilesystem: 'nfs4' })
+  })
+  it('reads a Mac\'s home on a network share as shared storage', () => {
+    expect(parseProbe('os=Darwin\narch=arm64\ndataFs=apfs\n')).toEqual({ os: 'Darwin', arch: 'arm64', endsSessions: false })
+    expect(parseProbe('os=Darwin\narch=arm64\ndataFs=smbfs\n')).toMatchObject({ sharedFilesystem: 'smbfs' })
   })
   it('still lets a marker in the data home accept shared filesystems', () => {
     expect(parseProbe('os=Linux\narch=x86_64\ndataFs=parastor\ndatabaseFs=parastor\nallowShared=1\n')).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false })

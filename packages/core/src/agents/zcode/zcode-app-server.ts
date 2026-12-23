@@ -527,7 +527,7 @@ export class ZCodeAppServer implements ChatDriver {
     if (!this.options.providerModels) return
     const current = this.currentModelId()
     const intended = this.intendedModel()
-    if (!intended || intended.id !== current) this.startError = `ZCode 没有用上服务商的模型 ${intended?.id ?? ''}（现在是 ${current ?? '无'}），请检查服务商的地址和 Key`
+    if (!intended || intended.id !== current) this.startError = `ZCode 没有用上模型服务商的模型 ${intended?.id ?? ''}（现在是 ${current ?? '无'}），请检查模型服务商的地址和 Key`
   }
 
   private sentFrame(raw: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
@@ -771,7 +771,7 @@ export class ZCodeAppServer implements ChatDriver {
       if (refused || ack?.status === 'noop' || ack?.status === 'duplicate') this.initialRevision = null
       if (refused && id === 'zcode-initial-model') {
         if (!this.options.resume) { this.items.notice('warning', `ZCode 没能设置思考强度：${reason}`, at); return }
-        if (this.options.providerModels) { this.startError = `ZCode 没能切到服务商的模型：${reason}`; return }
+        if (this.options.providerModels) { this.startError = `ZCode 没能切到模型服务商的模型：${reason}`; return }
         this.items.notice('warning', `ZCode 未采用保存的模型：${reason}`, at)
       }
       return

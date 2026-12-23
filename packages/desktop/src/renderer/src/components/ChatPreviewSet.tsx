@@ -1,11 +1,11 @@
 import { t, tr } from '../i18n'
 import { useContext, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { isPreviewPage, previewLayout, type ChatImage, type ChatToolStatus, type PreviewFile, type PreviewLayout } from '@antumi/protocol'
+import { isPreviewPage, previewLayout, previewRefused, type ChatImage, type ChatToolStatus, type PreviewFile, type PreviewLayout } from '@antumi/protocol'
 import { useImageUrl } from '../attachment-images'
 import { openFileInBrowser } from '../browser-state'
 import { useBrowserSupported } from '../core-store'
 import { canRevealFile, revealFile } from '../desktop-bridge'
-import { authorizePreview, previewCanRetry, useAgentPreviews, type PreviewAccess } from '../agent-preview'
+import { authorizePreview, useAgentPreviews, type PreviewAccess } from '../agent-preview'
 import { LocalImageViewer } from './ChatMarkdown'
 import { ChatPaths } from './ChatToolCard'
 import { ChatToolIcon } from './ChatToolIcon'
@@ -26,7 +26,7 @@ export function PreviewPermission({ conversationId, path, refresh }: { conversat
   return <p className="chat-preview-note muted">{t('ChatPreview.outside')}{' '}<button type="button" className="link-button" onClick={() => void authorizePreview({ conversationId, path }).then((allowed) => { if (allowed) refresh() })}>{t('ChatPreview.allowFile')}</button></p>
 }
 
-const refused = (file: PreviewSetFile) => file.status === 'denied' || (file.status === 'failed' && !previewCanRetry(file.output))
+const refused = (file: PreviewSetFile) => previewRefused(file)
 
 // Past two rows of thumbnails the rest wait behind the last one, in the viewer.
 const GRID_SHOWN = 8

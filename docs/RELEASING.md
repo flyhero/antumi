@@ -37,7 +37,7 @@ pnpm dist:win    # → packages/desktop/dist/Antumi-<版本>-windows-x64.exe（m
 pnpm dist:linux  # → packages/desktop/dist/Antumi-<版本>-linux-x86_64.AppImage 和 -linux-amd64.deb（只能在 Linux 上打，要有 C++ 编译器和 python3）
 ```
 
-给 WSL 和远程服务器用的 Linux 后端（`resources/linux-backend/`，见 [WSL.md](WSL.md)、[REMOTE.md](REMOTE.md)）要在 Linux 上编，只有 Release 工作流打的包带着；本机 `dist:*` 打出来的没有，设置里也就不出现「运行位置」。
+给 WSL 和远程服务器用的后端包（`resources/linux-backend/`，见 [WSL.md](WSL.md)、[REMOTE.md](REMOTE.md)）：Linux 的要在 Linux 上编，Mac 的由 `pack-mac-backend.mjs` 打，只有 Release 工作流打的包带着；本机 `dist:*` 打出来的没有，设置里也就不出现「运行位置」。
 
 `<版本>` 取自 `packages/desktop/package.json`。耗时约 1–3 分钟。日志里出现 `skipped macOS application code signing … 0 valid identities found` 是正常的：没有 Apple 证书，App 走 ad-hoc 签名。
 
@@ -114,6 +114,8 @@ sed -i '' 's#badge/version-.*-blue#badge/version-X.Y.Z-blue#' README.md README.e
 ```
 
 发版前按 [AGENTS.md 的「Changelog」](../AGENTS.md#changelog) 过一遍条目：超出长度的精简成一两句，意思不变；别的不要改写。
+
+上次发版后市场新上架的第三方插件（看 `flyhero/antumi-plugins` 里 `market/plugins.json` 的提交记录），在版本段落最后加一节 `### 新插件`，每个一行：名称、一句话说明、作者的 GitHub 账号，如 `- Gitea：同步 Gitea 的 Issue。（作者 @cfeeling）`。没有就不写这一节。
 
 桌面端会把更新日志随安装包保存，按实际运行版本取对应段落：更新后首次启动展示前五条摘要，可展开完整说明，也可从「设置 → 更新 → 本次更新」重新打开。首次安装和降级不自动展示；已有安装首次使用这项功能时展示一次。没有对应版本说明的临时测试包不自动展示，「未发布」不会作为已发布说明。
 

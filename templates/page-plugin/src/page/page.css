@@ -1,0 +1,18 @@
+/* The SDK sets the app's colours and fonts on the root element; use them, not fixed colours. */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font, system-ui); }
+main { max-width: 760px; margin: 0 auto; padding: 32px 24px; }
+.title { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.filter { padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.filter:hover { background: var(--fill); }
+.filter[aria-pressed='true'] { background: var(--fill-2); color: var(--text); }
+.filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.list { margin: 0; padding: 0; list-style: none; }
+.row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.main { flex: 1; min-width: 0; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects { color: var(--text-muted); font-size: 12px; }
+.tag { flex: none; color: var(--text-muted); font-size: 12px; }
+.waiting { color: var(--warning); }
+.notice { color: var(--text-muted); }

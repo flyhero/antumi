@@ -13,6 +13,8 @@ import {
   RPC_MAX_FRAME_BYTES,
   mobileMayCall,
   type MobileAccess,
+  webMayCall,
+  webMayHear,
   RpcRequest,
   isRpcMethod,
   rpcSchemas,
@@ -44,6 +46,9 @@ export type Connection = {
   // `revoked` is set the moment its device is removed: the gateway closes the link only once the
   // phone has its last answer, and until then core takes nothing more from it.
   mobile?: { deviceId: string; access: MobileAccess; revoked?: boolean }
+  // A signed-in browser's connection, declared in system.hello by the web gateway: from then on core
+  // holds it to webMayCall and webMayHear. `revoked` once it is signed out: nothing more is taken from it.
+  web?: { deviceId: string; revoked?: boolean }
   // Antumi's MCP server for a locked-down conversation: it may call that conversation's tools and nothing else.
   channelTools?: { conversationId: string }
   // Ends the connection from core's side, as when its phone is revoked.
@@ -102,6 +107,11 @@ function tokenMatches(url: string | undefined, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+// Whether a system.hello says who is calling, which a browser's page may not: its gateway already has.
+function namesClient(params: unknown): boolean {
+  return typeof params === 'object' && params !== null && 'client' in params
+}
+
 // The request's own params failed their schema. A ZodError a handler throws is about data core
 // holds, not what the client sent, so it is logged as an internal error rather than echoed back.
 class InvalidParams {
@@ -151,6 +161,12 @@ export function startRpcServer(options: {
     if (connection.mobile && !mobileMayCall(method, connection.mobile.access)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available on this phone`, 'mobile-not-allowed')
     }
+    if (connection.web?.revoked) {
+      return errorFrame(id, RPC_ERROR.rejected, 'This browser is no longer signed in', 'web-revoked')
+    }
+    if (connection.web && (!webMayCall(method) || (method === 'system.hello' && namesClient(params)))) {
+      return errorFrame(id, RPC_ERROR.rejected, `${method} is not available in a browser`, 'web-not-allowed')
+    }
     if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')
     }
@@ -199,6 +215,7 @@ export function startRpcServer(options: {
       usageKinds: new Set(LEGACY_USAGE_WINDOW_KINDS),
       notify: (name, params) => {
         if (connection.mobile && (connection.mobile.revoked || !MOBILE_NOTIFICATIONS.has(name))) return
+        if (connection.web && (connection.web.revoked || !webMayHear(name))) return
         if (connection.channelTools) return
         const frame = JSON.stringify({ jsonrpc: '2.0', method: name, params })
         if (connection.mobile && Buffer.byteLength(frame) > MAX_FRAME_BYTES) return

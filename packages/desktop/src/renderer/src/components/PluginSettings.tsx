@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import type { PluginInfo, PluginMarket, PluginMarketEntry, RecommendedPlugin } from '@antumi/protocol'
-import { perform, receivePlugins, setChatSettings, useCore } from '../core-store'
+import { perform, receivePlugins, receivePluginsState, setChatSettings, useCore } from '../core-store'
 import { pickPlugin } from '../desktop-bridge'
 import { t } from '../i18n'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
@@ -11,6 +11,7 @@ import { installDevAfterReview, installFromMarket } from './PluginAccessConfirm'
 import { PluginInstalledRow } from './PluginInstalledRow'
 import { PluginInstallDialog } from './PluginInstallDialog'
 import { PluginMarketDialog } from './PluginMarketDialog'
+import { PluginRecordsUnreadable } from './PluginRecordsUnreadable'
 import { PluginRecommendedDialog } from './PluginRecommendedDialog'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 
@@ -30,6 +31,9 @@ export function PluginSettings() {
   const devMode = useCore((state) => state.chatSettings?.pluginDeveloperMode ?? false) && devSupported
   // Kept by the store, which loads them on connect and follows plugins.changed.
   const plugins = useCore((state) => state.plugins)
+  const unreadable = useCore((state) => state.pluginsState?.unreadable)
+  const allOffSupported = rpc?.features.includes('plugin-all-off') ?? false
+  const allOff = useCore((state) => state.pluginsState?.allOff ?? false)
   const pets = usePetLibrary().state.installed
   const [recommended, setRecommended] = useState<RecommendedPlugin[]>([])
   const [market, setMarket] = useState<PluginMarket | null>(null)
@@ -84,6 +88,8 @@ export function PluginSettings() {
   const updates = updatesAvailable(plugins ?? [])
   const listed = new Set(recommended.map((entry) => entry.id))
 
+  if (unreadable) return <div className="plugin-settings"><PluginRecordsUnreadable unreadable={unreadable} /></div>
+
   return (
     <div className="plugin-settings">
       <p className="settings-note">{t('PluginSettings.notAgentPlugins')}</p>
@@ -100,6 +106,9 @@ export function PluginSettings() {
           label={t('PluginSettings.installFromElsewhere')}
           description={t('PluginSettings.installOtherDescription')}
           control={() => <button type="button" className="button" aria-haspopup="dialog" disabled={busy} onClick={() => setBrowsing('install')}>{t('PluginSettings.installButton')}</button>} />
+        {allOffSupported && <SettingsRow label={t('PluginSettings.allOff')} description={t('PluginSettings.allOffDescription')} control={(labelId) => <Toggle labelId={labelId} checked={allOff} disabled={busy} onChange={(off) => {
+          void run((connection) => connection.call('plugins.setAllOff', { off }).then((state) => { receivePluginsState(state); return state }), off ? t('PluginSettings.allTurnedOff') : t('PluginSettings.allTurnedOn'))
+        }} />} />}
         {devSupported && <SettingsRow label={t('PluginDev.switch')} description={t('PluginDev.switchDescription')} control={(labelId) => <Toggle labelId={labelId} checked={devMode} disabled={busy} onChange={(on) => { void setChatSettings({ pluginDeveloperMode: on }) }} />} />}
         {devMode && <SettingsRow
           label={t('PluginDev.load')}

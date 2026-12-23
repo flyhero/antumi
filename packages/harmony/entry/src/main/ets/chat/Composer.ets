@@ -1,8 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from '../common/Theme';
 import { Chip, TypeSize } from '../common/Ui';
-import { MOTION_KEY, dockIn } from '../common/Motion';
-import { ChatImageView } from '../common/ChatImageView';
+import { dockIn } from '../common/Motion';
 import { ComposerPickList } from '../common/ComposerPickList';
 import { sessionFor } from '../common/SessionPage';
 import { ChatImage, ChatModel, StageState, latestState } from '../model/chat';
@@ -18,12 +17,12 @@ import { say } from '../model/words';
 import { CallTargets, Session } from '../session/session';
 import { LOCKED_KEY } from '../platform/AppLock';
 import { confirmTap, tap } from '../platform/Haptics';
-import { PickedPhoto, pickPhotos } from '../platform/PhotoPicker';
 import { pickFiles, readPickedFile } from '../platform/DocumentPicker';
 import { MAX_CHAT_FILES, MAX_FILE_BYTES, UploadedFile, fileRoom } from '../model/uploaded-files';
 import { PickedFile } from '../model/new-attachments';
 import { FileCard, attachmentChoices } from '../common/FileCard';
 import { ChoiceList, sheetOptions } from '../common/Sheet';
+import { PictureStrip, RoundButton, SendButton, sendUpPhotos } from './ComposerParts';
 import { OptionsSheet, chatOptionsLocks, chatShownOptions } from './OptionsSheet';
 
 interface OptionChip {
@@ -45,7 +44,6 @@ const CHIP_SHARE = 0.42;
 @Component
 export struct Composer {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
-  @StorageProp(MOTION_KEY) motion: boolean = true;
   @StorageProp(LOCKED_KEY) locked: boolean = false;
   @Prop version: number = 0;
   @Link draft: string;
@@ -215,22 +213,13 @@ export struct Composer {
     setTimeout(() => this.controller.caretPosition(placed.caret), 0);
   }
 
-  // Up to ten pictures a message, as core takes; each goes up as soon as it is picked.
-  private async addPhotos(): Promise<void> {
+  private addPhotos(): void {
     tap();
-    const room = 10 - this.draftImages.length;
-    if (room <= 0) return;
-    const photos = await pickPhotos(room);
-    for (const photo of photos) {
-      this.uploading += 1;
-      this.upload(photo);
-    }
-  }
-
-  private async upload(photo: PickedPhoto): Promise<void> {
-    const uploaded = await this.live().uploadImage(photo.bytes, photo.width, photo.height);
-    this.uploading -= 1;
-    if (uploaded !== null) this.draftImages = this.draftImages.concat([uploaded]);
+    sendUpPhotos(this.live(), this.draftImages.length, (change: number) => {
+      this.uploading += change;
+    }, (image: ChatImage) => {
+      this.draftImages = this.draftImages.concat([image]);
+    });
   }
 
   private removeImage(id: string): void {
@@ -299,67 +288,27 @@ export struct Composer {
   }
 
   @Builder
-  Round(icon: Resource, label: Resource, action: () => void) {
-    Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(icon)
-        .fontSize(20)
-        .fontColor([this.colors.textMuted])
-    }
-    .width(36)
-    .height(36)
-    .backgroundColor(Color.Transparent)
-    .accessibilityText(label)
-    .clickEffect(this.motion ? { level: ClickEffectLevel.LIGHT } : null)
-    .onClick(action)
-  }
-
-  @Builder
   Plus() {
-    this.Round($r('sys.symbol.plus'), this.live().filesSupported() ? $r('app.string.add_attachment') : $r('app.string.add_image'), () => {
-      this.add();
-    })
+    RoundButton({ icon: $r('sys.symbol.plus'), label: this.live().filesSupported() ? say('add_attachment') : say('add_image'), onTap: () => this.add() })
   }
 
   @Builder
   OptionsButton() {
-    this.Round($r('sys.symbol.slider_horizontal_2_square'), $r('app.string.options'), () => {
+    RoundButton({ icon: $r('sys.symbol.slider_horizontal_2_square'), label: say('options'), onTap: () => {
       tap();
       this.openOptions();
-    })
+    } })
   }
 
   @Builder
   SendButton() {
-    if (this.stops()) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.square_fill'))
-          .fontSize(12)
-          .fontColor([this.colors.text])
-      }
-      .width(36)
-      .height(36)
-      .backgroundColor(this.colors.raised)
-      .clickEffect(this.motion ? { level: ClickEffectLevel.LIGHT } : null)
-      .accessibilityText($r('app.string.stop'))
-      .onClick(() => {
+    SendButton({
+      stops: this.stops(), ready: this.canSend(), onSend: () => this.send(),
+      onStop: () => {
         confirmTap();
         this.live().interrupt(this.conversationId);
-      })
-    } else {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.arrow_up'))
-          .fontSize(18)
-          .fontColor([this.canSend() ? this.colors.accentText : this.colors.text3])
-          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.motion && this.canSend() ? 1 : -1)
       }
-      .width(36)
-      .height(36)
-      .accessibilityText($r('app.string.send'))
-      .clickEffect(this.motion ? { level: ClickEffectLevel.LIGHT } : null)
-      .enabled(this.canSend())
-      .backgroundColor(this.canSend() ? this.colors.accent : this.colors.sunken)
-      .onClick(() => this.send())
-    }
+    })
   }
 
   @Builder
@@ -385,43 +334,6 @@ export struct Composer {
     .width('100%')
     .padding({ left: Space.inset, right: Space.inset, top: Space.xs, bottom: Space.xxl })
     .backgroundColor(this.colors.bg)
-  }
-
-  @Builder
-  Pictures() {
-    Flex({ wrap: FlexWrap.Wrap }) {
-      ForEach(this.draftImages, (picture: ChatImage) => {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          ChatImageView({ picture: picture, longSide: 56, session: this.live() })
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(10)
-              .fontColor([this.colors.bg])
-          }
-          .width(20)
-          .height(20)
-          .backgroundColor(this.colors.text)
-          .accessibilityText($r('app.string.remove_image'))
-          .onClick(() => this.removeImage(picture.id))
-        }
-        .margin({ right: Space.sm, bottom: Space.xs })
-      }, (picture: ChatImage) => picture.id)
-      if (this.uploading > 0) {
-        Column() {
-          LoadingProgress()
-            .width(24)
-            .height(24)
-            .color(this.colors.textMuted)
-        }
-        .width(56)
-        .height(56)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(Radius.md)
-        .backgroundColor(this.colors.raised)
-        .accessibilityText($r('app.string.uploading'))
-      }
-    }
-    .width('100%')
   }
 
   @Builder
@@ -499,7 +411,7 @@ export struct Composer {
       }
       Column({ space: this.shape() === 'pill' ? 0 : Space.sm }) {
         if (this.shape() === 'box' && (this.draftImages.length > 0 || this.uploading > 0)) {
-          this.Pictures()
+          PictureStrip({ pictures: this.draftImages, uploading: this.uploading > 0, session: this.live(), onRemove: (id: string) => this.removeImage(id) })
         }
         if (this.shape() === 'box' && this.draftFiles.length > 0) {
           this.Files()

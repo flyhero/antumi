@@ -1,7 +1,7 @@
 import type { RemoteBackend, SshBackendProblem, SshStartupStage } from '../../shared/backend-location'
 import type { BackendElsewhere, BackendFiles } from '../linux-backend/backend-elsewhere'
 import { BackendLink } from '../linux-backend/backend-link'
-import type { LinuxArch } from '../linux-backend/bundled-archive'
+import type { RemotePlatform } from '../linux-backend/bundled-archive'
 import type { LinuxBackendArchive } from '../linux-backend/linux-backend'
 import type { FetchNode } from '../linux-backend/managed-node'
 import { BackendSession, type BackendSessionParts } from '../linux-backend/backend-session'
@@ -15,7 +15,7 @@ import { sshFiles } from './ssh-files'
 export type SshSessionOptions = {
   destination: string
   version: string
-  archive(arch: LinuxArch): Promise<LinuxBackendArchive | null>
+  archive(platform: RemotePlatform): Promise<LinuxBackendArchive | null>
   host: SshHost
   fetchNode?: FetchNode | null
   allowSharedStorage?: boolean

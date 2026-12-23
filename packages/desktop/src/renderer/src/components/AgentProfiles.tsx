@@ -15,7 +15,7 @@ import { agentAvatarMotion } from '../avatar-motion'
 import { useJustFinished } from '../chat-motion'
 import { usePinnedAgentStatus } from '../pinned-agent-status'
 import { AgentAvatar } from './AgentAvatar'
-import { AgentIcon, ArchiveIcon, ChannelPlatformIcon, ChatIcon, CheckIcon, ChevronDownIcon, CommentAddIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon, TrashIcon } from './icons'
+import { AgentIcon, ArchiveIcon, ChannelPlatformIcon, ChatIcon, CheckIcon, ChevronDownIcon, CommentAddIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, ImageIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon, TrashIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { DiscussionPresetsView } from './DiscussionPresets'
 import { SquadsView } from './Squads'
@@ -35,6 +35,7 @@ import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { ALL_GROUPS, UNGROUPED, currentGroupFilter, groupOf, inGroupFilter, type GroupFilter } from '../agent-groups'
 import { AgentGroupBar, MoveToGroupMenu, menuBelow } from './AgentGroups'
+import { AgentPosterDialog } from './PosterDialog'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import './agent-profiles.css'
 
@@ -137,6 +138,7 @@ function ProfilesView() {
   const [moving, setMoving] = useState<{ at: MenuPoint; trigger: HTMLElement; ids: string[]; current?: string | null; batch: boolean } | null>(null)
   // A card's ⋯ menu: what a card does less often, so its row of buttons stays one row.
   const [cardMenu, setCardMenu] = useState<{ at: MenuPoint; trigger: HTMLElement; item: AgentProfile } | null>(null)
+  const [poster, setPoster] = useState<AgentProfile | null>(null)
   const stopSelecting = () => { setSelecting(false); setChosen([]) }
   // What a batch import did, said for a few seconds above the list.
   const [notice, setNotice] = useState<string | null>(null)
@@ -271,10 +273,11 @@ function ProfilesView() {
   // The card that starts a new agent, there even before the first one.
   const newCard = tab === 'active' && !searching && !selecting
   return <section className="worktrees-page agents-page agent-profiles-page" data-editing={editing || undefined} aria-label={t('AgentProfiles.roles')}>
-    <AgentsPageHeader title={editing ? t(profile ? 'AgentProfiles.configure' : 'AgentProfiles.create') : t('AgentProfiles.roles')}
-      description={editing && !profile ? t('AgentProfiles.createSubtitle') : undefined}
-      back={!editing ? undefined : profile || copyFrom ? { label: t('AgentProfiles.back'), onClick: leave } : { label: t('AgentProfiles.restart'), labelled: true, onClick: restart }}
-      actions={view === 'list' && <div className="agent-profiles-actions"><button type="button" className="button" onClick={openImport}><DocumentIcon />{t('AgentMarkdown.importButton')}</button><button type="button" className="button primary" onClick={create}><PlusIcon />{t('AgentProfiles.create')}</button></div>} />
+    {/* A saved agent's header is its own, drawn by the editor from what its form holds now. */}
+    {!(editing && profile) && <AgentsPageHeader title={t(editing ? 'AgentProfiles.create' : 'AgentProfiles.roles')}
+      description={editing ? t('AgentProfiles.createSubtitle') : undefined}
+      back={!editing ? undefined : copyFrom ? { label: t('AgentProfiles.back'), onClick: leave } : { label: t('AgentProfiles.restart'), labelled: true, onClick: restart }}
+      actions={view === 'list' && <div className="agent-profiles-actions"><button type="button" className="button" onClick={openImport}><DocumentIcon />{t('AgentMarkdown.importButton')}</button><button type="button" className="button primary" data-tour-target="new-agent" onClick={create}><PlusIcon />{t('AgentProfiles.create')}</button></div>} />}
     {editing ? <AgentProfileEditor key={editorKey} profile={profile} seed={seed} template={template} copyFrom={copyFrom} imported={imported} drafted={drafted} groupId={newGroupId} draftKey={imported ? PROFILE_IMPORT_DRAFT_KEY : drafted ? PROFILE_DRAFTED_KEY : undefined} initialSection={section} onCancel={leave} onSaved={showSaved} /> : <section className="agent-profiles-section" aria-label={t('AgentProfiles.roles')}>
       <div className="squads-tabs">
         <span id={tabsId} className="visually-hidden">{t('RoutinesSection.show')}</span>
@@ -301,7 +304,7 @@ function ProfilesView() {
             <span className="squad-card-members">{item.archivedAt !== null && <span className="squad-card-member">{t('ConversationList.archived')}</span>}{filter === ALL_GROUPS && groupOf(item, groups) && <span className="squad-card-member agent-profile-group"><FolderIcon />{groups.find((group) => group.id === item.groupId)?.name}</span>}{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
               {!forChannels(item) && agentMode(item) === 'bypass' && <span className="squad-card-member agent-profile-allowed">{t('ChatPlan.allowEverything')}</span>}
               {coordinates(item) && <span className="squad-card-member">{t('AgentCoordinator.coordinates')}</span>}
-              {allowsChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('AgentProfiles.audienceChannels')}</span>}
+              {forChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('ProfileEditor.platformOnly')}</span>}
               {channels.filter((channel) => channel.profileId === item.id).map((channel) => <span key={channel.id} className="squad-card-member agent-profile-channel" title={t('AgentChannels.onPlatform', { platform: channelPlatform(channel.platform).label, state: channelStateText(channel) })}>
                 <span className="agent-channel-dot" data-state={channel.enabled ? channel.state : 'off'} aria-hidden="true" /><ChannelPlatformIcon platform={channel.platform} />{channelPlatform(channel.platform).label}</span>)}</span>
             <span className="agent-profile-engine" title={[agentLabel(item.agent), item.model].filter(Boolean).join(' · ')}><AgentIcon agent={item.agent} /><span>{[agentLabel(item.agent), item.model].filter(Boolean).join(' · ')}</span></span>
@@ -327,12 +330,14 @@ function ProfilesView() {
     {cardMenu && <ContextMenu at={cardMenu.at} align="end" trigger={cardMenu.trigger} label={t('AgentProfiles.moreActions')} onClose={() => setCardMenu(null)}>
       {groupsSupported && <MenuItem label={t('AgentGroups.moveTo')} icon={<FolderIcon />} onSelect={() => { const { trigger, item } = cardMenu; setCardMenu(null); setMoving({ at: menuBelow(trigger), trigger, ids: [item.id], current: groupOf(item, groups), batch: false }) }} />}
       <MenuItem label={t('AgentMarkdown.exportButton')} icon={<DownloadIcon />} onSelect={() => { setCardMenu(null); downloadAgentProfileMarkdown(cardMenu.item) }} />
+      <MenuItem label={t('Poster.make')} icon={<ImageIcon />} onSelect={() => { setCardMenu(null); setPoster(cardMenu.item) }} />
       {(cardMenu.item.archivedAt === null || canDelete) && <>
         <div className="menu-separator" role="separator" />
         {cardMenu.item.archivedAt === null && <MenuItem label={t('AgentProfiles.archive')} icon={<ArchiveIcon />} disabled={busy} onSelect={() => { setCardMenu(null); void archive(cardMenu.item) }} />}
         {canDelete && (cardMenu.item.archivedAt !== null || canDeleteActive) && <MenuItem label={t('AgentProfiles.delete')} icon={<TrashIcon />} danger disabled={busy} onSelect={() => { setCardMenu(null); void deleteProfile(cardMenu.item) }} />}
       </>}
     </ContextMenu>}
+    {poster && <AgentPosterDialog profile={poster} onClose={() => setPoster(null)} />}
     {moving && <MoveToGroupMenu at={moving.at} trigger={moving.trigger} ids={moving.ids} current={moving.current} onClose={() => setMoving(null)} onMoved={moving.batch ? stopSelecting : undefined} />}
     {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onBatchImported={batchImported} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
   </section>

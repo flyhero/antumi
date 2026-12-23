@@ -173,7 +173,7 @@ export class CcSwitchImport {
       if (error instanceof Rejection) throw error
       throw new Rejection('cc-switch-read-failed', '无法读取 CC Switch 数据，请检查目录和文件格式')
     }
-    if (rows.length > LIMIT) throw new Rejection('cc-switch-read-failed', 'CC Switch 服务商超过 500 个，请先减少条目再导入')
+    if (rows.length > LIMIT) throw new Rejection('cc-switch-read-failed', 'CC Switch 模型服务商超过 500 个，请先减少条目再导入')
     for (const [token, snapshot] of this.snapshots) if (this.now() - snapshot.at > TTL) this.snapshots.delete(token)
     if (this.snapshots.size >= 5) this.snapshots.delete(this.snapshots.keys().next().value ?? '')
     const entries = rows.map(normalize)

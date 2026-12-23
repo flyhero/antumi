@@ -1,0 +1,73 @@
+.bridge-welcome.modal {
+  width: min(448px, calc(100vw - 32px));
+  overflow: auto;
+  text-align: center;
+}
+.bridge-welcome::backdrop { backdrop-filter: blur(5px); }
+.bridge-welcome .modal-body { padding: 0; gap: 0; }
+.bridge-welcome .modal-close {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  right: 12px;
+  margin: 0;
+  background: color-mix(in srgb, var(--surface) 64%, transparent);
+  border-radius: 50%;
+}
+.bridge-welcome .modal-close:hover { background: var(--surface); }
+.bridge-welcome h2 { font-size: 22px; margin: 0; }
+.bridge-letter { display: grid; grid-template-rows: 1fr; }
+.bridge-letter > div { overflow: hidden; padding: 0 24px; }
+.bridge-letter .sponsor-description { margin: 12px 0 20px; white-space: pre-line; line-height: 1.75; }
+.bridge-letter h3 { margin: 0 0 14px; display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.bridge-letter h3::before, .bridge-letter h3::after { content: ''; height: 1px; background: var(--border-2); flex: 1; }
+.bridge-letter h3 svg { width: 16px; fill: currentColor; color: var(--project-red); }
+.bridge-letter .sponsor-codes { max-width: 316px; margin: 0 auto 20px; gap: 24px; }
+.bridge-letter .sponsor-codes img { border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: 8px; color-scheme: light; background: var(--surface); }
+.bridge-letter .button { width: 100%; min-height: 40px; }
+.bridge-letter .button svg, .bridge-welcome .modal-close svg { width: 16px; height: 16px; }
+.bridge-letter small { display: block; color: var(--text-muted); margin: 12px 0 22px; font-size: 12px; }
+.bridge-sky {
+  color: var(--project-blue);
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 63%, var(--surface), transparent 55%),
+    linear-gradient(color-mix(in srgb, currentColor 18%, var(--surface)), var(--surface));
+}
+.bridge-sky svg { display: block; width: 100%; }
+.bridge-sky image, .bridge-ripple { transform-origin: center; transform-box: fill-box; }
+.bridge-ripple, .bridge-signal, .bridge-sparks path { opacity: 0; }
+.bridge-signal { stroke-width: 5px; stroke-dasharray: 8 100; stroke: var(--info); }
+.bridge-sparks { fill: currentColor; }
+.bridge-sparks path:nth-child(3n) { fill: var(--project-yellow); }
+.bridge-sparks path:nth-child(3n + 2) { fill: var(--project-teal); }
+.bridge-sparks path:nth-child(7n + 1) { fill: var(--project-red); }
+@media (max-height: 700px) {
+  .bridge-sky svg { max-height: 120px; }
+  .bridge-letter .sponsor-codes { max-width: 276px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bridge-phone { animation: bridge-arrive .58s both; }
+  .bridge-computer { --from: 34px; animation: bridge-arrive .58s both; }
+  .bridge-signal { animation: bridge-transmit .7s .32s both; }
+  .bridge-sky image { animation: bridge-light 1.48s both; }
+  .bridge-ripple { animation: bridge-ripple 1s .94s both; }
+  .bridge-sparks path { animation: bridge-scatter 1.1s .94s ease-out both; }
+  .bridge-sparks path:nth-child(even) { animation-delay: 1.03s; }
+  .bridge-welcome h2 { animation: bridge-arrive .45s 1s both; --from: 0px; }
+  .bridge-sky { animation: bridge-shrink .78s 1.45s ease both; }
+  .bridge-sky svg { animation: bridge-zoom .78s 1.45s ease both; }
+  .bridge-letter { animation: bridge-reveal .78s 1.45s ease both; }
+  .bridge-letter:focus-within { animation: none; }
+}
+@keyframes bridge-arrive { from { opacity: 0; transform: translateX(var(--from, -34px)); } }
+@keyframes bridge-transmit { from { stroke-dashoffset: 8; opacity: 1; } 90% { opacity: 1; } to { stroke-dashoffset: -100; } }
+@keyframes bridge-light {
+  0%, 55% { transform: scale(.73); opacity: .48; filter: grayscale(1); }
+  76% { transform: scale(1.17); filter: grayscale(0); }
+  90% { transform: scale(.95); }
+}
+@keyframes bridge-ripple { from { opacity: .8; transform: scale(.35); } to { opacity: 0; transform: scale(1.65); } }
+@keyframes bridge-scatter { from { transform: translate(0, 0); } 25% { opacity: 1; } to { opacity: 0; } }
+@keyframes bridge-shrink { from { padding: 44px 0 36px; } }
+@keyframes bridge-zoom { from { transform: scale(1.17); } }
+@keyframes bridge-reveal { from { grid-template-rows: 0fr; opacity: 0; } 35% { opacity: 0; } }

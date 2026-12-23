@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { getItemAsync, setItemAsync } from 'expo-secure-store'
-import { dropDrafts, loadComputers, loadSettings, readDrafts, saveComputers, writeDrafts } from './storage'
+import { Discussion } from '@antumi/protocol'
+import { dropDrafts, loadComputers, loadSettings, readCache, readDrafts, saveComputers, writeCache, writeDrafts } from './storage'
 
 const files = new Map<string, string>()
 
@@ -94,4 +95,20 @@ it('persists drafts per computer, removes the file when empty or dropped, and fa
 
   dropDrafts('computer-b')
   expect(files.has('/doc/drafts-computer-b.json')).toBe(false)
+})
+
+it('keeps group chats with the lists, and reads a cache written before it had them', async () => {
+  const parse = { conversation: () => null, item: () => null, discussion: (raw: unknown) => Discussion.safeParse(raw).data ?? null }
+  const ids = [crypto.randomUUID(), crypto.randomUUID()]
+  const discussion = Discussion.parse({
+    id: crypto.randomUUID(), title: 'Talk', topic: 'Which one?', projectPaths: [], chairId: ids[0], maxRounds: 3, anonymous: false, state: 'paused', step: null,
+    members: ids.map((id) => ({ id, agent: 'claude', name: 'Ann', role: '', model: null, effort: null, conversationId: crypto.randomUUID(), status: 'idle' })),
+    round: 1, lastRound: 3, pinnedAt: null, createdAt: 1, updatedAt: 1
+  })
+  await writeCache('pc', [], {}, [], [discussion])
+  expect((await readCache('pc', parse)).discussions).toEqual([discussion])
+  files.set('/doc/cache-pc.json', JSON.stringify({ conversations: [], chats: {} }))
+  expect(await readCache('pc', parse)).toEqual({ conversations: [], chats: {}, discussions: [] })
+  files.set('/doc/cache-pc.json', JSON.stringify({ conversations: [], chats: {}, discussions: [{ id: 'other' }, discussion] }))
+  expect((await readCache('pc', parse)).discussions).toEqual([discussion])
 })

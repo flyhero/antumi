@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import {
+  isPluginToolsServer,
   AgentProfileFields,
   ChatCommandFields,
   ConfigTransferBundle,
@@ -238,7 +239,7 @@ export class ConfigTransferService {
     const chatCommands = wanted.has('chatCommands') ? this.deps.chatCommands.list().map((command): ConfigTransferChatCommand => ({ sourceId: command.id, fields: ChatCommandFields.parse(command) })) : []
     const modelProviders = wanted.has('modelProviders') ? this.deps.providers.list().map((provider): ConfigTransferModelProvider => {
       const headers = Object.keys(provider.headers ?? {})
-      if (headers.length) notes.push({ code: 'credential-missing', message: `服务商的 ${headers.length} 项请求头只带走名称，值留在本机，导入后请重新填写。` })
+      if (headers.length) notes.push({ code: 'credential-missing', message: `模型服务商的 ${headers.length} 项请求头只带走名称，值留在本机，导入后请重新填写。` })
       return {
         sourceId: provider.id,
         name: provider.name,
@@ -251,11 +252,12 @@ export class ConfigTransferService {
         smallModel: provider.smallModel,
         agents: provider.agents,
         headers,
+        codexWebSocket: provider.codexWebSocket,
         smallJobs: provider.smallJobs,
         newApiThreshold: provider.newApiThreshold
       }
     }) : []
-    const mcpServers = wanted.has('mcpServers') ? this.deps.mcp.list().map((server): ConfigTransferMcpServer => {
+    const mcpServers = wanted.has('mcpServers') ? this.deps.mcp.list().filter((server) => !isPluginToolsServer(server)).map((server): ConfigTransferMcpServer => {
       const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
       if (keys.length) notes.push({ code: 'credential-missing', message: `MCP 服务器「${server.name}」的 ${keys.length} 项环境变量或请求头的值不会写入文件，导入后请重新填写。` })
       return serverExportFields(server)
@@ -415,11 +417,11 @@ export class ConfigTransferService {
         providerTargets.set(provider.sourceId, saved.id)
         if (match.action === 'conflict') kept('modelProviders', provider.sourceId, provider.name, match)
         result.imported.push({ category: 'modelProviders', sourceId: provider.sourceId, targetId: saved.id, action: previous ? 'updated' : 'created' })
-        if (!saved.hasKey) note('credential-missing', '服务商需要在这台电脑上重新填写 API Key。')
-        else if (previous && !sameAddress) note('credential-missing', '服务商的地址变了，需要重新填写 API Key。')
-        else if (previous) note('credential-preserved', '服务商沿用这台电脑上已保存的 API Key。')
+        if (!saved.hasKey) note('credential-missing', '模型服务商需要在这台电脑上重新填写 API Key。')
+        else if (previous && !sameAddress) note('credential-missing', '模型服务商的地址变了，需要重新填写 API Key。')
+        else if (previous) note('credential-preserved', '模型服务商沿用这台电脑上已保存的 API Key。')
         const missingHeaders = missingHeaderCount(provider.headers, sameAddress ? previous?.headers : undefined)
-        if (missingHeaders > 0) note('credential-missing', `服务商有 ${missingHeaders} 项请求头需要在这台电脑上填写。`)
+        if (missingHeaders > 0) note('credential-missing', `模型服务商有 ${missingHeaders} 项请求头需要在这台电脑上填写。`)
       } catch (error) {
         result.failed.push({ category: 'modelProviders', sourceId: provider.sourceId, name: provider.name, error: failure(error) })
       }
@@ -746,7 +748,7 @@ export class ConfigTransferService {
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
       if (target?.hasKey && sameAddress) notes.push({ code: 'credential-preserved', message: '沿用这台电脑上已保存的 API Key。' })
-      else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
+      else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '模型服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
       else notes.push({ code: 'credential-missing', message: 'API Key 不会随配置文件过来，导入后要在这台电脑上填写。' })
     }
     if (category === 'mcpServers') {
@@ -766,7 +768,7 @@ export class ConfigTransferService {
       const entry = bundle[category].find((each) => each.sourceId === sourceId)
       const fullAccess = entry?.fields.members.filter((member) => (member.permissionMode === 'bypass' || member.permissionMode === 'fullAccess' || member.permissionMode === 'danger-full-access')).length ?? 0
       if (fullAccess > 0) notes.push({ code: 'permission-change', message: `导入此配置后，${fullAccess} 名成员的权限模式将设为「完全访问」。` })
-      notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
+      notes.push({ code: 'dependency-missing', message: '成员的智能体和模型服务商会对应到本机的条目；找不到的会留空。' })
     }
     return notes
   }
@@ -774,7 +776,7 @@ export class ConfigTransferService {
   // What the file's structure says stays on this computer; said once for the whole import.
   private staticNotes(bundle: Bundle): ConfigTransferNote[] {
     const notes: ConfigTransferNote[] = []
-    if (bundle.modelProviders.length) notes.push({ code: 'credential-missing', message: 'API Key 和请求头的值留在原来的电脑上；地址没变的同名服务商会沿用本机已有的值。' })
+    if (bundle.modelProviders.length) notes.push({ code: 'credential-missing', message: 'API Key 和请求头的值留在原来的电脑上；地址没变的同名模型服务商会沿用本机已有的值。' })
     if (bundle.mcpServers.length) notes.push({ code: 'credential-missing', message: 'MCP 的环境变量和请求头的值留在原来的电脑上；命令或地址没变的同名服务器会沿用本机已有的值。' })
     return notes
   }
@@ -812,7 +814,7 @@ export class ConfigTransferService {
     if (modelProvider) {
       const resolved = this.dependencyId('modelProviders', providers, local, modelProvider)
       if (resolved) modelProvider = resolved
-      else { modelProvider = null; note('dependency-missing', '智能体的服务商没有对应条目，已改为自带账号。') }
+      else { modelProvider = null; note('dependency-missing', '智能体的模型服务商没有对应条目，已改为自带账号。') }
     }
     let mcpServers = source.mcpServers
     if (mcpServers?.length) {
@@ -850,7 +852,7 @@ export class ConfigTransferService {
       const profileId = member.profileId ? this.dependencyId('agents', agents, local, member.profileId) : undefined
       if (member.profileId && !profileId) note('dependency-missing', '团队的成员没有对应智能体，已改为独立成员。')
       const modelProvider = member.modelProvider ? this.dependencyId('modelProviders', providers, local, member.modelProvider) : undefined
-      if (member.modelProvider && !modelProvider) note('dependency-missing', '团队成员的服务商没有对应条目，已改为自带账号。')
+      if (member.modelProvider && !modelProvider) note('dependency-missing', '团队成员的模型服务商没有对应条目，已改为自带账号。')
       return {
         id: member.id,
         name: member.name,
@@ -880,7 +882,7 @@ export class ConfigTransferService {
         const profileId = member.profileId ? this.dependencyId('agents', agents, local, member.profileId) : undefined
         if (member.profileId && !profileId) note('dependency-missing', '群聊配置的成员没有对应智能体，已改为独立成员。')
         const modelProvider = member.modelProvider ? this.dependencyId('modelProviders', providers, local, member.modelProvider) : undefined
-        if (member.modelProvider && !modelProvider) note('dependency-missing', '群聊配置的成员服务商没有对应条目，已改为自带账号。')
+        if (member.modelProvider && !modelProvider) note('dependency-missing', '群聊配置的成员模型服务商没有对应条目，已改为自带账号。')
         return {
           agent: member.agent,
           name: member.name,
@@ -954,6 +956,7 @@ function providerInput(provider: ConfigTransferModelProvider, id: string | null,
     apiKey: null,
     // Left out keeps this home's headers; cleared where the address changed. Names travel only.
     headers: previous ? undefined : {},
+    codexWebSocket: provider.codexWebSocket,
     smallJobs: provider.smallJobs,
     newApiThreshold: provider.newApiThreshold
   }

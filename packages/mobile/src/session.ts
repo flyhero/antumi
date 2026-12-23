@@ -9,12 +9,13 @@ import {
   AgentKind,
   ChatItem,
   Conversation,
+  Discussion,
   MAX_ATTACHMENT_BYTES,
   MAX_CHAT_FILES,
   MAX_CHAT_IMAGES,
   RPC_ERROR,
   RpcError,
-  usageAccount, USAGE_WINDOW_KINDS,
+  usageAccount, USAGE_WINDOW_KINDS, type MobileAccounts,
   appendChatText,
   conversationAlert,
   conversationAsking,
@@ -39,6 +40,7 @@ import {
   type ChatReference,
   type MobileAccess,
   type MobileHello,
+  type MobilePreviewRef,
   type ProjectColor,
   type RoutineSummary,
   type RpcMethod,
@@ -48,9 +50,12 @@ import {
   type TaskCall,
   type TodoGroup,
   type ModelProvider,
+  type WebScanRequest,
   AGENT_KINDS, agentReadiness, isLocked
 } from '@antumi/protocol'
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
+import { fromBase64, toBase64 } from './base64'
+import { attachDiscussions, clearDiscussions, conversationRoute, refreshDiscussions, showCachedDiscussions, useDiscussions } from './discussions'
 import { clock, t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
 import { androidNotices, backgroundService, computerNotices, networkChanges, networkNow, scheduleLink, type NetworkSnapshot } from './android-connection'
@@ -61,7 +66,7 @@ import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaProviders } from './quota-text'
-import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
+import { quotaNotices, forgetPush, isOnScreen, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
 import { applyLook } from './theme'
 import { computerLabel, dropCache, dropDrafts, loadComputers, loadSettings, phoneKey, readCache, readDrafts, saveComputers, saveSettings, writeCache, writeDrafts, type Computer, type ProjectFilterTab, type Settings } from './storage'
@@ -104,6 +109,8 @@ type State = {
   disabledAgents: readonly AgentKind[] | undefined
   // Each agent's usage limits on this computer; null until it says, or when it cannot.
   usage: AgentUsage[] | null
+  // Each agent's accounts on this computer (mobile-accounts); null until it says, or where it cannot.
+  accounts: MobileAccounts | null
   // The computer's saved agents (agent-mobile); null until it says, or where it cannot.
   agents: AgentProfile[] | null
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
@@ -132,6 +139,7 @@ export const useSession = create<State>()(() => ({
   projectColors: {},
   disabledAgents: undefined,
   usage: null,
+  accounts: null,
   agents: null,
   drafts: {},
   deliveries: {},
@@ -647,7 +655,7 @@ async function openNotification(): Promise<void> {
       const conversation = found
       useSession.setState((s) => s.conversations[conversation.id] ? {} : { conversations: { ...s.conversations, [conversation.id]: conversation } })
       reset({ name: 'conversations' })
-      push({ name: 'chat', id: conversation.id })
+      push(conversationRoute(conversation.id))
     }
   } catch (error) {
     if (routeTarget === target && link === connection) {
@@ -877,9 +885,11 @@ async function showCached(computerKey: string, owner: number): Promise<void> {
   const restore = draftRestore
   const cachePromise = readCache(computerKey, {
     conversation: (raw) => Conversation.safeParse(raw).data ?? null,
-    item: (raw) => ChatItem.safeParse(raw).data ?? null
+    item: (raw) => ChatItem.safeParse(raw).data ?? null,
+    discussion: (raw) => Discussion.safeParse(raw).data ?? null
   }).then((cached) => {
     if (generation !== owner || useSession.getState().current !== computerKey) return
+    showCachedDiscussions(cached.discussions)
     useSession.setState({
       conversations: Object.fromEntries(cached.conversations.map((conversation) => [conversation.id, conversation])),
       chats: Object.fromEntries(Object.entries(cached.chats).map(([id, items]) => [id, { items, before: null, truncated: true }]))
@@ -975,8 +985,9 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     clearImages()
     watched.clear()
     opened.length = 0
+    clearDiscussions()
   }
-  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, disabledAgents: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, agents: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, disabledAgents: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   // The stored choice applies while the handshake runs too, so a cold start during the same outage
   // neither counts down for a notice that was already shown nor for one that is turned off.
@@ -1047,7 +1058,8 @@ function revoked(computerKey: string): void {
   if (useSession.getState().current === computerKey) resetDraftTracking()
   void enqueueDropDrafts(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
+  clearDiscussions()
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
 
@@ -1099,6 +1111,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     if (hadDraft) saveDraftsSoon(true)
     saveCacheSoon()
   })
+  attachDiscussions(link, { current: () => connection === link, say, changed: saveCacheSoon, removed: dropDraft })
   link.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
     if (connection !== link) return
     useSession.setState((state) => {
@@ -1152,6 +1165,11 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
       })
     })
   }
+  link.on('mobile.accountsChanged', (accounts) => {
+    if (connection !== link) return
+    accountsRevision++
+    useSession.setState({ accounts })
+  })
   link.on('mobile.routinesChanged', ({ routines }) => {
     if (connection === link) useSession.setState({ routines })
   })
@@ -1206,7 +1224,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
 }
 
 function mayShowNotice(id: string): boolean {
-  return useSession.getState().settings.conversationAlerts && conversationOnScreen() !== id
+  return useSession.getState().settings.conversationAlerts && !isOnScreen(id)
 }
 
 function showTaskNotices(task: Task, canConfirmEarlierTurn = true): void {
@@ -1298,11 +1316,12 @@ export async function refresh(): Promise<void> {
       if (connection === link) useSession.setState({ providers })
     }
     // Delegated members and waiting squad/group chat members too, so pending requests stay reachable after reconnect.
-    const list = await link.call('conversations.list', {
+    // The group chats come with them: a member's request is shown as its group's once that is known.
+    const [list] = await Promise.all([link.call('conversations.list', {
       includeTasks: true,
       includeDelegates: true,
       ...(link.welcome.features.includes('waiting-members') ? { includeWaitingMembers: true } : {})
-    })
+    }), refreshDiscussions()])
     if (connection !== link || id !== refreshId) return
     const listed = merge(list)
     // An open chat stays while its page shows it: a member's leaves the snapshot once it no longer
@@ -1322,7 +1341,7 @@ export async function refresh(): Promise<void> {
   } catch (error) {
     if (connection === link) say(failure(error))
   }
-  await Promise.all([loadUsage(link), loadRoutines(link, id)])
+  await Promise.all([loadUsage(link), loadAccounts(link), loadRoutines(link, id)])
   await loadAgents(link)
 }
 
@@ -1378,6 +1397,17 @@ export async function runRoutineNow(routineId: string): Promise<boolean> {
   }
 }
 
+// Letting in a browser that shows this code (web-sign-in.ts). Both fail with why, for the screen to say.
+export async function webScanRequest(code: string): Promise<WebScanRequest> {
+  if (!connection) throw new Error(t('offline'))
+  return await connection.call('web.scanRequest', { code })
+}
+
+export async function answerWebScan(code: string, allow: boolean): Promise<void> {
+  if (!connection) throw new Error(t('offline'))
+  await connection.call('web.answerScan', { code, allow })
+}
+
 export async function openRoutineConversation(id: string): Promise<void> {
   const route = useNavigation.getState().stack.at(-1)
   if (!useSession.getState().conversations[id]) {
@@ -1393,6 +1423,20 @@ async function loadUsage(link: MobileConnection): Promise<void> {
   try {
     const usage = await link.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] })
     if (connection === link) useSession.setState({ usage })
+  } catch {}
+}
+
+// A change told while the list is on its way is newer than the list.
+let accountsRevision = 0
+async function loadAccounts(link: MobileConnection): Promise<void> {
+  if (!link.welcome.features.includes('mobile-accounts')) {
+    if (connection === link) useSession.setState({ accounts: null })
+    return
+  }
+  const revision = accountsRevision
+  try {
+    const accounts = await link.call('mobile.accounts', {})
+    if (connection === link && revision === accountsRevision) useSession.setState({ accounts })
   } catch {}
 }
 
@@ -1527,6 +1571,19 @@ export async function openAgentCall(delegation: Pick<AgentCall, 'conversationId'
   push({ name: 'chat', id: child.id })
 }
 
+// A group chat member's conversation, which the list leaves out until it waits: read where its
+// request is to be shown.
+export async function holdConversation(id: string): Promise<void> {
+  const link = connection
+  if (!link || useSession.getState().conversations[id]) return
+  try {
+    const conversation = await link.call('conversations.get', { id })
+    if (connection === link) useSession.setState((state) => state.conversations[id] ? state : { conversations: { ...state.conversations, [id]: conversation } })
+  } catch (error) {
+    if (connection === link) say(failure(error))
+  }
+}
+
 export async function watch(id: string): Promise<void> {
   watched.set(id, (watched.get(id) ?? 0) + 1)
   const at = opened.indexOf(id)
@@ -1576,7 +1633,7 @@ function saveCacheSoon(): void {
     const state = useSession.getState()
     if (!state.current || state.status === 'revoked') return
     const chats = Object.fromEntries(Object.entries(state.chats).map(([id, chat]) => [id, chat.items]))
-    void writeCache(state.current, Object.values(state.conversations), chats, opened).catch(() => {})
+    void writeCache(state.current, Object.values(state.conversations), chats, opened, Object.values(useDiscussions.getState().discussions)).catch(() => {})
   }, 1_000)
 }
 
@@ -1924,20 +1981,18 @@ export async function unarchiveConversation(id: string): Promise<boolean> {
   return (await call('conversations.setArchived', { id, archived: false })) !== null
 }
 
+// What was written for a chat that is gone.
+function dropDraft(id: string): void {
+  const { [id]: draft, ...drafts } = useSession.getState().drafts
+  if (draft) useSession.setState({ drafts })
+  draftTimes.delete(id)
+  draftTouched.add(id)
+  if (draft) saveDraftsSoon(true)
+}
+
 export async function deleteConversation(id: string): Promise<boolean> {
   const removed = (await call('conversations.delete', { id })) !== null
-  if (removed) {
-    let hadDraft = false
-    useSession.setState((state) => {
-      if (!(id in state.drafts)) return {}
-      hadDraft = true
-      const { [id]: _gone, ...drafts } = state.drafts
-      return { drafts }
-    })
-    draftTimes.delete(id)
-    draftTouched.add(id)
-    if (hadDraft) saveDraftsSoon(true)
-  }
+  if (removed) dropDraft(id)
   return removed
 }
 
@@ -1954,6 +2009,12 @@ export async function continueChat(id: string): Promise<void> {
 
 export async function switchProvider(id: string, modelProvider: string | null): Promise<void> {
   const changed = await call('conversations.setModelProvider', { id, modelProvider })
+  if (changed) useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: changed } }))
+}
+
+// null follows the computer's active account.
+export async function switchAccount(id: string, account: string | null): Promise<void> {
+  const changed = await call('conversations.setAccount', { id, account })
   if (changed) useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: changed } }))
 }
 
@@ -2052,8 +2113,8 @@ export async function readyAgents() {
 // takes the agent's own.
 // With a provider, the models it serves the agent; one that does not serve it leaves the agent on
 // its own account, as core routes a handoff.
-export async function agentCatalog(agent: AgentKind, modelProvider?: string | null): Promise<ChatCatalog | null> {
-  return requestModelCatalog((params) => connection?.call('conversations.chatCatalog', params) ?? Promise.resolve(null), agent, modelProvider)
+export async function agentCatalog(agent: AgentKind, modelProvider?: string | null, account?: string | null): Promise<ChatCatalog | null> {
+  return requestModelCatalog((params) => connection?.call('conversations.chatCatalog', params) ?? Promise.resolve(null), agent, modelProvider, account)
 }
 
 // Whether the computer takes a handoff from a phone.
@@ -2083,13 +2144,13 @@ export async function handOff(id: string, options: {
 export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
   files?: readonly { name: string; read: () => Promise<Uint8Array> }[]
-  permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null; serviceTier?: string
+  permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null; account?: string | null; serviceTier?: string
 }): Promise<string | null> {
   if (connection && useSession.getState().defaultPermissionMode === undefined) return null
   const computer = computerOf()
   const created = await call('conversations.create', {
     agent: options.agent, projectPaths: [...options.projectPaths], deferStart: true, allowBypass: true, permissionMode: options.permissionMode,
-    ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
+    ...(options.modelProvider ? { modelProvider: options.modelProvider } : options.account ? { account: options.account } : {}),
     ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.worktree ? { worktree: true } : {}),
     ...(options.serviceTier ? { serviceTier: options.serviceTier } : {})
   })
@@ -2113,17 +2174,6 @@ export async function startConversation(options: {
   const composed = appendUploadedFiles(options.text, uploaded, options.agent)
   await send(created.id, composed.text, options.images, false, composed.references)
   return created.id
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(binary)
-}
-
-function fromBase64(text: string): Uint8Array {
-  const binary = atob(text)
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
 }
 
 type ImageLoad = { link: MobileConnection; loading: Promise<string | null> }
@@ -2238,6 +2288,23 @@ export function imageUri(id: string): Promise<string | null> {
   return loading
 }
 
+// A page an agent showed, whole. It is read anew each time: the file may have changed since.
+export async function readPreview(ref: MobilePreviewRef, signal?: AbortSignal): Promise<{ html: string; omitted: number }> {
+  const link = connection
+  if (!link) throw new Error(t('offline'))
+  const { id, size, omitted } = await link.call('mobile.openPreview', ref)
+  const bytes = new Uint8Array(size)
+  for (let offset = 0; offset < size; offset += ATTACHMENT_CHUNK_BYTES) {
+    // Its screen has closed: the rest of a large page would hold up everything else on the link.
+    if (signal?.aborted) throw new Error('The preview was closed')
+    const length = Math.min(ATTACHMENT_CHUNK_BYTES, size - offset)
+    const part = fromBase64((await link.call('mobile.readPreview', { id, offset, length })).data)
+    if (part.length !== length) throw new Error(t('incompatibleResponse'))
+    bytes.set(part, offset)
+  }
+  return { html: new TextDecoder().decode(bytes), omitted }
+}
+
 export function discardImageUri(id: string, uri: string): void {
   if (imageUris.get(id) === uri) imageUris.delete(id)
 }
@@ -2298,7 +2365,8 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     flushDraftsBeforeSwitch()
     resetDraftTracking()
     if (replaced?.paused === 'revoked') void enqueueDropDrafts(code.key)
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
+    clearDiscussions()
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -2412,7 +2480,8 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
     flushDraftsBeforeSwitch()
     resetDraftTracking()
     if (replaced?.paused === 'revoked') void enqueueDropDrafts(code.key)
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
+    clearDiscussions()
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, accounts: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -2486,7 +2555,8 @@ export async function forget(computerKey: string, options: { revoke?: boolean } 
       stopBackground()
       clearImages()
       resetDraftTracking()
-      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
+      clearDiscussions()
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} })
     }
     sshPasswords.delete(computerKey)
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))

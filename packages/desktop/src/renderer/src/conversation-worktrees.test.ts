@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ManagedWorktree } from '@antumi/protocol'
-import { cleanableOnceAway } from './conversation-worktrees'
+import { cleanableOnceAway, type ManagedWorktree } from '@antumi/protocol'
 
 const worktree = (name: string, overrides: Partial<ManagedWorktree> = {}): ManagedWorktree => ({
   path: `/antumi/worktrees/${name}/app`, repo: '/code/app', branch: `antumi/${name}`, taskId: null, planning: false,

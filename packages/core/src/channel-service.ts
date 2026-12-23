@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,11 +12,14 @@ import {
   agentQuestionCallIds,
   agentResultCallIds,
   allowsChannels,
+  channelOpenings,
   channelPlatform,
   channelTurnTimeoutSec,
+  checkChannelConnections,
   checkChannelProfile,
   checkTaskProfile,
   isLocked,
+  meteringTokens,
   routineProfileRun,
   type AgentKind,
   type AgentProfile,
@@ -25,6 +28,7 @@ import {
   type Conversation,
   type ChannelCredentialKey,
   type ChannelInput,
+  type ChannelPairing,
   type ChannelReadiness,
   type ChannelRequest,
   type ChannelState,
@@ -32,14 +36,16 @@ import {
   type ChannelTaskReport,
   type ChannelToolCall,
   type ChannelToolSpec,
+  type ChatContextUse,
   type ChatItem,
   type RoutineProfileRun,
   type Task
 } from '@antumi/protocol'
+import { isOwner, mayAsk, opensFor, stillFits } from './channel-askers'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { channelMessages, channelNotice, redact, withoutMachinePaths } from './channel-output'
-import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
+import { FEISHU_CARD_MAX_BYTES, buildFeishuReplyCard, channelMessages, channelNotice, formatChannelAnswer, inPieces, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
+import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, OutboxRow, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
 import { named } from './channel-prompt'
@@ -60,6 +66,9 @@ import { isSqliteBusy } from './sqlite-busy'
 const RESTART_DELAYS_MS = [1_000, 5_000, 30_000, 60_000]
 // A direct chat left this long starts over, so yesterday's question does not colour today's.
 const DIRECT_IDLE_MS = 4 * 60 * 60_000
+// How long a pairing code counts, and how many wrong ones end it: six digits are not to be guessed.
+const PAIRING_MS = 5 * 60_000
+const PAIRING_MISSES = 5
 const IMAGE_WAIT_MS = 45_000
 const OUTBOX_TICK_MS = 500
 const OUTBOX_ATTEMPTS = 5
@@ -93,6 +102,12 @@ const SAY = {
   // An open conversation's agent waits on an approval only the owner may give, in Antumi.
   ownerWaits: '这一步需要主人确认，已经通知主人，确认后会继续。',
   ownerTimeout: '等主人确认超时了，这次没有做完。',
+  // The same to the owner, asking there themselves.
+  youConfirm: '这一步要你在 Antumi 里确认，确认后会继续。',
+  youTimedOut: '等你在 Antumi 里确认超时了，这次没有做完。',
+  paired: '已认出你是主人，现在可以直接私聊我提问。',
+  pairingWrong: '配对码不对，请核对 Antumi 里显示的 6 位数字再发一次。',
+  pairingSpent: '配对码输错太多次，已经作废，请在 Antumi 里重新生成。',
   restarted: '我刚才重启了，这个问题没答完，请再问一次。',
   noAnswer: '没有查到可以回答的内容。',
   redactedNote: '（回答里有疑似密钥的内容，已隐藏）'
@@ -162,10 +177,6 @@ type ReplyAddress = { place: string; thread: string | null; wecom?: WecomReply }
 // The question a tool's call is made for, and what refuses it at the moment it is asked.
 type Calling = { request: StoredRequest | null; refused: () => string | null }
 
-function permitted(channel: StoredChannel, user: string, direct: boolean, place: string): boolean {
-  return channel.allowedUsers.includes(user) && (direct ? channel.allowDirect : channel.allowedPlaces.includes(place))
-}
-
 function projectScope(channel: StoredChannel): string {
   return createHash('sha256').update(JSON.stringify([...channel.projectPaths].sort())).digest('hex')
 }
@@ -208,6 +219,8 @@ export class ChannelService {
   private readonly listed = new Map<string, { key: string; at: number; specs: ChannelToolSpec[] }>()
   // Conversations whose agent started with other tools than its channel now gives: started again before their next question.
   private readonly retooled = new Set<string>()
+  // Codes the owner may pair by, one a channel. In memory only: a restart voids them.
+  private readonly pairings = new Map<string, { code: string; expiresAt: number; misses: number }>()
   // Questions whose asker was told their answer waits on the owner: once is enough.
   private readonly toldWaiting = new Set<string>()
 
@@ -272,9 +285,9 @@ export class ChannelService {
     return this.store.channels().some((each) => each.profileId === profileId)
   }
 
-  // Whether each of an agent's connections is open: what its agent kind must stay able to do.
+  // How each of an agent's connections may run: what its agent kind must stay able to do.
   openings(profileId: string): boolean[] {
-    return this.store.channels().filter((each) => each.profileId === profileId).map((each) => each.open === true)
+    return this.store.channels().filter((each) => each.profileId === profileId).flatMap((each) => channelOpenings(each))
   }
 
   async save(input: ChannelInput): Promise<Channel> {
@@ -288,12 +301,14 @@ export class ChannelService {
     // Locked or open is the user's for each connection. Left out, as a client from before leaves
     // it, it stays as stored; a new one left out is locked.
     const open = fields.open ?? existing?.open ?? false
-    const unfit = checkChannelProfile(profile, open)
+    const ownerOpen = fields.ownerOpen ?? existing?.ownerOpen
+    const unfit = checkChannelConnections(profile, channelOpenings({ open, ownerOpen, allowedUsers: fields.allowedUsers }))
     if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
     // The agent its tasks are given to is one that takes tasks; one named before that no longer
     // does stays named, and its tasks then go to no saved agent (TaskService.createChannelTask).
     const taskProfileId = fields.taskProfileId !== undefined ? fields.taskProfileId : existing?.taskProfileId
     const openTurnTimeoutSec = fields.openTurnTimeoutSec !== undefined ? fields.openTurnTimeoutSec : existing?.openTurnTimeoutSec
+    const showExecutionStats = fields.showExecutionStats !== undefined ? fields.showExecutionStats : existing?.showExecutionStats
     if (taskProfileId && taskProfileId !== existing?.taskProfileId) {
       const unfit = checkTaskProfile(this.options.profile(taskProfileId))
       if (unfit) throw new Rejection(unfit, 'the agent its tasks are given to cannot take a task')
@@ -320,7 +335,8 @@ export class ChannelService {
         throw new Rejection('channel-credential-invalid', 'Bot ID / Secret')
       }
       if (fields.allowTaskCreation || fields.reportTasks || fields.taskCards || fields.ownerUsers?.length ||
-        fields.platformTools?.length || fields.docLocation || fields.docAccess || fields.followUps) {
+        fields.platformTools?.length || fields.docLocation || fields.docAccess || fields.followUps ||
+        fields.showExecutionStats) {
         throw new Rejection('invalid-params', 'WeCom supports project questions only')
       }
       if (this.savingBots.has(botId) || this.store.channels().some((other) => other.platform === 'wecom' && other.id !== id &&
@@ -346,15 +362,18 @@ export class ChannelService {
       dailyPerUser: fields.dailyPerUser ?? 20, dailyTotal: fields.dailyTotal ?? 200, maxConcurrent: fields.maxConcurrent ?? 2,
       turnTimeoutSec: fields.turnTimeoutSec ?? 300,
       open,
+      ...(ownerOpen === undefined ? {} : { ownerOpen }),
       // Left out keeps it, as a client from before leaves it; null clears it.
       ...(openTurnTimeoutSec != null ? { openTurnTimeoutSec } : {}),
+      ...(showExecutionStats ? { showExecutionStats: true } : {}),
       tenant: botId ? `wecom:${botId}` : reconnects ? null : existing.tenant, tenantName: reconnects ? null : existing.tenantName, botUserId: reconnects ? null : existing.botUserId,
       id: existing?.id ?? randomUUID(), profileId: fields.profileId, platform: fields.platform, createdAt: existing?.createdAt ?? now, updatedAt: now
     }
     if (botId) this.savingBots.add(botId)
     try {
       await this.options.credentials.set(credentialProvider(next), next.id, { kind: 'channel', payload, account: null, updatedAt: now })
-      this.store.saveChannel(next)
+      // Read now: the owner may have paired while the rest was being checked.
+      this.store.saveChannel({ ...next, owner: this.store.channel(next.id)?.owner })
     } finally {
       if (botId) this.savingBots.delete(botId)
     }
@@ -372,12 +391,57 @@ export class ChannelService {
     return this.shown(next)
   }
 
+  // A code for the owner to send the bot (takePairing). Only while connected: nobody would hear it.
+  pairOwner(id: string): ChannelPairing {
+    const channel = this.store.channel(id)
+    if (!channel) throw new Rejection('channel-not-found', `no channel ${id}`)
+    if (!channel.enabled || this.states.get(id)?.state !== 'connected') throw new Rejection('channel-not-connected', 'the connection is not up')
+    const code = String(randomInt(1_000_000)).padStart(6, '0')
+    this.pairings.set(id, { code, expiresAt: this.now() + PAIRING_MS, misses: 0 })
+    return { code, expiresInMs: PAIRING_MS }
+  }
+
+  unpairOwner(id: string): Channel {
+    const channel = this.store.channel(id)
+    if (!channel) throw new Rejection('channel-not-found', `no channel ${id}`)
+    this.pairings.delete(id)
+    const next = { ...channel, owner: null }
+    this.store.saveChannel(next)
+    this.notify()
+    return this.shown(next)
+  }
+
+  // A code sent in a direct chat while one is waited for: whoever sends the right one is the owner
+  // from then on. Taken before anyone is let in, as the owner need not be on the list, and never a
+  // question. What to say to it; null when it is not one.
+  private takePairing(channel: StoredChannel, event: ChannelEvent): string | null {
+    const pairing = this.pairings.get(channel.id)
+    if (!pairing || event.kind !== 'direct') return null
+    if (pairing.expiresAt <= this.now()) {
+      this.pairings.delete(channel.id)
+      return null
+    }
+    const code = event.text.normalize('NFKC').trim()
+    if (!/^\d{6}$/.test(code)) return null
+    if (code !== pairing.code) {
+      pairing.misses += 1
+      if (pairing.misses < PAIRING_MISSES) return SAY.pairingWrong
+      this.pairings.delete(channel.id)
+      return SAY.pairingSpent
+    }
+    this.pairings.delete(channel.id)
+    this.store.saveChannel({ ...channel, owner: { user: event.user, pairedAt: this.now(), tenant: channel.tenant, botUserId: channel.botUserId } })
+    this.notify()
+    return SAY.paired
+  }
+
   // With every question asked of it and the conversations they were answered in.
   async remove(id: string): Promise<Channel[]> {
     const channel = this.store.channel(id)
     if (!channel) throw new Rejection('channel-not-found', `no channel ${id}`)
     const conversations = this.store.removeChannel(id)
     this.states.delete(id)
+    this.pairings.delete(id)
     await this.options.credentials.delete(credentialProvider(channel), id)
     for (const conversation of conversations) await this.options.conversations.delete(conversation).catch(() => {})
     this.sync()
@@ -509,7 +573,7 @@ export class ChannelService {
   private refusedFor(channelId: string, request: StoredRequest): string | null {
     const current = this.store.channel(channelId)
     if (!current?.enabled) return '这个接入当前停用了。'
-    if (request.tenant !== current.tenant || !current.allowedUsers.includes(request.asker) || (request.direct ? !current.allowDirect : !current.allowedPlaces.includes(request.place))) {
+    if (request.tenant !== current.tenant || !mayAsk(current, request.asker, request.direct, request.place)) {
       return '提问人或聊天已不在接入的授权范围内。'
     }
     return null
@@ -666,7 +730,7 @@ export class ChannelService {
     this.toldWaiting.add(told)
     const reply = this.replyTo(request, thread)
     // On WeCom a message of its own, leaving the reply's stream open for the answer.
-    this.enqueue(answering.channel, running ? request.id : null, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
+    this.enqueue(answering.channel, running ? request.id : null, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, this.ownerAsks(conversationId) ? SAY.youConfirm : SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
   }
 
   // The replies of the turns returned results brought (delegations', teams'), or a member's
@@ -777,8 +841,8 @@ export class ChannelService {
     const payload = this.options.credentials.get(credentialProvider(channel), channel.id)?.payload ?? {}
     const stored = channelPlatform(channel.platform).credentials.flatMap(({ key }) => (payload[key] ? [key] : []))
     const live = this.states.get(channel.id)
-    const { id, profileId, platform, createdAt, updatedAt, ...rest } = channel
-    return { ...rest, open: channel.open === true, id, profileId, platform, stored, state: channel.enabled ? live?.state ?? (this.ready(channel) ? 'connecting' : 'off') : 'off', error: channel.enabled ? live?.error ?? null : null, createdAt, updatedAt }
+    const { id, profileId, platform, createdAt, updatedAt, owner, ...rest } = channel
+    return { ...rest, open: channel.open === true, owner: owner && isOwner(channel, owner.user) ? { user: owner.user, pairedAt: owner.pairedAt } : null, id, profileId, platform, stored, state: channel.enabled ? live?.state ?? (this.ready(channel) ? 'connecting' : 'off') : 'off', error: channel.enabled ? live?.error ?? null : null, createdAt, updatedAt }
   }
 
   // Whether it has everything a connection needs.
@@ -891,7 +955,12 @@ export class ChannelService {
     const direct = event.kind === 'direct'
     const wecom: WecomReply | undefined = channel.platform === 'wecom' && event.wecom ? { ...event.wecom, projects: projectScope(channel) } : undefined
     const reply: ReplyAddress = { place: event.place, thread: wecom ? null : direct ? event.thread : event.thread ?? event.messageId, wecom }
-    const allowed = permitted(channel, event.user, direct, event.place)
+    const pairing = this.takePairing(channel, event)
+    if (pairing) {
+      this.post(channel, null, reply, pairing, true)
+      return outcome('pairing')
+    }
+    const allowed = mayAsk(channel, event.user, direct, event.place)
     if (!allowed) {
       const key = `${channelId}:${event.user}:${event.place}:${dayOf(this.now())}`
       if (!this.told.has(key)) {
@@ -926,7 +995,7 @@ export class ChannelService {
       state: 'queued', refusal: null, redacted: false, conversationId: null, day: dayOf(now), createdAt: now, startedAt: null, endedAt: null, totalTokens: null
     }
     if (wecom) wecom.images = images.length
-    const verdict = this.store.reserve(request, { perUser: channel.dailyPerUser, total: channel.dailyTotal }, () => {
+    const verdict = this.store.reserve(request, { perUser: channel.dailyPerUser, total: channel.dailyTotal, owner: channel.owner && isOwner(channel, channel.owner.user) ? channel.owner.user : null }, () => {
       if (expired) this.store.archiveThread(expired.id)
       this.store.saveThread(thread)
     })
@@ -938,7 +1007,8 @@ export class ChannelService {
     if (wecom) this.enqueue(channel, request.id, 'post', {
       ...reply, target: null, text: '正在处理…', emoji: null, wecom: { ...wecom, phase: 'progress' }
     })
-    if (channelPlatform(channel.platform).features.reactions) this.enqueue(channel, request.id, 'react', { place: event.place, thread: null, target: event.messageId, text: null, emoji: 'eyes' })
+    this.queueReaction(channel, request, 'eyes')
+    this.pump()
     if (images.length) {
       const timer = setTimeout(() => this.imagesDone(request.id), IMAGE_WAIT_MS)
       timer.unref()
@@ -1027,17 +1097,23 @@ export class ChannelService {
     const thread = this.store.threadById(queued.threadId)
     if (!thread) throw new Error('thread gone')
     let conversationId = thread.conversationId
-    // The user may have deleted it, or archived it: the thread then goes on in a new one.
+    // As the connection is set for this asker now.
+    const owner = isOwner(channel, queued.asker)
+    const open = opensFor(channel, queued.asker)
+    // The user may have deleted it, or archived it, or since set otherwise what this asker gets:
+    // the thread then goes on in a new one.
     if (conversationId) {
-      try { if (conversations.get(conversationId).archivedAt != null) conversationId = null } catch { conversationId = null }
+      try {
+        const current = conversations.get(conversationId)
+        if (current.archivedAt != null || !stillFits(current.channel, open, owner)) conversationId = null
+      } catch { conversationId = null }
     }
     if (!conversationId) {
       const title = `${queued.asker}：${queued.text || '（图片）'}`.replace(/\s+/g, ' ').slice(0, TITLE_CHARS)
-      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
+      // A direct chat's conversation outlives any one message, so only a group's thread is told.
+      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place, ...(!queued.direct && thread.replyThread ? { thread: thread.replyThread } : {}) }
       const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
       let created: Conversation
-      // As the connection is set now: a thread begun before it was changed goes on as it began.
-      const open = channel.open === true
       const unfit = checkChannelProfile(profile, open)
       if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
       if (open) {
@@ -1045,7 +1121,7 @@ export class ChannelService {
         // starts as a routine's run of it does.
         const { how, permission } = await this.openRun(profile)
         created = await conversations.create(profile.agent, channel.projectPaths, how.kind === 'allowed', {
-          ...opening, permissionMode: permission, profile, unlisted: true, channel: { ...where, open: true }
+          ...opening, permissionMode: permission, profile, unlisted: true, channel: { ...where, open: true, ...(owner ? { owner: true } : {}) }
         })
       } else {
         created = await conversations.create(profile.agent, [], false, {
@@ -1152,15 +1228,64 @@ export class ChannelService {
     let items: readonly ChatItem[]
     try { items = this.options.conversations.chatPage(request.conversationId).items } catch { return this.fail(request, 'failed', SAY.failed) }
     const asked = items.findIndex((item) => item.id === `u:${request.id}`)
-    const turn = asked < 0 ? undefined : items.slice(asked + 1).find((item) => item.kind === 'turn')
+    const afterAsked = asked < 0 ? [] : items.slice(asked + 1)
+    const turnIndex = afterAsked.findIndex((item) => item.kind === 'turn')
+    const turn = turnIndex < 0 ? undefined : afterAsked[turnIndex]
     if (turn?.kind !== 'turn') return
-    const usage = turn.usage && 'input' in turn.usage ? turn.usage.input + turn.usage.output : null
+    const usage = turn.usage && 'input' in turn.usage ? turn.usage.input + turn.usage.output
+      : turn.usage && 'total' in turn.usage ? turn.usage.total
+        : turn.metering?.models.length ? meteringTokens(turn.metering) : null
     const answer = turn.state === 'completed' ? this.options.conversations.replyOf(request.conversationId, request.id) : ''
     if (turn.state !== 'completed') return this.fail(request, 'failed', SAY.failed, usage, turn.error)
-    void this.answer(request, answer || SAY.noAnswer, usage)
+    const stageToolItems = afterAsked.slice(0, turnIndex).filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
+    const stageToolSteps: FeishuReplyToolStep[] = stageToolItems.map((item) => ({
+      name: item.display?.name || item.name,
+      title: item.title,
+      status: item.status === 'failed' || item.status === 'interrupted' || item.status === 'running' ? item.status : 'done'
+    }))
+    const latestState = [...items].reverse().find((item): item is Extract<ChatItem, { kind: 'state' }> => item.kind === 'state' && item.context !== null)
+    let cumulativeInput = 0
+    let cumulativeOutput = 0
+    let hasCumulative = false
+    for (const item of items) {
+      if (item.kind !== 'turn') continue
+      if (item.usage && 'input' in item.usage) {
+        cumulativeInput += item.usage.input
+        cumulativeOutput += item.usage.output
+        hasCumulative = true
+      } else if (item.metering?.models.length) {
+        for (const model of item.metering.models) {
+          cumulativeInput += model.input
+          cumulativeOutput += model.output
+        }
+        hasCumulative = true
+      }
+    }
+    void this.answer(request, answer || SAY.noAnswer, usage, {
+      turnUsage: turn.usage,
+      turnMetering: turn.metering,
+      turnDurationMs: turn.durationMs,
+      stageToolCalls: stageToolItems.length,
+      stageToolSteps,
+      context: latestState?.context ?? null,
+      cumulativeUsage: hasCumulative ? { input: cumulativeInput, output: cumulativeOutput } : null
+    })
   }
 
-  private async answer(request: StoredRequest, text: string, totalTokens: number | null): Promise<void> {
+  private async answer(
+    request: StoredRequest,
+    text: string,
+    totalTokens: number | null,
+    stats?: {
+      turnUsage: Extract<ChatItem, { kind: 'turn' }>['usage']
+      turnMetering: Extract<ChatItem, { kind: 'turn' }>['metering']
+      turnDurationMs: number | null
+      stageToolCalls: number
+      stageToolSteps: FeishuReplyToolStep[]
+      context: ChatContextUse | null
+      cumulativeUsage: { input: number; output: number } | null
+    }
+  ): Promise<void> {
     const channel = this.store.channel(request.channelId)
     const thread = this.store.threadById(request.threadId)
     this.clearTimeout(request.id)
@@ -1175,20 +1300,66 @@ export class ChannelService {
         return
       }
     }
+    const endedAt = this.now()
+    const storedToolCalls = this.store.toolCalls(request.id)
+    const toolCalls = Math.max(stats?.stageToolCalls ?? 0, storedToolCalls.length)
+    const durationMs = current.startedAt !== null ? Math.max(0, endedAt - current.startedAt) : (stats?.turnDurationMs ?? null)
     const roots = projectsOf({ roots: channel.projectPaths }).map(({ name, root }) => ({ name, root }))
     const secret = current.wecom ? this.options.credentials.get(credentialProvider(channel), channel.id)?.payload.secret : null
     const hide = [email, secret].filter((value): value is string => !!value)
-    const { messages, redacted } = channelMessages(channel.platform, [text, ...current.notes].join('\n\n'), { home: this.home, roots, hide })
+    const body = [text, ...current.notes].join('\n\n')
+    const formatted = formatChannelAnswer(channel.platform, body, { home: this.home, roots, hide })
+    const messages = inPieces(formatted.text, channelPlatform(channel.platform).textLimit, channelPlatform(channel.platform).textBytes)
+    const redacted = formatted.redacted
     const pieces = redacted ? [...messages, SAY.redactedNote] : messages.length ? messages : [SAY.noAnswer]
     const addressed = this.replyTo(request, thread)
+    const isFeishu = channel.platform === 'feishu' || channel.platform === 'lark'
+    const rawSteps: FeishuReplyToolStep[] = stats?.stageToolSteps.length
+      ? stats.stageToolSteps
+      : storedToolCalls.map((call) => ({
+        name: call.tool,
+        title: call.target.replace(/\s*✗$/, ''),
+        status: call.target.endsWith('✗') ? 'failed' : 'done'
+      }))
+    const sanitizedSteps = rawSteps.map((step) => ({
+      ...step,
+      title: redact(withoutMachinePaths(step.title, this.home, roots), hide).text
+    }))
+    const cardBody = formatted.text.trim()
+      ? (redacted ? `${formatted.text}\n\n${SAY.redactedNote}` : formatted.text)
+      : (redacted ? SAY.redactedNote : SAY.noAnswer)
+    const candidateCard = isFeishu
+      ? buildFeishuReplyCard({
+        body: cardBody,
+        durationMs,
+        usage: stats?.turnUsage ?? null,
+        metering: stats?.turnMetering ?? null,
+        totalTokens,
+        toolCalls,
+        toolSteps: sanitizedSteps,
+        context: stats?.context ?? null,
+        cumulativeUsage: stats?.cumulativeUsage ?? null,
+        showExecutionStats: channel.showExecutionStats === true
+      })
+      : null
+    // Keep the whole reply in one card when it fits; otherwise fall back wholly to plain-text pieces.
+    const replyCard = candidateCard && Buffer.byteLength(JSON.stringify(candidateCard), 'utf8') <= FEISHU_CARD_MAX_BYTES
+      ? candidateCard
+      : null
+    const postPieces = replyCard ? [] : pieces
     this.store.transaction(() => {
-      this.store.updateRequest(request.id, { state: 'answered', endedAt: this.now(), totalTokens, redacted })
-      for (const [index, message] of pieces.entries()) {
+      this.store.updateRequest(request.id, { state: 'answered', endedAt, totalTokens, redacted })
+      if (replyCard) {
+        this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'card', payload: {
+          place: addressed.place, thread: addressed.thread, target: null, text: null, emoji: null, card: replyCard, cardId: null
+        } }, endedAt)
+      }
+      for (const [index, message] of postPieces.entries()) {
         const wecom = addressed.wecom
         this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'post', payload: {
           ...addressed, target: null, text: message, emoji: null,
           wecom: wecom ? { ...wecom, phase: index === 0 ? 'final' : 'extra' } : undefined
-        } }, this.now())
+        } }, endedAt)
       }
     })
     this.pump()
@@ -1213,7 +1384,10 @@ export class ChannelService {
     this.store.updateRequest(request.id, { state, refusal: say === SAY.restarted ? 'restarted' : null, error: detail ? redact(detail).text.slice(0, 4000) : say, errorReason, endedAt: this.now(), ...(totalTokens === null ? {} : { totalTokens }) })
     const channel = this.store.channel(request.channelId)
     const thread = this.store.threadById(request.threadId)
-    if (channel && thread) this.queuePost(channel, request.id, this.replyTo(request, thread), say, false, true)
+    if (channel && thread) {
+      this.queuePost(channel, request.id, this.replyTo(request, thread), say, false, true)
+      this.queueReaction(channel, request, 'failed')
+    }
   }
 
   private timedOut(requestId: string): void {
@@ -1221,8 +1395,13 @@ export class ChannelService {
     if (request?.state !== 'running') return
     const id = request.conversationId
     const waiting = id !== null && this.answering(id)?.open === true && this.options.conversations.awaitsApproval(id)
-    this.fail(request, 'timeout', waiting ? SAY.ownerTimeout : SAY.timeout)
+    this.fail(request, 'timeout', !waiting ? SAY.timeout : this.ownerAsks(id) ? SAY.youTimedOut : SAY.ownerTimeout)
     if (request.conversationId) void this.options.conversations.interrupt(request.conversationId).catch(() => {})
+  }
+
+  // Whether the one asking in a conversation was its owner as it was opened.
+  private ownerAsks(conversationId: string): boolean {
+    try { return this.options.conversations.get(conversationId).channel?.owner === true } catch { return false }
   }
 
   private clearTimeout(requestId: string): void {
@@ -1239,7 +1418,7 @@ export class ChannelService {
 
   private wecomAllowed(channel: StoredChannel, place: string, reply: WecomReply): boolean {
     return channel.enabled && channel.tenant === reply.tenant && reply.projects === projectScope(channel) &&
-      permitted(channel, reply.user, reply.direct, place)
+      mayAsk(channel, reply.user, reply.direct, place)
   }
 
   private post(channel: StoredChannel, requestId: string | null, reply: ReplyAddress, text: string, denial = false, finish = false): void {
@@ -1344,7 +1523,8 @@ export class ChannelService {
       timer.unref()
       this.deliveryTimers.set(row.id, timer)
       const { cardId: _cardId, ...payload } = row.payload
-      this.link.send({ type: 'deliver', outboxId: row.id, channelId: row.channelId, op: row.op, ...payload, target, mention: payload.mention ?? null, recipient: payload.recipient ?? null })
+      const replaces = row.op === 'react' && row.requestId ? this.store.lastReaction(row.requestId) : null
+      this.link.send({ type: 'deliver', outboxId: row.id, channelId: row.channelId, op: row.op, ...payload, target, mention: payload.mention ?? null, recipient: payload.recipient ?? null, ...(replaces ? { replaces } : {}) })
     }
   }
 
@@ -1361,6 +1541,7 @@ export class ChannelService {
     if (ok) {
       this.store.outboxSent(outboxId, platformId)
       if (row.op === 'card' && row.payload.cardId) this.store.updateCard(row.payload.cardId, { messageId: platformId }, this.now())
+      if (row.op === 'post' || row.op === 'card') this.markAnswered(row)
     } else {
       const outcome = failure ?? 'unknown'
       if (outcome === 'retry' && row.op !== 'react' && row.attempts + 1 < OUTBOX_ATTEMPTS) {
@@ -1373,6 +1554,19 @@ export class ChannelService {
     }
     if (row.reportId) this.options.reports?.posted(row.reportId)
     this.pump()
+  }
+
+  // Once every part of the answer is in the chat, whether it went as a card or as text.
+  private markAnswered(row: OutboxRow): void {
+    const request = row.requestId ? this.store.request(row.requestId) : null
+    const channel = this.store.channel(row.channelId)
+    if (request?.state === 'answered' && channel && this.store.answerSent(request)) this.queueReaction(channel, request, 'done')
+  }
+
+  // How a question stands, on the message that asked it: pump has it take the place of the last.
+  private queueReaction(channel: StoredChannel, request: StoredRequest, emoji: 'eyes' | 'done' | 'failed'): void {
+    if (!channelPlatform(channel.platform).features.reactions) return
+    this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'react', payload: { place: request.place, thread: null, target: request.messageId, text: null, emoji } }, this.now())
   }
 
   private purgeRecords(): string[] {

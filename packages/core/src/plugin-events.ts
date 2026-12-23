@@ -3,6 +3,7 @@ import {
   type PluginEventData, type PluginManifest, type PluginPageEvents, type PluginPageSubscribed
 } from '@antumi/protocol'
 import { EventBreaker, PluginEventQueue, type QueueItem } from './plugin-event-queue'
+import { PluginNeverRan } from './plugin-process-slots'
 import { pluginVisible, type PluginVisibleFields } from './plugin-targets'
 import { PluginSchedules } from './plugin-schedules'
 import { Rejection } from './rejection'
@@ -331,6 +332,7 @@ export class PluginEvents {
         return
       }
       this.log(`plugin ${id} failed ${method}: ${message}`)
+      if (error instanceof PluginNeverRan) return
       if (state.breaker.failure(message, this.now())) {
         state.queue.clear()
         this.log(`plugin ${id}: delivery paused after repeated failures`)

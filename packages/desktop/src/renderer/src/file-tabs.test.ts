@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
 import type { ResolvedFile } from '@antumi/protocol'
-import { closedFile, EMPTY_FILE_TABS, expandedFolders, exportFileTabs, fileDraft, fileScopeKey, fileScopeParams, forgetFileTabs, importFileTabs, keepFileDraft, markedDirty, openedFile, registerFileDraft, revealedFile, revealedFolder, saveFileScroll, toggledFolder, updateFileTabs, useFileTabs } from './file-tabs'
+import { closedFile, EMPTY_FILE_TABS, expandedFolders, exportFileTabs, fileDraft, fileScopeKey, fileScopeParams, forgetFileTabs, hasUnsavedFiles, importFileTabs, keepFileDraft, markedDirty, openedFile, registerFileDraft, revealedFile, revealedFolder, saveFileScroll, toggledFolder, updateFileTabs, useFileTabs } from './file-tabs'
 
 const file: ResolvedFile = { path: '/project/a.ts', root: '/project', relative: 'a.ts', kind: 'file' }
 afterEach(() => importFileTabs({ tabs: {}, drafts: [] }))
@@ -115,4 +115,12 @@ it('opens every project until a folder is folded, and reveals a file by opening 
   expect(revealedFile(folded, ['/project'], '/project-other/a.ts')).toBe(folded)
   expect(expandedFolders(revealedFolder(folded, roots, '/project'), roots)).toEqual(['/other', '/project'])
   expect(expandedFolders(revealedFile(EMPTY_FILE_TABS, ['C:\\repo'], 'C:\\repo\\src\\a.ts'), ['C:\\repo'])).toEqual(['C:\\repo', 'C:\\repo\\src'])
+})
+
+it('knows of unsaved edits in any conversation', () => {
+  updateFileTabs('first', (state) => openedFile(state, file, null))
+  expect(hasUnsavedFiles()).toBe(false)
+  updateFileTabs('first', (state) => markedDirty(state, file.path, true))
+  updateFileTabs('second', (state) => openedFile(state, file, null))
+  expect(hasUnsavedFiles()).toBe(true)
 })

@@ -102,11 +102,28 @@ describe('backendControl', () => {
     const core = path.join(home, '2.0.0-bb', 'core.mjs')
     await running('7', ['node', path.join(home, '1.0.0-aa', 'core.mjs')])
     await mkdir(path.join(proc, 'self'))
-    expect(await coreRuns(core, proc)).toBe(false)
+    expect(await coreRuns(core, { proc })).toBe(false)
     // As launched: the shell first, then the node it execs.
     await running('12', ['/bin/sh', '-c', 'exec "$@"', 'sh', 'core', '/usr/bin/node', core])
-    expect(await coreRuns(core, proc)).toBe(true)
-    expect(await coreRuns(path.join(home, 'none', 'core.mjs'), proc)).toBe(false)
+    expect(await coreRuns(core, { proc })).toBe(true)
+    expect(await coreRuns(path.join(home, 'none', 'core.mjs'), { proc })).toBe(false)
+  })
+
+  it('finds it in what ps prints where there is no /proc, as on macOS', async () => {
+    // A space in the home, as ps prints arguments joined by spaces.
+    for (const folder of ['1.0.0-aa', '2.0.0-bb']) {
+      await mkdir(path.join(home, 'my home', folder), { recursive: true })
+      await writeFile(path.join(home, 'my home', folder, 'core.mjs'), '')
+    }
+    const core = path.join(home, 'my home', '2.0.0-bb', 'core.mjs')
+    const ps = (...lines: string[]) => ({ ps: async () => `${lines.join('\n')}\n` })
+    const other = `/usr/local/bin/node ${path.join(home, 'my home', '1.0.0-aa', 'core.mjs')}`
+    expect(await coreRuns(core, ps('/sbin/launchd', other, `grep -F ${path.join(home, 'my home', '2.0.0-bb')}/`))).toBe(false)
+    expect(await coreRuns(core, ps(other, `/opt/homebrew/bin/node ${core}`))).toBe(true)
+    expect(await coreRuns(core, ps(`/bin/sh -c exec "$@" sh core /usr/bin/node ${core} --flag`))).toBe(true)
+    // ps that could not run says nothing about core: still on its way, as far as anyone knows.
+    expect(await coreRuns(core, { ps: () => Promise.reject(new Error('no ps')) })).toBe(true)
+    expect(await coreRuns(path.join(home, 'none', 'core.mjs'), ps(`node ${core}`))).toBe(false)
   })
 
   it('refuses anything else', async () => {

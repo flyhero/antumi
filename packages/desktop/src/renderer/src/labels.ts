@@ -113,6 +113,12 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'plugins-unreadable': t('PluginRecords.refused'),
+  'plugins-all-off': t('PluginSettings.refusedAllOff'),
+  'checkin-stale': t('PluginCheckin.stale'),
+  'checkin-account': t('PluginCheckin.identity'),
+  'checkin-off': t('PluginCheckin.turnedOff'),
+  'checkin-unavailable': t('PluginCheckin.gone'),
   'webhook-limit': t('Webhook.limit'),
   'webhook-storage': t('Webhook.storage'),
   'webhook-url': t('Webhook.invalid'),
@@ -210,6 +216,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'worktree-unreadable': t('labels.cannotReadItsGitStatus'),
   'worktree-dirty': t('labels.hasUncommittedChanges'),
   'worktree-alone': t('labels.hasCommitsNotReachableFromAnotherReference'),
+  'worktree-nested': t('labels.holdsOtherWorktrees'),
   'worktree-not-found': t('labels.worktreeNotFoundItMayHaveBeenDeleted'),
   'worktree-in-use': t('labels.agentIsWorkingInThisDirectory'),
   'uncommitted-changes': t('labels.commitOrStashUncommittedChangesFirst'),
@@ -410,6 +417,7 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'markdown-url-failed': t('AgentMarkdown.urlFailed'),
   'channel-project-not-recent': t('labels.channelProjectNotRecent'),
   'channel-wecom-duplicate': t('labels.channelWecomDuplicate'),
+  'channel-not-connected': t('labels.channelNotConnected'),
   'channel-credential-invalid': t('labels.channelCredentialInvalid'),
   'pull-request-cut-loose-open': t('PullRequest.cutLooseOpen'),
   'skills-none-found': t('labels.noUsableSkillsFoundSkillsNameSkillMd'),

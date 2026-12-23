@@ -61,7 +61,7 @@ export class SquadService {
   worktreeCalls() {
     return this.store.runs().flatMap((run) => run.works.flatMap((work) =>
       work.worktree && !work.worktree.removed && work.conversationId && run.leaderConversationId
-        ? [{ id: work.id, parentId: run.leaderConversationId, conversationId: work.conversationId, dir: work.worktree.dir, open: squadWorkOpen(work) }] : []))
+        ? [{ id: work.id, parentId: run.leaderConversationId, conversationId: work.conversationId, dir: work.worktree.dir, open: squadWorkOpen(work), endedAt: work.updatedAt }] : []))
   }
   // A retry gets a new work id and checkout. A closed member never reopens this folder.
   confirmWorktreeClosed(id: string): boolean {
@@ -169,6 +169,7 @@ export class SquadService {
       return task.status !== 'done' && task.status !== 'abandoned' && run && run.state !== 'cancelled' ? [this.view(run)] : []
     })
   }
+  finishedWorks(squadId: string): Record<string, number> { return this.store.finishedWorks(squadId) }
   runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId).map((run, i) => i === 0 ? this.view(run) : run) }
   private view(run: SquadRun): SquadRun {
     if (run.allowBypass || (run.state !== 'running' && run.state !== 'paused') || this.snapshot(run.taskId)) return run

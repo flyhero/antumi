@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, BeforeToolKind, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -29,14 +29,17 @@ import { projectGroupPath, projectGroupPaths } from './git-workspaces'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
 import type { AgentMcpServer, McpServer } from './agent-command'
+import type { PluginBeforeTool, ToolVerdict } from './plugin-before-tool'
+import { approvalToolCall, pluginDenial, toolCallFacts } from './plugin-tool-call'
+import type { PluginToolUse } from './plugin-tools'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { buildHelperContext, HELPER_CONTEXT_MESSAGES } from './helper-context'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
-import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
-import { antumiToolAnswer } from './antumi-tool-answer'
+import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, refusal, unattendedAnswer } from './unattended-answer'
+import { antumiAllowsTool, antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
 import { commitAll, commitAndPush, pushBranch } from './project-commit'
@@ -254,6 +257,15 @@ async function resolveProjects(projectPaths: readonly string[], taken: readonly 
 
 // A request an agent left for the user, as ownerAsked is told of it.
 export type OwnerRequest = { requestId: string; kind: 'approval' | 'question' }
+type Approval = Extract<ChatItem, { kind: 'approval' }>
+
+// Plugins asked about what an agent wants to do (feature plugin-before-tool). sending: before the
+// message that tells the agent why one refused goes, so it shows as the plugin's.
+export type BeforeToolHook = Pick<PluginBeforeTool, 'size' | 'ask'> & {
+  // The kinds of call the plugins watch, where they may know of the conversation.
+  kinds(conversation: Conversation): readonly BeforeToolKind[]
+  sending(plugin: string, conversationId: string, ref: string): void
+}
 
 export class ConversationService {
   private importHooks: { before(id: string, agent: AgentKind, nativeId: string): Promise<void>; after(id: string): Promise<void> } | null = null
@@ -299,8 +311,10 @@ export class ConversationService {
   private userBrowser: boolean | undefined
   private userTodos = true
   private claudeAutoCompactWindow: number | null = null
+  private codexContext: { window?: number; compactLimit?: number } = {}
   private isolatedHistory: Record<string, boolean> = {}
   private agentDefaultModels: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+  private agentStartTimeoutSeconds: Partial<Record<AgentKind, number>> = {}
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
@@ -443,7 +457,12 @@ export class ConversationService {
         const left = items.flatMap((item) => (item.kind === 'approval' || (item.kind === 'question' && !item.async)) && item.resolution === null
           && !this.autoAnswered.has(`${conversationId}:${item.stageId}:${item.requestId}`) ? [{ requestId: item.requestId, kind: item.kind }] : [])
         if (left.length) this.ownerAsked?.(conversationId, left)
+        if (this.beforeTool?.size) for (const item of items) {
+          if (item.kind === 'approval' && left.some((each) => each.requestId === item.requestId)) void this.askPlugins(conversationId, items, item)
+        }
       },
+      held: ({ conversationId }, call) => !this.beforeTool?.size || antumiAllowsTool(call.tool) ? null
+        : this.beforeTool.ask({ conversationId, ...toolCallFacts(call.tool, call.title, call.input) }),
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
       prompt: (stage, ref) => {
@@ -480,7 +499,10 @@ export class ConversationService {
         this.store.endStage(stage.stageId, null)
         this.handleExit(sessionId, null)
       }
-    }, Date.now, wire)
+    }, Date.now, wire, (agent) => {
+      const seconds = this.agentStartTimeoutSeconds[agent]
+      return seconds === undefined ? undefined : seconds * 1000
+    })
   }
 
   // Takes effect in running chats at once: off pauses their suggestions and takes away the one
@@ -509,6 +531,11 @@ export class ConversationService {
     this.claudeAutoCompactWindow = tokens
   }
 
+  // Read at each start; null leaves Codex's own configuration.
+  setCodexContext(window: number | null, compactLimit: number | null): void {
+    this.codexContext = { ...(window === null ? {} : { window }), ...(compactLimit === null ? {} : { compactLimit }) }
+  }
+
   setIsolatedHistory(enabled: Record<string, boolean>): void {
     for (const agent of Object.keys({ ...this.isolatedHistory, ...enabled })) {
       if (isAgentKind(agent) && Boolean(this.isolatedHistory[agent]) !== Boolean(enabled[agent])) this.invalidateCli(agent)
@@ -522,6 +549,15 @@ export class ConversationService {
   // Read at each start too.
   setKnowledgeBase(knowledgeBase: KnowledgeBase | null): void {
     this.knowledgeBase = knowledgeBase
+  }
+
+  // Read at each start: a per-agent startup timeout overrides the adapter's own wait.
+  setAgentStartTimeoutSeconds(timeouts: Partial<Record<AgentKind, number | null>>): void {
+    const next: Partial<Record<AgentKind, number>> = {}
+    for (const [kind, seconds] of Object.entries(timeouts)) {
+      if (isAgentKind(kind) && seconds != null) next[kind] = seconds
+    }
+    this.agentStartTimeoutSeconds = next
   }
 
   // Read at each start: applies to external agents when no conversation, profile or delegation
@@ -544,6 +580,22 @@ export class ConversationService {
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
   }
+  // The plugins' tools an agent gets beside those servers, as one server for them all: null when it
+  // would have none. recordNames: which of the MCP servers its saved agent may name they are.
+  private pluginTools: { server(conversationId: string, use: PluginToolUse): AgentMcpServer | null; recordNames(use: PluginToolUse): string[] } | null = null
+  setPluginTools(provider: { server(conversationId: string, use: PluginToolUse): AgentMcpServer | null; recordNames(use: PluginToolUse): string[] }): void {
+    this.pluginTools = provider
+  }
+  private onlyReads(conversation: Conversation, stage: ConversationStage): boolean {
+    return Boolean(conversation.discussionId || workspaceReadOnlyFor(conversation) || stage.planOnly)
+  }
+  // What of the plugins' tools the conversation's running agent may use as things stand; null: none.
+  pluginToolUse(id: string): PluginToolUse | null {
+    const conversation = this.store.get(id)
+    const stage = conversation && this.store.activeStage(id)
+    if (!stage || isLocked(conversation)) return null
+    return { agent: stage.agent, readOnly: this.onlyReads(conversation, stage), selected: conversation.profile?.mcpServers ?? null }
+  }
   setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<GivenSkills | null>): void {
     this.skillsFor = provider
   }
@@ -563,6 +615,13 @@ export class ConversationService {
   setOwnerAsked(listener: (conversationId: string, requests: readonly OwnerRequest[]) => void): void {
     this.ownerAsked = listener
   }
+
+  private beforeTool: BeforeToolHook | null = null
+  setBeforeTool(hook: BeforeToolHook): void { this.beforeTool = hook }
+  // Approvals plugins were asked about, so one shown again is not asked about twice.
+  private readonly pluginsAsked = new Set<string>()
+  // Approvals Antumi will allow unless a plugin asked about them refuses: until then no wait of the user's.
+  private readonly heldAllows = new Set<string>()
 
   // The user's model providers, for a conversation started on one; without them none can be.
   private providers: ModelProviderStore | null = null
@@ -650,7 +709,7 @@ export class ConversationService {
           // has already read the key that was just rotated away. The mark below stays either way, for a start
           // after this one.
           const launching = this.launching.get(conversation.id)
-          if (launching && !launching.opening) launching.cancel = new Rejection('provider-route-busy', '服务商的 key 已更换，请重试')
+          if (launching && !launching.opening) launching.cancel = new Rejection('provider-route-busy', '模型服务商的 key 已更换，请重试')
           for (const { agent, stage } of affected) await this.markLaunchHome(agent, conversation.id, stage)
           continue
         }
@@ -681,7 +740,7 @@ export class ConversationService {
     const explicit = this.store.chatOptions(conversation.id).providerExplicit
     const changed = explicit && (previous?.route?.providerId ?? null) !== chosen
     const decision = decideRoute(chosen, agent, rerouted || changed ? null : previous, resolved)
-    return explicit && chosen && decision.kind === 'own' ? { kind: 'unavailable', message: '所选服务商不服务这个 Agent，请选择其他服务商' } : decision
+    return explicit && chosen && decision.kind === 'own' ? { kind: 'unavailable', message: '所选模型服务商不服务这个 Agent，请选择其他模型服务商' } : decision
   }
 
   // The provider whose models an agent picks from here, where it runs on one.
@@ -707,9 +766,9 @@ export class ConversationService {
   // A provider a new conversation is to start on: one that has a key and serves its agent.
   private requireProvider(providerId: string, agent: AgentKind): void {
     const resolved = this.providers?.resolve(providerId)
-    if (!resolved) throw new Rejection('model-provider-unavailable', '服务商不存在或没有 API Key')
+    if (!resolved) throw new Rejection('model-provider-unavailable', '模型服务商不存在或没有 API Key')
     if (!providerEndpoint(resolved.provider, agent)) {
-      throw new Rejection('model-provider-agent-unsupported', `服务商「${resolved.provider.name}」不服务这个 Agent`)
+      throw new Rejection('model-provider-agent-unsupported', `模型服务商「${resolved.provider.name}」不服务这个 Agent`)
     }
   }
 
@@ -828,7 +887,7 @@ export class ConversationService {
     if (isHelper(conversation) || isLocked(conversation) || (!includeTasks && conversation.taskId)) return false
     if (!conversation.squadRunId && !conversation.discussionId && !conversation.parentConversationId) return false
     const turn = this.chats.activity(conversation.id)
-    return turn === 'awaiting' || (turn === 'idle' && this.chats.request(conversation.id)?.async === true)
+    return (turn === 'awaiting' && !this.awaitsPlugins(conversation.id)) || (turn === 'idle' && this.chats.request(conversation.id)?.async === true)
   }
   // The listed conversations opened for an issue, with what watching its comments reads of each.
   // That asks on every change, so it gets neither the others nor the chat state `list` reads.
@@ -878,6 +937,7 @@ export class ConversationService {
     if (!(await lstat(directory)).isDirectory()) throw new Rejection('visualization-path-invalid')
     return directory
   }
+  latestMessages(id: string, limit: number): ConversationMessage[] { this.get(id); return this.store.latestMessages(id, limit) }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
 
   // What the agent answered to the message sent with this ref: its final reply as recorded; failing
@@ -1209,6 +1269,23 @@ export class ConversationService {
     })
   }
 
+  // A group chat's member starts in Antumi's scratch folder when the group had no project. Binding
+  // the group's first projects moves the member to the primary and adds the rest, as setProjects does.
+  // A member another try already moved to the same primary is left there, so a bind that failed
+  // partway through the group can be tried again.
+  async bindDiscussionProjects(id: string, projectPaths: readonly string[]): Promise<Conversation> {
+    const { projects, picked } = await resolveProjects(projectPaths)
+    const [primary, ...additional] = picked
+    if (!primary) throw new Rejection('missing-repo')
+    const before = this.get(id)
+    if (!before.discussionId) throw new Rejection('conversation-project-fixed')
+    const moved = before.projectPaths.length > 0 && conversationProject(before) === projects[0] ? before
+      : await this.changePrimaryProject(id, primary, (current) => {
+        if (!current.discussionId || !current.managedWorkspace || current.projectPaths.length > 0 || current.archivedAt != null || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
+      })
+    return additional.length > 0 ? this.setAdditionalProjects(id, additional) : moved
+  }
+
   // A standalone conversation, projectless or not, moves to another project (conversations.moveToProject).
   moveToProject(id: string, projectPath: string): Promise<Conversation> {
     return this.changePrimaryProject(id, projectPath, (current) => {
@@ -1344,7 +1421,7 @@ export class ConversationService {
     // The provider is settled with the conversation: a later start may only name the same one,
     // unless it hands the task to another agent, who may run on another.
     if (existing && launch.modelProvider !== undefined && launch.modelProvider !== (existing.modelProvider ?? null)) {
-      throw new Rejection('model-provider-fixed', '任务的服务商在第一次启动时已定下')
+      throw new Rejection('model-provider-fixed', '任务的模型服务商在第一次启动时已定下')
     }
     const rerouted = launch.handoffProvider !== undefined
     const provider = rerouted ? launch.handoffProvider ?? null : existing ? undefined : launch.modelProvider ?? null
@@ -1691,7 +1768,11 @@ export class ConversationService {
     const skills = profile.skills ?? []
     const skippedSkills = agentDescriptor(profile.agent).capabilities.skills && !agentDescriptor(agent).capabilities.skills ? skills.map((each) => each.skill) : []
     const named = profile.mcpServers ?? []
-    const given = (kind: AgentKind) => named.length ? new Set((this.userMcpFor?.(kind, profile.capability === 'readOnly', named) ?? []).map((server) => server.name)) : new Set<string>()
+    const readOnly = profile.capability === 'readOnly'
+    const given = (kind: AgentKind) => new Set(named.length ? [
+      ...(this.userMcpFor?.(kind, readOnly, named) ?? []).map((server) => server.name),
+      ...this.pluginTools?.recordNames({ agent: kind, readOnly, selected: named }) ?? []
+    ] : [])
     const before = given(profile.agent)
     const after = given(agent)
     return { skippedSkills, skippedMcpServers: named.filter((name) => before.has(name) && !after.has(name)) }
@@ -2223,7 +2304,7 @@ export class ConversationService {
       const released = launch.providerSwitch === true ? [] : this.stagesToRelease(id, agent, decision.kind === 'provider' ? decision.route : null)
       for (const stage of released) {
         if (!(await this.releaseLaunchHome(stage.agent, id, stage, 'route'))) {
-          throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+          throw new Rejection('provider-route-busy', '上一个模型服务商的网关还没退出，请稍后再试')
         }
       }
       launch.beforeStart?.()
@@ -2474,7 +2555,11 @@ export class ConversationService {
     const skills = given ? { dir: given.dir } : null
     let userMcp: AgentMcpServer[] = []
     try {
-      userMcp = locked ? [] : this.userMcpFor?.(agent, Boolean(current.discussionId || workspaceReadOnlyFor(current) || stage.planOnly), current.profile?.mcpServers) ?? []
+      if (!locked) {
+        const readOnly = this.onlyReads(current, stage)
+        const pluginTools = this.pluginTools?.server(id, { agent, readOnly, selected: current.profile?.mcpServers ?? null })
+        userMcp = [...this.userMcpFor?.(agent, readOnly, current.profile?.mcpServers) ?? [], ...(pluginTools ? [pluginTools] : [])]
+      }
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
@@ -2532,6 +2617,7 @@ export class ConversationService {
       ...(userMcp.length ? { userMcp } : {}),
       ...(this.userBrowser === undefined ? {} : { userBrowser: this.userBrowser }),
       ...(!current.channel && this.claudeAutoCompactWindow !== null ? { claudeAutoCompactWindow: this.claudeAutoCompactWindow } : {}),
+      ...(current.channel ? {} : { codexContext: this.codexContext }),
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       // Delegated sub-conversations still show their own step progress, while group panelists only chat.
       stepProgress: !current.discussionId,
@@ -2640,7 +2726,7 @@ export class ConversationService {
       }
       if (pending) pending.opening = null
       const retired = this.rememberedOnProvider(this.store.chatOptions(id)[agent], opened.options.providerModels, adapterOf(agent))
-      if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
+      if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `模型服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
       if (retiredMode) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'warning',
         text: '旧的「自动」权限已停用。当前使用 workspace-write，请在权限菜单确认或重新选择。' })
       if (recoveryFailure && recovery) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', text: recovery.notice })
@@ -2962,6 +3048,7 @@ export class ConversationService {
         readOnly: !stage.planOnly && fenced,
         allowBypass,
         promptSuggestions: this.promptSuggestions[stage.agent] ?? false,
+        ...(this.beforeTool?.size && stage.endedAt == null ? { watchedTools: this.beforeTool.kinds(conversation) } : {}),
         preferred: { permissionMode, ...remembered.preferred },
         keepImage: (data) => this.keepImage(data),
         todos: this.userTodos && !conversation.discussionId && !conversation.parentConversationId && !locked,
@@ -3279,7 +3366,7 @@ export class ConversationService {
         || this.store.pendingLaunch(id) !== null
         || Boolean(latest.sessionId && !this.chats.idle(id))
     }
-    if (busy()) throw new Rejection('chat-busy', '请在回合、后台任务或启动结束后切换服务商')
+    if (busy()) throw new Rejection('chat-busy', '请在回合、后台任务或启动结束后切换模型服务商')
     this.pickedProvider(current.agent, modelProvider)
     await this.validateStartOptions(current.agent, {}, modelProvider ?? undefined)
     if (busy()) throw new Rejection('chat-busy')
@@ -3293,7 +3380,7 @@ export class ConversationService {
       // environment, so the new route may not start until the old gateway is proved gone.
       const stage = this.store.latestStage(id, current.agent)
       if (!(await this.releaseLaunchHome(current.agent, id, stage, 'route'))) {
-        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+        throw new Rejection('provider-route-busy', '上一个模型服务商的网关还没退出，请稍后再试')
       }
       const previousOptions = this.store.chatOptions(id)
       const previousProvider = current.modelProvider ?? null
@@ -4127,7 +4214,7 @@ export class ConversationService {
       if (item.kind === 'question') {
         const timer = setTimeout(() => {
           this.heldQuestions.delete(key)
-          this.answerFor(conversationId, item.stageId, item.requestId, answer)
+          void this.answerFor(conversationId, item.stageId, item.requestId, answer)
         }, this.questionWaitMs)
         timer.unref()
         this.heldQuestions.set(key, timer)
@@ -4137,7 +4224,7 @@ export class ConversationService {
       const after = item.kind === 'approval' && isPlanApproval(item) && answer.decision !== 'deny' ? async () => {
         if (this.store.activeStage(conversationId)?.id === item.stageId) await this.chats.setOption(conversationId, 'permissionMode', run.permission)
       } : undefined
-      this.answerFor(conversationId, item.stageId, item.requestId, answer, after)
+      this.answerUnlessRefused(conversationId, items, item, answer, after)
     }
   }
 
@@ -4158,18 +4245,77 @@ export class ConversationService {
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
       const choice = item.choices?.find((each) => each.decision === 'allow')
-      this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow', ...(choice ? { choice: choice.id } : {}) })
+      this.answerUnlessRefused(conversationId, items, item, { decision: 'allow', ...(choice ? { choice: choice.id } : {}) })
     }
   }
 
-  // The full command an approval asks about, from its tool's card: its title holds only the first
-  // line. A card shows a command as the command, or, under a name an ACP dialect gave it, as JSON.
-  private approvedCommand(conversationId: string, items: readonly ChatItem[], approval: Extract<ChatItem, { kind: 'approval' }>): string | null {
+  // Asks the plugins watching for it about an approval the agent itself raised (not a plan, nor a
+  // use of Antumi's tools that Antumi allows anyway), and takes a refusal to the agent as the user's
+  // own would go, if nobody has answered by then. Null where none is asked; else whether one refused.
+  private askPlugins(conversationId: string, items: readonly ChatItem[], item: Approval): Promise<boolean> | null {
+    const key = `${conversationId}:${item.stageId}:${item.requestId}`
+    if (!this.beforeTool?.size || item.resolution !== null || isPlanApproval(item) || isAntumiRequest(item.requestId) || antumiToolAnswer(item) || this.pluginsAsked.has(key)) return null
+    // A call held for them before the agent asked was put to them then.
+    const noted = item.toolItemId ? this.chats.notedOn(conversationId, item.toolItemId) : undefined
+    const asked = noted ? (noted.length ? Promise.resolve({ refusedBy: null, notes: [...noted] }) : null)
+      : this.beforeTool.ask({ conversationId, ...approvalToolCall(item, this.toolOf(conversationId, items, item)) })
+    if (!asked) return null
+    this.pluginsAsked.add(key)
+    return asked.then((verdict) => this.takeVerdict(conversationId, item, verdict))
+  }
+
+  private async takeVerdict(conversationId: string, item: Approval, { refusedBy, notes }: ToolVerdict): Promise<boolean> {
+    const stage = { conversationId, stageId: item.stageId }
+    if (!refusedBy) {
+      if (notes.length) this.chats.remark(stage, item.requestId, { notes })
+      return false
+    }
+    if (!this.chats.remark(stage, item.requestId, { refusedBy })) return true
+    try { await this.respond(conversationId, item.requestId, { ...refusal(item, pluginDenial(refusedBy, item.title)), plugin: refusedBy.plugin }, item.stageId) }
+    catch (error) {
+      console.error(`[antumi-core] plugin ${refusedBy.plugin} refused a request, but the refusal did not go out: ${error instanceof Error ? error.message : String(error)}`)
+      // Still open, it is the user's to answer, and their answer their own.
+      this.chats.remark(stage, item.requestId, { refusedBy: undefined })
+    }
+    return true
+  }
+
+  // An answer of Antumi's own to an approval. An allow waits for the plugins asked about it, and
+  // goes only if none refuses; it is the same allow it would have been with no plugin.
+  private answerUnlessRefused(conversationId: string, items: readonly ChatItem[], item: Approval, answer: ChatAnswer, after?: () => Promise<unknown>): void {
+    const go = () => this.answerFor(conversationId, item.stageId, item.requestId, answer, after)
+    const asked = answer.decision === 'deny' ? null : this.askPlugins(conversationId, items, item)
+    if (!asked) { void go(); return }
+    const key = `${conversationId}:${item.stageId}:${item.requestId}`
+    this.heldAllows.add(key)
+    void asked.then((refused) => refused ? undefined : go()).finally(() => {
+      const waiting = this.awaitsPlugins(conversationId)
+      this.heldAllows.delete(key)
+      // Neither answer went out: the request is the user's after all, and nothing else would say so.
+      const current = waiting ? this.store.get(conversationId) : null
+      if (current) this.changed(current)
+    })
+  }
+
+  private awaitsPlugins(id: string): boolean {
+    if (this.heldAllows.size === 0) return false
+    const request = this.chats.request(id)
+    return request !== null && this.heldAllows.has(`${id}:${this.store.activeStage(id)?.id}:${request.requestId}`)
+  }
+
+  private toolOf(conversationId: string, items: readonly ChatItem[], approval: Approval): Extract<ChatItem, { kind: 'tool' }> | null {
     if (!approval.toolItemId) return null
     const stage = this.store.stages(conversationId).find((each) => each.id === approval.stageId)
     const tool = items.find((each) => each.id === approval.toolItemId)
       ?? (stage ? this.chats.items(this.chatStage(this.get(conversationId), stage)).find((each) => each.id === approval.toolItemId) : undefined)
-    if (tool?.kind !== 'tool' || tool.input === null) return null
+    return tool?.kind === 'tool' ? tool : null
+  }
+
+  // The full command an approval asks about, from its tool's card: its title holds only the first
+  // line. A card shows a command as the command, or, under a name an ACP dialect gave it, as JSON.
+  private approvedCommand(conversationId: string, items: readonly ChatItem[], approval: Approval): string | null {
+    const tool = this.toolOf(conversationId, items, approval)
+    if (!tool || tool.input === null) return null
     if (!tool.input.startsWith('{')) return tool.input
     try { return z.looseObject({ command: z.string() }).safeParse(JSON.parse(tool.input)).data?.command ?? null } catch { return null }
   }
@@ -4185,7 +4331,7 @@ export class ConversationService {
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
-      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+      void this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
 
@@ -4199,7 +4345,7 @@ export class ConversationService {
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
-      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+      void this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
 
@@ -4216,7 +4362,7 @@ export class ConversationService {
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
-      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+      void this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
 
@@ -4234,7 +4380,7 @@ export class ConversationService {
     for (const item of plans) {
       if (item.kind !== 'approval') continue
       this.autoAnswered.add(`${conversationId}:${item.stageId}:${item.requestId}`)
-      this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow' }, () => this.chats.setOption(conversationId, 'permissionMode', mode))
+      void this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow' }, () => this.chats.setOption(conversationId, 'permissionMode', mode))
     }
   }
   // Whether a task's conversation works for the conversation that handed the task out, and asks it.
@@ -4256,8 +4402,8 @@ export class ConversationService {
       item.kind === 'approval' && item.resolution === null && !this.autoAnswered.has(`${id}:${item.stageId}:${item.requestId}`))
   }
 
-  private answerFor(conversationId: string, stageId: string, requestId: string, answer: ChatAnswer, after?: () => Promise<unknown>): void {
-    void this.respond(conversationId, requestId, answer, stageId).then(after).catch((error: unknown) => {
+  private answerFor(conversationId: string, stageId: string, requestId: string, answer: ChatAnswer, after?: () => Promise<unknown>): Promise<unknown> {
+    return this.respond(conversationId, requestId, answer, stageId).then(after).catch((error: unknown) => {
       this.wire?.record(conversationId, stageId, [{ dir: 'note', text: JSON.stringify({ event: 'unattended-answer-failed', requestId, error: error instanceof Error ? error.message : String(error) }) }])
     })
   }
@@ -4297,7 +4443,17 @@ export class ConversationService {
       : undefined
     await this.chats.respond(id, requestId, answer)
     if (stage && this.store.activeStage(id)?.id !== stage.id) return
-    if (stage && adapterOf(stage.agent).turns?.denialAsMessage && answer.decision === 'deny' && answer.message) await this.chats.send(id, answer.message, [], true)
+    const turns = stage ? adapterOf(stage.agent).turns : undefined
+    if (answer.decision === 'deny' && answer.message) {
+      if (answer.plugin === undefined) {
+        if (turns?.denialAsMessage) await this.chats.send(id, answer.message, [], true)
+      } else if (!turns?.denialInReply) {
+        // An agent only told no would take it for the user's: it always hears whose it was and why.
+        const ref = randomUUID()
+        this.beforeTool?.sending(answer.plugin, id, ref)
+        await this.chats.send(id, answer.message, [], true, this.chats.steerable(id), ref)
+      }
+    }
     if (conversation.taskId && stage && item?.kind === 'approval' && isPlanApproval(item) && item.detail && answer.decision !== 'deny') {
       this.emit({ type: 'planApproved', taskId: conversation.taskId, plan: { markdown: item.detail, agent: stage.agent, stageId: stage.id, requestId } })
     }
@@ -4904,7 +5060,8 @@ export class ConversationService {
   }
 
   private withChat(conversation: Conversation): Conversation {
-    const turn = conversation.sessionId ? this.chats.activity(conversation.id) : null
+    const held = this.awaitsPlugins(conversation.id)
+    const turn = conversation.sessionId ? held ? 'running' : this.chats.activity(conversation.id) : null
     const chosen = this.store.chatOptions(conversation.id)
     const chatOptions = {
       permissionMode: chosen.permissionMode ?? null,
@@ -4923,8 +5080,9 @@ export class ConversationService {
     }
     // A suggestion is for the idle composer; one the settings turned off since is not shown.
     const suggestion = turn === 'idle' && this.promptSuggestions[conversation.agent] ? this.chats.suggestion(conversation.id) : null
-    const request = turn ? this.chats.request(conversation.id) : null
+    const request = turn && !held ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
+    const silentSince = turn === 'running' ? this.chats.silentSince(conversation.id) : null
     // Also while it awaits: a background subagent may ask after the turn that sent it has ended.
     const betweenTurns = (turn === 'running' || turn === 'awaiting') && this.chats.betweenTurns(conversation.id)
     const starting = this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id)
@@ -4947,6 +5105,7 @@ export class ConversationService {
       lastTurn: this.chats.lastTurn(conversation.id),
       chat: turn ? {
         turn, ...(interruptTurnKey ? { interruptTurnKey } : {}), ...(turn !== 'idle' ? { turnStartedAt: this.chats.turnStartedAt(conversation.id) } : {}),
+        ...(silentSince !== null ? { silentSince } : {}),
         ...(suggestion ? { suggestion } : {}),
         ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {})
       } : null,
@@ -4985,7 +5144,7 @@ function quickProviderOf(decision: RouteDecision): QuickProvider | undefined {
   const { route, apiKey } = decision
   // The user may keep these off a provider whose accounts must not see more than the agent sends.
   if (route.smallJobs === 'account') return undefined
-  if (route.smallJobs === 'off') throw new Rejection('model-provider-small-jobs-off', `服务商「${route.name}」设置了不做标题、翻译这类小任务`)
+  if (route.smallJobs === 'off') throw new Rejection('model-provider-small-jobs-off', `模型服务商「${route.name}」设置了不做标题、翻译这类小任务`)
   return { endpoint: { wire: route.wire, baseUrl: route.baseUrl, anthropic: route.anthropic }, apiKey, model: route.smallModel, routeKey: route.key, headers: route.headers ?? {} }
 }
 

@@ -1,16 +1,23 @@
 import { z } from 'zod'
 import { translationsOf } from './localization'
+import { PluginIcon } from './plugin-icon'
 import { PluginSettingKey, PluginSettingValue } from './plugin-settings'
 
 // What a plugin's backend does when the user asks (contributes.commands), and where menus offer it
 // (contributes.menus, by command id).
 export const PluginCommandId = z.string().regex(/^[a-z][a-zA-Z0-9.-]{0,63}$/)
 const Title = z.string().min(1).max(64)
-export const PluginCommand = z.object({ id: PluginCommandId, title: Title, translations: translationsOf(z.object({ title: Title.optional() })).optional() })
+export const PluginCommand = z.object({
+  id: PluginCommandId, title: Title, translations: translationsOf(z.object({ title: Title.optional() })).optional(),
+  // What its button shows, and its line in a menu; a button without one shows the plugin's.
+  icon: PluginIcon.optional()
+})
 export type PluginCommand = z.infer<typeof PluginCommand>
-export const PLUGIN_MENU_PLACES = ['task', 'conversation', 'message', 'file'] as const
+// The first four are context menus. titlebar and composer are buttons: the first acts on nothing, the
+// second on the conversation its input writes to. An Antumi before them drops both unread.
+export const PLUGIN_MENU_PLACES = ['task', 'conversation', 'message', 'file', 'titlebar', 'composer'] as const
 const MenuItems = z.array(PluginCommandId).max(16).refine((ids) => new Set(ids).size === ids.length)
-export const PluginMenus = z.object({ task: MenuItems.optional(), conversation: MenuItems.optional(), message: MenuItems.optional(), file: MenuItems.optional() })
+export const PluginMenus = z.object({ task: MenuItems.optional(), conversation: MenuItems.optional(), message: MenuItems.optional(), file: MenuItems.optional(), titlebar: MenuItems.optional(), composer: MenuItems.optional() })
 export type PluginMenus = z.infer<typeof PluginMenus>
 // What a command's run may tell the user: a line to show, a link to open. refresh: the view whose
 // action ran it is to be fetched again.

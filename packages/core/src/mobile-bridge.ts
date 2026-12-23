@@ -4,6 +4,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import type { MobileBridge as MobileBridgeStatus, MobileBridgeNode, MobileBridgeState } from '@antumi/protocol'
+import { verifyInvitation } from './bridge-invitation'
 import type { BridgeCredentials } from './bridge-link'
 import { usableNodes, type BridgeGrant, type BridgeNodeState } from './bridge-nodes'
 import { bridgeKeyId, bridgePhoneUrl, bridgesForPhones, type BridgeNode } from './bridge-protocol'
@@ -18,6 +19,8 @@ import type { GatewayBridge } from './gateway'
 // to and hears how it goes. `grant` is the bridge's latest grant of other bridges (nodes), kept so
 // they work while the bridge is down; `nodes: false`, that the user chose not to use them.
 
+const AUTHOR_ISSUER = 'KmaB_CqLqbp3zoe9u7Zok4w3sH8YKkUaafOZ2OmpT64'
+
 const StoredGrant = z.object({
   pass: z.string(),
   exp: z.number(),
@@ -30,6 +33,7 @@ const StoredBridge = z.object({
   secret: z.string(),
   key: z.string().optional(),
   token: z.string().optional(),
+  authorInvited: z.boolean().optional().catch(undefined),
   code: z.string().optional(),
   // A malformed grant is dropped, never the identity with it.
   grant: StoredGrant.optional().catch(undefined),
@@ -60,11 +64,12 @@ export class MobileBridgeSettings {
   private saving: Promise<void> = Promise.resolve()
   private grant: BridgeGrant | null = null
   private nodesEnabled = true
+  private authorInvited = false
   private state: { state: MobileBridgeState; error: string | null } & BridgeStatusExtras = { state: 'off', error: null }
   private nodeStates: BridgeNodeState[] = []
 
   // `dir` is <home>/mobile.
-  constructor(private readonly dir: string, private readonly now: () => number = Date.now) {
+  constructor(private readonly dir: string, private readonly now: () => number = Date.now, private readonly authorIssuer = AUTHOR_ISSUER) {
     this.config = this.load()
   }
 
@@ -97,7 +102,7 @@ export class MobileBridgeSettings {
         ...node, state: known?.state ?? 'off', ...(known?.error ? { error: known.error } : {}), ...(known?.draining ? { draining: true } : {})
       }
     })
-    return { address: config.address, ...this.state, ...(nodes.length ? { nodes } : {}), nodesEnabled: this.nodesEnabled }
+    return { address: config.address, ...this.state, ...(this.authorInvited ? { authorInvited: true } : {}), ...(nodes.length ? { nodes } : {}), nodesEnabled: this.nodesEnabled }
   }
 
   // As the gateway uses them (bridge-nodes.ts): a node knows only the id a key gives.
@@ -131,6 +136,7 @@ export class MobileBridgeSettings {
   // given replaces the one waiting; another address without one drops it, as it was for the old bridge.
   async configure(address: string, given: BridgeCredentials = {}): Promise<void> {
     const same = this.config?.address === address
+    if (!same || given.token || given.code) this.authorInvited = false
     const token = given.token ?? (same ? this.config?.token : undefined)
     const code = given.code ?? (same ? this.config?.code : undefined)
     const { id, secret, key } = this.config ?? newIdentity()
@@ -150,7 +156,10 @@ export class MobileBridgeSettings {
     const config = this.config
     if (!config) return false
     const next = { ...config }
-    if (token !== undefined && config.token === token) delete next.token
+    if (token !== undefined && config.token === token) {
+      this.authorInvited = 'issuer' in verifyInvitation(token, [this.authorIssuer], this.now())
+      delete next.token
+    }
     if (code !== undefined && config.code === code) delete next.code
     if (next.token === config.token && next.code === config.code) return false
     this.config = next
@@ -193,7 +202,7 @@ export class MobileBridgeSettings {
   }
 
   private stored() {
-    return this.config && { ...this.config, ...(this.grant ? { grant: this.grant } : {}), ...(this.nodesEnabled ? {} : { nodes: false }) }
+    return this.config && { ...this.config, ...(this.authorInvited ? { authorInvited: true } : {}), ...(this.grant ? { grant: this.grant } : {}), ...(this.nodesEnabled ? {} : { nodes: false }) }
   }
 
   // A file from before keys gets one added in place, its id and secret kept.
@@ -205,8 +214,9 @@ export class MobileBridgeSettings {
       return null
     }
     if (!parsed.success) return null
-    const { key, token, code, grant, nodes, ...rest } = parsed.data
+    const { key, token, code, grant, nodes, authorInvited, ...rest } = parsed.data
     const config: GatewayBridge = { ...rest, key: key ?? newBridgeKey(), ...(token ? { token } : {}), ...(code ? { code } : {}) }
+    this.authorInvited = authorInvited === true
     this.grant = grant ?? null
     this.nodesEnabled = nodes !== false
     if (!key) {

@@ -65,6 +65,18 @@ export class ProjectRegistry {
     void this.settle(paths.map(normalizeRepoPath)).catch(() => {})
   }
 
+  known(): Set<string> {
+    return new Set(this.db.prepare('SELECT path FROM known_repos').all().map((row) => z.object({ path: z.string() }).parse(row).path))
+  }
+
+  // Offers projects brought in from elsewhere at the time they were last used there, so they do not
+  // push the ones in use here off the list; one already known keeps its place.
+  adopt(entries: readonly { path: string; usedAt: number }[]): void {
+    const insert = this.db.prepare('INSERT INTO known_repos (path, used_at) VALUES (?, ?) ON CONFLICT(path) DO NOTHING')
+    for (const entry of entries) insert.run(normalizeRepoPath(entry.path), Math.min(entry.usedAt, this.now()))
+    void this.settle(entries.map((entry) => normalizeRepoPath(entry.path))).catch(() => {})
+  }
+
   // Gives each worktree's place to the repository it belongs to, at the time the worktree was last
   // used. A path already known as a project of its own is not inspected again; one that cannot be
   // inspected and was never known as a worktree is left alone.

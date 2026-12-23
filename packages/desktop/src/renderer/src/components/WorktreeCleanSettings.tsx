@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import { DEFAULT_WORKTREE_CLEAN_DAYS, WORKTREE_CLEAN_DAYS } from '@antumi/protocol'
-import { setChatSettings, useCore } from '../core-store'
+import { setChatSettings, setWorktreesOpen, useCore } from '../core-store'
 import { Segmented, SettingsRow, Toggle } from './SettingsControls'
 
 // On by default; on, how long a worktree no conversation or task uses waits before core cleans it,
@@ -26,5 +26,10 @@ export function WorktreeCleanSettings() {
         )}
       />
     )}
+    <SettingsRow
+      label={t('WorktreeCleanSettings.all')}
+      description={t('WorktreeCleanSettings.allDescription')}
+      control={() => <button type="button" className="button" onClick={() => setWorktreesOpen(true)}>{t('WorktreeCleanSettings.open')}</button>}
+    />
   </>
 }

@@ -6,9 +6,11 @@ import { build } from 'esbuild'
 
 const directory = fileURLToPath(new URL('../', import.meta.url))
 await rm(path.join(directory, 'dist'), { recursive: true, force: true })
+// Split, so that both entries share one PluginHostError and one SourceError: a plugin's instanceof
+// must hold for what the testing entry throws at it.
 await build({
-  entryPoints: [path.join(directory, 'src/index.ts')], outfile: path.join(directory, 'dist/index.js'),
-  bundle: true, platform: 'node', format: 'esm', target: 'node22', external: ['zod']
+  entryPoints: [path.join(directory, 'src/index.ts'), path.join(directory, 'src/testing.ts')], outdir: path.join(directory, 'dist'),
+  bundle: true, splitting: true, platform: 'node', format: 'esm', target: 'node22', external: ['zod']
 })
 await build({
   entryPoints: [path.join(directory, 'src/page-bridge.ts')], outfile: path.join(directory, 'dist/page.js'),

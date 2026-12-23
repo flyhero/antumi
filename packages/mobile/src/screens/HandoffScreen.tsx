@@ -8,6 +8,7 @@ import { Muted, Screen, confirmTap } from '../components/ui'
 import { t } from '../i18n'
 import { agentName } from '../labels'
 import { pop } from '../navigation'
+import { startUsage } from '../account-choice'
 import { exhaustedText } from '../quota-text'
 import { handOff, useSession } from '../session'
 import { radius, space, type, useTheme } from '../theme'
@@ -29,12 +30,13 @@ export function HandoffScreen({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const usage = useSession((s) => s.usage)
   const providers = useSession((s) => s.providers)
+  const accounts = useSession((s) => s.accounts)
   const now = useNow()
   if (!conversation) return <Screen title={t('handoff')} onBack={() => pop()}><Muted>{t('noConversations')}</Muted></Screen>
   // On a provider the agent's own account is not what it spends; check the provider's plan instead.
   const exhausted = options?.modelProvider
     ? exhaustedText(providers.find((each) => each.id === options.modelProvider)?.planUsage, modelText(options.model), now)
-    : agent ? exhaustedText(usage?.find((each) => each.agent === agent), modelText(options?.model), now) : null
+    : agent ? exhaustedText(startUsage(usage, accounts, agent, conversation.agentChoices?.[agent]?.account), modelText(options?.model), now) : null
   const ready = agent !== null && options !== null && !options.loading && !busy
   const go = async (stopRunning: boolean) => {
     if (!agent || !options) return

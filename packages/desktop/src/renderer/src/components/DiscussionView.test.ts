@@ -450,7 +450,7 @@ vi.mock('./CopyButton', async (importOriginal) => {
   return {
     ...actual,
     CopyButton: (props: Parameters<typeof actual.CopyButton>[0]) => {
-      domEnv.copyButtonCalls.push(props.text)
+      if (typeof props.text === 'string') domEnv.copyButtonCalls.push(props.text)
       return actual.CopyButton(props)
     }
   }

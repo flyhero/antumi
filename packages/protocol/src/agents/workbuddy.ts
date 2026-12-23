@@ -54,7 +54,7 @@ export const workbuddy: AgentDescriptor = {
   unattendedModes: ['auto'],
   capabilities: { isolatedHistory: 'account', readOnly: false, unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: ['openai-chat'], accounts: true, managedSteer: true },
   environment: {
-    role: '聊天界面以 `codebuddy --acp` 运行它，用的是你登录的 WorkBuddy 账号（国内版 workbuddy.cn 或国际版 workbuddy.ai），花的是这个账号的积分；也可以改用你在「设置 → 服务商」添加的服务商。',
+    role: '聊天界面以 `codebuddy --acp` 运行它，用的是你登录的 WorkBuddy 账号（国内版 workbuddy.cn 或国际版 workbuddy.ai），花的是这个账号的积分；也可以改用你在「设置 → 模型服务商」添加的模型服务商。',
     install: 'npm install -g @tencent-ai/codebuddy-code',
     signIn: '在 设置 → 账号 里添加账号，选国内版或国际版，在浏览器里登录；也可以改用 API Key'
   },

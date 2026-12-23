@@ -151,7 +151,7 @@ describe('ensureWslBackend', () => {
     const started = await ensureWslBackend({ distro: 'Ubuntu', version: '1.2.3', archive: packed, host })
     expect(started).toMatchObject({ ok: true, endpoint: { port: 4100, token: 't' }, place: { dir: `/home/me/.antumi/backend/${folder}` } })
 
-    const install = calls.find((call) => call.argv[2]?.includes('sha256sum -c'))
+    const install = calls.find((call) => call.argv[2]?.includes('cat > "$tmp.tar.gz"'))
     expect(install?.argv.slice(3)).toEqual(['sh', folder, packed.sha256])
     expect(install?.input).toBe('archive bytes')
 
@@ -180,7 +180,7 @@ describe('ensureWslBackend', () => {
       return undefined
     })
     expect((await ensureWslBackend({ distro: 'Ubuntu', version: '1.2.3', archive: archive(), host })).ok).toBe(true)
-    expect(calls.some((call) => call.argv[2]?.includes('sha256sum -c'))).toBe(false)
+    expect(calls.some((call) => call.argv[2]?.includes('cat > "$tmp.tar.gz"'))).toBe(false)
     expect(calls.some((call) => call.launching)).toBe(false)
   })
 
@@ -189,7 +189,7 @@ describe('ensureWslBackend', () => {
       const started = await ensureWslBackend({ distro: 'Ubuntu', version: '1.2.3', archive: archive(), host: distro(over).host, startWaitMs: 0 })
       return started.ok ? null : started.problem
     }
-    expect(await problem((call) => (call.argv[2]?.includes('sha256sum -c') ? { code: 1, stderr: 'sha256sum: WARNING: 1 computed checksum did NOT match\n' } : undefined))).toEqual({ kind: 'install', detail: 'sha256sum: WARNING: 1 computed checksum did NOT match' })
+    expect(await problem((call) => (call.argv[2]?.includes('cat > "$tmp.tar.gz"') ? { code: 1, stderr: 'sha256sum: WARNING: 1 computed checksum did NOT match\n' } : undefined))).toEqual({ kind: 'install', detail: 'sha256sum: WARNING: 1 computed checksum did NOT match' })
     expect(await problem((call) => (call.argv[2] === 'check' ? { stdout: '{"node":"v24.21.0","arch":"x64","pty":"GLIBC_2.38 not found"}\n' } : undefined))).toEqual({ kind: 'pty', detail: 'GLIBC_2.38 not found' })
     expect(await problem((call) => (call.argv[2] === 'prepare' ? { code: 1, stderr: 'boom' } : undefined))).toEqual({ kind: 'start', detail: 'boom' })
     expect(await problem((call) => (call.launching ? { code: 1, stderr: 'Access is denied' } : undefined))).toEqual({ kind: 'start', detail: 'Error: wsl-launch: Access is denied' })

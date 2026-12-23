@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { Archive, MessageSquare, Pin, Search, SquarePen, Trash2, X } from 'lucide-react-native'
-import type { Conversation } from '@antumi/protocol'
+import type { Conversation, Discussion } from '@antumi/protocol'
 import { canArchiveConversation, canManageConversation } from '../conversation-actions'
 import { listedProjects } from '../conversation-projects'
-import { conversationSections, filterConversations } from '../conversation-rows'
+import { filterConversations } from '../conversation-rows'
+import { filterDiscussions, inKnownGroup, listedDiscussions, listEntries, listSections, requestsCovered, type ListEntry } from '../discussion-rows'
+import { setDiscussionArchived, useDiscussions } from '../discussions'
 import { isListedMobileConversation } from '../listed-conversations'
 import { ConversationRow, MoreRow } from '../components/conversation-row'
 import { ConversationSwipe, type SwipeAction } from '../components/conversation-swipe'
+import { useDiscussionActions } from '../components/discussion-actions'
+import { DiscussionRow } from '../components/discussion-row'
 import { ProjectFilter } from '../components/project-filter'
 import { Sheet } from '../components/sheet'
 import { UpdateBanner } from '../components/update-banner'
@@ -32,6 +36,7 @@ const RUNNING = 3
 export function ConversationsScreen() {
   const theme = useTheme()
   const conversations = useSession((s) => s.conversations)
+  const discussions = useDiscussions((s) => s.discussions)
   const tasks = useSession((s) => s.tasks)
   const computer = useSession(computerOf)
   const routines = useSession((s) => s.routines)
@@ -62,7 +67,7 @@ export function ConversationsScreen() {
   const snippets = search?.snippets
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [archived, setArchived] = useState<{ id: string; title: string } | null>(null)
+  const [archived, setArchived] = useState<{ id: string; title: string; group: boolean } | null>(null)
   const selected = selectedId ? conversations[selectedId] : undefined
   const manageable = online && access === 'operate' && supported
   const operate = canOperate()
@@ -76,7 +81,7 @@ export function ConversationsScreen() {
       return false
     }
     const done = await archiveConversation(conversation.id)
-    if (done) setArchived({ id: conversation.id, title: conversation.title || t('untitled') })
+    if (done) setArchived({ id: conversation.id, title: conversation.title || t('untitled'), group: false })
     return done
   }
   const archiveSelected = async () => {
@@ -107,26 +112,30 @@ export function ConversationsScreen() {
     { key: 'archive', label: t('archive'), icon: Archive, onPress: () => void archive(conversation) },
     { key: 'delete', label: t('delete'), icon: Trash2, danger: true, onPress: () => remove(conversation) }
   ] : undefined
+  const groupActions = useDiscussionActions(online && access === 'operate', (discussion: Discussion) => setArchived({ id: discussion.id, title: discussion.title || t('untitled'), group: true }))
   const undo = useCallback(() => {
-    if (archived) void unarchiveConversation(archived.id)
+    if (archived) void (archived.group ? setDiscussionArchived(archived.id, false) : unarchiveConversation(archived.id))
     setArchived(null)
   }, [archived])
   const dismissUndo = useCallback(() => setArchived(null), [])
   const [recentShown, setRecentShown] = useState(RECENT)
   const [pinnedOpen, setPinnedOpen] = useState(true)
   const [runningOpen, setRunningOpen] = useState(false)
-  // Managed members (delegated, squad, group chat) are listed only while they wait on the user.
-  const visible = useMemo(() => Object.values(conversations).filter((conversation) =>
-    isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined)), [conversations, tasks])
+  // Managed members (delegated, squad, group chat) are listed only while they wait on the user, and
+  // a group chat's not even then where its own row stands for them.
+  const visible = useMemo(() => Object.values(conversations).filter((conversation) => !inKnownGroup(conversation, discussions)
+    && isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined)), [conversations, discussions, tasks])
+  const groups = useMemo(() => listedDiscussions(discussions), [discussions])
   const routineIds = useMemo(() => new Set(routines?.map((routine) => routine.id)), [routines])
-  const projects = useMemo(() => listedProjects(visible, tasks, locale), [visible, tasks])
+  const projects = useMemo(() => listedProjects(visible, tasks, locale, groups), [visible, groups, tasks])
   const { project, setProject } = useProjectFilter('conversations', projects)
   const matching = useMemo(() => filterConversations(
     // A routine's runs are reached from the routine, unless a search looks for them.
     searching ? visible : visible.filter((conversation) => !groupedUnderRoutine(conversation, routineIds)),
     { project, query: needle, hits: snippets ? new Set(snippets.keys()) : undefined, tasks }
   ), [visible, searching, routineIds, project, needle, snippets, tasks])
-  const sections = useMemo(() => conversationSections(matching), [matching])
+  const matchingGroups = useMemo(() => filterDiscussions(groups, { project, query: needle }), [groups, project, needle])
+  const sections = useMemo(() => listSections(listEntries(matching, matchingGroups, conversations)), [matching, matchingGroups, conversations])
   const running = runningOpen ? sections.running : sections.running.slice(0, RUNNING)
   const more = sections.recent.length > recentShown
   // The needs-you bar shows once the waiting section has scrolled away above the top.
@@ -141,14 +150,20 @@ export function ConversationsScreen() {
   }
   useEffect(() => { setScrolled(hasWaiting && offset.current > waitingBottom) }, [hasWaiting, waitingBottom])
   // Narrowed to a project or a search, the section may hold fewer than wait; the bar then shows too.
-  const barShown = waitingCount > 0 && (scrolled || sections.waiting.length < waitingCount)
-  const row = (conversation: Conversation) => (
+  const barShown = waitingCount > 0 && (scrolled || requestsCovered(sections.waiting) < waitingCount)
+  const row = (entry: ListEntry) => entry.kind === 'discussion' ? (
+    <ConversationSwipe key={entry.id} actions={groupActions.swipeFor(entry.discussion)}>
+      <DiscussionRow discussion={entry.discussion} request={entry.requests[0]} requests={entry.requests.length}
+        onActions={online && access === 'operate' ? groupActions.open : undefined} operate={operate} />
+    </ConversationSwipe>
+  ) : conversationRow(entry.conversation)
+  const conversationRow = (conversation: Conversation) => (
     <ConversationSwipe key={conversation.id} actions={swipeFor(conversation)}>
       <ConversationRow conversation={conversation} snippet={snippets?.get(conversation.id)}
         onActions={manageable && canManageConversation(conversation) ? openActions : undefined} operate={operate} />
     </ConversationSwipe>
   )
-  const nothing = matching.length === 0 && online && (!searching || (search && !search.failed))
+  const nothing = matching.length === 0 && matchingGroups.length === 0 && online && (!searching || (search && !search.failed))
   return (
     <TabScreen
       title={t('tabConversations')}
@@ -177,6 +192,7 @@ export function ConversationsScreen() {
           <Button icon={Trash2} label={t('deleteConversation')} kind="danger" disabled={busy} onPress={() => remove(selected)} />
         </Sheet>
       ) : null}
+      {groupActions.sheet}
       <UpdateBanner />
       {searchOpen ? (
         <View style={[styles.search, { backgroundColor: theme.surface, borderColor: theme.border }]}>

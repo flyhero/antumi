@@ -3,7 +3,7 @@ import { getLanguage, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type SquadRun, type Task } from '@antumi/protocol'
 import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
-import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemOrigin, itemShown, itemSourceKey, itemTitle, shownFamilies, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
+import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemOrigin, itemShown, itemSourceKey, itemTitle, shownFamilies, shownRows, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, pinnedAgentFamilies, pinnedAgentRows, relationLabel, visibleItems, type OriginTarget } from '../conversation-list-lineage'
 import { requestChatFind } from '../chat-find-requests'
 import { attentionSummaryMode } from '../attention-summaries'
@@ -51,7 +51,7 @@ type SortBy = Preferences['conversationSort']
 type Density = Preferences['conversationDensity']
 type Kinds = Preferences['conversationKinds']
 
-const GROUP_LABEL: Record<GroupBy, string> = localized(() => ({ none: t('ConversationList.noGrouping'), project: t('ChatMentionMenu.project'), agent: t('ConversationList.agent'), status: t('ConversationList.runStatus') }))
+const GROUP_LABEL: Record<GroupBy, string> = localized(() => ({ none: t('ConversationList.noGrouping'), project: t('ChatMentionMenu.project'), agent: t('ConversationList.agent'), status: t('ConversationList.runStatus'), month: t('ConversationList.month') }))
 const SORT_LABEL: Record<SortBy, string> = localized(() => ({ recent: t('ConversationList.recentActivity'), created: t('ConversationList.created'), title: t('ConversationList.title'), manual: t('ConversationList.manualOrder') }))
 const DENSITY_LABEL: Record<Density, string> = localized(() => ({ comfortable: t('ConversationList.comfortable'), compact: t('ConversationList.compact') }))
 const KINDS_LABEL: Record<Kinds, string> = localized(() => ({ all: t('ConversationList.kindsAll'), conversations: t('ConversationList.kindsConversations'), discussions: t('ConversationList.kindsDiscussions'), tasks: t('ConversationList.kindsTasks') }))
@@ -435,19 +435,26 @@ export function ArchiveMenu({ at, trigger, onClose, sortBy }: ViewMenuProps & { 
   )
 }
 
-function ArchiveGroup({ items, defaultSort, query, row }: {
+function ArchiveGroup({ items, defaultSort, query, row, current, monthly = false }: {
   items: ListItem[]
   defaultSort: ConversationSort
   query: string
   row: (item: ListItem) => ReactNode
+  current: string | null
+  monthly?: boolean
 }) {
   const sortBy = usePreferences((p) => p.archivedConversationSort) ?? defaultSort
   const savedOpen = usePreferences((p) => p.archivedConversationsOpen)
+  const folded = usePreferences((p) => p.foldedConversationGroups)
+  const [limits, setLimits] = useState<Record<string, number>>({})
   // Reset only the temporary fold so matching rows survive a change of query.
   const [searchOpen, setSearchOpen] = useState(true)
   useLayoutEffect(() => setSearchOpen(true), [query])
   const expanded = query ? searchOpen : savedOpen
   const toggle = () => query ? setSearchOpen(!expanded) : setPreference('archivedConversationsOpen', !expanded)
+  const groups = monthly && expanded ? arrangeItems(items, 'month', sortBy, { separatePinned: false }) : []
+  const groupKey = (key: string) => `month:archived:${key}`
+  const limitOf = (key: string) => query ? Infinity : limits[key] ?? GROUP_LIMIT
   return (
     <section className="conversation-group conversation-archive" aria-label={t('ConversationList.archived')}>
       <h3 className="conversation-group-title">
@@ -458,7 +465,30 @@ function ArchiveGroup({ items, defaultSort, query, row }: {
           {(props) => <ArchiveMenu {...props} sortBy={sortBy} />}
         </ViewMenuButton>
       </h3>
-      {expanded && <ul>{sortItems(items, sortBy).map(row)}</ul>}
+      {expanded && (monthly ? groups.map((group) => {
+        const key = groupKey(group.key)
+        const isFolded = !query && folded.includes(key)
+        const limit = limitOf(key)
+        const visible = shownRows(group.items, current, limit)
+        const hidden = group.items.length - visible.length
+        return <section key={group.key} className="conversation-group conversation-archive-month" aria-label={group.label ?? undefined}>
+          <h4 className="conversation-group-title">
+            <button type="button" className="conversation-group-fold" aria-expanded={!isFolded} onClick={() => {
+              if (query) return
+              setPreference('foldedConversationGroups', folded.includes(key) ? folded.filter((entry) => entry !== key) : [...folded, key])
+            }}>
+              <ChevronDownIcon /><span className="conversation-group-label">{group.label}</span><span className="count">{group.items.length}</span>
+            </button>
+          </h4>
+          {!isFolded && <ul>
+            {visible.map(row)}
+            {!query && group.items.length > GROUP_LIMIT && <li className="conversation-group-more-row">
+              {hidden > 0 && <button type="button" className="conversation-group-more" onClick={() => setLimits((current) => ({ ...current, [key]: limit + GROUP_LIMIT }))}>{t('ConversationList.showMore', { hidden })}<ChevronDownIcon /></button>}
+              {limit > GROUP_LIMIT && <button type="button" className="conversation-group-more" data-beside={hidden > 0 || undefined} aria-expanded onClick={() => setLimits((current) => { const { [key]: _removed, ...rest } = current; return rest })}>{t('ConversationList.showLess')}{hidden === 0 && <ChevronDownIcon />}</button>}
+            </li>}
+          </ul>}
+        </section>
+      }) : <ul>{sortItems(items, sortBy).map(row)}</ul>)}
     </section>
   )
 }
@@ -894,7 +924,7 @@ export function ConversationList() {
         <ViewMenuButton label={t('ConversationList.groupAndSort')}>
           {(props) => <ViewMenu {...props} archived={free.filter(itemArchived).length} kinds={kindChoices} />}
         </ViewMenuButton>
-        <button type="button" className="icon-button task-list-add sidebar-add" aria-label={t('ConversationList.newConversation')} onClick={() => newConversation()}><PlusIcon /></button>
+        <button type="button" className="icon-button task-list-add sidebar-add" aria-label={t('ConversationList.newConversation')} data-tour-target="new-conversation" onClick={() => newConversation()}><PlusIcon /></button>
       </header>
       {query !== null && (
         <SidebarSearchField label={t('ConversationList.searchConversations')} placeholder={t('ConversationList.titleProjectNameOrChatContent')} query={query} onChange={setQuery} />
@@ -988,7 +1018,7 @@ export function ConversationList() {
           </section>
         })}
       {archived.length > 0 && (
-        <ArchiveGroup items={archived} defaultSort={sortBy} query={needle} row={flatRow} />
+        <ArchiveGroup items={archived} defaultSort={sortBy} query={needle} row={flatRow} current={current} monthly={groupBy === 'month'} />
       )}
       </div>
       {peekable && peeked && <ConversationPeek conversation={peeked} row={peekable.row} />}

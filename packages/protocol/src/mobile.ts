@@ -64,6 +64,8 @@ export const MobileBridge = z.object({
   error: z.string().nullable(),
   // Connected, but near its monthly cap the bridge lets no phone through until its next period.
   draining: z.boolean().optional(),
+  // The current bridge accepted an invitation signed by the Antumi author.
+  authorInvited: z.boolean().optional(),
   // The name the bridge's owner gave this computer, when they gave one.
   label: z.string().optional(),
   // The nodes of the bridge's current grant, when it has one; `off` while they are not used.

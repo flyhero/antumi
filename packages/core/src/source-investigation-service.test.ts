@@ -262,6 +262,39 @@ describe('automatic source investigations', () => {
     expect(service.info('demo', 'default').config.enabled).toBe(false)
   })
 
+  it('keeps the filter when an older client saves without one, and clears it when told to', async () => {
+    await service.save('demo', 'default', { ...enabled, filter: { types: ['Bug'] } })
+    await service.save('demo', 'default', { ...enabled, note: 'Changed by older client' })
+    expect(service.info('demo', 'default').config.filter).toEqual({ types: ['Bug'] })
+    await service.save('demo', 'default', { ...enabled, filter: {} })
+    expect(service.info('demo', 'default').config.filter).toEqual({})
+  })
+
+  it('takes up only the issues that pass the filter, and the rest once they do', async () => {
+    const story = (key: string, priority: string | null): SourceIssue => ({ ...issue(key), type: 'Story', priority })
+    await service.save('demo', 'default', { ...enabled, filter: { types: ['Story'], priorities: ['High'] } })
+    const found = async (...issues: SourceIssue[]) => {
+      snapshots.set('demo/default', { ...snapshot(), issues, refreshedAt: ++clock })
+      service.accept(snapshot())
+      await service.tick()
+    }
+    await found(issue('D-11'), story('D-12', 'Low'), story('D-13', 'High'))
+    expect(store.runs().map((run) => run.key)).toEqual(['D-13'])
+    expect(store.seen('demo-account', 'D-11')).toBe(false)
+    expect(store.seen('demo-account', 'D-12')).toBe(false)
+    await found(issue('D-11'), story('D-12', 'High'), story('D-13', 'High'))
+    expect(store.runs().map((run) => run.key).sort()).toEqual(['D-12', 'D-13'])
+    await service.save('demo', 'default', { ...enabled, filter: {} })
+    expect(store.runs().map((run) => run.key).sort()).toEqual(['D-11', 'D-12', 'D-13'])
+  })
+
+  it('records every issue as it is while the baseline is taken, filter or not', async () => {
+    await service.save('demo', 'default', { ...enabled, filter: { types: ['Story'] } })
+    expect(store.seen('demo-account', 'D-1')).toBe(true)
+    await discover('D-1')
+    expect(store.runs()).toHaveLength(0)
+  })
+
   it('runs again for a pass asked for as the last one ends, however late', async () => {
     await service.save('demo', 'default', enabled)
     const idle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }

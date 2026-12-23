@@ -425,6 +425,25 @@ describe('ACP agents that run a little off the standard', () => {
     }
   })
 
+  it('pairs a matching formOtherSuffix field titled Other, while leaving unrelated string fields off', () => {
+    const driver = openedWith({ ...plain, formQuestions: true, formOtherSuffix: '_other' })
+    prompt(driver)
+    receive(driver, { id: 77, method: 'elicitation/create', params: { mode: 'form', message: 'Pick one', requestedSchema: { properties: {
+      q1: { type: 'string', title: 'Color', oneOf: [{ const: '1', title: 'Red' }] },
+      q1_other: { type: 'string', title: 'Other' },
+      q2: { type: 'string', title: 'Size', oneOf: [{ const: '1', title: 'S' }] },
+      q2_other: { type: 'string', title: 'Notes' }
+    } } } })
+    const asked = items(driver, 'question')[0]!
+    expect(asked.questions).toMatchObject([
+      { id: 'q1', freeTextField: 'q1_other' },
+      { id: 'q2', freeTextField: false }
+    ])
+    expect(driver.respond(asked.requestId, { decision: 'allow', answers: { q1_other: ['Green'], q2: ['1'] } })).toEqual([
+      { jsonrpc: '2.0', id: 77, result: { action: 'accept', content: { q1_other: 'Green', q2: '1' } } }
+    ])
+  })
+
   it('opens past a config option of a kind it cannot read, rather than calling the session invalid', () => {
     const driver = openedWith(plain)
     expect(driver.failure()).toBeNull()

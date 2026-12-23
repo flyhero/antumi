@@ -39,7 +39,10 @@ export struct ComputerList {
   @Prop title: string = '';
   // Pairing in a card of its own, as the sheet has it, rather than under the computers.
   @Prop separatePair: boolean = false;
+  // A row for letting a web page in, on the 我的 tab.
+  @Prop webSignIn: boolean = false;
   onPick: (computer: Computer) => void = () => {};
+  onWebSignIn: () => void = () => {};
   onPair: () => void = () => {};
   private session: Session | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -147,12 +150,12 @@ export struct ComputerList {
   }
 
   @Builder
-  PairRow(first: boolean) {
+  AddRow(first: boolean, icon: Resource, title: Resource, onTap: () => void) {
     Column() {
       RowDivider(first, TEXT_INSET, this.colors.border)
       Row({ space: Space.md }) {
         Column() {
-          SymbolGlyph($r('sys.symbol.qrcode'))
+          SymbolGlyph(icon)
             .fontSize(20)
             .fontColor([this.colors.text])
         }
@@ -161,7 +164,7 @@ export struct ComputerList {
         .borderRadius(Radius.tile)
         .backgroundColor(this.colors.raised)
         .justifyContent(FlexAlign.Center)
-        Text($r('app.string.pair_new_computer'))
+        Text(title)
           .fontSize(Type.rowTitle.size)
           .fontColor(this.colors.text)
           .layoutWeight(1)
@@ -177,7 +180,7 @@ export struct ComputerList {
     .stateStyles({ pressed: { .backgroundColor(this.colors.press) }, normal: { .backgroundColor(Color.Transparent) } })
     .onClick(() => {
       tap();
-      this.onPair();
+      onTap();
     })
   }
 
@@ -188,7 +191,10 @@ export struct ComputerList {
       this.ComputerRow(computer, index === 0)
     }, (computer: Computer, index: number) => `${index}:${computer.key}:${computer.name}:${computer.access}:${this.current(computer)}:${this.live().status}:${this.now}`)
     if (!this.separatePair) {
-      this.PairRow(this.live().computers.length === 0)
+      this.AddRow(this.live().computers.length === 0, $r('sys.symbol.qrcode'), $r('app.string.pair_new_computer'), () => this.onPair())
+      if (this.webSignIn) {
+        this.AddRow(false, $r('sys.symbol.desktop_site'), $r('app.string.web_sign_in'), () => this.onWebSignIn())
+      }
     }
   }
 
@@ -201,7 +207,7 @@ export struct ComputerList {
       }
       if (this.separatePair) {
         ListGroup() {
-          this.PairRow(true)
+          this.AddRow(true, $r('sys.symbol.qrcode'), $r('app.string.pair_new_computer'), () => this.onPair())
         }
       }
     }

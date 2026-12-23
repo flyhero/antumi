@@ -1,4 +1,4 @@
-import { hasLeadingChatReference, parseQuotes, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
+import { hasLeadingChatReference, parseQuotes, type BeforeToolKind, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
@@ -82,7 +82,8 @@ export type ChatOutgoing = { wire: unknown; logged: unknown; answered?: boolean 
 
 // saved: a plan kept for later rather than carried out. Core's own answer, never a client's.
 // choice: one of the approval's choices, which the driver turns into its decision.
-export type ChatAnswer = { decision: ChatDecision; choice?: string; mode?: ChatPermissionMode; message?: string; answers?: Record<string, string[]>; saved?: boolean }
+// plugin: the plugin refusing, where the denial is not the user's.
+export type ChatAnswer = { plugin?: string; decision: ChatDecision; choice?: string; mode?: ChatPermissionMode; message?: string; answers?: Record<string, string[]>; saved?: boolean }
 
 // Where and how a chat stage's agent works; the driver speaks for Antumi within these bounds.
 // A fork of the whole session, for an agent whose fork takes no point to stop at: core asks for
@@ -125,6 +126,9 @@ export type ChatStageOptions = {
   readOnly?: boolean
   // Whether the agent, one that can, suggests the user's next message after each turn.
   promptSuggestions?: boolean
+  // The kinds of call plugins watch as the stage starts, for an agent that can hold each call until
+  // told to go on (ChatDriver.heldCalls); unset, it is not asked to.
+  watchedTools?: readonly BeforeToolKind[]
   // Stores an image a tool result carries in its bytes (base64), for the chat to show; null when it
   // cannot. Without it, such an image shows as a placeholder.
   keepImage?: (data: string) => ChatImage | null
@@ -142,6 +146,9 @@ export type ChatStageOptions = {
 }
 
 export type ChatPreferences = { permissionMode?: string; model?: string; effort?: string; serviceTier?: string }
+
+// A call an agent holds before it makes it, whether or not its permissions would have it ask.
+export type HeldCall = { requestId: string; toolItemId: string | null; tool: string; title: string; input: unknown }
 
 // What a frame means to the turn Antumi watches: going out, the prompt that starts one, a session
 // being opened, or a cancel; coming in, a frame that belongs to it.
@@ -162,6 +169,8 @@ export interface ChatDriver {
   failure(): string | null
   // The start failure will not change on a retry: signed out, an incompatible CLI, an unsupported choice.
   permanentFailure?(): boolean
+  // What a start still under way is waiting for, said if it runs out of time.
+  startWaitsFor?(): string | null
   // It could not start because the provider session it was to resume is gone.
   sessionLost?(): boolean
   // What went wrong in words the user can act on, read off the agent's error output where this
@@ -182,6 +191,10 @@ export interface ChatDriver {
   supportsImageInput?(): boolean
   canSteer(): boolean
   respond(requestId: string, answer: ChatAnswer): unknown[]
+  // Calls the agent holds until it hears back, and the frame that lets one go (null: as if nobody
+  // had been asked, its own permissions still apply) or refuses it, with the reason it reads.
+  heldCalls?(): readonly HeldCall[]
+  settleCall?(requestId: string, refusal: string | null): unknown
   // Dialogs the agent expires itself, so the host can close and log them at the same deadline.
   requestDeadlines?(): { requestId: string; at: number }[]
   // A question the agent asked in passing, which nothing waits on: answered by a message rather

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Conversation, type ConversationRequest } from '@antumi/protocol'
-import { conversationSections, conversationStatus, elapsed, filterConversations, stateWord, turnStart } from './conversation-rows'
+import { conversationStatus, elapsed, filterConversations, inboxSections, stateWord, turnStart } from './conversation-rows'
 
 const approval: ConversationRequest = { requestId: 'r1', kind: 'approval', tool: 'Bash', title: 'npm test', decisions: ['allow', 'deny'], open: 1 }
 
@@ -40,7 +40,7 @@ describe('a conversation row', () => {
     const delegating = chat({ delegation: { open: 1, awaiting: 0, writing: false }, updatedAt: 4 })
     const older = chat({ updatedAt: 5 })
     const newer = chat({ lastTurn: turn('completed'), updatedAt: 6 })
-    const sections = conversationSections([older, delegating, newer, waiting, pinnedOlder, pinnedNewer])
+    const sections = inboxSections([older, delegating, newer, waiting, pinnedOlder, pinnedNewer], (each) => ({ status: conversationStatus(each), pinned: each.pinnedAt != null, at: each.updatedAt }))
     // A pinned chat that waits is listed with what waits.
     expect(sections.waiting).toEqual([waiting, pinnedNewer])
     expect(sections.pinned).toEqual([pinnedOlder])

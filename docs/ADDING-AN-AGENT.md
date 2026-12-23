@@ -86,7 +86,7 @@ export const myDialect: AcpDialect = {
 
 - 桌面端：`packages/desktop/src/renderer/src/components/icons.tsx`，写一个 `<Name>Mark` 组件（`fill="currentColor"`），登记进 `AGENT_MARKS`。
 - 手机端：`packages/mobile/src/components/agent-mark.tsx` 的 `MARKS`，填 `viewBox` 和路径。
-- README：`docs/assets/agents/<id>.svg`。
+- README：优先把厂商自己的原图原样放进 `docs/assets/agents/official/`；原图在深色背景下看不清，或找不到可靠的原图时，才用 `docs/assets/agents/<id>.svg`（单色，深色圆角底）。
 
 到这一步，`pnpm typecheck` 应该能通过：三处注册表都写成了 `satisfies Record<AgentKind, …>`，漏一处就编译不过。
 
@@ -142,7 +142,7 @@ pnpm typecheck && pnpm test && pnpm build
 ## 第 6 步：文档和 PR
 
 - 新建 `docs/<AGENT>.md`，照 [Kimi Code](KIMI.md) 的结构写：运行要求、权限与边界、参考与验证（测过哪个 CLI 版本、fixture 怎么录的）。
-- `README.md` 和 `README.en.md`：顶部的图标行、「支持的 Agent」表格各加一项，「使用」一行加上文档链接。
+- `README.md` 和 `README.en.md`：「支持的 Agent」一节加一个图标，「使用」一行加上文档链接；`docs/GETTING-STARTED.md` 和 `docs/GETTING-STARTED.en.md` 的「常见权限模式」表各加一行。
 - `docs/ARCHITECTURE.md` 的「新增 Agent」末尾，用一段话写它的特别之处（如果有）。
 - `CHANGELOG.md` 的 `## 未发布` → `### 新功能` 加一句话，写用户能看到什么。
 - 提交信息按 [CONTRIBUTING.md](../CONTRIBUTING.md#提交信息) 的格式，比如 `feat: add CodeBuddy as an agent`，正文写清用的协议和测试方式。

@@ -1,19 +1,22 @@
-import { ChatRow } from '../model/chat-rows';
-import { RowChanges, rowChanges } from '../model/row-changes';
+import { KeyedRow, RowChanges, rowChanges } from '../model/row-changes';
 
-// The chat's rows for a LazyForEach: the list builds only the rows on screen and a few around them,
+// A chat's rows for a LazyForEach: the list builds only the rows on screen and a few around them,
 // so a long chat opens at once (and its page slides in) rather than building every message first.
 // set() takes the rows as they are now and tells the list what changed (model/row-changes.ts).
-export class RowSource implements IDataSource {
-  private rows: ChatRow[] = [];
+export class RowSource<T extends KeyedRow> implements IDataSource {
+  private rows: T[] = [];
   private listeners: DataChangeListener[] = [];
 
   totalCount(): number {
     return this.rows.length;
   }
 
-  getData(index: number): ChatRow {
+  getData(index: number): T {
     return this.rows[index];
+  }
+
+  indexOf(key: string): number {
+    return this.rows.findIndex((row: T) => row.key === key);
   }
 
   registerDataChangeListener(listener: DataChangeListener): void {
@@ -25,7 +28,7 @@ export class RowSource implements IDataSource {
     if (at >= 0) this.listeners.splice(at, 1);
   }
 
-  set(next: ChatRow[]): void {
+  set(next: T[]): void {
     const changes: RowChanges = rowChanges(this.rows, next);
     this.rows = next;
     this.listeners.forEach((listener: DataChangeListener) => {

@@ -1,12 +1,19 @@
 import { z } from 'zod'
 import { translationsOf } from './localization'
 import { McpServerName } from './mcp'
+import { pluginToolsRecordName } from './plugin-tools'
 
 // What a plugin may ask of Antumi's own data. Core enforces these; nothing outside the list is
 // served (docs/PLUGIN-SYSTEM-PLAN.md, 访问清单).
-export const PLUGIN_ACCESS_SCOPES = ['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify'] as const
+export const PLUGIN_ACCESS_SCOPES = ['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify', 'conversations:manage', 'tasks:edit', 'tools:refuse'] as const
 export const PluginAccessScope = z.enum(PLUGIN_ACCESS_SCOPES)
 export type PluginAccessScope = z.infer<typeof PluginAccessScope>
+
+// A client declaring this (system.hello `reads`) leaves out of a listing a scope it does not know
+// (readableAccess). One from before it fails the whole listing over one, so core sends it only
+// FIRST_SCOPES, the ones it does know.
+export const PLUGIN_SCOPES_READ = 'plugin-scopes'
+const FIRST_SCOPES: ReadonlySet<PluginAccessScope> = new Set(['tasks:read', 'tasks:write', 'conversations:read', 'conversations:content', 'conversations:send', 'workspace:read', 'sources:read', 'agents:read', 'usage:read', 'routines:run', 'model:quick', 'notify'])
 
 const Why = z.string().max(200)
 // An origin as the URL standard writes it, so two spellings of one site compare equal.
@@ -33,6 +40,13 @@ export const PluginAccess = z.object({
   networkFromSettings: z.literal(true).optional()
 })
 export type PluginAccess = z.infer<typeof PluginAccess>
+// The same as a listing carries it. Consent never rests on what this leaves out: core compares what
+// a client showed the user with the package's own list (PluginApproval).
+const readableGrants = z.array(z.unknown()).transform((grants) => grants.flatMap((grant) => {
+  const parsed = PluginAccessGrant.safeParse(grant)
+  return parsed.success ? [parsed.data] : []
+}))
+export const readableAccess = PluginAccess.extend({ antumi: readableGrants })
 
 // What `after` asks for that `before` did not, or null when nothing: a reason changing is not more
 // access, and writing a path covers reading it. No list is none: a plugin that never declared one
@@ -58,24 +72,33 @@ export function pluginHasCode(manifest: { entry?: unknown; contributes: { mcpSer
 // What a version adds over the installed one, as a client lists it: its access list's additions, and
 // what reaches as far without being on the list: code where there was none, and MCP servers, which
 // agents run (main) or send their tool calls to (url) whether or not access.network names the site.
+// tools: the record the plugin's own tools are listed under (contributes.tools). It is one of
+// mcpServers so a client from before them lists it and can approve it too.
 export const PluginAccessAdded = PluginAccess.extend({
   code: z.literal(true).optional(),
-  mcpServers: z.array(z.object({ name: McpServerName, url: z.string().max(2048).optional() })).max(16).optional()
+  mcpServers: z.array(z.object({ name: McpServerName, url: z.string().max(2048).optional(), tools: z.literal(true).optional() })).max(16).optional()
 })
 export type PluginAccessAdded = z.infer<typeof PluginAccessAdded>
-type Reaching = { access?: PluginAccess; entry?: unknown; contributes: { mcpServers?: ReadonlyArray<{ name: string; main: string } | { name: string; url: string }> } }
+export const readableAccessAdded = PluginAccessAdded.extend({ antumi: readableGrants })
+type Reaching = { id: string; access?: PluginAccess; entry?: unknown; contributes: { tools?: readonly unknown[]; mcpServers?: ReadonlyArray<{ name: string; main: string } | { name: string; url: string }> } }
 
-// A server counts as added unless the old version had one of that name reaching the same way.
+// A server counts as added unless the old version had one of that name reaching the same way, and
+// tools only when it had none: more of them, as in a server's own script, are the same reach.
 export function pluginAccessAdded(before: Reaching, after: Reaching): PluginAccessAdded | null {
   const target = (server: { main: string } | { url: string }) => 'url' in server ? server.url : 'main'
   const servers = (after.contributes.mcpServers ?? []).filter((server) => !(before.contributes.mcpServers ?? []).some((old) => old.name === server.name && target(old) === target(server)))
+  const tools = (after.contributes.tools ?? []).length > 0 && (before.contributes.tools ?? []).length === 0
   const code = !pluginHasCode(before) && pluginHasCode(after)
   const access = accessAdded(before.access, after.access)
-  if (!access && !code && servers.length === 0) return null
+  const added: PluginAccessAdded['mcpServers'] = [
+    ...servers.map((server) => ({ name: server.name, ...('url' in server ? { url: server.url } : {}) })),
+    ...(tools ? [{ name: pluginToolsRecordName(after.id), tools: true as const }] : [])
+  ]
+  if (!access && !code && added.length === 0) return null
   return {
     ...(access ?? { antumi: [], network: [], files: [], processes: [] }),
     ...(code ? { code: true } : {}),
-    ...(servers.length > 0 ? { mcpServers: servers.map((server) => ({ name: server.name, ...('url' in server ? { url: server.url } : {}) })) } : {})
+    ...(added.length > 0 ? { mcpServers: added } : {})
   }
 }
 
@@ -84,4 +107,14 @@ export function accessCovered(added: PluginAccessAdded, seen: PluginAccessAdded 
   if (accessAdded(seen, added)) return false
   if (added.code && !seen?.code) return false
   return (added.mcpServers ?? []).every((server) => seen?.mcpServers?.some((each) => each.name === server.name && each.url === server.url))
+}
+
+// A plugin's listing for a client that does not declare PLUGIN_SCOPES_READ.
+export function withFirstScopes<T extends { access?: PluginAccess; update?: { accessAdded?: PluginAccessAdded } }>(info: T): T {
+  const first = <A extends PluginAccess>(access: A): A => ({ ...access, antumi: access.antumi.filter((grant) => FIRST_SCOPES.has(grant.scope)) })
+  return {
+    ...info,
+    ...(info.access ? { access: first(info.access) } : {}),
+    ...(info.update?.accessAdded ? { update: { ...info.update, accessAdded: first(info.update.accessAdded) } } : {})
+  }
 }

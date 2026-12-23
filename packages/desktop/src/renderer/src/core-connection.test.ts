@@ -11,10 +11,15 @@ vi.mock('@antumi/protocol', async (original) => ({
   ...await original<typeof import('@antumi/protocol')>(),
   connectRpc: vi.fn()
 }))
-vi.mock('./core-endpoint', () => ({ resolveCoreEndpoint: vi.fn(async () => ({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })) }))
+vi.mock('./core-endpoint', async (original) => ({
+  ...await original<typeof import('./core-endpoint')>(),
+  resolveCoreEndpoint: vi.fn(async () => ({ port: 1, token: 'test', pid: 1, protocolVersion: 20 }))
+}))
 
 import { inboxKey } from './source-inboxes'
 import { usePluginBadges } from './plugin-badges'
+import { usePluginCheckins } from './plugin-checkins'
+import { usePluginQuotas } from './plugin-quotas'
 
 const terminal = { id: '00000001-0000-4000-8000-000000000000', sessionId: 'shell', cwd: '/project', title: 'shell', createdAt: 0 }
 
@@ -70,6 +75,7 @@ describe('core connection startup', () => {
     vi.mocked(connectRpc).mockReset()
     vi.mocked(resolveCoreEndpoint).mockReset()
     vi.mocked(resolveCoreEndpoint).mockResolvedValue({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })
+    vi.stubGlobal('window', {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     useCore.setState(useCore.getInitialState(), true)
   })
@@ -332,6 +338,39 @@ describe('core connection startup', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(useCore.getState().connection).toBe('connected')
     expect(usePluginBadges.getState().index['task:t1']).toEqual([badge])
+  })
+
+  it('takes the plugin quotas core holds, and a change over an older listing', async () => {
+    const quota = (id: string) => ({ plugin: 'demo', id, usage: { status: 'ok', windows: [], plan: null, error: null, updatedAt: 1 } })
+    let finish = () => {}
+    const rpc = core((method, reply) => {
+      if (method === 'plugins.quotas') finish = () => reply({ quotas: [quota('old')] })
+      else reply([])
+    }, ['plugin-quotas'])
+    vi.mocked(connectRpc).mockResolvedValue(rpc)
+    startCoreConnection()
+    await vi.advanceTimersByTimeAsync(0)
+    notify(rpc, 'plugins.quotasChanged', { quotas: [quota('new')] })
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(usePluginQuotas.getState().quotas).toEqual([quota('new')])
+  })
+
+  it('takes the check-ins core holds, a change over an older listing', async () => {
+    const checkin = (phase: string) => ({ plugin: 'demo', id: 'daily', quota: 'plan', phase, revision: 'r', dayEndsAt: 1 })
+    let finish = () => {}
+    const rpc = core((method, reply) => {
+      if (method === 'plugins.checkins') finish = () => reply({ checkins: [checkin('off')] })
+      else reply([])
+    }, ['plugin-checkins'])
+    vi.mocked(connectRpc).mockResolvedValue(rpc)
+    startCoreConnection()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(connectRpc).mock.lastCall?.[2]).toContain('plugin-checkins')
+    notify(rpc, 'plugins.checkinsChanged', { checkins: [checkin('available')] })
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(usePluginCheckins.getState().checkins).toEqual([checkin('available')])
   })
 
   it('keeps a provider change over a late startup snapshot', async () => {

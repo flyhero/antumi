@@ -9,6 +9,8 @@ export const UsageWindowKind = z.enum(USAGE_WINDOW_KINDS)
 // What a client that names no kinds reads.
 export const LEGACY_USAGE_WINDOW_KINDS: readonly string[] = ['session', 'weekly']
 export type UsageWindowKind = z.infer<typeof UsageWindowKind>
+// How long each lasts.
+export const USUAL_WINDOW_MINUTES = { session: 300, daily: 1440, weekly: 10_080, monthly: 43_200 } as const
 
 export const UsageWindow = z.object({
   kind: UsageWindowKind,
@@ -17,6 +19,10 @@ export const UsageWindow = z.object({
   usedPercent: z.number().min(0).max(100),
   windowMinutes: z.number().int().positive(),
   resetsAt: z.number().nullable(),
+  // The service named no kind: it is only the nearest to windowMinutes (a plugin's quota).
+  kindFromLength: z.literal(true).optional(),
+  // What the service calls it, shown in place of its kind or length (a plugin's quota).
+  label: z.string().optional(),
   recentRate: z.object({ percentPerHour: z.number().nonnegative(), measuredAt: z.number() }).optional()
 })
 export type UsageWindow = z.infer<typeof UsageWindow>
@@ -128,14 +134,27 @@ export const ProviderPlanUsage = z.object({
   }).optional(),
   // Stable code the UI can localize: 'auth-expired' is the key being refused.
   error: z.string().nullable(),
-  updatedAt: z.number()
+  updatedAt: z.number(),
+  // How long the numbers stand, where they are read less often than usual; else QUOTA_STALE_MS.
+  staleAfterMs: z.number().positive().optional()
 })
 export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
+
+// A plugin's quota (contributes.quotas) as last read: id is the one its manifest declares.
+// identity: whose it is, as a mark that is new whenever the account may be another (PluginCheckin.identity).
+export const PluginQuota = z.object({ plugin: z.string().max(120), id: z.string().max(32), usage: ProviderPlanUsage, identity: z.string().max(64).optional() })
+export type PluginQuota = z.infer<typeof PluginQuota>
+// Every one there is a reading of; one a client cannot read (a newer core's) is left out alone.
+export const PluginQuotas = z.object({ quotas: z.array(z.unknown()).transform((quotas) => quotas.flatMap((quota) => {
+  const parsed = PluginQuota.safeParse(quota)
+  return parsed.success ? [parsed.data] : []
+})) })
 
 // What judging a reading takes, so an agent's usage and a provider's plan are judged alike.
 export type QuotaReading = Pick<AgentUsage, 'status' | 'windows' | 'updatedAt'> & {
   wallet?: UsageWallet | null
   subscription?: UsageSubscription | null
+  staleAfterMs?: number
 }
 
 export function usageReadable(kinds: ReadonlySet<string>, usage: AgentUsage): boolean {
@@ -157,6 +176,9 @@ export function usageLevel(usedPercent: number): UsageLevel {
   }
   return usedPercent >= 60 ? 'warning' : 'normal'
 }
+
+// Tells the windows of one reading apart.
+export const usageWindowKey = ({ kind, windowMinutes, model, label }: UsageWindow): string => JSON.stringify([kind, windowMinutes, model, label ?? null])
 
 // The window closest to its cap is the one that will stall the agent first.
 export function tightestWindow(windows: readonly UsageWindow[]): UsageWindow | null {
@@ -190,7 +212,7 @@ export function quotaVerdict(usage: QuotaReading | null | undefined, now: number
       // A window past its reset has started over; its percentage is from before.
       (window.resetsAt === null || window.resetsAt > now)
   )
-  const stale = usage.status === 'error' || now - usage.updatedAt > QUOTA_STALE_MS
+  const stale = usage.status === 'error' || now - usage.updatedAt > (usage.staleAfterMs ?? QUOTA_STALE_MS)
   const window = tightestWindow(windows)
   if (!window) {
     return { state: usage.windows.length > 0 ? 'ok' : 'unknown', window: null, stale }

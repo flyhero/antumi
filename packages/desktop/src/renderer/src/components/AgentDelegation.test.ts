@@ -2,13 +2,14 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AgentCall, AgentMemory, ChatItem, createRpcClient, Task, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { AgentCall, AgentMemory, CallerQuestion, ChatItem, createRpcClient, Task, type Conversation, type ConversationDoing, type RpcConnection } from '@antumi/protocol'
 import { isAgentCallResult, showAgentCalls, useAgentCalls } from '../agent-calls'
 import { useCore } from '../core-store'
-import { useChat } from '../chat-state'
+import { pathShortener, useChat } from '../chat-state'
 import { setOpened } from '../chat-disclosure'
 import { AgentDelegationResult } from './AgentDelegation'
 import { AgentCalls } from './AgentCalls'
+import { ChatPaths } from './ChatToolCard'
 import { ChatSurfaceContext, conversationSurface } from './chat-surface'
 import { ConversationInspector } from './ConversationInspector'
 import { TaskInspector } from './TaskInspector'
@@ -69,6 +70,95 @@ describe('delegation surfaces', () => {
     expect(awaiting).toContain('等你回答')
     expect(awaiting).toContain('在输入框上方处理')
     expect(awaiting).toContain('取消委派')
+  })
+
+  it('says since when a running member has been silent, still as running, until it has output again or ends', () => {
+    const member = (silentSince?: number) => useCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, chat: { turn: 'running', ...(silentSince === undefined ? {} : { silentSince }) } } } }))
+    member(new Date(2026, 11, 22, 14, 32).getTime())
+    const silent = renderCard({ state: 'running' })
+    expect(silent).toContain('自 14:32 起没有新的输出')
+    expect(silent).toContain('chat-delegation-waiting-note')
+    expect(silent).toContain('data-active="true"')
+    expect(renderCard({ state: 'awaiting' })).not.toContain('没有新的输出')
+    expect(renderCard({ state: 'completed' })).not.toContain('没有新的输出')
+    member()
+    const back = renderCard({ state: 'running' })
+    expect(back).toContain('独立执行中')
+    expect(back).not.toContain('chat-delegation-waiting-note')
+  })
+
+  it('shows what a running member is currently doing on the card and inspector detail, yielding to silence and non-running states', () => {
+    const setMember = (chat: { turn: 'running' | 'awaiting' | 'idle'; doing?: ConversationDoing | null; silentSince?: number }) =>
+      useCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, workspacePath: '/w/app', projectPaths: ['/w/app'], chat } } }))
+    const renderWithPaths = (patch: Partial<AgentCall>) => renderToStaticMarkup(
+      createElement(ChatPaths.Provider, { value: pathShortener(['/w/app']) },
+        createElement(ChatSurfaceContext.Provider, { value: conversationSurface(parent) },
+          createElement(ChatDelegationCard, { call: { ...call, ...patch } })))
+    )
+
+    setMember({ turn: 'running', doing: { tool: 'Read', title: '/w/app/src/index.ts' } })
+    const toolHtml = renderWithPaths({ state: 'running' })
+    expect(toolHtml).toContain('chat-delegation-doing')
+    expect(toolHtml).toContain('读取 src/index.ts')
+    expect(toolHtml).not.toContain('独立执行中')
+
+    setMember({ turn: 'running', doing: { tool: 'Edit', title: '/wt/call-1/src/card.tsx' } })
+    const worktreeHtml = renderWithPaths({ state: 'running', workspace: 'worktree', worktree: { dir: '/wt/call-1', branch: 'feat/x', source: '/w/app', base: 'abc123', stage: 'ready', setupFailures: [], removed: false, outcome: null } })
+    expect(worktreeHtml).toContain('编辑 src/card.tsx')
+
+    setMember({ turn: 'running', doing: { tool: null, title: '核对委派卡片状态同步' } })
+    const stepHtml = renderWithPaths({ state: 'running' })
+    expect(stepHtml).toContain('核对委派卡片状态同步')
+
+    // Silence warning and non-running states outrank the live activity text.
+    const at = new Date(2026, 11, 22, 14, 32).getTime()
+    setMember({ turn: 'running', doing: { tool: 'Bash', title: 'pnpm test' }, silentSince: at })
+    const silentHtml = renderWithPaths({ state: 'running' })
+    expect(silentHtml).toContain('自 14:32 起没有新的输出')
+    expect(silentHtml).not.toContain('pnpm test')
+    expect(renderWithPaths({ state: 'awaiting' })).not.toContain('pnpm test')
+    expect(renderWithPaths({ state: 'completed', result: 'Done' })).not.toContain('pnpm test')
+
+    // Clearing doing falls back to the generic running hint.
+    setMember({ turn: 'running', doing: null })
+    expect(renderWithPaths({ state: 'running' })).toContain('独立执行中')
+
+    // Inspector detail shows the live activity when focused/expanded, and keeps the instruction preview when collapsed.
+    setMember({ turn: 'running', doing: { tool: 'Read', title: '/w/app/src/index.ts' } })
+    const runningCall = { ...call, state: 'running' as const }
+    vi.mocked(useAgentCalls).mockReturnValue({ calls: [runningCall], error: null })
+    const parentInRepo = { ...parent, workspacePath: '/w/app', projectPaths: ['/w/app'] }
+    const collapsed = renderToStaticMarkup(createElement(AgentCalls, { conversation: parentInRepo }))
+    expect(collapsed).toContain('检查变更')
+    expect(collapsed).not.toContain('agent-call-doing')
+
+    showAgentCalls('conversation', call.id)
+    const expanded = renderToStaticMarkup(createElement(AgentCalls, { conversation: parentInRepo }))
+    expect(expanded).toContain('agent-call-doing')
+    expect(expanded).toContain('读取 src/index.ts')
+
+    setMember({ turn: 'running', doing: { tool: 'Bash', title: 'pnpm test' }, silentSince: at })
+    const expandedSilent = renderToStaticMarkup(createElement(AgentCalls, { conversation: parentInRepo }))
+    expect(expandedSilent).toContain('class="agent-call-waiting-note"')
+    expect(expandedSilent).not.toContain('agent-call-doing')
+    expect(expandedSilent).toContain('自 14:32 起没有新的输出')
+
+    // An open question to the caller hides live activity on both the card and inspector detail.
+    connect(['agent-profiles', 'agent-call-questions'])
+    setMember({ turn: 'running', doing: { tool: 'Read', title: '/w/app/src/index.ts' } })
+    const askingCall: AgentCall = {
+      ...call,
+      state: 'running',
+      questions: [CallerQuestion.parse({ id: '77777777-7777-4777-8777-777777777777', attempt: 0, text: '是否需要一并改文档？', options: [], askedAt: 25 })]
+    }
+    const askingCard = renderWithPaths(askingCall)
+    expect(askingCard).toContain('在等回答')
+    expect(askingCard).not.toContain('读取 src/index.ts')
+    vi.mocked(useAgentCalls).mockReturnValue({ calls: [askingCall], error: null })
+    showAgentCalls('conversation', call.id)
+    const askingInspector = renderToStaticMarkup(createElement(AgentCalls, { conversation: parentInRepo }))
+    expect(askingInspector).toContain('是否需要一并改文档？')
+    expect(askingInspector).not.toContain('agent-call-doing')
   })
 
   it('keeps the goal and final outcome readable, leaving the rest of the record to the inspector', () => {

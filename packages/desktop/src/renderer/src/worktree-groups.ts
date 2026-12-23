@@ -1,16 +1,17 @@
 import { t } from './i18n'
 import { reasonText } from './labels'
-import { checkCleanWorktree, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanBlocker } from '@antumi/protocol'
+import { checkCleanWorktree, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanBlocker, type WorktreePlace } from '@antumi/protocol'
 
 export type WorktreeRow = { worktree: ManagedWorktree; task: Task | null; conversation: Conversation | null; blocker: WorktreeCleanBlocker | null }
 
 // Cleanable: a finished task's or an archived conversation's, safe to go. Orphaned: its task or
 // conversation was deleted, the easiest to forget. Attention: holds something only the user can
-// decide on. Active: its task is under way, or its conversation is in use.
-export type WorktreeGroupId = 'cleanable' | 'orphaned' | 'attention' | 'active'
+// decide on. Active: its task is under way, or its conversation is in use. The rest hold what
+// Antumi did not lay out, by where it is.
+export type WorktreeGroupId = 'cleanable' | 'orphaned' | 'attention' | 'active' | WorktreePlace
 export type WorktreeGroup = { id: WorktreeGroupId; rows: WorktreeRow[] }
 
-export const GROUP_ORDER: readonly WorktreeGroupId[] = ['cleanable', 'orphaned', 'attention', 'active']
+export const GROUP_ORDER: readonly WorktreeGroupId[] = ['cleanable', 'orphaned', 'attention', 'active', 'elsewhere', 'storage', 'agent', 'temp']
 
 export function worktreeRows(
   worktrees: readonly ManagedWorktree[],
@@ -25,6 +26,7 @@ export function worktreeRows(
 }
 
 function groupOf(row: WorktreeRow): WorktreeGroupId {
+  if (row.worktree.place) return row.worktree.place
   if (row.blocker === 'conversation-open' || row.blocker === 'delegation-open') return 'active'
   // A delegation's worktree is its call's, cleanable once that ended, whether or not the caller is still there.
   if (!row.task && !row.worktree.agentCall && !row.worktree.conversationArchived) return 'orphaned'
@@ -49,6 +51,20 @@ export function worktreeSummary(rows: readonly WorktreeRow[]): WorktreeSummary {
   }
 }
 
+// Whether cleaning takes it unless the user says otherwise. Not one Antumi did not lay out: an
+// agent may be at work in it from a conversation elsewhere, which Antumi cannot tell.
+export function pickedAtFirst(row: WorktreeRow): boolean {
+  return row.blocker === null && !row.worktree.place
+}
+
+const RECENT_MS = 24 * 60 * 60 * 1000
+
+// Of the worktrees picked, how many Antumi did not lay out, and how many of those were touched lately.
+export function externalPicked(rows: readonly WorktreeRow[], now: number): { count: number; recent: number } {
+  const external = rows.filter((row) => row.worktree.place)
+  return { count: external.length, recent: external.filter((row) => now - row.worktree.touchedAt < RECENT_MS).length }
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
   if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`
@@ -66,6 +82,7 @@ export function worktreeState({ worktree, blocker }: Pick<WorktreeRow, 'worktree
   if (worktree.changes > 0) return state(t('worktreeGroups.uncommittedFiles', { value1: worktree.changes }), 'worktree-dirty')
   if (worktree.alone) return state(t('worktreeGroups.hasCommitsThatExistOnlyHere'), 'worktree-alone')
   if (worktree.locked) return state(t('labels.lockedWithGitWorktreeLock'), 'worktree-locked')
+  if (worktree.nested) return state(t('worktreeGroups.holdsOtherWorktrees', { count: worktree.nested }), 'worktree-nested')
   if (worktree.planning) return state(t('worktreeGroups.readOnlyPlanningCheckout'))
   // Merged on the host, by squash or rebase, its commits still read as unmerged below.
   if (worktree.pullRequest?.state === 'merged') return state(t('PullRequest.worktreeMerged', { number: worktree.pullRequest.number }))

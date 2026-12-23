@@ -13,7 +13,7 @@ import { agoText } from '../labels'
 import { CopyButton } from './CopyButton'
 import { SponsorDialog } from './SponsorDialog'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
-import { BellIcon, ChevronDownIcon, DownloadIcon, GlobeIcon, HeartIcon, PhoneIcon } from './icons'
+import { BellIcon, CheckIcon, ChevronDownIcon, DownloadIcon, GlobeIcon, HeartIcon, PhoneIcon } from './icons'
 
 // 设置 → 手机 (docs/MOBILE.md): connection methods, with device pairing shared by Antumi Mobile.
 
@@ -394,75 +394,31 @@ function bridgeStateText(bridge: MobileBridge): string {
 }
 
 function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStatus: (status: MobileStatus | null) => void }) {
-  const [selfHosted, setSelfHosted] = useState(false)
+  const [installing, setInstalling] = useState(false)
   const [sponsorDialog, setSponsorDialog] = useState<'manual' | 'connected' | null>(null)
-  const [pendingAddress, setPendingAddress] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [address, setAddress] = useState(bridge?.address ?? '')
+  const [pendingInvitation, setPendingInvitation] = useState<string | null>(null)
   const connected = bridge?.state === 'connected' && !bridge.draining
-  useEffect(() => setAddress(bridge?.address ?? ''), [bridge?.address])
   useEffect(() => {
-    if (!connected || pendingAddress !== bridge.address) return
-    setPendingAddress(null)
-    setSponsorDialog('connected')
-  }, [bridge?.address, connected, pendingAddress])
-  // An invitation or code comes pasted after the address, as `host:port#token` or `host:port#code.<code>`;
-  // it is sent apart and not shown again.
-  const pasted = splitBridgeAddress(address)
-  const parsed = MobileBridgeAddress.safeParse(pasted.address)
-  const tokenValid = pasted.token === undefined || MobileBridgeToken.safeParse(pasted.token).success
-  const codeValid = pasted.code === undefined || MobileBridgeCode.safeParse(pasted.code).success
-  const changed = pasted.address !== (bridge?.address ?? '') || pasted.token !== undefined || pasted.code !== undefined
+    if (!connected || pendingInvitation !== bridge.address) return
+    setPendingInvitation(null)
+    if (bridge.authorInvited) setSponsorDialog('connected')
+  }, [bridge?.address, bridge?.authorInvited, connected, pendingInvitation])
   const stop = async () => {
     const confirmed = await askConfirm({ message: t('MobileSettings.bridgeRemoveConfirm'), confirm: t('MobileSettings.relayRemove'), danger: true })
     if (confirmed) {
-      setPendingAddress(null)
+      setPendingInvitation(null)
       onStatus(await perform((rpc) => rpc.call('mobile.removeBridge', {})))
     }
   }
   return (
     <div className="mobile-relay">
-      {!bridge && (
-        <div className="mobile-relay-step">
-          <p className="settings-row-label">{t('MobileSettings.bridgeAuthor')}</p>
-          <p className="settings-row-description">{t('MobileSettings.bridgeAuthorDescription', { wechat: AUTHOR_WECHAT, note: AUTHOR_WECHAT_NOTE })}</p>
-          <div className="mobile-pairing-actions">
-            <CopyButton text={AUTHOR_WECHAT} label={t('MobileSettings.bridgeCopyWechat')}>{t('MobileSettings.bridgeCopyWechat')}</CopyButton>
-          </div>
-        </div>
-      )}
-      <form className="mobile-relay-step" onSubmit={(event) => {
-        event.preventDefault()
-        if (saving || !parsed.success || !tokenValid || !codeValid || !changed) return
-        const next = { address: parsed.data, ...(pasted.token ? { token: pasted.token } : {}), ...(pasted.code ? { code: pasted.code } : {}) }
-        setPendingAddress(null)
-        setSaving(true)
-        void perform((rpc) => rpc.call('mobile.setBridge', next)).then((status) => {
-          setSaving(false)
-          onStatus(status)
-          if (status) {
-            setAddress(next.address)
-            setPendingAddress(next.address)
-          }
-        })
-      }}>
-        <p className="settings-row-label">{t('MobileSettings.bridgeStep2')}</p>
-        <p className="settings-row-description">{pasted.address && !parsed.success
-          ? <span className="mobile-field-error" role="alert">{t('MobileSettings.bridgeInvalid', { address: pasted.address })}</span>
-          : !tokenValid
-            ? <span className="mobile-field-error" role="alert">{t('MobileSettings.bridgeInvalidToken')}</span>
-            : !codeValid
-              ? <span className="mobile-field-error" role="alert">{t('MobileSettings.bridgeInvalidCode')}</span>
-              : t('MobileSettings.bridgeStep2Description', { port: MOBILE_BRIDGE_DEFAULT_PORT })}</p>
-        <div className="mobile-inline-form">
-          <input className="input mobile-hosts" aria-label={t('MobileSettings.bridgeStep2')} value={address} onChange={(event) => setAddress(event.target.value)} />
-          <button type="submit" className="button primary" disabled={saving || !parsed.success || !tokenValid || !codeValid || !changed}>{t('MobileSettings.save')}</button>
-        </div>
-      </form>
+      {bridge
+        ? <BridgeForm bridge={bridge} label={t('MobileSettings.bridgeStep2')} onStatus={onStatus} onInvitation={setPendingInvitation} />
+        : <BridgeChoice onStatus={onStatus} onInvitation={setPendingInvitation} />}
       {bridge && (
         <div className="mobile-bridge-status mobile-relay-step">
           <div className="mobile-bridge-heading">
-            <p className="settings-row-label">{t('MobileSettings.bridgeStep3')}</p>
+            <p className="settings-row-label">{bridge.authorInvited ? t('MobileSettings.bridgeOfficial') : t('MobileSettings.bridgeStep3')}</p>
             <button type="button" className="button ghost" onClick={() => void stop()}>{t('MobileSettings.relayRemove')}</button>
           </div>
           <p className={`settings-row-description mobile-bridge-state${connected ? ' mobile-ready' : bridge.state === 'failed' ? ' mobile-field-error' : ''}`} role="status">
@@ -472,7 +428,7 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
           <p className="settings-row-description mobile-bridge-hint">{t('MobileSettings.bridgeStep3Description')}</p>
         </div>
       )}
-      {connected && (
+      {connected && bridge.authorInvited && (
         <div className="mobile-bridge-sponsor">
           <p className="settings-row-description">{t('MobileSettings.bridgeSponsorDescription')}</p>
           <button type="button" className="button mobile-bridge-sponsor-button" onClick={() => setSponsorDialog('manual')}>
@@ -480,31 +436,136 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
           </button>
         </div>
       )}
-      {sponsorDialog && <SponsorDialog onClose={() => setSponsorDialog(null)}
-        title={sponsorDialog === 'connected' ? t('MobileSettings.bridgeSuccess') : undefined}
-        description={sponsorDialog === 'connected' ? t('MobileSettings.bridgeSuccessSponsor') : undefined} />}
-      <div className="mobile-bridge-install">
-        <button type="button" className="button ghost" aria-expanded={selfHosted} onClick={() => setSelfHosted(!selfHosted)}>
-          <ChevronDownIcon />{t('MobileSettings.bridge')}
-        </button>
-        {selfHosted && <BridgeInstall />}
-      </div>
+      {sponsorDialog && <SponsorDialog onClose={() => setSponsorDialog(null)} bridgeConnected={sponsorDialog === 'connected'} />}
+      {bridge && !bridge.authorInvited && (
+        <div className="mobile-bridge-install">
+          <button type="button" className="button ghost" aria-expanded={installing} onClick={() => setInstalling(!installing)}>
+            <ChevronDownIcon />{t('MobileSettings.bridgeInstall')}
+          </button>
+          {installing && <BridgeInstall />}
+        </div>
+      )}
     </div>
   )
 }
 
-function BridgeInstall() {
+type BridgeFormEvents = {
+  onStatus: (status: MobileStatus | null) => void
+  // The address whose new invitation was just handed in, null when one is no longer waited for.
+  onInvitation: (address: string | null) => void
+}
+
+// Before one is set up: the author's bridge first, the user's own folded below it.
+function BridgeChoice(events: BridgeFormEvents) {
+  const [selfHosted, setSelfHosted] = useState(false)
+  const id = useId()
+  return (
+    <>
+      <p className="settings-row-description mobile-bridge-lead">{t('MobileSettings.bridgeLead')}</p>
+      <section className="mobile-bridge-card" aria-labelledby={`${id}-official`}>
+        <header>
+          <h4 id={`${id}-official`}>{t('MobileSettings.bridgeOfficial')}<span className="agent-row-pill">{t('MobileSettings.bridgeRecommended')}</span></h4>
+          <p className="settings-row-description">{t('MobileSettings.bridgeOfficialDescription')}</p>
+        </header>
+        <div>
+          <ul className="mobile-bridge-facts">
+            <li><CheckIcon />{t('MobileSettings.bridgeOfficialUpkeep')}</li>
+            <li><CheckIcon />{t('MobileSettings.bridgeOfficialCost')}</li>
+          </ul>
+          <p className="settings-row-description">{t('MobileSettings.bridgeOfficialLimit')}</p>
+        </div>
+        <div className="mobile-bridge-steps">
+          <div className="mobile-relay-step">
+            <p className="settings-row-label">{t('MobileSettings.bridgeAuthor')}</p>
+            <p className="settings-row-description">{t('MobileSettings.bridgeAuthorDescription', { wechat: AUTHOR_WECHAT, note: AUTHOR_WECHAT_NOTE })}</p>
+            <div className="mobile-pairing-actions">
+              <CopyButton text={AUTHOR_WECHAT} label={t('MobileSettings.bridgeCopyWechat')}>{t('MobileSettings.bridgeCopyWechat')}</CopyButton>
+            </div>
+          </div>
+          <BridgeForm bridge={null} label={t('MobileSettings.bridgeInvitation')} invitationOnly {...events} />
+        </div>
+      </section>
+      <div className="mobile-bridge-install">
+        <button type="button" className="button ghost" aria-expanded={selfHosted} onClick={() => setSelfHosted(!selfHosted)}>
+          <ChevronDownIcon />{t('MobileSettings.bridgeSelf')}
+        </button>
+        {selfHosted && (
+          <div className="mobile-bridge-self">
+            <p className="settings-row-description mobile-bridge-lead">{t('MobileSettings.bridgeSelfDescription')}</p>
+            <div className="mobile-bridge-steps">
+              <BridgeInstall label={t('MobileSettings.bridgeStep1')} />
+              <BridgeForm bridge={null} label={t('MobileSettings.bridgeSelfAddress')} {...events} />
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
+
+function BridgeForm({ bridge, label, invitationOnly = false, onStatus, onInvitation }: BridgeFormEvents & {
+  bridge: MobileBridge | null
+  label: string
+  // For the author's bridge, which lets no computer in by its address alone.
+  invitationOnly?: boolean
+}) {
+  const [saving, setSaving] = useState(false)
+  const [address, setAddress] = useState(bridge?.address ?? '')
+  useEffect(() => setAddress(bridge?.address ?? ''), [bridge?.address])
+  // An invitation or code comes pasted after the address, as `host:port#token` or `host:port#code.<code>`;
+  // it is sent apart and not shown again.
+  const pasted = splitBridgeAddress(address)
+  const parsed = MobileBridgeAddress.safeParse(pasted.address)
+  const changed = pasted.address !== (bridge?.address ?? '') || pasted.token !== undefined || pasted.code !== undefined
+  const problem = pasted.address && !parsed.success ? t('MobileSettings.bridgeInvalid', { address: pasted.address })
+    : pasted.token !== undefined && !MobileBridgeToken.safeParse(pasted.token).success ? t('MobileSettings.bridgeInvalidToken')
+    : pasted.code !== undefined && !MobileBridgeCode.safeParse(pasted.code).success ? t('MobileSettings.bridgeInvalidCode')
+    : invitationOnly && pasted.address && pasted.token === undefined ? t('MobileSettings.bridgeInvitationMissing')
+    : null
+  const ready = !saving && parsed.success && !problem && changed
+  return (
+    <form className="mobile-relay-step" onSubmit={(event) => {
+      event.preventDefault()
+      if (!ready) return
+      const next = { address: parsed.data, ...(pasted.token ? { token: pasted.token } : {}), ...(pasted.code ? { code: pasted.code } : {}) }
+      onInvitation(null)
+      setSaving(true)
+      void perform((rpc) => rpc.call('mobile.setBridge', next)).then((status) => {
+        setSaving(false)
+        // Before the status: it replaces this form when the bridge is new.
+        if (status) {
+          setAddress(next.address)
+          if (next.token && !(bridge?.authorInvited && bridge.address === next.address)) onInvitation(next.address)
+        }
+        onStatus(status)
+      })
+    }}>
+      <p className="settings-row-label">{label}</p>
+      <p className="settings-row-description">{problem
+        ? <span className="mobile-field-error" role="alert">{problem}</span>
+        : invitationOnly ? t('MobileSettings.bridgeInvitationDescription') : t('MobileSettings.bridgeStep2Description', { port: MOBILE_BRIDGE_DEFAULT_PORT })}</p>
+      <div className="mobile-inline-form">
+        <input className="input mobile-hosts" aria-label={label} value={address} onChange={(event) => setAddress(event.target.value)} />
+        <button type="submit" className={ready ? 'button primary' : 'button'} disabled={!ready}>{t('MobileSettings.save')}</button>
+      </div>
+    </form>
+  )
+}
+
+function BridgeInstall({ label }: { label?: string }) {
+  // Kept after the first click: a browser that refuses to copy once the click has gone by copies on the next.
   const [script, setScript] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    void perform((rpc) => rpc.call('mobile.bridgeInstallScript', {})).then((next) => { if (live && next) setScript(next.script) })
-    return () => { live = false }
-  }, [])
+  const read = async () => {
+    const next = await perform((rpc) => rpc.call('mobile.bridgeInstallScript', {}))
+    if (next) setScript(next.script)
+    return next?.script ?? null
+  }
   return (
     <div className="mobile-relay-step">
+      {label && <p className="settings-row-label">{label}</p>}
       <p className="settings-row-description">{t('MobileSettings.bridgeStep1Description', { port: MOBILE_BRIDGE_DEFAULT_PORT })}</p>
       <div className="mobile-pairing-actions">
-        {script && <CopyButton text={script} label={t('MobileSettings.bridgeCopyScript')}>{t('MobileSettings.bridgeCopyScript')}</CopyButton>}
+        <CopyButton text={script ?? read} label={t('MobileSettings.bridgeCopyScript')}>{t('MobileSettings.bridgeCopyScript')}</CopyButton>
       </div>
     </div>
   )

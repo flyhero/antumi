@@ -77,7 +77,9 @@ export struct MeTab {
           ComputerList({
             title: say('computers'),
             onPick: (computer: Computer) => this.pick(computer),
-            onPair: () => this.pathStack.pushPathByName('pair', '')
+            onPair: () => this.pathStack.pushPathByName('pair', ''),
+            webSignIn: true,
+            onWebSignIn: () => this.pathStack.pushPathByName('webSignIn', '')
           })
           if (this.live().computer() !== null && this.live().usage !== null) {
             QuotaRows({ usage: this.live().usage!, now: this.now })

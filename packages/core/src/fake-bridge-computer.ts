@@ -4,7 +4,7 @@ import {
   BRIDGE_VERSION, BRIDGE_VERSION_HEADER, base64url, bridgeChallenge, bridgeCodeKey, bridgeCodeProof, bridgeControl, bridgeKeyId, bridgePaths, bridgeSignedText,
   bridgeUrl, type BridgeChallenge, type BridgeControl
 } from './bridge-protocol'
-import { signInvitation } from './bridge-pass'
+import { signInvitation } from './bridge-invitation'
 
 // A version 2 computer for the bridge's tests: just enough of the handshake to see what the bridge
 // decides.

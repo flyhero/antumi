@@ -14,7 +14,7 @@ export function RoutinesEntry() {
   const supported = useRoutinesSupported()
   if (!supported) return null
   return (
-    <button type="button" className="inbox-entry sidebar-routines" aria-current={open} aria-label={t('RoutinesEntry.scheduled')} title={t('RoutinesEntry.scheduled')} onClick={() => setRoutinesOpen(true)}>
+    <button type="button" className="inbox-entry sidebar-routines" aria-current={open} data-tour-target="routines" aria-label={t('RoutinesEntry.scheduled')} title={t('RoutinesEntry.scheduled')} onClick={() => setRoutinesOpen(true)}>
       <ClockIcon />
       <span className="sidebar-navigation-label">{t('RoutinesEntry.scheduled')}</span>
       <CountBadge count={unread} aria-label={t('RoutinesEntry.unreadRuns', { unread: unread })} />

@@ -35,6 +35,9 @@ describe('DiscussionService', () => {
   let answer: (member: string, prompt: string) => string | null
   // What orders a free chat's members each pass.
   let random: () => number
+  let now: () => number
+  // Every discussions.changed core sent, in order.
+  let changes: Discussion[]
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   beforeEach(() => {
@@ -44,6 +47,8 @@ describe('DiscussionService', () => {
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     daemon = fakeChatDaemon()
+    now = Date.now
+    changes = []
     serve()
     answer = (member, prompt) => `${member}: ${prompt.length}`
     random = Math.random
@@ -79,7 +84,7 @@ describe('DiscussionService', () => {
       else if (event.event === 'exit') conversations.handleExit(event.sessionId, event.exitCode)
       else conversations.handleStderr(event.sessionId, event.data)
     }
-    discussions = new DiscussionService(path.join(root, 'antumi.db'), { conversations, attachments, sweeper, events: { changed: () => {}, deleted: () => {}, posts: () => {} }, random: () => random() })
+    discussions = new DiscussionService(path.join(root, 'antumi.db'), { conversations, attachments, sweeper, events: { changed: (discussion) => changes.push(discussion), deleted: () => {}, posts: () => {} }, random: () => random() }, () => now())
   }
 
   afterEach(() => {
@@ -667,6 +672,146 @@ describe('DiscussionService', () => {
     expect(discussions.posts(discussion.id).at(-1)).toMatchObject({ kind: 'reply', state: 'pending', memberId: bob.id })
   })
 
+  describe('a post sent again under its ref', () => {
+    const userPosts = (id: string) => discussions.posts(id).filter((post) => post.kind === 'user')
+
+    it('is the one already in, though the member it names is now answering, and core has restarted', async () => {
+      const discussion = await discussions.create(fields())
+      await until(() => state(discussion.id) === 'done')
+      const bob = by(discussion, 'Bob')
+      const reply = daemon.reply
+      let answerNow = () => {}
+      daemon.reply = (sessionId, prompt) => { answerNow = () => reply(sessionId, prompt) }
+      const ref = randomUUID()
+      const send = () => discussions.post(discussion.id, 'Bob, why?', [bob.id], {}, ref)
+
+      // Two at once, then one more once Bob is busy with it.
+      const [first, raced] = await Promise.all([send(), send()])
+      expect(raced).toEqual(first)
+      expect(first.ref).toBe(ref)
+      await until(() => prompts(discussion, 'Bob').length === 3)
+      expect(await send()).toEqual(first)
+      await expect(discussions.post(discussion.id, 'Bob, why?', [bob.id], {}, randomUUID())).rejects.toMatchObject({ reason: 'discussion-member-busy' })
+      await expect(discussions.post(discussion.id, 'Bob, why?', [bob.id])).rejects.toMatchObject({ reason: 'discussion-member-busy' })
+
+      discussions.close()
+      serve()
+      await conversations.reconcile((await daemon.request('list', {})).sessions)
+      await discussions.reconcile()
+      expect(await send()).toEqual(first)
+      answerNow()
+      await until(() => discussions.posts(discussion.id).at(-1)?.state === 'done')
+      await discussions.setArchived(discussion.id, true)
+      expect(await send()).toEqual(first)
+
+      expect(kinds(discussions.posts(discussion.id)).slice(-2)).toEqual(['2:user:done', '2:reply:done'])
+      expect(userPosts(discussion.id)).toHaveLength(1)
+    })
+
+    it('starts one round, and is its own post in another group chat', async () => {
+      const discussion = await discussions.create(fields())
+      const other = await discussions.create(fields())
+      await until(() => state(discussion.id) === 'done' && state(other.id) === 'done')
+      const ref = randomUUID()
+      const sent = await Promise.all([1, 2, 3].map(() => discussions.post(discussion.id, 'And memory?', [], {}, ref)))
+      expect(new Set(sent.map((post) => post.id)).size).toBe(1)
+      await until(() => state(discussion.id) === 'done')
+      expect((await discussions.post(discussion.id, 'And memory?', [], {}, ref)).id).toBe(sent[0]?.id)
+      await settle()
+      expect(state(discussion.id)).toBe('done')
+      expect(kinds(discussions.posts(discussion.id)).slice(7)).toEqual(['2:user:done', '3:rebuttal:done', '3:rebuttal:done', '3:rebuttal:done', '3:summary:done'])
+
+      const elsewhere = await discussions.post(other.id, 'And memory?', [], {}, ref)
+      expect(elsewhere.id).not.toBe(sent[0]?.id)
+      expect(elsewhere.discussionId).toBe(other.id)
+      await until(() => state(other.id) === 'done')
+    })
+  })
+
+  describe('what a list shows of it', () => {
+    it('is the last thing a member or the user said, on one line, never a notice, a failure or a picture alone', async () => {
+      let boom = false
+      answer = (member) => (boom ? null : `## ${member}\n\n- **Yes**, see [the doc](https://example.com)\n- ${'long '.repeat(1000)}`)
+      const spoken = await discussions.create(fields())
+      // Asked, and nothing said yet.
+      expect(spoken.lastPost).toBeNull()
+      await until(() => state(spoken.id) === 'done')
+      const cid = by(spoken, 'Cid')
+      const last = discussions.get(spoken.id).lastPost
+      expect(last).toMatchObject({ memberId: cid.id, createdAt: discussions.posts(spoken.id).at(-1)?.createdAt })
+      expect(last?.text).toMatch(/^Cid Yes, see the doc long long .*…$/)
+      expect([...last?.text ?? '']).toHaveLength(120)
+
+      boom = true
+      const bob = by(spoken, 'Bob')
+      const said = await discussions.post(spoken.id, '```\nls -la\n```', [bob.id])
+      await until(() => discussions.posts(spoken.id).at(-1)?.state === 'failed')
+      await discussions.addMember(spoken.id, { agent: 'claude', name: 'Dee' })
+      expect(discussions.posts(spoken.id).at(-1)?.kind).toBe('notice')
+      // Only code: its code, rather than nothing.
+      expect(discussions.list()[0]?.lastPost).toEqual({ memberId: null, text: 'ls -la', createdAt: said.createdAt })
+
+      const picture = await attachments.put(pngBytes(5, 4))
+      await discussions.post(spoken.id, '', [bob.id], { images: [picture.id] })
+      expect(discussions.get(spoken.id).lastPost?.text).toBe('ls -la')
+      await until(() => discussions.posts(spoken.id).at(-1)?.state === 'failed')
+    })
+
+    it('counts from the earliest turn out, and tells clients as turns start and end', async () => {
+      const discussion = await discussions.create(fields())
+      await until(() => state(discussion.id) === 'done')
+      expect(discussions.get(discussion.id).workingSince).toBeNull()
+      const reply = daemon.reply
+      const held: (() => void)[] = []
+      daemon.reply = (sessionId, prompt) => { held.push(() => reply(sessionId, prompt)) }
+
+      changes = []
+      now = () => 5_000
+      const [ann, bob] = [by(discussion, 'Ann'), by(discussion, 'Bob')]
+      await discussions.post(discussion.id, 'Ann?', [ann.id])
+      expect(changes[0]).toMatchObject({ lastPost: { memberId: null, text: 'Ann?', createdAt: 5_000 } })
+      await until(() => held.length === 1)
+      now = () => 6_000
+      await discussions.post(discussion.id, 'Bob?', [bob.id])
+      await until(() => held.length === 2 && changes.at(-1)?.members.filter((member) => member.status === 'working').length === 2)
+      expect(changes.at(-1)?.workingSince).toBe(5_000)
+
+      now = () => 7_000
+      held[0]?.()
+      await until(() => changes.at(-1)?.workingSince === 6_000)
+      expect(changes.at(-1)?.members.find((member) => member.id === ann.id)?.status).toBe('idle')
+      held[1]?.()
+      await until(() => changes.at(-1)?.workingSince === null)
+      expect(changes.at(-1)?.lastPost?.memberId).toBe(bob.id)
+      await settle()
+    })
+
+    it('tells clients a member is out while its agent is still starting', async () => {
+      const discussion = await discussions.create(fields())
+      await until(() => state(discussion.id) === 'done')
+      const bob = by(discussion, 'Bob')
+      await conversations.stop(bob.conversationId)
+      daemon.answerInit = false
+      now = () => 5_000
+      const ref = randomUUID()
+      const said = await discussions.post(discussion.id, 'Bob, why?', [bob.id], {}, ref)
+      await until(() => changes.at(-1)?.workingSince === 5_000)
+      // One sent again is answered at once, not after his agent has started.
+      expect(await discussions.post(discussion.id, 'Bob, why?', [bob.id], {}, ref)).toEqual(said)
+
+      // Core restarts before he was sent it: he is asked anew, and it counts from there.
+      discussions.close()
+      serve()
+      now = () => 9_000_000
+      daemon.answerInit = true
+      daemon.reply = () => {}
+      daemon.sessions.clear()
+      await conversations.reconcile([])
+      await discussions.reconcile()
+      expect(discussions.get(discussion.id).workingSince).toBe(9_000_000)
+    })
+  })
+
   it('keeps what an agent said when it could not start, beside the reason', async () => {
     daemon.answerInit = false
     const discussion = await discussions.create(fields({ members: [{ agent: 'claude', name: 'Ann' }, { agent: 'claude', name: 'Bob' }], chair: 1 }))
@@ -746,7 +891,7 @@ describe('DiscussionService', () => {
     expect(prompts(discussion, 'Ann').at(-1)).toContain('speaker="成员 B" round="2"')
   })
 
-  it('changes the projects after the first for every member, and leaves the first and a group without projects as they are', async () => {
+  it('changes the projects after the first for every member, and binds projects to a group that began without any', async () => {
     // Core keeps a project by its real path, which a temp folder's is not on macOS.
     const [app, docs] = ['app', 'docs'].map((name) => {
       const dir = path.join(realpathSync(root), name)
@@ -764,7 +909,28 @@ describe('DiscussionService', () => {
     expect(prompts(discussion, 'Ann').at(-1)).toContain(`相关项目：${app}、${docs}`)
     const bare = await discussions.create(fields())
     await until(() => state(bare.id) === 'done')
-    await expect(discussions.setProjects(bare.id, [app!])).rejects.toMatchObject({ reason: 'discussion-no-projects' })
+    const bound = await discussions.setProjects(bare.id, [app!, docs!])
+    expect(bound.projectPaths).toEqual([app, docs])
+    for (const member of bound.members) expect(conversations.get(member.conversationId).projectPaths).toEqual([app, docs])
+    await discussions.control(bare.id, 'nextRound')
+    await until(() => state(bare.id) === 'done')
+    expect(prompts(bare, 'Ann').at(-1)).toContain(`相关项目：${app}、${docs}`)
+  })
+
+  it('binds a group chat\'s projects again when a first try moved only some members', async () => {
+    const app = path.join(realpathSync(root), 'app')
+    mkdirSync(app)
+    const bare = await discussions.create(fields())
+    await until(() => state(bare.id) === 'done')
+    const bob = by(bare, 'Bob').conversationId
+    const preparing = vi.spyOn(store, 'workspacePreparation').mockImplementation((id) => (id === bob ? ({} as never) : null))
+    await expect(discussions.setProjects(bare.id, [app])).rejects.toMatchObject({ reason: 'conversation-project-fixed' })
+    expect(discussions.get(bare.id).projectPaths).toEqual([])
+    expect(conversations.get(by(bare, 'Ann').conversationId).projectPaths).toEqual([app])
+    preparing.mockRestore()
+    const bound = await discussions.setProjects(bare.id, [app])
+    expect(bound.projectPaths).toEqual([app])
+    for (const member of bound.members) expect(conversations.get(member.conversationId).projectPaths).toEqual([app])
   })
 
   it('names members by code when anonymous', async () => {

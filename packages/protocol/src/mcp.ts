@@ -14,7 +14,7 @@ export const McpServerName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).refi
 export type McpServerName = z.infer<typeof McpServerName>
 
 export const McpEnvKey = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
-export const McpHeaderName = z.string().regex(/^[A-Za-z0-9-]{1,128}$/)
+export const McpHeaderName = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
 
 // Environment values and headers carry the tokens a server signs in with, so all of them are kept
 // as secrets: a client sees which keys are set, never what they are set to.
@@ -78,11 +78,17 @@ export type McpProbe = z.infer<typeof McpProbe>
 // the name Antumi would give it, and, where it cannot, why not. Its secret values stay where they
 // are until it is imported, which core reads again.
 export const McpImportSource = AgentKind
+// What that configuration holds, for showing only: McpTransport's limits are on what Antumi keeps,
+// and here one entry past them would fail the whole list.
+const McpImportTransport = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('stdio'), command: z.string(), args: z.array(z.string()), cwd: z.string().nullable(), envKeys: z.array(z.string()) }),
+  z.object({ type: z.literal('http'), url: z.string(), headerKeys: z.array(z.string()) })
+])
 export const McpImportCandidate = z.object({
   source: McpImportSource,
   name: z.string(),
   suggestedName: McpServerName.nullable(),
-  transport: McpTransport,
+  transport: McpImportTransport,
   problem: z.string().nullable()
 })
 export type McpImportCandidate = z.infer<typeof McpImportCandidate>

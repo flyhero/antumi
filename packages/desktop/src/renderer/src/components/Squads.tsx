@@ -8,7 +8,8 @@ import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, reorderSquadMembers, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
-import { AgentIcon, AgentsIcon, CopyIcon, PencilIcon, PlusIcon, SlidersIcon, SquadIcon } from './icons'
+import { AgentIcon, AgentsIcon, CopyIcon, ImageIcon, PencilIcon, PlusIcon, SlidersIcon, SquadIcon } from './icons'
+import { SquadPosterDialog } from './PosterDialog'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
@@ -183,6 +184,7 @@ function SquadCard({ squad }: { squad: Squad }) {
 
 function OverviewActions({ squad, onEdit, onCopy }: { squad: Squad; onEdit: () => void; onCopy: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [poster, setPoster] = useState(false)
   const archived = squad.archivedAt !== null
   const archive = async () => {
     setBusy(true)
@@ -196,6 +198,8 @@ function OverviewActions({ squad, onEdit, onCopy }: { squad: Squad; onEdit: () =
       <button type="button" className="button ghost" disabled={busy} onClick={() => void archive()}>{archived ? t('Squads.restoreSquad') : t('Squads.archiveSquad')}</button>
       {!archived && <button type="button" className="button" onClick={onEdit}>{tr('Squads.edit', { value1: <PencilIcon /> })}</button>}
       <button type="button" className="button" onClick={onCopy}><CopyIcon />{t('CopyButton.copy')}</button>
+      <button type="button" className="button" onClick={() => setPoster(true)}><ImageIcon />{t('Poster.make')}</button>
+      {poster && <SquadPosterDialog squad={squad} onClose={() => setPoster(false)} />}
     </div>
   )
 }

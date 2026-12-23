@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
 import { UsageEvent, UsageScanStatus, forecastUsage, type AgentAccounts, type AgentUsage, type ChatItem, type ConversationStage,
-  type UsageFilter, type UsageHistory, type UsageTotals, type QuotaSample } from '@antumi/protocol'
+  type UsageFilter, type UsageHistory, type QuotaSample } from '@antumi/protocol'
 import { ScanCheckpoint, type ScanRequest, type ScanRoot } from './usage-scan'
 import { meteredModels, usageEvent } from './usage-events'
 import type { QuickDeps } from './quick-request'
 import type { SmallModelJob } from './small-model-store'
-import { calendarDays } from './dashboard-stats'
+import type { ProjectLookup } from './usage-projects'
+import { ReportAnswer, type ReportRequest } from './usage-report-worker-messages'
 
 const FileMessage = z.object({ kind: z.literal('file'), file: z.string(), reset: z.boolean(), events: z.array(UsageEvent), checkpoint: ScanCheckpoint.nullable() })
 const DoneMessage = z.object({ kind: z.literal('done'), files: z.number(), errors: z.array(z.string()) })
@@ -20,6 +21,7 @@ export type UsageAnalyticsDeps = {
   stages(session?: string): ConversationStage[]
   changed(): void
   cursor?(): Promise<UsageEvent[]>
+  projects?(): ProjectLookup
 }
 
 export class UsageAnalytics {
@@ -31,8 +33,11 @@ export class UsageAnalytics {
   private stopped = false
   private scanStatus: UsageScanStatus = { running: false, updatedAt: null, files: 0, errors: [] }
   private readonly starts = new Map<string, number>()
+  private readonly reports = new Set<Worker>()
+  // The repository each folder was found in, which still answers once a worktree is gone.
+  private readonly folders = new Map<string, string>()
 
-  constructor(file: string, private readonly deps: UsageAnalyticsDeps, private readonly now: () => number = Date.now) {
+  constructor(private readonly file: string, private readonly deps: UsageAnalyticsDeps, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL')
   }
@@ -46,7 +51,7 @@ export class UsageAnalytics {
   async close(): Promise<void> {
     this.stopped = true
     clearInterval(this.timer)
-    await this.worker?.terminate()
+    await Promise.all([this.worker, ...this.reports].map((worker) => worker?.terminate()))
     await this.scanning
     await this.rebuilding
     this.db.close()
@@ -128,7 +133,7 @@ export class UsageAnalytics {
       const events = meteredModels(item.metering).map((tokens, index) => {
         const event = usageEvent(stage.agent, `live:${stage.id}/${item.id}/${index}`, item.at,
         { session: stage.providerSessionId, model: tokens.model, cwd: null, turn: item.providerRef ?? item.id }, tokens, {
-          origin: 'live', source: 'antumi', account: stage.account ?? null, identity: this.identity(stage),
+          origin: 'live', ownTurn: true, source: 'antumi', account: stage.account ?? null, identity: this.identity(stage),
           startedAt: item.durationMs === null ? this.starts.get(stage.id) ?? stage.startedAt : item.at - item.durationMs
         })
         return stage.route ? { ...event, costUsd: null, costKind: null } : event
@@ -217,87 +222,23 @@ export class UsageAnalytics {
     }
   }
 
-  events(since: number): UsageEvent[] {
-    const canonical = new Map<string, UsageEvent>()
-    for (const row of this.db.prepare('SELECT data FROM usage_records WHERE at >= ? ORDER BY file,id').all(since)) {
-      const event = UsageEvent.parse(JSON.parse(String(row.data)))
-      const key = `${event.agent}/${event.id}`
-      const previous = canonical.get(key)
-      if (!previous) canonical.set(key, event)
-      else {
-        const owner = previous.account === null && event.account !== null ? event : previous
-        const measured = event.input + event.output > previous.input + previous.output ? event : previous
-        const { input, output, cacheRead, cacheWrite, cacheWrite1h, costUsd, costKind, requestInputs } = measured
-        canonical.set(key, { ...owner, model: measured.model ?? owner.model, input, output, cacheRead, cacheWrite, cacheWrite1h, costUsd, costKind, requestInputs })
-      }
-    }
-    const events = [...canonical.values()]
-    const suppressed = new Set<string>()
-    const native = new Map<string, UsageEvent[]>()
-    for (const event of events) if (event.origin === 'transcript' || event.origin === 'cursor') {
-      const key = `${event.agent}/${event.session}`
-      const group = native.get(key) ?? []; group.push(event); native.set(key, group)
-    }
-    for (const group of native.values()) group.sort((a, b) => a.at - b.at)
-    const liveGroups = new Map<string, UsageEvent[]>()
-    for (const event of events.filter((entry) => entry.origin === 'live')) {
-      const key = `${event.agent}/${event.session}/${event.turn}`
-      const group = liveGroups.get(key) ?? []; group.push(event); liveGroups.set(key, group)
-    }
-    for (const live of liveGroups.values()) {
-      const first = live[0]
-      if (!first?.session) continue
-      const group = native.get(`${first.agent}/${first.session}`) ?? []
-      const start = first.startedAt ?? first.at
-      let low = 0, high = group.length
-      while (low < high) { const middle = (low + high) >>> 1; if ((group[middle]?.at ?? Infinity) < start) low = middle + 1; else high = middle }
-      const matching: UsageEvent[] = []
-      for (let index = low; index < group.length; index++) {
-        const event = group[index]
-        if (!event || event.at > first.at + 2000) break
-        if (event.precision === 'request') matching.push(event)
-      }
-      const total = (list: readonly UsageEvent[]) => list.reduce((sum, event) => sum + event.input + event.output, 0)
-      if (!matching.length) continue
-      for (const event of total(matching) >= total(live) ? live : matching) suppressed.add(`${event.agent}/${event.id}`)
-    }
-    return events.filter((event) => !suppressed.has(`${event.agent}/${event.id}`))
+  // Reads and adds up every record of the period, seconds of work on a long history, so it runs
+  // beside core's main thread.
+  history(filter: UsageFilter): Promise<UsageHistory> {
+    const lookup = this.deps.projects?.() ?? { sessionsDir: null, sessions: new Map(), known: [] }
+    const request: ReportRequest = { database: this.file, filter, now: this.now(), ...lookup, folders: this.folders }
+    return new Promise((resolve, reject) => {
+      if (this.stopped) { reject(new Error('usage ledger closed')); return }
+      const worker = new Worker(new URL(import.meta.url.endsWith('.ts') ? './usage-report-worker-dev.mjs' : './usage-report-worker.mjs', import.meta.url), { workerData: request })
+      this.reports.add(worker)
+      worker.once('message', (raw: unknown) => {
+        const answer = ReportAnswer.safeParse(raw)
+        if (!answer.success) { reject(answer.error); return }
+        for (const [folder, project] of answer.data.folders) this.folders.set(folder, project)
+        resolve({ ...answer.data.report, scan: this.status() })
+      })
+      worker.once('error', reject)
+      worker.once('exit', (code) => { this.reports.delete(worker); reject(new Error(`usage report worker exited (${code})`)) })
+    })
   }
-
-  history(filter: UsageFilter): UsageHistory {
-    const date = new Intl.DateTimeFormat('en-CA', { timeZone: filter.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
-    const key = (at: number) => {
-      const parts = Object.fromEntries(date.formatToParts(at).map((part) => [part.type, part.value]))
-      return `${parts.year}-${parts.month}-${parts.day}`
-    }
-    const days = calendarDays(key(this.now()), filter.range)
-    const allowed = new Set(days)
-    const matched = this.events(this.now() - (filter.range + 2) * 86400_000).filter((event) => allowed.has(key(event.at)) &&
-      (filter.agent === undefined || event.agent === filter.agent) && (filter.account === undefined || event.account === filter.account) &&
-      (filter.identity === undefined || event.identity === filter.identity) && (filter.model === undefined || event.model === filter.model) && (filter.source === undefined || event.source === filter.source))
-    const events = matched.filter((event) => event.precision === 'request')
-    const grouped = (by: (event: UsageEvent) => string) => {
-      const groups = new Map<string, UsageEvent[]>()
-      for (const event of events) { const name = by(event); const group = groups.get(name) ?? []; group.push(event); groups.set(name, group) }
-      return [...groups.values()]
-    }
-    return {
-      totals: usageTotals(events), unallocated: usageTotals(matched.filter((event) => event.precision === 'session')), scan: this.status(),
-      days: days.map((day) => ({ day, ...usageTotals(events.filter((event) => event.precision === 'request' && key(event.at) === day)) })),
-      models: grouped((event) => JSON.stringify([event.agent, event.model])).flatMap((group) => group[0] ? [{ agent: group[0].agent, model: group[0].model, ...usageTotals(group) }] : []).sort((a, b) => b.input + b.output - a.input - a.output),
-      accounts: grouped((event) => JSON.stringify([event.agent, event.account, event.identity])).flatMap((group) => group[0] ? [{ agent: group[0].agent, account: group[0].account, identity: group[0].identity, ...usageTotals(group) }] : []).sort((a, b) => b.input + b.output - a.input - a.output),
-      sessions: grouped((event) => JSON.stringify([event.agent, event.session])).flatMap((group) => group[0] ? [{ agent: group[0].agent, session: group[0].session, cwd: group[0].cwd, at: Math.max(...group.map((event) => event.at)), ...usageTotals(group) }] : []).sort((a, b) => b.at - a.at).slice(0, 100)
-    }
-  }
-}
-
-export function usageTotals(events: readonly UsageEvent[]): UsageTotals {
-  const priced = events.filter((event) => event.costUsd !== null)
-  const money = (kind?: UsageEvent['costKind']) => {
-    const known = priced.filter((event) => kind === undefined || event.costKind === kind)
-    return known.length ? known.reduce((sum, event) => sum + (event.costUsd ?? 0), 0) : null
-  }
-  return { requests: events.length, input: events.reduce((sum, event) => sum + event.input, 0), output: events.reduce((sum, event) => sum + event.output, 0),
-    cacheRead: events.reduce((sum, event) => sum + (event.cacheRead ?? 0), 0), cacheWrite: events.reduce((sum, event) => sum + (event.cacheWrite ?? 0), 0),
-    costUsd: money(), reportedUsd: money('reported'), estimatedUsd: money('estimated'), priced: priced.length }
 }

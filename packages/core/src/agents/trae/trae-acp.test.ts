@@ -87,22 +87,23 @@ describe('TRAE CLI ACP', () => {
     ])
   })
 
-  it('asks a form question with its choices, leaves out the free-text field, and answers with the label picked', () => {
+  it('asks a form question with its choices, maps the custom free-text field, and answers with the label picked', () => {
     const driver = replay(question)
     expect(driver.failure()).toBeNull()
     const asked = items(driver, 'question')[0]!
-    expect(asked).toMatchObject({ resolution: 'answered', answers: { question_0: ['Blue'] }, questions: [{ id: 'question_0', header: 'Color', question: 'Which color?', multiSelect: false, options: [{ id: 'Red', label: 'Red' }, { id: 'Blue', label: 'Blue' }] }] })
+    expect(asked).toMatchObject({ resolution: 'answered', answers: { question_0: ['Blue'] }, questions: [{ id: 'question_0', header: 'Color', question: 'Which color?', multiSelect: false, freeTextField: 'question_0_custom', options: [{ id: 'Red', label: 'Red' }, { id: 'Blue', label: 'Blue' }] }] })
     expect(question.find((record) => record.dir === 'out' && record.frame.id === question.find((one) => one.frame.method === 'elicitation/create')?.frame.id)?.frame.result).toEqual({ action: 'accept', content: { question_0: 'Blue' } })
     expect(items(driver, 'tool')).toMatchObject([{ name: 'AskUserQuestion', status: 'done' }])
   })
 
-  it('refuses an answer the form did not offer, and declines or cancels as ACP says to', () => {
+  it('accepts custom answers via the free-text field, refuses unknown choices, and declines or cancels as ACP says to', () => {
     const driver = opened(question)
     send(driver, driver.send('ask').logged)
     receive(driver, { jsonrpc: '2.0', id: 'q1', method: 'elicitation/create', params: { mode: 'form', sessionId: '00000000-0000-7000-8000-000000000001', message: 'Which color?', requestedSchema: { type: 'object', properties: { question_0: { type: 'string', title: 'Color', oneOf: [{ const: 'Red', title: 'Red' }, { const: 'Blue', title: 'Blue' }] }, question_0_custom: { type: 'string', title: 'Other' } } } } })
     const asked = items(driver, 'question')[0]!
-    expect(asked.questions.map((one) => one.id)).toEqual(['question_0'])
+    expect(asked.questions).toMatchObject([{ id: 'question_0', freeTextField: 'question_0_custom' }])
     expect(() => driver.respond(asked.requestId, { decision: 'allow', answers: { question_0: ['Green'] } })).toThrow()
+    expect(driver.respond(asked.requestId, { decision: 'allow', answers: { question_0_custom: ['Green'] } })).toEqual([{ jsonrpc: '2.0', id: 'q1', result: { action: 'accept', content: { question_0_custom: 'Green' } } }])
     expect(driver.respond(asked.requestId, { decision: 'deny' })).toEqual([{ jsonrpc: '2.0', id: 'q1', result: { action: 'decline' } }])
     expect(driver.interrupt()).toContainEqual({ jsonrpc: '2.0', id: 'q1', result: { action: 'cancel' } })
   })

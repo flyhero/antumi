@@ -186,9 +186,14 @@ export async function cursorSignedIn(command: string, platform = process.platfor
   } catch { return null }
 }
 
+// Newer releases (seen in 2026.12.15) refuse an ACP session in a folder not trusted yet, and ACP has
+// no way to ask. Choosing the folder in Antumi is that trust; unlike --force it approves no command.
+// Every release Antumi runs takes the flag, before the subcommand.
+export const CURSOR_ACP_ARGS: readonly string[] = ['--trust', 'acp']
+
 export async function cursorCatalog(cwd: string): Promise<ChatCatalog | null> {
   const command = await requireCursorCli()
-  return probeChatCatalog(new CursorAcp('catalog', { cwd, extraDirs: [], resume: null }, true), { command, args: ['acp'] }, cwd, undefined, 'cursor')
+  return probeChatCatalog(new CursorAcp('catalog', { cwd, extraDirs: [], resume: null }, true), { command, args: [...CURSOR_ACP_ARGS] }, cwd, undefined, 'cursor')
 }
 
 // Commands published by Cursor, selected for the core host rather than the client OS.

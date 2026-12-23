@@ -43,14 +43,14 @@ const RATE_LIMITED = new Set([230020, 99991400])
 // The endpoint is busy: asked again, where any other refusal (wrong secret, too many connections) is not.
 const ENDPOINT_BUSY = new Set([1, 1000040343])
 // What core's emoji are called on Feishu, which has no 👀: OnIt reads as the same "looking at it".
-const EMOJI: Record<string, string> = { eyes: 'OnIt' }
+const EMOJI: Record<string, string> = { eyes: 'OnIt', done: 'DONE', failed: 'CrossMark' }
 
 const Reply = z.object({ code: z.number(), msg: z.string().optional() }).loose()
 const TokenReply = Reply.extend({ tenant_access_token: z.string().optional(), expire: z.number().optional() })
 const BotReply = Reply.extend({ bot: z.object({ app_name: z.string().optional(), open_id: z.string().optional() }).loose().optional() })
 const TenantReply = Reply.extend({ data: z.object({ tenant: z.object({ name: z.string().optional(), tenant_key: z.string().optional() }).loose().optional() }).loose().optional() })
 const EndpointReply = Reply.extend({ data: z.object({ URL: z.string().optional(), ClientConfig: z.object({ PingInterval: z.number().optional() }).loose().nullish() }).loose().nullish() })
-const Sent = Reply.extend({ data: z.object({ message_id: z.string().optional() }).loose().optional() })
+const Sent = Reply.extend({ data: z.object({ message_id: z.string().optional(), reaction_id: z.string().optional() }).loose().optional() })
 const Pong = z.object({ PingInterval: z.number().optional() }).loose()
 // Any event's header names the company the app belongs to, whoever wrote what it carries.
 const Owner = z.object({ header: z.object({ tenant_key: z.string().min(1) }).loose() }).loose()
@@ -174,7 +174,7 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
   const state = (next: 'connecting' | 'connected' | 'failed', error: string | null = null) =>
     emit({ type: 'state', channelId: channel.id, state: next, error, ...(tenant ? { tenant: tenant.id, tenantName: tenant.name, botUserId: botOpenId } : {}) })
 
-  async function request<T extends z.ZodType>(method: 'GET' | 'POST' | 'PATCH', path: string, body: Record<string, unknown> | null, shape: T, auth: string | null): Promise<{ status: number; reply: z.infer<T> | null; code: number | null; retryAfterMs: number | null }> {
+  async function request<T extends z.ZodType>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body: Record<string, unknown> | null, shape: T, auth: string | null): Promise<{ status: number; reply: z.infer<T> | null; code: number | null; retryAfterMs: number | null }> {
     const response = await fetch(`${api}${path}`, {
       method,
       headers: { ...(auth ? { Authorization: `Bearer ${auth}` } : {}), ...(body ? { 'Content-Type': 'application/json; charset=utf-8' } : {}) },
@@ -205,7 +205,7 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
   }
 
   // A call as the app, with one fresh token where Feishu says the one it had is no longer good.
-  async function call<T extends z.ZodType>(method: 'GET' | 'POST' | 'PATCH', path: string, body: Record<string, unknown> | null, shape: T) {
+  async function call<T extends z.ZodType>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body: Record<string, unknown> | null, shape: T) {
     for (let tries = 0; ; tries += 1) {
       const auth = await tenantToken()
       if (!auth || 'error' in auth) return { status: 0, reply: null, code: null, retryAfterMs: null, error: auth?.error ?? null }
@@ -479,7 +479,15 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
                 ? await call('POST', `/open-apis/im/v1/messages/${encodeURIComponent(job.thread)}/reply`, { msg_type: type, content, reply_in_thread: true, uuid: job.outboxId }, Sent)
                 : await call('POST', '/open-apis/im/v1/messages?receive_id_type=chat_id', { receive_id: job.place, msg_type: type, content, uuid: job.outboxId }, Sent)
         if (answer.retryAfterMs !== null) return deliveryFailed('retry', 'channel-delivery-rate-limited', answer.retryAfterMs)
-        if (answer.reply?.code === 0) return { ok: true, platformId: answer.reply.data?.message_id ?? (job.op === 'update' ? job.target : null), retryAfterMs: null, error: null }
+        if (answer.reply?.code === 0) {
+          if (job.op === 'react') {
+            const id = answer.reply.data?.reaction_id ?? null
+            // Best effort: the new one is on either way.
+            if (job.replaces?.id && job.replaces.id !== id) await call('DELETE', `/open-apis/im/v1/messages/${encodeURIComponent(job.target ?? '')}/reactions/${encodeURIComponent(job.replaces.id)}`, null, Reply).catch(() => {})
+            return { ok: true, platformId: id, retryAfterMs: null, error: null }
+          }
+          return { ok: true, platformId: answer.reply.data?.message_id ?? (job.op === 'update' ? job.target : null), retryAfterMs: null, error: null }
+        }
         if (answer.status === 0 && !answer.error) return deliveryFailed('retry', 'channel-delivery-no-token')
         if (answer.error || (answer.status < 500 && answer.status !== 408 && answer.code !== null && answer.code !== 0) || httpRefused(answer.status)) {
           // Keep only numeric platform diagnostics; message bodies and platform text can contain secrets.

@@ -90,6 +90,16 @@ describe('putOnServer', () => {
     expect(calls[0]?.input.subarray(0, 100).toString()).toContain('antumi-drop-')
   })
 
+  it('sends the interface files compressed', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'antumi-web-'))
+    writeFileSync(join(folder, 'web.html'), '<p>')
+    const { host, calls } = server(() => ({ code: 0 }))
+    const put = await putOnServer(host, 'box', '/home/dev', folder, 'web-files')
+    expect(put).toMatchObject({ kind: 'ok', path: expect.stringMatching(/^\/home\/dev\/\.antumi\/web-files\/[0-9a-f-]{36}\/antumi-web-/) })
+    expect(calls[0]?.input.subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]))
+    expect(calls[0]?.script).toContain('tar -xzf')
+  })
+
   it('says what the server said when it fails', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'antumi-drop-'))
     const file = join(folder, 'x')

@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import type { RpcConnection } from '@antumi/protocol'
 import type { PanelShortcutAction } from '../../shared/panel-shortcuts'
 import { ShortcutAction, SHORTCUTS, type ShortcutInput } from '../../shared/keyboard-shortcuts'
 import { closePanelWindow, focusPanelWindow, forwardPanelShortcut, onBrowserShortcut, sendPanelCommand, syncPanelShortcuts } from './desktop-bridge'
@@ -7,6 +8,7 @@ import { focusSplitPane, openSearch, setNewTaskOpen, toggleSplit, toggleBrowserP
 import { toggleSidebar } from './components/WindowBrand'
 import { toggleHelper } from './helper-conversations'
 import { usePreferences } from './preferences'
+import { canUseVoiceBridge } from './voice/voice-bridge'
 import { isShortcut, recordingShortcut, SHORTCUT_PLATFORM, useShortcutLabel } from './keyboard-shortcuts'
 
 export { SHORTCUT_PLATFORM } from './keyboard-shortcuts'
@@ -17,6 +19,13 @@ export function usePanelShortcut(action: PanelShortcutAction): string {
 
 export function recordingPanelShortcut(): boolean {
   return recordingShortcut()
+}
+
+// A key for something this client does not have is left to the page, and is not offered in 设置.
+export function canUseShortcut(action: ShortcutAction, rpc: Pick<RpcConnection, 'features'> | null): boolean {
+  if (action === 'toggle-browser') return rpc?.features.includes('browser') ?? true
+  if (action === 'toggle-voice-input') return canUseVoiceBridge()
+  return true
 }
 
 // As ⌘L does in a browser: the panel opens on its address bar, and closes only from there.
@@ -55,7 +64,10 @@ function runAppShortcut(action: ShortcutAction, addressFocused?: boolean): boole
   if (action === 'toggle-sidebar') { toggleSidebar(); return true }
   if (action === 'toggle-files') toggleFilesPanel()
   else if (action === 'toggle-terminal') void toggleTerminalPanel()
-  else if (action === 'toggle-browser') browserKey(addressFocused)
+  else if (action === 'toggle-browser') {
+    if (!canUseShortcut(action, state.rpc)) return false
+    browserKey(addressFocused)
+  }
   else if (action === 'toggle-git') { if (state.rpc?.features.includes('git-projects')) toggleGitPanel(); else return false }
   else if (action === 'new-task') setNewTaskOpen(true)
   else if (action === 'search') openSearch()

@@ -1,6 +1,6 @@
 # Antumi 来源插件模板
 
-复制到独立仓库，修改 package.json 的包名、manifest.json 的插件 ID/来源 ID/名称，以及 src/source.ts 的来源 ID。设置字段在 manifest 中声明。完整的接口说明、本地验证、GitHub Release 分发和推荐申请见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+复制到独立仓库，修改 package.json 的包名、manifest.json 的插件 ID/来源 ID/名称，以及 src/source.ts 的来源 ID。设置字段在 manifest 中声明。从开发到上架插件市场的步骤见 [插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)，接口说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
 要求 Node >=22.13。SDK 是 npm 上的 `@antumi/plugin-sdk`，package.json 已经依赖它：
 

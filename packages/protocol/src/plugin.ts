@@ -6,17 +6,22 @@ import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourcePr
 import { TextTranslations, translationsOf } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
-import { PluginAccess, PluginAccessAdded } from './plugin-access'
+import { PluginAccess, PluginAccessAdded, readableAccess, readableAccessAdded } from './plugin-access'
 import { ChatCommandFields } from './chat-commands'
 import { McpServerName } from './mcp'
 import { PluginSettingField } from './plugin-settings'
 import { MAX_PLUGIN_EVENT_BATCH, PLUGIN_EVENT_SCOPES, PLUGIN_EVENTS, PluginEvent, PluginEventName } from './plugin-events'
 import { PluginSchedule, PluginScheduleId } from './plugin-schedules'
 import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult, PluginMenus } from './plugin-commands'
+import { PluginIcon } from './plugin-icon'
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
+import { MAX_PLUGIN_QUOTAS, PluginQuotaDeclaration, PluginQuotaId, PluginQuotaReading } from './plugin-quotas'
+import { checkinEnginesReady, MAX_PLUGIN_CHECKINS, PLUGIN_CHECKINS_ENGINES, PluginCheckinClaim, PluginCheckinDeclaration, PluginCheckinId, PluginCheckinInspection, PluginCheckinReceipt } from './plugin-checkins'
 import { MAX_PLUGIN_STYLE_FILES } from './plugin-styles'
+import { MAX_PLUGIN_TOOLS, PluginTool, PluginToolArgs, PluginToolName, PluginToolResult, pluginToolsRecordName } from './plugin-tools'
+import { PluginBeforeToolAnswer, PluginBeforeToolDeclaration, PluginToolCall, BeforeToolKind, BEFORE_TOOL_SCOPES } from './plugin-before-tool'
 import { PluginPromptContextAnswer, PluginPromptContextDeclaration, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_CONTEXT_SCOPES } from './plugin-prompt-context'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
@@ -35,11 +40,6 @@ export const PluginSource = z.object({ id: SourceId, name: z.string().min(1).max
 // A page the plugin draws itself, which the desktop shows in a sandboxed frame. entry is its HTML,
 // in a directory of its own inside the package: everything in that directory is served to the frame.
 export const PluginPageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
-// One SVG path in the host's text colour, never plugin-supplied markup or a remote image: a package
-// stays text the market's scan reads, and nothing is fetched to show it. A stroke on a 20px grid, or
-// with fill, a solid shape on the 24px grid brand marks come on (Simple Icons), so one drops in as is.
-export const PluginIcon = z.object({ path: z.string().min(1).max(2048).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/), fill: z.boolean().optional() })
-export type PluginIcon = z.infer<typeof PluginIcon>
 // A platform's own logo in its own colours, never recoloured: an .svg or .png in the package, on
 // the plugin's top-level icon only. Core checks the file when it reads the package (an SVG may carry
 // no script, event handler or reference outside itself) and hands clients its bytes as a data URL.
@@ -99,12 +99,13 @@ export const PluginPet = z.object({ path: PackagePath })
 // A JSON file in the package: a Markdown theme or an interface palette (plugin-styles.ts). Core takes
 // neither in: the desktop reads them through plugins.styleFiles.
 export const PluginStyleFile = z.object({ path: PackagePath.refine((path) => path.endsWith('.json'), { message: 'A theme or palette is a .json file' }) })
-export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet', 'markdownTheme', 'palette'] as const
+export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet', 'markdownTheme', 'palette', 'tool'] as const
 // Kinds clients are served rather than core taking them into a library of its own.
 export const SERVED_CONTRIBUTION_KINDS: readonly PluginContributionKind[] = ['markdownTheme', 'palette']
 export const PluginContributionKind = z.enum(PLUGIN_CONTRIBUTION_KINDS)
 export type PluginContributionKind = z.infer<typeof PluginContributionKind>
 const MAX_CONTRIBUTIONS = 16
+const needsEntry = 'Sources, pages, settings, events, schedules, commands, views, mentions, prompt context, quotas and tools need an entry'
 export const PluginManifest = z.object({
   id: PluginId,
   version: PluginVersion,
@@ -135,7 +136,15 @@ export const PluginManifest = z.object({
     views: z.array(PluginViewDeclaration).max(MAX_PLUGIN_VIEWS).refine((views) => distinct(views.map((view) => view.id))).optional(),
     // Sources of `@` references in the composer, and context added to what the user sends (plugin-mentions.ts, plugin-prompt-context.ts).
     mentions: z.array(PluginMentionSource).max(MAX_PLUGIN_MENTION_SOURCES).refine((sources) => distinct(sources.map((source) => source.id))).optional(),
-    promptContext: PluginPromptContextDeclaration.optional()
+    promptContext: PluginPromptContextDeclaration.optional(),
+    // Asked before an agent acts, to refuse it or note something to the user (plugin-before-tool.ts).
+    beforeTool: PluginBeforeToolDeclaration.optional(),
+    // Plan windows and balances it reads (plugin-quotas.ts).
+    quotas: z.array(PluginQuotaDeclaration).max(MAX_PLUGIN_QUOTAS).refine((quotas) => distinct(quotas.map((quota) => quota.id))).optional(),
+    // Daily check-ins, each for one of those quotas (plugin-checkins.ts).
+    checkins: z.array(PluginCheckinDeclaration).max(MAX_PLUGIN_CHECKINS).refine((checkins) => distinct(checkins.map((checkin) => checkin.id)) && distinct(checkins.map((checkin) => checkin.target.quota)), { message: 'Check-ins have ids and target quotas of their own' }).optional(),
+    // Tools for the user's agents (plugin-tools.ts), taken in among the MCP servers.
+    tools: z.array(PluginTool).max(MAX_PLUGIN_TOOLS).refine((tools) => distinct(tools.map((tool) => tool.name))).optional()
   }),
   // Absent in a package of data alone, which runs no code.
   entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
@@ -143,13 +152,26 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext } = manifest.contributes
-  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + (promptContext ? 1 : 0)
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext, beforeTool, quotas = [], checkins = [], tools = [], mcpServers = [] } = manifest.contributes
+  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + quotas.length + (promptContext ? 1 : 0) + (beforeTool ? 1 : 0)
   // One with nothing does nothing.
   if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
-  if (coded + settings.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources, pages, settings, events, schedules, commands, views, mentions and prompt context need an entry' })
+  if (coded + settings.length + tools.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: needsEntry })
+  for (const checkin of checkins) {
+    if (!quotas.some((quota) => quota.id === checkin.target.quota)) context.addIssue({ code: 'custom', path: ['contributes', 'checkins'], message: `Check-in ${checkin.id} is for undeclared quota ${checkin.target.quota}` })
+  }
+  if (checkins.length > 0 && !checkinEnginesReady(manifest.engines.antumi)) context.addIssue({ code: 'custom', path: ['engines', 'antumi'], message: PLUGIN_CHECKINS_ENGINES })
+  // Its tools are one more record among its MCP servers.
+  if (tools.length > 0) {
+    const record = pluginToolsRecordName(manifest.id)
+    if (mcpServers.some((server) => server.name === record)) context.addIssue({ code: 'custom', path: ['contributes', 'mcpServers'], message: `MCP server ${record} has the name the plugin's tools are listed under` })
+    if (mcpServers.length === MAX_CONTRIBUTIONS) context.addIssue({ code: 'custom', path: ['contributes', 'mcpServers'], message: `A plugin with tools has at most ${MAX_CONTRIBUTIONS - 1} MCP servers` })
+  }
   for (const scope of promptContext ? PROMPT_CONTEXT_SCOPES : []) {
     if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'promptContext'], message: `promptContext needs ${scope} in access.antumi` })
+  }
+  for (const scope of beforeTool ? BEFORE_TOOL_SCOPES : []) {
+    if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'beforeTool'], message: `beforeTool needs ${scope} in access.antumi` })
   }
   if (pages.filter((page) => page.placement === 'settings').length > 1) context.addIssue({ code: 'custom', path: ['contributes', 'pages'], message: 'At most one page may be the settings page' })
   for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
@@ -167,7 +189,7 @@ export const PluginManifest = z.object({
 
 export type PluginManifest = z.infer<typeof PluginManifest>
 
-// The contributions a manifest declares that run no code, by the name a list shows them under.
+// The contributions a manifest declares that Antumi takes in or serves as they stand, by the name a list shows them under.
 export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
 export type PluginContribution = z.infer<typeof PluginContribution>
 // A kind a newer core adds is left out of a client's listing rather than failing the whole answer.
@@ -175,15 +197,16 @@ const readableContributions = z.array(z.unknown()).transform((items) => items.fl
   const parsed = PluginContribution.safeParse(item)
   return parsed.success ? [parsed.data] : []
 }))
-export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets' | 'markdownThemes' | 'palettes'> }): PluginContribution[] {
-  const { skills = [], chatCommands = [], mcpServers = [], pets = [], markdownThemes = [], palettes = [] } = manifest.contributes
+export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets' | 'markdownThemes' | 'palettes' | 'tools'> }): PluginContribution[] {
+  const { skills = [], chatCommands = [], mcpServers = [], pets = [], markdownThemes = [], palettes = [], tools = [] } = manifest.contributes
   return [
     ...skills.map((skill) => ({ kind: 'skill' as const, name: skill.path })),
     ...chatCommands.map((command) => ({ kind: 'chatCommand' as const, name: command.name })),
     ...mcpServers.map((server) => ({ kind: 'mcpServer' as const, name: server.name })),
     ...pets.map((pet) => ({ kind: 'pet' as const, name: pet.path })),
     ...markdownThemes.map((file) => ({ kind: 'markdownTheme' as const, name: file.path })),
-    ...palettes.map((file) => ({ kind: 'palette' as const, name: file.path }))
+    ...palettes.map((file) => ({ kind: 'palette' as const, name: file.path })),
+    ...tools.map((tool) => ({ kind: 'tool' as const, name: tool.name }))
   ]
 }
 // A contribution Antumi did not take in, and why: a name the user already has, a contributor that
@@ -224,12 +247,17 @@ export const PluginUpdate = z.object({
   error: z.string().nullable(),
   // What the available version asks for beyond the installed one (code and MCP servers included);
   // updating to it needs the user's approval of it.
-  accessAdded: PluginAccessAdded.optional()
+  accessAdded: readableAccessAdded.optional()
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
+const PluginToolLabel = PluginTool.pick({ name: true, title: true, description: true, translations: true, readOnly: true })
+const PluginQuotaLabel = PluginQuotaDeclaration.extend({ icon: PluginIcon.optional().catch(undefined) })
+const PluginCheckinLabel = z.object({ id: PluginCheckinId, target: z.object({ quota: PluginQuotaId }) })
 export const PluginInfo = z.object({
-  id: PluginId, version: PluginVersion, enabled: z.boolean(),
+  // enabled: whether it is on now. ownEnabled: its own switch, said only while every plugin is turned
+  // off (PluginsState.allOff), when enabled is false for all of them.
+  id: PluginId, version: PluginVersion, enabled: z.boolean(), ownEnabled: z.boolean().optional(),
   sources: z.array(PluginSource), pages: z.array(PluginPage).default([]), versions: z.array(PluginVersion),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable(),
@@ -238,7 +266,7 @@ export const PluginInfo = z.object({
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.
   icon: PluginDisplayIcon.optional().catch(undefined),
-  access: PluginAccess.optional(),
+  access: readableAccess.optional(),
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
   code: z.boolean().optional(),
@@ -259,7 +287,8 @@ export const PluginInfo = z.object({
   settings: z.array(PluginSettingField).optional(),
   events: z.array(PluginEventName).optional(),
   schedules: z.array(PluginSchedule).optional(),
-  commands: z.array(PluginCommand).optional(),
+  // An icon this version cannot read costs the icon, not the listing.
+  commands: z.array(PluginCommand.extend({ icon: PluginIcon.optional().catch(undefined) })).optional(),
   menus: PluginMenus.optional(),
   // Its panels and overview cards (feature plugin-views), absent when it declares none. A client
   // leaves out one it cannot read (a slot a newer core adds) rather than the whole listing.
@@ -285,9 +314,31 @@ export const PluginInfo = z.object({
     label: PluginPromptContextDeclaration.shape.label, translations: PluginPromptContextDeclaration.shape.translations,
     match: z.object({ keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
   }).optional().catch(undefined),
+  // The tools it gives agents (feature plugin-tools), for settings to name in the user's language.
+  tools: z.array(z.unknown()).transform((tools) => tools.flatMap((tool) => {
+    const parsed = PluginToolLabel.safeParse(tool)
+    return parsed.success ? [parsed.data] : []
+  })).optional(),
   // Its prompt context failed too many times in a row, so core stopped asking it, as eventsPaused
   // says of events; plugins.resumePromptContext asks it again.
-  promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
+  promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  // What it is asked about before an agent acts (feature plugin-before-tool), read as loosely as
+  // promptContext; and that it failed too often, until plugins.resumeBeforeTool.
+  beforeTool: z.object({
+    label: PluginBeforeToolDeclaration.shape.label, translations: PluginBeforeToolDeclaration.shape.translations,
+    match: z.object({ kinds: z.array(BeforeToolKind), keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
+  }).optional().catch(undefined),
+  beforeToolPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  // The quotas it reads (feature plugin-quotas), read as leniently as views.
+  quotas: z.array(z.unknown()).transform((quotas) => quotas.flatMap((quota) => {
+    const parsed = PluginQuotaLabel.safeParse(quota)
+    return parsed.success ? [parsed.data] : []
+  })).optional(),
+  // The check-ins it offers (feature plugin-checkins): which quota each is for.
+  checkins: z.array(z.unknown()).transform((checkins) => checkins.flatMap((checkin) => {
+    const parsed = PluginCheckinLabel.safeParse(checkin)
+    return parsed.success ? [parsed.data] : []
+  })).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.
@@ -344,11 +395,14 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
-  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
+  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional(),
+    // With host-api: the host methods this core has. Absent from a core before it, which has
+    // PLUGIN_HOST_UNSAID_METHODS; an older SDK ignores it.
+    hostMethods: z.array(z.string().max(64)).max(256).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
     // The manifest's events its backend handles, said by an SDK newer than 0.10.0; core then
     // starts no process for the rest, which only its pages hear. Absent: every event it lists.
     events: z.array(z.string().max(64)).max(64).optional() }) },
@@ -382,6 +436,16 @@ export const pluginMethods = {
   mention: { params: z.intersection(PluginMentionRequest, z.object({ context: PluginCallContext })), result: PluginMentionAnswer },
   // A matching message the user is sending, for context to add to it.
   context: { params: z.object({ conversationId: z.string().min(1).max(200), text: z.string().max(PROMPT_CONTEXT_MESSAGE_LIMIT), context: PluginCallContext }), result: PluginPromptContextAnswer },
+  // Something an agent is about to do that matches. No answer approves it.
+  beforeTool: { params: PluginToolCall.extend({ context: PluginCallContext }), result: PluginBeforeToolAnswer },
+  // One of the plugin's quotas, read now.
+  quota: { params: z.object({ id: PluginQuotaId, context: PluginCallContext }), result: PluginQuotaReading },
+  // One of its check-ins: where it stands today, and claiming it. Core sends checkinClaim once per
+  // attempt and never again for the same day.
+  checkinInspect: { params: z.object({ id: PluginCheckinId, context: PluginCallContext }), result: PluginCheckinInspection },
+  checkinClaim: { params: PluginCheckinClaim.extend({ id: PluginCheckinId, context: PluginCallContext }), result: PluginCheckinReceipt },
+  // A tool an agent called. conversationId: the one it works in, only for a plugin that may read it.
+  tool: { params: z.object({ name: PluginToolName, args: PluginToolArgs, conversationId: z.string().min(1).max(200).optional(), context: PluginCallContext }), result: PluginToolResult },
   fetch: {
     params: z.object({ source: SourceId, settings: Settings, credential: PluginCredential, key: z.string(), images: z.boolean().optional() }),
     result: SourceIssue.extend({ markdown: z.string().max(50_000), images: SourceImages.optional(), imagesDeferred: z.number().int().nonnegative().max(1000).optional(), commentState: SourceCommentState.optional() })
@@ -394,7 +458,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })

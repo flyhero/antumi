@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentProfileFields } from '@antumi/protocol'
-import { dispatchesToNobody, runtimeSummary, withCapability } from './agent-profile-form'
+import { dispatchesToNobody, helpSummary, restSummary, runtimeSummary, withCapability } from './agent-profile-form'
 import { setLocale } from './i18n'
 
 afterEach(() => setLocale('zh-CN'))
@@ -18,6 +18,21 @@ describe('the agent form', () => {
     expect(dispatchesToNobody(true, { agents: 1, teams: 0 })).toBe(false)
     expect(dispatchesToNobody(true, { agents: 0, teams: 2 })).toBe(false)
     expect(dispatchesToNobody(false, { agents: 0, teams: 0 })).toBe(false)
+  })
+
+  it('says who it can turn to for help, or that no one was chosen', () => {
+    const alone = { agents: 0, teams: 0, coordinating: false, away: false }
+    expect(helpSummary(alone)).toBeNull()
+    expect(helpSummary({ ...alone, agents: 3, teams: 1 })).toBe('3 个智能体 · 1 个团队')
+    expect(helpSummary({ ...alone, agents: 1, away: true })).toBe('1 个智能体 · 我不在时也可以')
+    expect(helpSummary({ ...alone, away: true })).toBe('还没选人 · 我不在时也可以')
+    expect(helpSummary({ ...alone, coordinating: true })).toBe('只分派给别人 · 还没选人')
+    expect(helpSummary({ ...alone, coordinating: true, teams: 2 })).toBe('只分派给别人 · 2 个团队')
+  })
+
+  it('sums up the folded settings by what was changed, or by name where nothing was', () => {
+    expect(restSummary([{ label: '执行时要不要问我', changed: null }, { label: '找别人帮忙', changed: null }])).toBe('执行时要不要问我 · 找别人帮忙')
+    expect(restSummary([{ label: '执行时要不要问我', changed: null }, { label: '找别人帮忙', changed: '3 个智能体' }])).toBe('3 个智能体')
   })
 
   it('drops the mode it was held to when it comes to only read', () => {

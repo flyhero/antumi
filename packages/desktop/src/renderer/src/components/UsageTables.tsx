@@ -2,16 +2,27 @@ import { useState } from 'react'
 import { accountsSupported, type AgentKind, type UsageHistory } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { accountName } from '../agent-accounts'
+import { memoryProjectNames } from '../agent-memories'
 import { getLanguage, t } from '../i18n'
 import { agentLabel } from '../labels'
 import { dollars } from '../model-cost-format'
 import { compact } from '../stat-format'
 import { forecastText, useQuotaForecasts } from '../quota-forecast'
 import { windowLabel } from '../usage-format'
+import { projectFolderName, projectName } from '../project-names'
 import { agentGraph, usageTokens, type UsageDrill } from '../usage-report'
 import { AgentIcon } from './icons'
 
-const FIRST_MODELS = 8
+const FIRST_ROWS = 8
+
+export const projectLabel = (project: string | null) => project === null ? t('ProjectPicker.noProject') : projectName(project)
+
+// Listed together, projects whose folders share a name are told apart by the folders above, unless
+// the user named them.
+export function projectLabels(projects: NonNullable<UsageHistory['projects']>): (project: string | null) => string {
+  const told = memoryProjectNames(projects)
+  return (project) => project !== null && projectName(project) === projectFolderName(project) ? told(project) : projectLabel(project)
+}
 
 // An agent without accounts has only the user's own; its identity snapshot is an opaque key, not a name.
 export function useAccountName() {
@@ -37,8 +48,8 @@ function Share({ tokens, of, graph }: { tokens: number; of: number; graph: numbe
 export function UsageModels({ report, drill, onDrill }: { report: UsageHistory; drill: UsageDrill; onDrill: (drill: UsageDrill) => void }) {
   const [all, setAll] = useState(false)
   const total = usageTokens(report.totals)
-  const rows = all ? report.models : report.models.slice(0, FIRST_MODELS)
-  const filtered = drill.agent !== undefined
+  const rows = all ? report.models : report.models.slice(0, FIRST_ROWS)
+  const filtered = drill.agent !== undefined || drill.project !== undefined
   return (
     <section className="dashboard-panel" aria-labelledby="dashboard-usage-models">
       <header className="dashboard-panel-header">
@@ -65,11 +76,46 @@ export function UsageModels({ report, drill, onDrill }: { report: UsageHistory; 
           </tbody>
         </table>
       )}
-      {report.models.length > FIRST_MODELS && (
+      {report.models.length > FIRST_ROWS && (
         <button type="button" className="usage-table-more" onClick={() => setAll(!all)}>{all ? t('UsageTables.fewerModels') : t('UsageTables.allModels', { count: report.models.length })}</button>
       )}
       {filtered && <UsageSessions report={report} />}
       <UsageNotes report={report} />
+    </section>
+  )
+}
+
+// Where the work was done, busiest first; a row narrows the page to its project.
+export function UsageProjects({ projects, total, onPick }: { projects: NonNullable<UsageHistory['projects']>; total: number; onPick: (project: string | null) => void }) {
+  const [all, setAll] = useState(false)
+  const rows = all ? projects : projects.slice(0, FIRST_ROWS)
+  const label = projectLabels(projects)
+  return (
+    <section className="dashboard-panel" aria-labelledby="dashboard-usage-projects">
+      <header className="dashboard-panel-header">
+        <h3 id="dashboard-usage-projects">{t('UsageTables.projects')}</h3>
+      </header>
+      {projects.length === 0 ? <p className="dashboard-empty muted">{t('UsageAnalytics.empty')}</p> : (
+        <table className="dashboard-models usage-table">
+          <thead><tr><th scope="col">{t('GitPage.project')}</th><th scope="col">{t('UsageRings.cost')}</th><th scope="col">token</th></tr></thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.project}>
+                <th scope="row">
+                  <button type="button" className="usage-table-pick" title={row.project ?? undefined} onClick={() => onPick(row.project)}>
+                    {row.project === null ? <span className="muted">{label(null)}</span> : label(row.project)}
+                  </button>
+                </th>
+                <td>{dollars(row.costUsd)}</td>
+                <td><Share tokens={usageTokens(row)} of={total} graph={1} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {projects.length > FIRST_ROWS && (
+        <button type="button" className="usage-table-more" onClick={() => setAll(!all)}>{all ? t('UsageTables.fewerModels') : t('UsageTables.allProjects', { count: projects.length })}</button>
+      )}
     </section>
   )
 }

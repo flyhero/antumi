@@ -133,6 +133,16 @@ function support(agent: AgentKind): AccountSupport {
   return accounts
 }
 
+// A single-account agent whose card keeps a local label (Doubao's): its default slot exists for rename and
+// check-in status, though it has no managed account folders.
+function hasNativeAccountSlot(agent: AgentKind): boolean {
+  return !accountsSupported(agent) && Boolean(agentDescriptor(agent).nativeCheckin && adapterOf(agent).nativeCheckin)
+}
+
+function hasAccountSlot(agent: AgentKind, id: string): boolean {
+  return accountsSupported(agent) || (id === DEFAULT_ACCOUNT && hasNativeAccountSlot(agent))
+}
+
 // One account as usage polling sees it: its folder, what the store already knows of its sign-in, and
 // a way to read that again before a reading, so a slot that changed hands does not keep old numbers.
 export type AccountUsageHome = {
@@ -188,6 +198,8 @@ export class AgentAccountStore {
   private readonly ended = new Set<string>()
   // Retry after a transient failure. A successful forced renewal spends the sign-in's retry.
   private readonly forcedRenewalAfter = new Map<string, number>()
+  // The access token a forced renewal gave: refused as well, the sign-in itself is revoked and not only its token.
+  private readonly forcedTokens = new Map<string, string>()
   // The day's check-in each account last read successfully, by its token and the service's day: not carried into another
   // account's slot, another token, or another day.
   private readonly checkins = new Map<string, { creditsUpdatedAt: number; day: string; at: number; read: AccountCheckin }>()
@@ -326,9 +338,10 @@ export class AgentAccountStore {
   }
 
   private allSlots(): Saved[] {
-    return AGENT_KINDS.filter(accountsSupported).flatMap((agent) => {
+    return AGENT_KINDS.filter((agent) => accountsSupported(agent) || hasNativeAccountSlot(agent)).flatMap((agent) => {
       const own = this.saved.find((each) => each.agent === agent && each.id === DEFAULT_ACCOUNT)
-      return [own ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, createdAt: 0 }, ...this.saved.filter((each) => each.agent === agent && each.id !== DEFAULT_ACCOUNT)]
+      const rest = accountsSupported(agent) ? this.saved.filter((each) => each.agent === agent && each.id !== DEFAULT_ACCOUNT) : []
+      return [own ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, createdAt: 0 }, ...rest]
     })
   }
 
@@ -613,6 +626,7 @@ export class AgentAccountStore {
           if (this.browserSignIns.get(key(agent, id)) !== mine) return false
           await this.keepSession(agent, id, session)
           this.forcedRenewalAfter.delete(key(agent, id))
+          this.forcedTokens.delete(key(agent, id))
           return true
         })
         if (!saved) return
@@ -636,6 +650,12 @@ export class AgentAccountStore {
     if (!flow || !edition || record?.payload.source !== 'browser' || this.ended.has(account)) return
     const session = sessionOf(record.payload)
     if (refusedToken !== undefined && refusedToken !== session.access) return
+    if (refusedToken !== undefined && this.forcedTokens.get(account) === refusedToken) {
+      await this.serially(async () => {
+        if (this.creditsUpdatedAt(agent, id) === record.updatedAt) this.endLogin(account)
+      })
+      return
+    }
     const force = refusedToken !== undefined && now >= (this.forcedRenewalAfter.get(account) ?? 0)
     const running = this.renewals.get(account)
     if (running?.attempt.stamp === record.updatedAt) {
@@ -652,18 +672,16 @@ export class AgentAccountStore {
         await this.serially(async () => {
           if (!current()) return
           await this.keepSession(agent, id, renewed)
-          if (attempt.accessRefused) this.forcedRenewalAfter.set(account, Infinity)
+          if (attempt.accessRefused) {
+            this.forcedRenewalAfter.set(account, Infinity)
+            this.forcedTokens.set(account, renewed.access)
+          }
         })
       } catch (error) {
         await this.serially(async () => {
           if (!current()) return
           if ((error as { refused?: boolean } | null)?.refused === true && (attempt.accessRefused || !this.sessionStillGood(session, now))) {
-            this.checkTokens.delete(account)
-            this.ended.add(account)
-            this.renewalErrors.delete(account)
-            this.signedIn.set(account, false)
-            this.authStates.set(account, 'signed-out')
-            this.deps.changed(this.list())
+            this.endLogin(account)
             return
           }
           if (attempt.accessRefused && this.forcedRenewalAfter.get(account) !== Infinity) {
@@ -677,6 +695,16 @@ export class AgentAccountStore {
     })()
     this.renewals.set(account, { attempt, work })
     return work
+  }
+
+  // Called inside the accounts write queue.
+  private endLogin(account: string): void {
+    this.checkTokens.delete(account)
+    this.ended.add(account)
+    this.renewalErrors.delete(account)
+    this.signedIn.set(account, false)
+    this.authStates.set(account, 'signed-out')
+    this.deps.changed(this.list())
   }
 
   // A 401 can make renewal due even while the token has time left.
@@ -793,6 +821,7 @@ export class AgentAccountStore {
       this.renewalErrors.delete(key(agent, id))
       this.ended.delete(key(agent, id))
       this.forcedRenewalAfter.delete(key(agent, id))
+      this.forcedTokens.delete(key(agent, id))
       this.checkins.delete(key(agent, id))
       // A login taken away leaves a key-less account signed out; one with a key goes on running on it.
       if (!this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) {
@@ -1088,13 +1117,43 @@ export class AgentAccountStore {
   }
 
   async rename(agent: AgentKind, id: string, label: string | null): Promise<AgentAccount> {
-    support(agent)
+    if (!hasAccountSlot(agent, id)) support(agent)
     return this.serially(async () => {
       this.require(agent, id)
       // What the file keeps of it, not what the list shows (a site its sign-in says, which it never signs in with).
       await this.write(this.upsert({ ...this.find(agent, id)!, label: label || null }))
       return this.require(agent, id)
     })
+  }
+
+  // Refuses while the account signs in or a conversation works on it, and stops those idle on it.
+  private async release(agent: AgentKind, id: string, action: string): Promise<void> {
+    const refuseInUse = () => {
+      if (this.deps.inUse?.(agent, id)) throw new Rejection('account-in-use', `该账号仍有正在执行中的会话，请先停止相关会话后再${action}`)
+    }
+    if (this.activeLogins.has(key(agent, id))) throw new Rejection('account-login-running', `该账号正在登录中，请先关闭登录终端后再${action}`)
+    refuseInUse()
+    await this.deps.releaseIdle?.(agent, id)
+    refuseInUse()
+  }
+
+  // Signs the user's own account out, its folder kept. The answer is read again rather than assumed: the agent may
+  // still find another sign-in of the user's to run on.
+  async signOut(agent: AgentKind, id: string): Promise<AgentAccount> {
+    const { signOutOwn } = support(agent)
+    if (id !== DEFAULT_ACCOUNT || !signOutOwn) throw new Rejection('account-sign-out-unsupported', '这个账号不能在 Antumi 里退出登录')
+    await this.serially(async () => {
+      await this.release(agent, id, '退出登录')
+      // Whatever a check read before the sign-out is no longer this slot's to write.
+      this.checkTokens.delete(key(agent, id))
+      this.initialInFlight.delete(key(agent, id))
+      await agentCliAccess.use(agent, signOutOwn)
+      const saved = this.saved.find((each) => each.agent === agent && each.id === id)
+      if (saved) await this.write(this.upsert({ ...saved, email: null, plan: null }))
+    })
+    await this.check(agent, id)
+    this.deps.accountChanged(agent, id, false)
+    return this.require(agent, id)
   }
 
   // Signs it out, so its keychain item goes too, then drops its folder: its links first, which
@@ -1104,10 +1163,7 @@ export class AgentAccountStore {
     if (id === DEFAULT_ACCOUNT) throw new Rejection('account-default', '本机账号不能删除')
     return this.serially(async () => {
       this.require(agent, id)
-      if (this.activeLogins.has(key(agent, id))) throw new Rejection('account-login-running', '该账号正在登录中，请先关闭登录终端后再删除账号')
-      if (this.deps.inUse?.(agent, id)) throw new Rejection('account-in-use', '该账号仍有正在执行中的会话，请先停止相关会话后再删除账号')
-      await this.deps.releaseIdle?.(agent, id)
-      if (this.deps.inUse?.(agent, id)) throw new Rejection('account-in-use', '该账号仍有正在执行中的会话，请先停止相关会话后再删除账号')
+      await this.release(agent, id, '删除账号')
       // Whatever a check read before the removal is no longer this slot's to write.
       this.checkTokens.delete(key(agent, id))
       this.initialInFlight.delete(key(agent, id))
@@ -1120,6 +1176,7 @@ export class AgentAccountStore {
         this.renewalErrors.delete(key(agent, id))
         this.ended.delete(key(agent, id))
         this.forcedRenewalAfter.delete(key(agent, id))
+        this.forcedTokens.delete(key(agent, id))
         this.checkins.delete(key(agent, id))
       }
       else await agentCliAccess.use(agent, async () => {
@@ -1276,7 +1333,7 @@ export class AgentAccountStore {
       void this.deps.waitForExit(terminal.id).then(async (exitCode) => {
         try {
           if (exitCode === 0) await accounts?.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
-          const reading = accounts ? await this.check(agent, id) : null
+          const reading = accounts || hasAccountSlot(agent, id) ? await this.check(agent, id) : null
           if (added) {
             const same = this.signedIn.get(key(agent, id)) ? sameSignIn(this.list().accounts, this.require(agent, id), this.signedIn) : null
             // Only a reading that says it is not signed in drops it: one that could not tell (its CLI being
@@ -1430,7 +1487,7 @@ export class AgentAccountStore {
   }
 
   private find(agent: AgentKind, id: string): Saved | null {
-    if (!accountsSupported(agent)) return null
+    if (!hasAccountSlot(agent, id)) return null
     return this.saved.find((each) => each.agent === agent && each.id === id) ??
       (id === DEFAULT_ACCOUNT ? { id, agent, label: null, email: null, plan: null, createdAt: 0 } : null)
   }

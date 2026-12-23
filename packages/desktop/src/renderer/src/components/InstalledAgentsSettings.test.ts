@@ -182,6 +182,21 @@ describe('InstalledAgentsSettings', () => {
     expect(overrideHtml).toContain('仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。')
   })
 
+  it('offers the startup timeout behind the gear only on a core that supports it', () => {
+    const dialog = () => renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'cursor', model: false, extra: false, timeout: true, fetchCatalog: false, onClose() {} }))
+    useCore.setState({ environment: check('cursor'), chatSettings: { promptSuggestions: true } })
+    expect(render()).not.toContain('Cursor 运行设置')
+    expect(dialog()).not.toContain('启动超时')
+
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentStartTimeoutSeconds: {} } })
+    expect(render()).toContain('aria-label="Cursor 运行设置"')
+    expect(dialog()).toContain('启动超时')
+    expect(dialog()).toContain('placeholder="默认"')
+
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentStartTimeoutSeconds: { cursor: 120 } } })
+    expect(dialog()).toContain('value="120"')
+  })
+
   it('sums up updates in the installed heading and gives each row one action for its state', () => {
     const environment: Environment = { checks: [
       { tool: 'codex', status: 'ok', signedIn: true, version: '1.0.0', path: '/bin/codex' },

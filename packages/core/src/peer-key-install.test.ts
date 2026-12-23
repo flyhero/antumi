@@ -207,6 +207,13 @@ describe('a Windows far node', () => {
     const script = Buffer.from(encoded, 'base64').toString('utf16le')
     expect(script).toContain('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample')
     expect(script).toContain('administrators_authorized_keys')
+    // A write failure must end the script loudly instead of printing OK past it: a swallowed one
+    // reports success while sshd goes on reading a file without the key. And the ACL grant is
+    // full control — read-only would lock the file against this script's own retry.
+    expect(script).toContain("$ErrorActionPreference = 'Stop'")
+    expect(script).not.toContain('} catch { }')
+    expect(script).toContain("*S-1-5-32-544:F'")
+    expect(script).not.toContain('*S-1-5-32-544:R')
     expect(script).not.toContain('secret-pass')
     expect(second.args.join(' ')).not.toContain('secret-pass')
     // One askpass helper served both runs and is gone after.

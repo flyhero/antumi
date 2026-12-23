@@ -104,25 +104,27 @@ function installScript(keyLine: string): string {
 // The Windows remote script: the key goes to the user's own authorized_keys, and — Windows OpenSSH
 // reads that file only for non-administrators — to administrators_authorized_keys when the far
 // user is one, whose ACL must hold nothing but SYSTEM and Administrators or sshd ignores the file.
-// icacls gets SIDs, not account names, so a localized Windows reads them the same way. Exported
-// for the test that runs it under a real PowerShell with redirected paths.
+// The grant is full control, not read-only, so a retry of this very script can add to the file it
+// just locked down. icacls gets SIDs, not account names, so a localized Windows reads them the
+// same way. Every write failure is reported — a swallowed one would print OK while sshd goes on
+// reading a file without the key, and the very next connection would fail as if nothing happened.
+// Exported for the test that runs it under a real PowerShell with redirected paths.
 export function windowsInstallScript(keyLine: string): string {
   return [
+    `$ErrorActionPreference = 'Stop'`,
     `$k = '${keyLine}'`,
     "$ssh = Join-Path $env:USERPROFILE '.ssh'",
     'New-Item -ItemType Directory -Force -Path $ssh | Out-Null',
     '$ak = Join-Path $ssh "authorized_keys"',
     'if (-not (Test-Path $ak)) { New-Item -ItemType File -Force -Path $ak | Out-Null }',
     'if (-not (Select-String -Path $ak -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $ak -Value $k }',
-    'try {',
-    '  $p = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()',
-    '  if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {',
-    "    $adm = 'C:\\ProgramData\\ssh\\administrators_authorized_keys'",
-    '    if (-not (Test-Path $adm)) { New-Item -ItemType File -Force -Path $adm | Out-Null }',
-    '    if (-not (Select-String -Path $adm -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $adm -Value $k }',
-    "    icacls $adm /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:R' | Out-Null",
-    '  }',
-    '} catch { }',
+    '$p = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()',
+    'if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {',
+    "  $adm = 'C:\\ProgramData\\ssh\\administrators_authorized_keys'",
+    '  if (-not (Test-Path $adm)) { New-Item -ItemType File -Force -Path $adm | Out-Null }',
+    '  if (-not (Select-String -Path $adm -SimpleMatch -Quiet -Pattern $k)) { Add-Content -Path $adm -Value $k }',
+    "  icacls $adm /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null",
+    '}',
     "Write-Output 'ANTUMI_KEY_OK'"
   ].join('\r\n')
 }

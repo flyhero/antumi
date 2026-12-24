@@ -521,7 +521,10 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     const saved = await saveSquad(host, parsed.data, squad.id, () => false, (message) => { failure.message = message })
     saving.current = false
     if (!saved) {
-      if (!changed()) { settleSaved(); return true }
+      // A connection lost on the way does not tell whether it was saved, so nothing counts as saved
+      // until a save goes through: what was typed since, even the old name again, is sent.
+      lastSaved.current = ''
+      if (JSON.stringify(latest.current) !== JSON.stringify(next)) return persistRef.current()
       setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') })
       return false
     }
@@ -533,13 +536,14 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const persistRef = useRef(persist)
   persistRef.current = persist
   useEffect(() => {
-    // What was typed while its computer was away is saved once it is back.
-    if (!autosave || away) return
+    if (!autosave) return
     clearTimeout(timer.current)
     if (!changed()) {
       if (!saving.current) settleSaved()
       return
     }
+    // What was typed while its computer was away is saved once it is back.
+    if (away) return
     setStatus({ state: 'saving' })
     timer.current = setTimeout(() => void persistRef.current(), 600)
   }, [name, description, instructions, members, leaderId, away])

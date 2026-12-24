@@ -496,6 +496,10 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   const remoteAgents = remoteEnvironment && remoteEnvironment !== 'failed'
     ? remoteEnvironment.checks.flatMap((check) => check.tool !== 'git' && check.status !== 'missing' ? [check.tool] : [])
     : null
+  // A member bound to a node runs that node's CLIs, so the route picker offers the node's list once
+  // it is readable; the local list would lie about what can run there. While the node's catalog is
+  // being read or cannot be (offline, older core), the local list stands and the hint says why.
+  const pickerAgents = remote && member.nodeId && remoteAgents ? remoteAgents : agents
   const allowRemoteEdit = useRemoteEditPermissions().find((row) => row.memberId === member.id)?.allowRemoteEdit ?? true
   // FR-09: when this member's switch is off, the initiator's editor must not offer edits to the
   // agent config (role/SOP, engine route, capability, permission mode); the switch itself stays
@@ -545,7 +549,7 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
           <div className="squad-member-options">
             <label className="squad-field">{tr('Squads.name', { value1: <input className="input" value={member.name} maxLength={60} required disabled={agentConfigReadOnly} onChange={(event) => onChange({ ...member, name: event.target.value })} /> })}</label>
             <div className="squad-field squad-field-route">{t('AgentProfiles.engineRoute')}
-              <AgentRoutePicker agent={effectiveAgent} agents={agents}
+              <AgentRoutePicker agent={effectiveAgent} agents={pickerAgents}
                 onAgent={(agent) => { if (agent !== member.agent) onChange({ ...member, agent, model: null, effort: null, modelProvider: null }) }}
                 catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || agentConfigReadOnly}
                 modelProvider={modelProvider} providerLocked={Boolean(profile)}

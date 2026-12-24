@@ -184,6 +184,15 @@ export class PeerService {
       this.onChanged()
       return peer
     }
+    // An inbound record that was actually paired before and only dropped offline (it has a contact
+    // time) is a pairing, not a request awaiting the owner's answer — the settings page lists it
+    // under paired nodes for exactly that reason, so its revoke must work the same way.
+    if (peer.status === 'disconnected' && peer.direction === 'inbound' && peer.lastContactAt !== null) {
+      const revoked = this.peers.setStatus(id, 'revoked', this.now())
+      this.trail('peer_pair_removed', id, { direction: peer.direction })
+      this.onChanged()
+      return revoked
+    }
     if (peer.status === 'disconnected') throw new Rejection('not-paired', '该请求尚未处理，请先接受或拒绝')
     return peer
   }

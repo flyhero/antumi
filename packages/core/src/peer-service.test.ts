@@ -239,6 +239,16 @@ describe('PeerService', () => {
     expect(() => service.remove(peer.id)).toThrow(/not-paired|尚未处理/)
   })
 
+  it('revokes an inbound pairing that only dropped offline (it was settled before)', () => {
+    const peer = inbound()
+    service.confirm({ requestId: peer.id, nodeId: 'node-a', publicKeyFingerprint: 'fp-a' })
+    service.markDisconnected(peer.id)
+    expect(store.get(peer.id).status).toBe('disconnected')
+    const revoked = service.remove(peer.id)
+    expect(revoked.status).toBe('revoked')
+    expect(store.get(peer.id).status).toBe('revoked')
+  })
+
   it('keeps a refused peer gone for good', () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
     service.refuse({ requestId: peer.id })

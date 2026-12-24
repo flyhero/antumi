@@ -36,30 +36,29 @@ export function learnedSkillPrompt(skills: readonly { name: string; description:
 
 const KEY_LINE = /^([A-Za-z0-9_-]+):[ \t]*(.*)$/
 const BLOCK_SCALAR = /^[|>][+-]?$/
-// A command Claude Code also runs: a fence whose first word after the marker is an exclamation mark, in any
-// indentation the fence itself allows.
-const FENCE_COMMAND = /^[^\S\n]*(?:`{3,}|~{3,})[^\S\n]*!/m
+// A command Claude Code also runs: a fence whose first word is an exclamation mark. It looks for one anywhere,
+// in a quote or the middle of a line too, so this does as well.
+const FENCE_COMMAND = /(?:`{3}|~{3})[^\S\n]*!/
 
-// Where a code fence opens, and what it would take to close it: the same character, at least as many, and
-// nothing after it but whitespace. A backtick fence's info string holds no backtick, so a run of them in the
-// middle of a line is text, not a fence.
-const FENCE = /^( {0,3})(`{3,}|~{3,})/
+// A fence and what stands before it: indentation, and the quote or list markers of the block it is in.
+const FENCE = /^((?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*)(`{3,}|~{3,})(.*)$/
 
 function unclosedFence(text: string): boolean {
-  let open = ''
+  let open: { marker: string; column: number; quotes: number } | null = null
   for (const line of text.split('\n')) {
     const fence = FENCE.exec(line)
     if (!fence) continue
-    const marker = fence[2] ?? ''
-    const rest = line.slice(fence[0].length)
-    if (open === '') {
+    const [, lead = '', marker = '', rest = ''] = fence
+    const quotes = lead.split('>').length - 1
+    if (!open) {
+      // A backtick fence's info string holds no backtick: a run of them in a line is text.
       if (marker.startsWith('`') && rest.includes('`')) continue
-      open = marker
-    } else if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === '') {
-      open = ''
+      open = { marker, column: lead.length, quotes }
+    } else if (marker.startsWith(open.marker) && rest.trim() === '' && /^[ \t>]*$/.test(lead) && quotes === open.quotes && lead.length <= open.column + 3) {
+      open = null
     }
   }
-  return open !== ''
+  return open !== null
 }
 
 // The single file a learned repository holds, checked the way the library checks an imported
@@ -100,7 +99,7 @@ export function validateLearnedSkill(raw: string): { name: string; description: 
   if (!SkillName.safeParse(name).success) throw new Rejection('skills-invalid-name', 'name 只能用小写字母、数字和连字符，最长 64 个字符')
   if (!description || description.length > 1024) throw new Rejection('skills-invalid-description', 'description 不能为空，且不超过 1024 个字符')
   if (body.trim() === '') throw new Rejection('skills-empty-body', 'SKILL.md 正文不能为空')
-  if (body.includes('!`') || FENCE_COMMAND.test(body)) throw new Rejection('skills-unsafe-command', 'SKILL.md 正文不能包含以感叹号紧跟反引号开头的命令写法')
+  if (body.includes('!`') || FENCE_COMMAND.test(body)) throw new Rejection('skills-unsafe-command', 'SKILL.md 正文不能包含会被直接执行的命令写法（!` 或 ```!）')
   if (unclosedFence(body)) throw new Rejection('skills-unclosed-code', 'SKILL.md 里有未闭合的代码块，请补全结束围栏后再保存')
   if (text.length > MAX_LEARNED_SKILL_CHARS) throw new Rejection('skills-too-large', '技能内容过长')
   if (redact(text).redacted) throw new Rejection('skills-secret', '内容里有像密钥或令牌的文字，不能保存为技能。去掉后再保存')

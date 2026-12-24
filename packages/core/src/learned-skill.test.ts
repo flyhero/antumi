@@ -119,4 +119,24 @@ describe('validateLearnedSkill', () => {
     // A run of backticks in the middle of a line is text, not a fence, so the block below it stays open.
     expect(() => validateLearnedSkill(skill(front, '```\nfoo\n``\nclose\n'))).toThrow(expect.objectContaining({ reason: 'skills-unclosed-code' }))
   })
+  it('refuses a fenced command in a quote, a list or the middle of a line, where Claude Code runs it too', () => {
+    for (const body of ['> ```!\n> ls\n> ```\n', '- ```!\n  ls\n  ```\n', 'Run ```! ls ``` now\n']) {
+      expect(() => validateLearnedSkill(skill(front, body)), body).toThrow(expect.objectContaining({ reason: 'skills-unsafe-command' }))
+    }
+  })
+
+  it('reads code blocks closed inside a list or a quote, and refuses one left open there', () => {
+    for (const body of [
+      '- ```bash\n  pnpm build\n  ```\n- next\n',
+      '1. ```bash\n   pnpm build\n   ```\n',
+      '- a\n  - ```bash\n    pnpm build\n    ```\n',
+      '- a\n  - b\n\n    ```bash\n    pnpm build\n    ```\n',
+      '> ```bash\n> pnpm build\n> ```\n',
+      // What only looks like a fence inside an open block is its text.
+      '```markdown\n> ```\n- ```\n    ```\n```\n'
+    ]) expect(validateLearnedSkill(skill(front, body)).name, body).toBe('notes')
+    for (const body of ['- ```bash\n  pnpm build\n', '> ```bash\n> pnpm build\n']) {
+      expect(() => validateLearnedSkill(skill(front, body)), body).toThrow(expect.objectContaining({ reason: 'skills-unclosed-code' }))
+    }
+  })
 })

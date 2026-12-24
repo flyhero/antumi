@@ -365,7 +365,7 @@
     "skillNameInvalid": "A name takes lowercase letters, numbers and hyphens, up to 64 characters",
     "skillDescriptionInvalid": "The description cannot be empty, and cannot exceed 1024 characters",
     "skillBodyEmpty": "The SKILL.md body cannot be empty",
-    "skillCommandUnsafe": "The SKILL.md body cannot contain a command written as an exclamation mark followed by a backtick",
+    "skillCommandUnsafe": "The SKILL.md body cannot contain a command that runs when the skill loads (!` or ```!)",
     "skillCodeFenceOpen": "The SKILL.md has an unclosed code block. Close the fence and save again",
     "skillSecret": "This looks like it contains a key or token, which a skill does not keep. Remove it and save again",
     "skillLearnedManaged": "A skill learned from a conversation is not updated from its repository. Edit it on the skills page",

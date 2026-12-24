@@ -242,9 +242,9 @@ export function focusBrowserTab(tabId: string, scope = browserPanelScope(useCore
 }
 
 // Only tabs the user starts without an address inherit the local browser's homepage.
-export async function openUserBrowserTab(scope = browserPanelScope(useCore.getState())): Promise<void> {
-  const url = await browserHomepage()
-  const opened = await perform((rpc) => rpc.call('browser.newTab', url ? { url } : {}))
+export async function openUserBrowserTab(scope = browserPanelScope(useCore.getState()), url?: string): Promise<void> {
+  const target = url ?? await browserHomepage()
+  const opened = await perform((rpc) => rpc.call('browser.newTab', target ? { url: target } : {}))
   if (opened) focusBrowserTab(opened.id, scope)
 }
 

@@ -450,6 +450,12 @@ export class ConversationStore {
     return (session === undefined ? query.all() : query.all(session)).map((row) => stage(row))
   }
 
+  // The agent sessions that ran on a model provider.
+  routedSessions(): Set<string> {
+    return new Set(this.db.prepare('SELECT DISTINCT provider_session_id AS session FROM conversation_stages WHERE provider_session_id IS NOT NULL AND provider_route IS NOT NULL').all()
+      .map((row) => String(row.session)))
+  }
+
   // The project folder of each agent session's conversation, where it has one.
   sessionProjects(): Map<string, string> {
     return new Map(this.db.prepare(`SELECT s.provider_session_id AS session, coalesce(c.project_group_path, json_extract(c.project_paths, '$[0]')) AS folder

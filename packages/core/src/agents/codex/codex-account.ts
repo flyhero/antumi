@@ -12,12 +12,19 @@ export function codexDefaultHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.CODEX_HOME || path.join(os.homedir(), '.codex')
 }
 
-// The sign-in is the account's own; a database's journal goes where its database's link leads.
-const OWN = /^(auth\.json|.*\.lock|.*-(wal|shm|journal))$/
+// Every account opens the databases at this one path. Never through a file link: on Windows SQLite names
+// the -wal and its locks after the link, so two paths to one database overwrite each other's pages.
+function codexSqliteHome(env: NodeJS.ProcessEnv = process.env): string {
+  return path.resolve(env.CODEX_SQLITE_HOME || codexDefaultHome(env))
+}
+
+// The sign-in is the account's own. A database link an earlier version made stays: a Codex still running
+// on it would otherwise start an empty database in its place.
+const OWN = /^(auth\.json|.*\.lock|.*\.sqlite|.*-(wal|shm|journal))$/
 // History, made in the user's folder first so a thread opened on any account is found on every other.
 const HISTORY: readonly SharedEntry[] = [{ name: 'sessions', create: 'dir' }, { name: 'archived_sessions', create: 'dir' }, { name: 'history.jsonl', create: 'file' }]
 
-// Everything else in the user's folder is linked: config.toml, AGENTS.md, skills, its databases.
+// Everything else in the user's folder is linked: config.toml, AGENTS.md, skills.
 async function prepare(home: string): Promise<void> {
   const own = codexDefaultHome()
   const names = await readdir(own).catch(() => [])
@@ -72,7 +79,7 @@ async function identity(home: string | undefined): Promise<{ email: string | nul
 }
 
 export const codexAccounts: AccountSupport = {
-  env: (home) => ({ CODEX_HOME: home }),
+  env: (home) => ({ CODEX_HOME: home, CODEX_SQLITE_HOME: codexSqliteHome() }),
   prepare,
   identity,
   signInOwner: codexSignInOwner,

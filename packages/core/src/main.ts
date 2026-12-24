@@ -87,6 +87,7 @@ import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
 import { RoutineService, routineSummary } from './routine-service'
 import { UsageService } from './usage-service'
+import { ListPrices } from './list-prices'
 import { UsageAnalytics } from './usage-analytics'
 import type { ScanRoot } from './usage-scan'
 import { UsageAutomation } from './usage-automation'
@@ -738,6 +739,7 @@ Date.now,
 resetCreditUses,
 () => accounts.homes()
 )
+const listPrices = new ListPrices(path.join(paths.home, 'list-prices.json'), () => server?.broadcast('usage.analyticsChanged', {}))
 const analytics = new UsageAnalytics(paths.database, {
   roots: () => accounts.homes().flatMap((account): ScanRoot[] => {
     const source = adapterOf(account.agent).usageTranscripts
@@ -746,7 +748,8 @@ const analytics = new UsageAnalytics(paths.database, {
   opencode: () => [process.env.OPENCODE_DB || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'opencode.db')],
   accounts: () => accounts.list(), stages: (session) => conversationsStore.usageStages(session),
   changed: () => server?.broadcast('usage.analyticsChanged', {}), cursor: cursorHistoryReader(),
-  projects: () => ({ sessionsDir: paths.sessions, sessions: conversationsStore.sessionProjects(), known: projects.recent() })
+  projects: () => ({ sessionsDir: paths.sessions, sessions: conversationsStore.sessionProjects(), known: projects.recent() }),
+  routed: () => conversationsStore.routedSessions(), prices: () => listPrices.prices()
 })
 usage.decorateWith((entry) => analytics.withRates(entry))
 // Each agent's quota as what runs on it next sees it: its active account's, or, every account
@@ -1054,7 +1057,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
   plugins.setDeveloperMode(settings.pluginDeveloperMode ?? false)
-  conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
+  conversations.setCapacity(settings, () => { schedules.kick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
   void worktreeAutoClean.sweep()
@@ -1245,7 +1248,7 @@ conversations.setAgentStartTimeoutSeconds(initialChatSettings.agentStartTimeoutS
 conversations.setAgentDefaultModels(initialChatSettings.agentDefaultModels)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
 plugins.setDeveloperMode(initialChatSettings.pluginDeveloperMode)
-conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
+conversations.setCapacity(initialChatSettings, () => { schedules.kick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
 
 const hasAttachedClient = (sessionId: string): boolean => {
@@ -1745,6 +1748,7 @@ async function shutdown(): Promise<void> {
   await usage.stop()
   setActiveAgentProxy(null)
   await agentProxy.close()
+  await listPrices.close()
   await analytics.close()
   routines.stop()
   autoArchive.stop()

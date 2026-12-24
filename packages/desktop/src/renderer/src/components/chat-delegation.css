@@ -2,6 +2,7 @@
 .chat-delegation[data-active] { --delegation-tone: var(--status-running); }
 .chat-delegation[data-state='completed'] { --delegation-tone: var(--status-done); }
 .chat-delegation[data-state='awaiting'] { --delegation-tone: var(--warning); }
+.chat-delegation[data-state='review'] { --delegation-tone: var(--status-review); }
 .chat-delegation[data-state='failed'] { --delegation-tone: var(--danger); }
 .chat-delegation::before { content: ''; position: absolute; inset: 0 auto auto 0; height: 1px; width: 100%; background: linear-gradient(90deg, transparent, var(--delegation-tone), transparent); opacity: 0; pointer-events: none; }
 .chat-delegation[data-active]::before { opacity: 0.6; animation: delegation-scan 3s ease-in-out infinite; }

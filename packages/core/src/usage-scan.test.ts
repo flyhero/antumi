@@ -55,12 +55,12 @@ describe('native usage scanning', () => {
       CREATE TABLE session_message(id TEXT,session_id TEXT,time_created INTEGER,data TEXT);
       INSERT INTO session VALUES ('s','old'); INSERT INTO session_v2 VALUES ('s','new');`)
     const data = JSON.stringify({ role: 'assistant', modelID: 'model', providerID: 'provider', cost: 0,
-      tokens: { input: 10, output: 2, cache: { read: 3, write: 0 } } })
+      tokens: { input: 10, output: 2, reasoning: 4, cache: { read: 3, write: 0 } } })
     db.prepare('INSERT INTO message VALUES (?,?,?,?)').run('m', 's', Date.now(), data)
     db.prepare('INSERT INTO session_message VALUES (?,?,?,?)').run('m', 's', Date.now(), data)
     db.close()
     const result = scanOpenCode(file)
-    expect(result.events).toMatchObject([{ cwd: 'new', input: 13, output: 2, model: 'provider/model', costUsd: 0 }])
+    expect(result.events).toMatchObject([{ cwd: 'new', input: 13, output: 6, model: 'provider/model', costUsd: 0 }])
     expect(result.events).toHaveLength(1)
   })
 })

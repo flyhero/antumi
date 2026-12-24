@@ -78,5 +78,6 @@ export async function prepareCodexLockdown(stage: AgentStage, launch: AgentLaunc
       await symlink(auth, target, 'file')
     })
   }
-  return { env: { CODEX_HOME: home, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}) } }
+  // The databases too: a CODEX_SQLITE_HOME of the user's would lead to their other chats.
+  return { env: { CODEX_HOME: home, CODEX_SQLITE_HOME: home, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}) } }
 }

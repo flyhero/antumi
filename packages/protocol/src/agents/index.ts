@@ -27,7 +27,7 @@ import { openclaw } from './openclaw'
 import { penguin } from './penguin'
 
 export type { AgentDescriptor, AgentModeText } from './agent-descriptor'
-export { modelPrice } from './model-prices'
+export { datedModel, modelPrice } from './model-prices'
 export { CODEX_CHAT_COMMANDS } from './codex'
 
 // One entry per agent kind: one left out fails to compile.

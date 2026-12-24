@@ -594,7 +594,8 @@ export class ScheduleService {
   tick(): Promise<void> {
     if (this.stopped) return Promise.resolve()
     if (this.ticking) {
-      this.queued ??= this.ticking.then(() => {
+      // Whoever asked for the pass under way hears of its failure; the one after it runs all the same.
+      this.queued ??= this.ticking.catch(() => {}).then(() => {
         this.queued = null
         return this.tick()
       })
@@ -605,9 +606,10 @@ export class ScheduleService {
     })
     return this.ticking
   }
+
   // Fire-and-forget ticks must not become unhandled rejections: one failed pass used to take core
   // down, and the next start retried the same due routine a minute later.
-  private kick(): void {
+  kick(): void {
     void this.tick().catch((error) => console.error('[antumi-core] schedule pass failed', error))
   }
 

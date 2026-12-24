@@ -973,7 +973,7 @@ export function createRpcHandlers(
       const library = skillsLibrary()
       const conversation = conversations.get(id)
       if (conversation.helperOf) throw new Rejection('skills-summarize-unavailable', '小助手会话不能总结成技能')
-      const prompt = learnedSkillPrompt(library.learnedSkillNames())
+      const prompt = learnedSkillPrompt(library.learnedSkills())
       // Goes on as the user would: an agent's own run is taken over, a stopped conversation starts, and a running
       // one takes it in the queue. reviews.userSaid never sees this fixed ask.
       return userSent(id, async () => {

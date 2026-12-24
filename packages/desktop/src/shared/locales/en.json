@@ -366,6 +366,7 @@
     "skillDescriptionInvalid": "The description cannot be empty, and cannot exceed 1024 characters",
     "skillBodyEmpty": "The SKILL.md body cannot be empty",
     "skillCommandUnsafe": "The SKILL.md body cannot contain a command written as an exclamation mark followed by a backtick",
+    "skillCodeFenceOpen": "The SKILL.md has an unclosed code block. Close the fence and save again",
     "skillSecret": "This looks like it contains a key or token, which a skill does not keep. Remove it and save again",
     "skillLearnedManaged": "A skill learned from a conversation is not updated from its repository. Edit it on the skills page",
     "skillNotLearned": "This skill was not learned from a conversation, so it cannot be edited here",

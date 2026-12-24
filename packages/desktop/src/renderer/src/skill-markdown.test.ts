@@ -19,20 +19,26 @@ describe('parseSkillPreview', () => {
     expect(parseSkillPreview(`\n\n${written}`)).toEqual({ name: 'notes', description: 'Takes notes.' })
   })
 
-  it('reads the name and the description out of an unquoted scalar core reads as text', () => {
-    // YAML hands `42` and `true` over as a number and a boolean, and core reads the text written on the line,
-    // so both are the name this card shows.
+  it('reads a bare value the way core reads it, whatever it starts with', () => {
+    // Core reads the text written on the line, so what a YAML reader would call a number, a boolean, a list or an
+    // alias is the text this card shows, and a name this card shows is the name the library takes.
     expect(parseSkillPreview('---\nname: 42\ndescription: 42\n---\nUse it.')).toEqual({ name: '42', description: '42' })
     expect(parseSkillPreview('---\nname: true\ndescription: false\n---\nUse it.')).toEqual({ name: 'true', description: 'false' })
+    expect(parseSkillPreview('---\nname: 042\ndescription: Takes notes.\n---\nUse it.')).toEqual({ name: '042', description: 'Takes notes.' })
+    expect(parseSkillPreview('---\nname: notes\ndescription: [foo]\n---\nUse it.')).toEqual({ name: 'notes', description: '[foo]' })
+    expect(parseSkillPreview('---\nname: notes\ndescription: *bar\n---\nUse it.')).toEqual({ name: 'notes', description: '*bar' })
+    // A quoted value keeps what is between its quotes, as it did under a YAML reader.
+    expect(parseSkillPreview('---\nname: notes\ndescription: "Takes notes."\n---\nUse it.')).toEqual({ name: 'notes', description: 'Takes notes.' })
   })
 
   it('reads nothing out of a block that is not a skill', () => {
     expect(parseSkillPreview('# 先跑测试')).toEqual({ name: null, description: null })
-    // A list, a mapping or an empty value where a name goes is not a name.
-    expect(parseSkillPreview('---\nname: [notes, docs]\ndescription: Takes notes.\n---\nUse it.')).toEqual({ name: null, description: 'Takes notes.' })
+    // An empty value where a name or a description goes is no name and no description.
     expect(parseSkillPreview('---\nname:\ndescription: Takes notes.\n---\nUse it.')).toEqual({ name: null, description: 'Takes notes.' })
+    expect(parseSkillPreview('---\ndescription: Takes notes.\n---\nUse it.')).toEqual({ name: null, description: 'Takes notes.' })
     expect(parseSkillPreview('---\n\n---\nUse it.')).toEqual({ name: null, description: null })
     expect(parseSkillPreview('')).toEqual({ name: null, description: null })
+    expect(parseSkillPreview('   ')).toEqual({ name: null, description: null })
   })
 })
 

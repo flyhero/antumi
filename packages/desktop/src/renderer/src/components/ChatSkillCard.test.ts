@@ -35,6 +35,16 @@ describe('ChatSkillCard', () => {
     expect(html).not.toContain(t('ChatSkillCard.full'))
   })
 
+  it('shows a description written as a bare value, and a name that goes with it', () => {
+    // Core reads the text on the line, so a description a YAML reader would call a list is that text on the card,
+    // and the name beside it is still a name.
+    const html = render('---\nname: notes\ndescription: [Takes notes, and screenshots]\n---\nUse it.')
+    expect(html).toContain('>notes</span>')
+    expect(html).toContain('<p class="chat-skill-card-description">[Takes notes, and screenshots]</p>')
+    expect(html).not.toContain(t('ChatSkillCard.untitled'))
+    expect(html).not.toContain(t('ChatSkillCard.invalidName'))
+  })
+
   it('says a name the library will not take cannot be saved under, and stays quiet about a name it will', () => {
     // Core refuses the whole request when the name on it is one it will not take, so the card says so itself.
     const html = render('---\nname: My Notes\ndescription: Takes notes.\n---\nUse it.')

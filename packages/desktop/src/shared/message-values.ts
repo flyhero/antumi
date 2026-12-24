@@ -357,6 +357,7 @@ export interface MessageValues {
   "labels.skillDescriptionInvalid": NoValues
   "labels.skillBodyEmpty": NoValues
   "labels.skillCommandUnsafe": NoValues
+  "labels.skillCodeFenceOpen": NoValues
   "labels.skillSecret": NoValues
   "labels.skillLearnedManaged": NoValues
   "labels.skillNotLearned": NoValues

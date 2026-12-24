@@ -289,6 +289,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'skills-invalid-description': t('labels.skillDescriptionInvalid'),
   'skills-empty-body': t('labels.skillBodyEmpty'),
   'skills-unsafe-command': t('labels.skillCommandUnsafe'),
+  'skills-unclosed-code': t('labels.skillCodeFenceOpen'),
   'skills-secret': t('labels.skillSecret'),
   'skills-learned-managed': t('labels.skillLearnedManaged'),
   'skills-not-learned': t('labels.skillNotLearned'),

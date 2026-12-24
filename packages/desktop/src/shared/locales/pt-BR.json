@@ -366,6 +366,7 @@
     "skillDescriptionInvalid": "A descrição não pode ficar vazia e não pode exceder 1024 caracteres",
     "skillBodyEmpty": "O conteúdo do SKILL.md não pode ficar vazio",
     "skillCommandUnsafe": "O conteúdo do SKILL.md não pode conter um comando escrito com ponto de exclamação seguido de crase",
+    "skillCodeFenceOpen": "O SKILL.md tem um bloco de código não fechado. Feche a cerca e salve novamente",
     "skillSecret": "Isto parece conter uma chave ou token, que uma habilidade não guarda. Remova-o e salve novamente",
     "skillLearnedManaged": "Uma habilidade aprendida em uma conversa não é atualizada pelo repositório. Edite-a na página de habilidades",
     "skillNotLearned": "Esta habilidade não foi aprendida em uma conversa, então não pode ser editada aqui",

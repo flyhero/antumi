@@ -259,9 +259,20 @@ export class SkillsLibrary {
     })
   }
 
-  // The names of the learned skills, for the ask to offer updating them instead of new ones.
-  learnedSkillNames(): string[] {
-    return [...new Set(this.repos.flatMap((repo) => repo.source === undefined ? [] : repo.skills.filter((skill) => skill.problem === null).map((skill) => skill.name)))]
+  // The learned skills the ask offers updating instead of new ones, each with what it says it is for, so a name
+  // already taken here is read before it is written over.
+  learnedSkills(): Array<{ name: string; description: string }> {
+    const seen = new Set<string>()
+    const skills: Array<{ name: string; description: string }> = []
+    for (const repo of this.repos) {
+      if (repo.source === undefined) continue
+      for (const skill of repo.skills) {
+        if (skill.problem !== null || seen.has(skill.name)) continue
+        seen.add(skill.name)
+        skills.push({ name: skill.name, description: skill.description })
+      }
+    }
+    return skills
   }
 
   async learnedByName(name: string): Promise<{ id: string; text: string } | null> {

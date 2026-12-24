@@ -1,4 +1,4 @@
-import { splitFrontmatter } from './markdown-frontmatter'
+import { parseSkillFrontmatter } from '@antumi/protocol'
 
 // A code block tagged skill is a SKILL.md waiting to be learned: this reads the name it gives itself, and
 // compares it with the skill already learned under that name as the patch a diff viewer already renders.
@@ -9,23 +9,17 @@ const CONTEXT = 3
 // Past this many lines a comparison is a table wider than the card, so the whole text stands replaced.
 const MAX_DIFF_LINES = 2000
 
-// The same normalization core does before it reads a skill, so a name the library would accept is a name this
-// card shows: a BOM, the line endings a chat pasted in, and the whitespace around the text are not part of it.
-function normalized(text: string): string {
-  return text.replace(/^\uFEFF+/, '').replace(/\r+\n|\r/g, '\n').trim()
-}
-
+// The name and description a skill gives itself, read the way core reads it, so a name a library takes is a name
+// this card shows. The reader drops a BOM and the line endings a chat pasted in; the whitespace around the text
+// is dropped here, and a value written bare is the text on the line: `[notes, docs]` is that text, not a name.
 export function parseSkillPreview(text: string): SkillPreview {
-  const { fields } = splitFrontmatter(normalized(text))
+  const fields = parseSkillFrontmatter(text.trim())
   return { name: field(fields, 'name'), description: field(fields, 'description') }
 }
 
-// An unquoted scalar is the text core reads for it: `name: 42` gives core the name 42 too, so a number or a
-// boolean written here is a name there. A list, a mapping or an empty value is no name at all.
-function field(fields: Record<string, unknown>, key: string): string | null {
-  const value = fields[key]
-  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return null
-  return String(value).trim() || null
+function field(fields: Record<string, string> | null, key: string): string | null {
+  const value = (fields?.[key] ?? '').trim()
+  return value === '' ? null : value
 }
 
 type Marked = { kind: 'context' | 'del' | 'add'; text: string }

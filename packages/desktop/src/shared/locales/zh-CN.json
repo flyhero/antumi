@@ -366,6 +366,7 @@
     "skillDescriptionInvalid": "description 不能为空，且不超过 1024 个字符",
     "skillBodyEmpty": "SKILL.md 正文不能为空",
     "skillCommandUnsafe": "SKILL.md 正文不能包含以感叹号紧跟反引号开头的命令写法",
+    "skillCodeFenceOpen": "SKILL.md 里有未闭合的代码块，请补全结束围栏后再保存",
     "skillSecret": "内容里有像密钥或令牌的文字，不能保存为技能。去掉后再保存",
     "skillLearnedManaged": "从会话学到的技能不能从仓库更新，可以在技能页编辑",
     "skillNotLearned": "这个技能不是从会话学到的",

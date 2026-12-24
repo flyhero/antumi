@@ -15,6 +15,7 @@ it('localizes learned skill refusals instead of showing core\'s Chinese text', (
     'skills-invalid-description',
     'skills-empty-body',
     'skills-unsafe-command',
+    'skills-unclosed-code',
     'skills-secret',
     'skills-learned-managed',
     'skills-not-learned',

@@ -483,7 +483,7 @@ describe('SkillsLibrary', () => {
       })
       expect(saved.commit).toMatch(/^[0-9a-f]{40}$/)
       expect(git(dir(saved.id), 'rev-parse', 'HEAD')).toBe(saved.commit)
-      expect(library.learnedSkillNames()).toEqual(['notes'])
+      expect(library.learnedSkills()).toEqual([{ name: 'notes', description: 'Takes notes.' }])
       expect(await library.readLearned(saved.id)).toBe(skill('Takes notes.'))
       expect(await library.learnedByName('notes')).toEqual({ id: 'learned-notes', text: skill('Takes notes.') })
       expect((await library.bundleForAgent('claude'))?.skills).toEqual([{ repo: 'learned-notes', skill: 'notes' }])
@@ -533,7 +533,7 @@ describe('SkillsLibrary', () => {
       // `notes` free for a skill of its own.
       const moved = await library.saveLearned({ text: '---\nname: notes\ndescription: Takes notes.\n---\nUse it.', id: saved.id })
       expect(moved).toMatchObject({ id: 'learned-draft', skills: [{ name: 'notes', description: 'Takes notes.', dir: '.', problem: null }] })
-      expect(library.learnedSkillNames()).toEqual(['notes'])
+      expect(library.learnedSkills()).toEqual([{ name: 'notes', description: 'Takes notes.' }])
       expect(await library.learnedByName('notes')).toEqual({ id: 'learned-draft', text: '---\nname: notes\ndescription: Takes notes.\n---\nUse it.' })
       expect(readdirSync(path.join(root, 'home', 'skills', 'repos')).sort()).toEqual(['learned-draft', 'root-upstream'])
     })
@@ -541,7 +541,7 @@ describe('SkillsLibrary', () => {
     it('refuses a rename into a name another learned skill already holds', async () => {
       await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
       await library.saveLearned({ text: '---\nname: screenshots\ndescription: Takes screenshots.\n---\nUse it.', conversationId: second })
-      expect(library.learnedSkillNames()).toEqual(['notes', 'screenshots'])
+      expect(library.learnedSkills()).toEqual([{ name: 'notes', description: 'Takes notes.' }, { name: 'screenshots', description: 'Takes screenshots.' }])
       const saved = await library.saveLearned({ text: '---\nname: draft\ndescription: Takes drafts.\n---\nUse it.', conversationId: first })
       expect(saved.id).toBe('learned-draft')
       await expect(library.saveLearned({ text: '---\nname: screenshots\ndescription: Takes a picture.\n---\nUse it.', id: saved.id }))

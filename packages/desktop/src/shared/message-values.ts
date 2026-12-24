@@ -2865,6 +2865,23 @@ export interface MessageValues {
   "PeerSettings.workflowStep3": NoValues
   "PeerSettings.workflowStep3Detail": NoValues
   "PeerSettings.workflowHint": NoValues
+  "PeerSettings.workExchangeTitle": NoValues
+  "PeerSettings.workExchangeGit": NoValues
+  "PeerSettings.workExchangeDispatch": NoValues
+  "PeerSettings.workExchangeDispatchDetail": NoValues
+  "PeerSettings.workExchangeCommitNote": NoValues
+  "PeerSettings.workExchangeResult": NoValues
+  "PeerSettings.workExchangeResultDetail": NoValues
+  "PeerSettings.workExchangeFetch": NoValues
+  "PeerSettings.workExchangeFetchDetail": NoValues
+  "PeerSettings.workExchangeMerge": NoValues
+  "PeerSettings.workExchangeMergeDetail": NoValues
+  "PeerSettings.workExchangeFile": NoValues
+  "PeerSettings.workExchangeSharedDir": NoValues
+  "PeerSettings.workExchangeViewHint": NoValues
+  "PeerSettings.workExchangeWriteHint": NoValues
+  "PeerSettings.workExchangeFileInline": NoValues
+  "PeerSettings.workExchangeHint": NoValues
   "PeerSettings.title": NoValues
   "PeerSettings.description": NoValues
   "PeerSettings.add": NoValues

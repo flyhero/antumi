@@ -1224,6 +1224,40 @@ describe('ChannelService', () => {
     expect(posts().at(-1)).toBe('当前模型无法处理这张图片，请补充文字说明。')
   })
 
+  it('answers the words of a message whose image is larger than the agent takes, and says so', async () => {
+    // Under what a channel takes in, over what Claude does.
+    const small = Buffer.from(pngBytes(8, 8))
+    const size = 6 * 1024 * 1024
+    const head = Buffer.alloc(8)
+    head.writeUInt32BE(size)
+    head.write('IDAT', 4)
+    const png = Buffer.concat([small.subarray(0, 33), head, Buffer.alloc(size + 4), small.subarray(33)])
+    const askWith = async (text: string, ref: string, state: string) => {
+      await ask({ text, images: [{ ref, name: 'large.png', mime: 'image/png', bytes: png.length }] })
+      const [request] = channels.requests(channel.id, null, 1).items
+      fromGateway({ type: 'image', requestId: request!.id, ref, data: png.toString('base64'), done: true, error: null })
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe(state))
+      await deliverAll()
+      return store.request(request!.id)
+    }
+    await askWith('看看这个报错', 'F1', 'answered')
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n图片太大，只回答了文字部分。'])
+    const alone = await askWith('', 'F2', 'failed')
+    expect(alone?.errorReason).toBe('chat-image-too-large')
+    expect(posts().at(-1)).toBe('图片太大，请压缩后重发。')
+  })
+
+  it('treats a message too large for the agent with its images as images too large', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    vi.spyOn(conversations, 'send').mockRejectedValueOnce(new Rejection('chat-prompt-too-large'))
+    await ask({ text: '看看这个报错', images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [request] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: request!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('answered'))
+    await deliverAll()
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n图片太大，只回答了文字部分。'])
+  })
+
   it('runs a tool over the channel\'s projects for its conversation, and writes down what was read', async () => {
     daemon.reply = () => {}
     await ask()

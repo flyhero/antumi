@@ -15,7 +15,8 @@ describe('permissionRequest', () => {
     expect(permissionRequest('media', main({ mediaTypes: ['video', 'audio'] }), PAGE)?.detail).toBe('audio, video')
   })
 
-  it('asks for a frame only about its own cookies, with the site it is in', () => {
+  it('asks for a frame only about another app and its own cookies, with the site it is in', () => {
+    expect(permissionRequest('openExternal', { ...frame, externalURL: 'app://join' }, PAGE)).toEqual({ origin: 'https://b.test', permission: 'openExternal', detail: 'app://join' })
     expect(permissionRequest('storage-access', frame, PAGE)).toEqual({ origin: 'https://b.test', permission: 'storage-access', detail: 'https://a.test' })
     expect(permissionRequest('geolocation', frame, PAGE)).toBeNull()
   })
@@ -102,13 +103,15 @@ describe('guardTabPermissions', () => {
   it('gives what Chrome gives unasked, asks about the rest, and refuses what it cannot ask', async () => {
     const ask = vi.fn(async () => true)
     const { request, check } = guarded(ask)
-    expect(await request('fullscreen', main())).toBe(true)
+    for (const permission of ['fullscreen', 'clipboard-sanitized-write', 'pointerLock'] as const) {
+      expect([await request(permission, main()), await request(permission, frame)], permission).toEqual([true, true])
+    }
     expect(await request('hid', main())).toBe(false)
     expect(await request('geolocation', frame)).toBe(false)
     expect(ask).not.toHaveBeenCalled()
     expect(await request('geolocation', main())).toBe(true)
     expect(ask).toHaveBeenCalledTimes(1)
-    expect([check('fullscreen', true), check('fullscreen', false), check('notifications', true)]).toEqual([true, false, false])
+    expect([check('fullscreen', true), check('fullscreen', false), check('notifications', true)]).toEqual([true, true, false])
   })
 
   it('reads as granted to the site the user allowed, and only then', async () => {

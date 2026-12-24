@@ -7935,7 +7935,6 @@ export interface MessageValues {
   "Native.permissionOpenApp": { site: unknown }
   "Native.permissionClipboard": { site: unknown }
   "Native.permissionFiles": { site: unknown }
-  "Native.permissionPointer": { site: unknown }
   "Native.permissionNetwork": { site: unknown }
   "Native.permissionCookies": { site: unknown }
   "Native.choosePluginDirectory": NoValues

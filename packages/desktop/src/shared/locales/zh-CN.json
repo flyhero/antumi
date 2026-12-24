@@ -8636,7 +8636,6 @@
     "permissionOpenApp": "{site} 想要打开其他应用",
     "permissionClipboard": "{site} 想要读取剪贴板",
     "permissionFiles": "{site} 想要修改此电脑上的文件",
-    "permissionPointer": "{site} 想要隐藏并锁定鼠标指针",
     "permissionNetwork": "{site} 想要连接本地网络中的设备和应用",
     "permissionCookies": "{site} 想要在此页面使用它的 Cookie",
     "choosePluginDirectory": "选择插件目录",

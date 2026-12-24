@@ -760,7 +760,6 @@ const TAB_PERMISSION_QUESTIONS = {
   openExternal: 'Native.permissionOpenApp',
   'clipboard-read': 'Native.permissionClipboard',
   fileSystem: 'Native.permissionFiles',
-  pointerLock: 'Native.permissionPointer',
   'local-network': 'Native.permissionNetwork',
   'local-network-access': 'Native.permissionNetwork',
   'loopback-network': 'Native.permissionNetwork',

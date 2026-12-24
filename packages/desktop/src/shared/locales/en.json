@@ -8636,7 +8636,6 @@
     "permissionOpenApp": "{site} wants to open another app",
     "permissionClipboard": "{site} wants to read your clipboard",
     "permissionFiles": "{site} wants to edit files on this computer",
-    "permissionPointer": "{site} wants to hide and lock your pointer",
     "permissionNetwork": "{site} wants to connect to devices and apps on your local network",
     "permissionCookies": "{site} wants to use its cookies on this page",
     "choosePluginDirectory": "Choose plugin directory",

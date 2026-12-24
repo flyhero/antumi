@@ -2,14 +2,15 @@ import type { Session, WebContents } from 'electron'
 
 // What a page in a built-in browser tab may have. Electron grants every request a session has no
 // handler for: a page could turn on the camera, read the location or open another app, nobody asked.
-// These Chrome gives unasked.
-const ALLOWED = new Set(['fullscreen', 'clipboard-sanitized-write', 'screen-wake-lock', 'persistent-storage', 'mediaKeySystem'])
-// Asked about, as Chrome asks. A frame may ask only for its own cookies (an embedded sign-in).
+// These Chrome gives unasked, to a frame as well: whether one may have them its page has said (allow).
+const ALLOWED = new Set(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'screen-wake-lock', 'persistent-storage', 'mediaKeySystem'])
+// Asked about, as Chrome asks. A frame may ask only to open another app, and for its own cookies (an
+// embedded sign-in).
 const ASKED = [
-  'media', 'geolocation', 'notifications', 'openExternal', 'clipboard-read', 'fileSystem', 'pointerLock',
+  'media', 'geolocation', 'notifications', 'clipboard-read', 'fileSystem',
   'local-network', 'local-network-access', 'loopback-network'
 ] as const
-const ASKED_BY_FRAMES = ['storage-access', 'top-level-storage-access'] as const
+const ASKED_BY_FRAMES = ['openExternal', 'storage-access', 'top-level-storage-access'] as const
 export type AskedPermission = (typeof ASKED)[number] | (typeof ASKED_BY_FRAMES)[number]
 
 // detail: what else the answer is for, shown with the question: an app's link, a file, the site a
@@ -80,13 +81,12 @@ export function permissionRequest(permission: string, details: Details, pageUrl:
 
 // For the tabs' own session and each plugin's.
 export function guardTabPermissions(session: Pick<Session, 'setPermissionCheckHandler' | 'setPermissionRequestHandler'>, ask: TabPermissionAsk): void {
-  const allowed = (permission: string, isMainFrame: boolean) => isMainFrame && ALLOWED.has(permission)
   // What the user said yes to, which a page then reads as granted (Notification.permission).
   const granted = new WeakMap<WebContents, Set<string>>()
-  session.setPermissionCheckHandler((contents, permission, origin, details) =>
-    allowed(permission, details.isMainFrame) || Boolean(contents && granted.get(contents)?.has(`${originOf(origin)} ${permission}`)))
+  session.setPermissionCheckHandler((contents, permission, origin) =>
+    ALLOWED.has(permission) || Boolean(contents && granted.get(contents)?.has(`${originOf(origin)} ${permission}`)))
   session.setPermissionRequestHandler((contents, permission, callback, details) => {
-    if (allowed(permission, details.isMainFrame)) return callback(true)
+    if (ALLOWED.has(permission)) return callback(true)
     const request = permissionRequest(permission, details, contents.getURL())
     if (!request) return callback(false)
     ask(contents, request).then((yes) => {

@@ -1587,6 +1587,7 @@
     "copyReply": "Copy reply",
     "thisReply": "This reply",
     "quoteThisReply": "Quote this reply",
+    "originalNotFound": "The original message was not found in this conversation",
     "quoteInMainConversation": "Quote in main conversation",
     "model": "Model: {model}",
     "reasoningEffort": "Reasoning effort: {value1}",

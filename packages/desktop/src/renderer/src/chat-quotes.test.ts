@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addQuote, composeFeedback, composeMessage, FEEDBACK_LIMIT, parseQuotes, readQuotes, setQuotes, type ChatQuote } from './chat-quotes'
+import { addQuote, composeFeedback, composeMessage, FEEDBACK_LIMIT, parseQuotes, quoteReply, readQuotes, setQuotes, type ChatQuote } from './chat-quotes'
 import { saveComposerDraft } from './composer-drafts'
 
 describe('composeMessage', () => {
@@ -93,6 +93,16 @@ describe('the quotes waiting in a chat\'s input', () => {
       quotes: [{ source: 'item:s/r1', text: reply, note: '' }],
       body: 'my question'
     })
+  })
+
+  it('quotes a whole reply once while it waits, beside a passage picked from it', () => {
+    addQuote('chat', 'item:s/r1', 'answer')
+    quoteReply('chat', 'item:s/r1', 'the answer\n')
+    quoteReply('chat', 'item:s/r1', 'the answer\n')
+    quoteReply('chat', 'item:s/r2', 'the answer')
+    expect(readQuotes('chat').map(({ source, text }) => [source, text])).toEqual([
+      ['item:s/r1', 'answer'], ['item:s/r1', 'the answer'], ['item:s/r2', 'the answer']
+    ])
   })
 
   it('drops a reply that has only whitespace', () => {

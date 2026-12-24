@@ -4,6 +4,7 @@ import {
   appendText,
   chatBlocks,
   disclosuresOfTools,
+  foldHolding,
   finalReplies,
   flushChatDeltas,
   mergeItems,
@@ -276,6 +277,14 @@ describe('chatBlocks', () => {
     const done = blocksOf(items(background('dev', { status: 'done' })))
     expect(shape(done)).toEqual(['u', { fold: ['tools:a', 'tools:dev', 'tools:b'] }, 'answer', 'end'])
     expect(disclosuresOfTools(done).get('chat-stage/dev')).toEqual(['fold:item:chat-stage/end'])
+  })
+
+  it('finds the turn fold an entry stands in', () => {
+    const blocks = blocksOf([user('u'), reply('midway'), tool('a'), reply('answer'), turn('end')])
+    expect(shape(blocks)).toEqual(['u', { fold: ['midway', 'tools:a'] }, 'answer', 'end'])
+    expect(foldHolding(blocks, 'item:chat-stage/midway')).toBe('fold:item:chat-stage/end')
+    expect(foldHolding(blocks, 'item:chat-stage/answer')).toBeNull()
+    expect(foldHolding(blocks, 'item:chat-stage/gone')).toBeNull()
   })
 
   it('collects multi-tool run disclosures both outside and inside turn folds', () => {

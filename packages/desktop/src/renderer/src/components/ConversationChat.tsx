@@ -4,13 +4,14 @@ import { useTeamCalls } from '../team-calls'
 import { getLanguage, getLocale, t, tr } from '../i18n'
 import { HelperTurnCost } from './HelperTurnCost'
 import { TurnPerformance } from './TurnPerformance'
-import { addQuote } from '../chat-quotes'
+import { addQuote, quoteReply } from '../chat-quotes'
+import { jumpToEntry } from '../chat-jump'
 import { focusChatInput } from '../helper-conversations'
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { agentDescriptor, antigravityProviderError, BACKGROUND_ASSISTANT_PREFIX, CODEX_IMAGE_GENERATION, cursorProviderError, isBrowserTool, isLocked, isPlanApproval, isPreviewTool, chatReferencesIn, parseHandoffMessage, scheduledRunIn, toolImagePath, type AgentKind, type ChatItem, type Conversation, type ConversationStage } from '@antumi/protocol'
 import { ChatBrowserTabs, firstBrowserCall, shouldOpenBrowser, useWatchBrowserTabs } from '../browser-state'
 import { ChatBrowserCard, ChatBrowserRun, ChatShotCard } from './ChatBrowserCard'
-import { chatBlocks, chatPageCursor, olderChatParams, disclosuresOfTools, finalReplies, itemKey, pathShortener, prependChatPage, previousTodos, saidText, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock, type TimelineEntry, type TurnAgent, type TurnFile } from '../chat-state'
+import { chatBlocks, chatPageCursor, olderChatParams, disclosuresOfTools, finalReplies, foldHolding, itemKey, pathShortener, prependChatPage, previousTodos, saidText, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock, type TimelineEntry, type TurnAgent, type TurnFile } from '../chat-state'
 import { DelegationRequests } from './AgentRequests'
 import { TaskCallCard, TaskReviews } from './TaskCalls'
 import { useTaskCalls } from '../task-calls'
@@ -19,7 +20,7 @@ import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
 import { formatTokens, isSubagent, thoughtFor, workedFor } from '../chat-tools'
-import { clearChatTodoReveal, perform, showConversationRules, showTaskRules, useCodingRulesEnabled, useConversationArchiveSupported, useConversationRuleSnapshots, useCore } from '../core-store'
+import { clearChatTodoReveal, perform, showError, showConversationRules, showTaskRules, useCodingRulesEnabled, useConversationArchiveSupported, useConversationRuleSnapshots, useCore } from '../core-store'
 import { briefError, performStart } from '../start-report'
 import { stageSnapshotForDivider } from '../coding-rules-presentation'
 import { ChatStageRulesRow } from './ChatStageRulesRow'
@@ -511,9 +512,13 @@ function helperDuration(turn: TurnItem, workMs: number | null = null): string {
   return t('ConversationChat.workedForS', { value1: Math.max(1, Math.round((turn.durationMs ?? workMs ?? 0) / 1000)) })
 }
 
+// Whether this chat has an input of the user's own for a quote to wait in.
+const Quotable = createContext(false)
+
 // Quotes the whole of an agent's reply into the message being written.
 function QuoteReplyButton({ conversationId, source, text }: { conversationId: string; source: string; text: string }) {
-  if (!text.trim()) return null
+  const quotable = useContext(Quotable)
+  if (!quotable || !text.trim()) return null
   const label = t('ConversationChat.quoteThisReply')
   return (
     <button
@@ -522,7 +527,7 @@ function QuoteReplyButton({ conversationId, source, text }: { conversationId: st
       aria-label={label}
       data-tooltip={label}
       onClick={() => {
-        addQuote(conversationId, source, text, '', undefined)
+        quoteReply(conversationId, source, text)
         focusChatInput(conversationId)
       }}
     >
@@ -563,11 +568,11 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
       {failure && <div className="chat-notice" data-level="warning">{failure.detail}</div>}
       {(completedAt !== undefined || ((parentId || background) && !item.streaming)) && text && (
         <div className="chat-message-actions">
+          <CopyButton text={shown} label={shown !== text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />
+          <QuoteReplyButton conversationId={conversationId} source={blockKey} text={shown} />
           {completedAt !== undefined && <MessageTime at={completedAt} />}
           {ending && (!compact || ending.state !== 'completed' || !foldedTurns.has(itemKey(ending))) && <>{endingText && <span className="chat-turn chat-turn-inline" data-state={ending.state}>{endingText}</span>}{!compact && <TurnPerformance turn={ending} agent={byStage.get(ending.stageId)?.agent ?? current.agent} collapsible />}{compact && <HelperTurnCost turn={ending} />}</>}
           {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
-          <CopyButton text={shown} label={shown !== text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />
-          <QuoteReplyButton conversationId={conversationId} source={blockKey} text={shown} />
           {!background && <ForkButton item={item} />}
           {parentId && <button type="button" className="link-button helper-quote-button" onClick={() => { addQuote(parentId, null, shown); focusChatInput(parentId) }}>{t('ConversationChat.quoteInMainConversation')}</button>}
         </div>
@@ -777,13 +782,13 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
         </div>
       </div>
       <div className="chat-message-actions chat-turn-actions">
+        {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
+        {reply && <QuoteReplyButton conversationId={conversationId} source={reply.key} text={translated.shown} />}
         {reply && <MessageTime at={turn.at} />}
         {summary.text && <span className="chat-turn-summary-static" data-state={turn.state}>{summary.text}</span>}
         {summary.detail && <ProblemDetail summary={summary.text} detail={summary.detail} label={t('ConversationChat.errorDetails')} />}
         <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} collapsible />
         {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
-        {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
-        {reply && <QuoteReplyButton conversationId={conversationId} source={reply.key} text={translated.shown} />}
         <ForkButton item={turn} />
       </div>
     </div>
@@ -921,6 +926,13 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     findOpened()
     seekFound(findRequest.query, findRequest.target)
   }, [findRequest, variant, id, findOpened, seekFound])
+  // What a jump that waits on the page reads: the blocks and chat shown now, and the latest jump.
+  const shownBlocks = useRef<readonly ChatBlock[]>([])
+  const shownChat = useRef(id)
+  shownChat.current = id
+  const jumps = useRef(0)
+  // The entry a jump is still scrolling to.
+  const landing = useRef<HTMLElement | null>(null)
   const olderRequest = useRef<{ id: string; promise: Promise<ChatHistoryResult> } | null>(null)
   // Where the view stood, from the bottom, before an older page went in above it.
   const keptFromBottom = useRef<number | null>(null)
@@ -1017,12 +1029,15 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     const teams = page && teamCalls?.length ? withTeamDelegations(agents, teamCalls, Boolean(page.before)) : agents
     return page && taskCalls?.length ? withTaskDelegations(teams, taskCalls, Boolean(page.before)) : teams
   }, [entries, foldTurns, variant, calls, teamCalls, taskCalls, page?.before, Boolean(page), getLanguage()])
+  shownBlocks.current = blocks
   for (const key of freshKeys(seen.current, blocks.map((block) => block.key), olderLoaded.current)) entered.current.add(key)
   useEffect(() => {
     if (!page) return
     seen.current = new Set([...(seen.current ?? []), ...blocks.map((block) => block.key)])
     olderLoaded.current = false
   }, [page, blocks])
+  // The input stays away from an archived chat, and a locked or delegated one has none.
+  const quotable = !isLocked(conversation) && !conversation.parentConversationId && conversation.archivedAt == null
   const foldedTurns = useMemo(() => new Set(blocks.flatMap((block) => block.kind === 'fold' ? [itemKey(block.turn)] : [])), [blocks, getLanguage()])
   const { replies, carried } = useMemo(() => {
     const found = finalReplies(entries)
@@ -1136,6 +1151,8 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     if (!element || kept === null) return
     keptFromBottom.current = null
     element.scrollTop = element.scrollHeight - kept
+    // That stopped a jump on its way, as one to near the top brings older messages in itself.
+    if (landing.current) element.scrollTo({ top: landing.current.offsetTop - IN_VIEW_SLACK, behavior: 'smooth' })
   }, [entries])
 
   // A request docking below makes the list shorter; one pinned to the end stays there.
@@ -1179,38 +1196,6 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     }))
   }, [id, disclosuresOf])
 
-  // Brings one of the user's messages into view, and marks it for a moment so the eye finds it.
-  // A key that is folded out of view opens its fold first, then retries once the DOM is back.
-  const foldsOfBlocks = useMemo(() => {
-    const map = new Map<string, string>()
-    const walk = (blocks: readonly ChatBlock[], under: string | null): void => {
-      for (const block of blocks) {
-        if (block.kind === 'fold') walk(block.blocks, block.key)
-        else if (under !== null) map.set(block.key, under)
-      }
-    }
-    walk(blocks, null)
-    return map
-  }, [blocks])
-
-  const jump = useCallback((key: string) => {
-    const show = (): boolean => {
-      const element = list.current
-      const target = element?.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`)
-      if (!element || !target) return false
-      pinned.current = false
-      element.scrollTo({ top: target.offsetTop - IN_VIEW_SLACK, behavior: 'smooth' })
-      target.dataset.flash = ''
-      setTimeout(() => delete target.dataset.flash, 1500)
-      return true
-    }
-    if (show()) return
-    const fold = foldsOfBlocks.get(key)
-    if (!fold) return
-    setOpened(id, fold, true)
-    requestAnimationFrame(() => requestAnimationFrame(() => { show() }))
-  }, [id, foldsOfBlocks])
-
   const loadOlder = useCallback((): Promise<ChatHistoryResult> => {
     if (olderRequest.current?.id === id) return olderRequest.current.promise
     const load = async (): Promise<ChatHistoryResult> => {
@@ -1233,6 +1218,36 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     olderRequest.current = { id, promise }
     return promise
   }, [id])
+
+  // Brings a message or a quoted reply into view, and marks it for a moment so the eye finds it.
+  const jump = useCallback((key: string) => {
+    const element = list.current
+    if (!element) return
+    const turn = ++jumps.current
+    const show = (): boolean => {
+      const target = element.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`)
+      if (!target) return false
+      pinned.current = false
+      element.scrollTo({ top: target.offsetTop - IN_VIEW_SLACK, behavior: 'smooth' })
+      target.dataset.flash = ''
+      landing.current = target
+      setTimeout(() => {
+        delete target.dataset.flash
+        if (landing.current === target) landing.current = null
+      }, 1500)
+      return true
+    }
+    void jumpToEntry(key, {
+      show,
+      foldOf: (wanted) => foldHolding(shownBlocks.current, wanted),
+      open: (fold) => setOpened(id, fold, true),
+      settled: () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      loadOlder,
+      left: () => jumps.current !== turn || shownChat.current !== id || !element.isConnected
+    }).then((end) => {
+      if (end === 'missing') showError(t('ConversationChat.originalNotFound'))
+    })
+  }, [id, loadOlder])
 
   // Inspector to-dos locate their creating user_todo_add call (loading older history as needed),
   // falling back to in-chat keyword find for manually added or unlinked items.
@@ -1358,6 +1373,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <Folds.Provider value={folds}>
     <TodoHistory.Provider value={todoHistory}>
     <JumpToEntry.Provider value={jump}>
+    <Quotable.Provider value={quotable}>
     <StageRules.Provider value={stageRules}>
     <div className="chat-view" data-variant={variant} data-conversation-id={id} ref={view} data-searching={find.searching || undefined} data-width={width} {...typeface}>
       {variant !== 'compact' && <ChatFind key={id} state={find} scope={view} container={list} onOpen={findOpened} hasOlder={Boolean(page?.before)} loadOlder={loadOlder} />}
@@ -1367,6 +1383,8 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
         onContextMenu={contextMenu.onContextMenu}
         onKeyDown={contextMenu.onKeyDown}
         onPointerDownCapture={contextMenu.onPointerDown}
+        onWheel={() => { landing.current = null }}
+        onPointerDown={() => { landing.current = null }}
         onScroll={(event) => {
           const element = event.currentTarget
           const below = element.scrollHeight - element.scrollTop - element.clientHeight
@@ -1445,6 +1463,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
       {contextMenu.menu}
     </div>
     </StageRules.Provider>
+    </Quotable.Provider>
     </JumpToEntry.Provider>
     </TodoHistory.Provider>
     </Folds.Provider>

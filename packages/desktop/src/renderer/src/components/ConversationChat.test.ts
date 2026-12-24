@@ -145,22 +145,33 @@ describe('quoting a whole reply', () => {
     expect(html).toContain('data-entry-key="item:first/r1"')
   })
 
-  it('keeps copy, quote and fork together at the end of the row, after the time and the turn', () => {
-    useCore.setState({
-      rpc: { ...createRpcClient(() => {}), features: ['conversation-fork'], close() {}, closed: Promise.resolve() },
-      conversations: { [conversation.id]: conversation }
-    })
+  it('stands beside copy, at the start of the row, where neither moves with the time and the turn', () => {
+    const order = (row: string) => ['aria-label="复制回复"', quoteButton, 'class="chat-message-time"'].map((part) => row.indexOf(part))
+    const inOrder = (at: number[]) => {
+      expect(Math.min(...at)).toBeGreaterThan(-1)
+      expect(at).toEqual([...at].sort((a, b) => a - b))
+    }
     useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'the answer'), turn('t1')], before: null } }, true)
-    const own = actionsRow(render(), '')
-    expect(own.indexOf('class="chat-message-time"')).toBeLessThan(own.indexOf('aria-label="复制回复"'))
-    expect(own.indexOf('class="chat-turn chat-turn-inline"')).toBeLessThan(own.indexOf('aria-label="复制回复"'))
-    expect(own.indexOf('aria-label="引用这条回复"')).toBeLessThan(own.indexOf('aria-label="fork"'))
-
+    inOrder(order(actionsRow(render(), '')))
     useChat.setState({ [conversation.id]: { items: [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')], before: null } }, true)
-    const carried = actionsRow(render(), ' chat-turn-actions')
-    expect(carried.indexOf('class="chat-message-time"')).toBeLessThan(carried.indexOf('class="chat-turn-summary-static"'))
-    expect(carried.indexOf('class="chat-turn-summary-static"')).toBeLessThan(carried.indexOf('aria-label="复制回复"'))
-    expect(carried.indexOf('aria-label="引用这条回复"')).toBeLessThan(carried.indexOf('aria-label="fork"'))
+    inOrder(order(actionsRow(render(), ' chat-turn-actions')))
+  })
+
+  it('is not offered where there is no input for the quote to wait in', () => {
+    const channel = { channelId: '22222222-2222-4222-8222-222222222222', platform: 'feishu' as const, asker: 'ou_1', place: 'oc_1' }
+    for (const items of [[first, reply('r1', 'the answer'), turn('t1')], [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')]]) {
+      useChat.setState({ [conversation.id]: { items, before: null } }, true)
+      expect(render()).toContain(quoteButton)
+      for (const value of [
+        { ...conversation, source: undefined, channel },
+        { ...conversation, parentConversationId: '33333333-3333-4333-8333-333333333333' },
+        { ...conversation, archivedAt: 5 }
+      ]) {
+        const html = render(value)
+        expect(html).toContain('aria-label="复制回复"')
+        expect(html).not.toContain(quoteButton)
+      }
+    }
   })
 
   it('offers no quote for a streaming reply or one with only whitespace', () => {

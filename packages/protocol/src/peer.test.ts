@@ -6,6 +6,7 @@ import {
 } from './peer'
 import { MOBILE_NOTIFICATIONS } from './mobile-access'
 import { rpcNotificationSchemas, rpcSchemas } from './rpc'
+import { SyncedTeam } from './team-sync'
 
 describe('the peer allowlist (FR-07)', () => {
   it('names only methods that exist', () => {
@@ -73,6 +74,30 @@ describe('the rate limit (FR-10)', () => {
 })
 
 describe('the replay sequence window (FR-10/LP-04)', () => {
+  it('strips the replay envelope from the params a handler sees (FR-10)', () => {
+    // The transport injects epoch/seq/sentAt into the params object; a teamSync.push's params IS
+    // the team, whose handler rejects any field outside the sync whitelist. The envelope is
+    // transport metadata: the parsed params a handler receives must not carry it.
+    const team = {
+      id: '9fc3834d-7cd1-463c-ba3f-b78db910d003', name: 'test', description: '', instructions: '',
+      members: [
+        { id: '4d524a79-e10d-4701-a03d-bbebbcf2b1c7', name: '队长', agent: 'claude', capability: 'readOnly' },
+        { id: 'ad5f2832-e10d-4701-a03d-bbebbcf2b1c7', name: '开发', agent: 'claude', capability: 'develop', nodeId: 'a815288b-ea52-4539-a888-aec11dfce363' }
+      ],
+      leaderId: '4d524a79-e10d-4701-a03d-bbebbcf2b1c7',
+      originPeerId: 'b1e95ab4-0ff7-4b65-b64b-598cc389a99c',
+      version: 1, syncedAt: 1
+    }
+    const wire = { ...team, epoch: 'boot-a', seq: 1, sentAt: 1 }
+    const parsed = rpcSchemas['teamSync.push'].params.safeParse(wire)
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) return
+    expect('epoch' in parsed.data).toBe(false)
+    expect('seq' in parsed.data).toBe(false)
+    expect('sentAt' in parsed.data).toBe(false)
+    expect(SyncedTeam.safeParse(parsed.data).success).toBe(true)
+  })
+
   it('accepts increasing sequences and rejects replays within one epoch', () => {
     const first = peerSequenceCheck(null, 'boot-a', 1, 1_000, 1_000)
     expect(first.ok).toBe(true)

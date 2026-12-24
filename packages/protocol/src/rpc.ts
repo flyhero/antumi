@@ -680,12 +680,15 @@ export const rpcMethods = {
   'remoteSettings.get': { params: z.object({}), result: RemoteWorkSettings },
   'remoteSettings.save': { params: RemoteWorkSettingsInput, result: RemoteWorkSettings },
   // Team sync (feature federated-squads, FR-09): the initiator pushes a team definition to the
-  // nodes that hold its members; each keeps a read-only copy at the latest version.
-  'teamSync.push': { params: SyncedTeam.extend(PeerSeqFields), result: SyncedTeamCopy },
+  // nodes that hold its members; each keeps a read-only copy at the latest version. The replay
+  // envelope rides in the raw params for the guard to read and is stripped here — the team object
+  // a handler sees must carry business fields only, so its own field whitelist never trips on
+  // transport metadata.
+  'teamSync.push': { params: SyncedTeam, result: SyncedTeamCopy },
   // FR-09/MC-04: the initiator tells a participating node to drop a read-only copy at once (team
   // archived/deleted, member removed, peer revoked). `version` keeps a late cleanup from deleting
   // a newer copy.
-  'teamSync.remove': { params: z.object({ squadId: z.string().uuid(), version: z.number().int().nonnegative().optional() }).extend(PeerSeqFields), result: Ok },
+  'teamSync.remove': { params: z.object({ squadId: z.string().uuid(), version: z.number().int().nonnegative().optional() }), result: Ok },
   // FR-09/D7: the agent's owner edits role/SOP on their own node; the change syncs back to the
   // initiator regardless of the allow-remote-edit switch.
   'teamSync.ownerRoleSync': { params: z.object({ squadId: z.string().uuid(), memberId: z.string().uuid(), role: z.string().max(2000) }).extend(PeerSeqFields), result: Ok },

@@ -82,7 +82,7 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.recommended': () => pluginService().recommended(),
     'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
     'plugins.market': ({ refresh }) => pluginService().market(refresh),
-    'plugins.installMarket': ({ id, acceptAccess, approval }) => pluginService().installMarket(id, acceptAccess, approval),
+    'plugins.installMarket': ({ id, acceptAccess, approval, keptData }) => pluginService().installMarket(id, acceptAccess, approval, keptData),
     'plugins.list': ({ language }, connection) => {
       const listed = pluginService().list()
       pluginService().rememberLanguage(language)
@@ -92,7 +92,7 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.runs': ({ id }) => pluginService().runs(id),
     'plugins.setAllOff': ({ off }) => pluginService().setAllOff(off),
     'plugins.checkUpdates': async ({ refresh }, connection) => (await pluginService().checkUpdates(refresh)).map((info) => pluginInfoFor(connection, info)),
-    'plugins.install': ({ source, acceptAccess, approval }) => pluginService().install(source, acceptAccess, approval),
+    'plugins.install': ({ source, acceptAccess, approval, keptData }) => pluginService().install(source, acceptAccess, approval, keptData),
     'plugins.inspect': ({ source }) => pluginService().inspect(source),
     'plugins.githubPackages': ({ repository }) => pluginService().githubPackages(repository),
     'plugins.update': ({ id, acceptAccess, approval }) => pluginService().update(id, acceptAccess, approval),
@@ -100,7 +100,7 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
       const { turnedOff, ...info } = await pluginService().setEnabled(id, enabled)
       return { ...pluginInfoFor(connection, info), ...(turnedOff ? { turnedOff } : {}) }
     },
-    'plugins.installDev': ({ path }) => pluginService().installDev(path),
+    'plugins.installDev': ({ path, keptData }) => pluginService().installDev(path, keptData),
     'plugins.inspectDev': ({ path }) => pluginService().inspectDev(path),
     'plugins.resumeEvents': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeEvents(id)),
     'plugins.resumePromptContext': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumePromptContext(id)),

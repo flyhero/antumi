@@ -30,6 +30,7 @@ export type PluginLifecycle = {
 
 export const ACCESS_WIDENED = 'plugin-access-widened'
 export const PACKAGE_CHANGED = 'plugin-package-changed'
+export const KEPT_DATA = 'plugin-kept-data'
 export const RECORDS_UNREADABLE = 'plugins-unreadable'
 export const ALL_OFF = 'plugins-all-off'
 export const MANIFEST_CHANGED = '已安装插件的 manifest 发生改变，请从可信来源重新安装'
@@ -46,7 +47,7 @@ function checkManifest(expected: PluginManifest, actual: PluginManifest): void {
   if (!isDeepStrictEqual(expected, actual)) throw new Error(legacyManifest(expected, actual) ? LEGACY_MANIFEST : MANIFEST_CHANGED)
 }
 // Refusals a client acts on by their reason, passed through serialize as they are.
-const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, RECORDS_UNREADABLE, ALL_OFF, 'plugin-dev-disabled'])
+const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, KEPT_DATA, RECORDS_UNREADABLE, ALL_OFF, 'plugin-dev-disabled'])
 
 // What activating or removing a plugin sets off outside the registry: its data contributions taken
 // in or withdrawn (forget: uninstalled, not just off), and published, once its records and
@@ -421,13 +422,21 @@ export class PluginRegistry {
     await hooks.withdraw(id, false)
   }
 
+  // Where the plugin last uninstalled under an id came from; undefined when that was not kept.
+  departedOrigin(id: string): Installed['origin'] | undefined { return this.registry.departed?.[id] }
+
+  // Whether a package comes from where the last plugin of its id did. One whose origin was not kept
+  // (removed by an older core, or built into Antumi then) counts as bundled: only the market's own
+  // takes over.
+  returns(id: string, origin: Installed['origin']): boolean {
+    return origin.kind !== 'bundled' && this.options.sameOrigin(id, this.departedOrigin(id) ?? { kind: 'bundled' }, origin)
+  }
+
   // Sources outlive their plugin with the user's sign-in on them. The next plugin of that id gets it
-  // only when it comes from where the last one did; any other starts signed out. One whose last origin
-  // was not kept (removed by an older core, or built into Antumi then) counts as bundled: only the
-  // market's own takes over.
+  // only when it comes from where the last one did; any other starts signed out.
   private async partFromLast(record: Installed): Promise<void> {
     const { manifest: { id, contributes }, origin } = record
-    if (origin.kind !== 'bundled' && this.options.sameOrigin(id, this.registry.departed?.[id] ?? { kind: 'bundled' }, origin)) return
+    if (this.returns(id, origin)) return
     // Those it leaves out too: a later version of it could name them, and would then match its own origin.
     const owned = Object.keys(this.registry.owners).filter((source) => this.registry.owners[source] === id)
     for (const source of new Set([...owned, ...contributes.sources.map((each) => each.id)])) await this.options.sources.forgetCredentials(source)

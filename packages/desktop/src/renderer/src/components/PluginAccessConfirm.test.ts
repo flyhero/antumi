@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { PluginInspection } from '@antumi/protocol'
-import { PluginReview } from './PluginAccessConfirm'
+import { KeptDataChoice, PluginReview } from './PluginAccessConfirm'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -27,5 +27,14 @@ describe('PluginReview', () => {
 
   it('still names the servers a core from before gives only as contributions', () => {
     expect(drawn(inspection)).toContain('demo_docs')
+  })
+})
+
+describe('data another plugin left under the id', () => {
+  it('is used or deleted only as the user picks: neither to begin with, and one required', () => {
+    const shown = renderToStaticMarkup(createElement(KeptDataChoice, { onPick: () => {} }))
+    expect(shown.match(/type="radio"/g)).toHaveLength(2)
+    expect(shown.match(/required=""/g)).toHaveLength(2)
+    expect(shown).not.toContain('checked')
   })
 })

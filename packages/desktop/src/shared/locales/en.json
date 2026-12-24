@@ -8539,6 +8539,15 @@
     "delete": "Delete the data",
     "deleteHint": "Cannot be undone"
   },
+  "PluginKeptData": {
+    "title": "Another plugin left data under the ID of “{name}”",
+    "body": "The plugin uninstalled earlier with this ID came from “{origin}”, not from where this one does. Cancel to install nothing and leave the data as it is.",
+    "bodyUnknown": "Where the plugin uninstalled earlier with this ID came from was not recorded, so it may not be the same as this one. Cancel to install nothing and leave the data as it is.",
+    "question": "What should happen to the data?",
+    "use": "Keep using it",
+    "useHint": "The new plugin can read and change it",
+    "delete": "Delete the data"
+  },
   "PluginButtons": {
     "group": "Plugin buttons",
     "of": "{title} ({plugin})",

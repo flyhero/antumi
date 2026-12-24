@@ -8539,6 +8539,15 @@
     "delete": "Exclua os dados",
     "deleteHint": "Não pode ser desfeito"
   },
+  "PluginKeptData": {
+    "title": "Outro plugin deixou dados com o ID de “{name}”",
+    "body": "O plugin com este ID desinstalado antes veio de “{origin}”, uma origem diferente da deste. Cancele para não instalar nada e manter os dados como estão.",
+    "bodyUnknown": "A origem do plugin com este ID desinstalado antes não foi registrada, então ele pode não ser o mesmo. Cancele para não instalar nada e manter os dados como estão.",
+    "question": "O que deve acontecer com os dados?",
+    "use": "Continuar usando",
+    "useHint": "O novo plugin pode ler e alterar os dados",
+    "delete": "Excluir os dados"
+  },
   "PluginButtons": {
     "group": "Botões de plugins",
     "of": "{title} ({plugin})",

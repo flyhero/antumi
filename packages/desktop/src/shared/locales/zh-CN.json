@@ -8539,6 +8539,15 @@
     "delete": "删除数据",
     "deleteHint": "无法恢复"
   },
+  "PluginKeptData": {
+    "title": "「{name}」的 ID 下有另一个插件留下的数据",
+    "body": "之前卸载的同 ID 插件来自「{origin}」，和这个插件不是同一个来处。取消则不安装，数据原样保留。",
+    "bodyUnknown": "之前卸载的同 ID 插件没有记下来处，不能确定和这个插件是不是同一个。取消则不安装，数据原样保留。",
+    "question": "这些数据怎么处理？",
+    "use": "接着用",
+    "useHint": "新插件可以读取和修改",
+    "delete": "删除数据"
+  },
   "PluginButtons": {
     "group": "插件按钮",
     "of": "{title}（{plugin}）",

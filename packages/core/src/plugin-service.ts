@@ -1,5 +1,5 @@
 import { rcompare } from 'semver'
-import { type PluginMemoryAnswer, type PluginBeforeToolAnswer, type PluginToolCall, type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginQuotaReading, type PluginCheckinClaim, type PluginCheckinInspection, type PluginCheckinReceipt, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginSwitched, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
+import { type PluginMemoryAnswer, type PluginBeforeToolAnswer, type PluginToolCall, type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginQuotaReading, type PluginCheckinClaim, type PluginCheckinInspection, type PluginCheckinReceipt, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, type PluginKeptDataChoice, pluginContributions, type PluginStyleFiles, type PluginSwitched, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { PluginCalls, type PluginBeforeToolTarget, type PluginMemoryAsk, type PluginMemoryTarget, type PluginPromptContextTarget } from './plugin-calls'
 import type { PluginQuotaTarget } from './plugin-quotas'
@@ -82,7 +82,7 @@ export class PluginService {
         }
       }
     })
-    this.dev = new PluginDevMode(this.registry, { antumiVersion, info: (id) => this.info(id), watch: options.watch, debounceMs: options.debounceMs })
+    this.dev = new PluginDevMode(this.registry, { antumiVersion, info: (id) => this.info(id), foreignData: (id, origin, choice) => this.installer.foreignData(id, origin, choice), data: options.data, watch: options.watch, debounceMs: options.debounceMs })
     this.contributions = new PluginContributions(this.registry, () => this.announce())
     this.installer = new PluginInstaller(this.registry, {
       root, antumiVersion, requireDevMode: () => this.dev.requireOn(),
@@ -274,12 +274,12 @@ export class PluginService {
     return this.installer.installRecommended(id)
   }
 
-  installMarket(id: string, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
-    return this.installer.installMarket(id, acceptAccess, approval)
+  installMarket(id: string, acceptAccess = false, approval?: PluginApproval, keptData?: PluginKeptDataChoice): Promise<PluginInfo> {
+    return this.installer.installMarket(id, acceptAccess, approval, keptData)
   }
 
-  install(source: PluginInstallSource, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
-    return this.installer.install(source, acceptAccess, approval)
+  install(source: PluginInstallSource, acceptAccess = false, approval?: PluginApproval, keptData?: PluginKeptDataChoice): Promise<PluginInfo> {
+    return this.installer.install(source, acceptAccess, approval, keptData)
   }
 
   inspect(source: PluginInstallSource): Promise<PluginInspection> {
@@ -324,8 +324,8 @@ export class PluginService {
     return this.dev.inspect(directory)
   }
 
-  installDev(directory: string): Promise<PluginInfo> {
-    return this.dev.install(directory)
+  installDev(directory: string, keptData?: PluginKeptDataChoice): Promise<PluginInfo> {
+    return this.dev.install(directory, keptData)
   }
 
   reloadDev(id: string): Promise<PluginInfo> {

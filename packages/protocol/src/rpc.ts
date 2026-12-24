@@ -20,7 +20,7 @@ import { gitParams, GitProject, GitTarget, GitBranch, GitStatus, GitHistory, Git
 import { AgentKind, isAgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskStatus } from './task'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SourceDescriptor, SourceId, SourceInbox, SourceIssuePreview, SourceProblem } from './source'
-import { PluginApproval, PluginId, PluginInfo, PluginSwitched, PluginInspection, PluginInstallSource, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
+import { PluginApproval, PluginId, PluginInfo, PluginSwitched, PluginInspection, PluginInstallSource, PluginKeptDataChoice, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
 import { PluginSettingsChange, PluginSettingsState } from './plugin-settings'
 import { PluginCommandArgs, PluginCommandId, PluginCommandResult } from './plugin-commands'
 import { PluginNotification } from './plugin-host-records'
@@ -447,7 +447,7 @@ export const rpcMethods = {
   'plugins.market': { params: z.object({ refresh: z.boolean().optional() }), result: PluginMarket },
   // Installs the release the market lists, checked against its hash and access list; for an installed
   // plugin it is an update, and acceptAccess and approval work as for plugins.install.
-  'plugins.installMarket': { params: z.object({ id: PluginId, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional() }), result: PluginInfo },
+  'plugins.installMarket': { params: z.object({ id: PluginId, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional(), keptData: PluginKeptDataChoice.optional() }), result: PluginInfo },
   // Refused with 'plugins-unreadable' while the records cannot be read (plugins.state): an empty
   // list would say they are all uninstalled.
   // language: the interface language of the client asking, which calls into a plugin with no client in
@@ -467,7 +467,10 @@ export const rpcMethods = {
   // old version keeps running. acceptAccess, from a client before approvals, accepts only what core
   // last reported in PluginUpdate.accessAdded for that version. Without either a first install goes
   // ahead as it always did. A package with the id of a plugin installed from elsewhere is refused.
-  'plugins.install': { params: z.object({ source: PluginInstallSource, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional() }), result: PluginInfo },
+  // One whose id an uninstalled plugin from elsewhere left data under is refused with
+  // 'plugin-kept-data' (PluginKeptDataRefusal) until keptData says what becomes of it; so are
+  // installMarket and installDev.
+  'plugins.install': { params: z.object({ source: PluginInstallSource, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional(), keptData: PluginKeptDataChoice.optional() }), result: PluginInfo },
   // A package's manifest facts, staged and thrown away: nothing is installed and no code runs.
   'plugins.inspect': { params: z.object({ source: PluginInstallSource }), result: PluginInspection },
   // The latest stable release's ZIP packages, so a project address can be installed without naming a file.
@@ -475,7 +478,7 @@ export const rpcMethods = {
   'plugins.update': { params: z.object({ id: PluginId, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional() }), result: PluginInfo },
   'plugins.setEnabled': { params: z.object({ id: PluginId, enabled: z.boolean() }), result: PluginSwitched },
   // Only with the developer switch on (ChatSettings.pluginDeveloperMode); path is on core's machine.
-  'plugins.installDev': { params: z.object({ path: z.string().min(1).max(4096) }), result: PluginInfo },
+  'plugins.installDev': { params: z.object({ path: z.string().min(1).max(4096), keptData: PluginKeptDataChoice.optional() }), result: PluginInfo },
   'plugins.inspectDev': { params: z.object({ path: z.string().min(1).max(4096) }), result: PluginInspection },
   // Starts delivering to a plugin whose events were paused after repeated failures.
   'plugins.resumeEvents': { params: z.object({ id: PluginId }), result: PluginInfo },

@@ -7853,6 +7853,13 @@ export interface MessageValues {
   "PluginUninstall.keepHint": NoValues
   "PluginUninstall.delete": NoValues
   "PluginUninstall.deleteHint": NoValues
+  "PluginKeptData.title": { name: unknown }
+  "PluginKeptData.body": { origin: unknown }
+  "PluginKeptData.bodyUnknown": NoValues
+  "PluginKeptData.question": NoValues
+  "PluginKeptData.use": NoValues
+  "PluginKeptData.useHint": NoValues
+  "PluginKeptData.delete": NoValues
   "PluginButtons.group": NoValues
   "PluginButtons.of": { title: unknown; plugin: unknown }
   "PluginButtons.all": NoValues

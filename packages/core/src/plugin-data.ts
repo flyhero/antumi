@@ -15,7 +15,8 @@ const entryBytes = (key: string, value: Json) => Buffer.byteLength(key) + plugin
 
 // What core keeps for each plugin under ANTUMI_HOME/plugin-data/<id>/: the key-value store the
 // storage.* host methods read and write, and files/ that the plugin writes itself (context.dataDir).
-// Updates never touch it; it goes only when the user uninstalls with deleteData.
+// Updates never touch it; it goes only when the user says so: uninstalling with
+// deleteData, or installing another plugin of its id (PluginInstaller.foreignData).
 export class PluginData {
   private readonly stores = new Map<string, Store>()
   // Every read and write of one plugin goes in turn: a write lands before the next call sees it.
@@ -29,6 +30,9 @@ export class PluginData {
   watch(listener: () => void): void { this.listeners.add(listener) }
 
   hasData(id: string): boolean { return this.withData.has(id) }
+
+  // Read from disk: hasData knows only of installed plugins.
+  left(id: string): Promise<boolean> { return this.queued(id, () => this.holds(id)) }
 
   // The files directory, made on first use.
   async filesDirectory(id: string): Promise<string> {

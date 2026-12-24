@@ -1,8 +1,10 @@
-import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
+import { useId } from 'react'
+import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
+import { pluginOrigin } from '../plugin-installed-view'
 import { pluginName } from '../plugin-name'
-import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
+import { inspectionApproval, marketApproval, updateApproval, withApproval, withKeptData } from '../plugin-approval'
 import { PluginAccessList, PluginContributionList } from './PluginAccessList'
 
 const NO_ACCESS = { antumi: [], network: [], files: [], processes: [] }
@@ -39,7 +41,7 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
       })
   if (!confirmed) return null
   const approval = { ...inspectionApproval(inspection), ...(added ? { added } : {}) }
-  return withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess) }), askWidened(name, 'install', inspection.version))
+  return withKeptData((keptData) => withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess), ...(keptData ? { keptData } : {}) }), askWidened(name, 'install', inspection.version)), askKeptData(name))
 }
 
 // Registers a directory the author picked, to run from where it is. The access list is shown as for
@@ -53,7 +55,7 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
     content: <PluginReview inspection={inspection} />
   })
   if (!confirmed) return null
-  return rpc.call('plugins.installDev', { path })
+  return withKeptData((keptData) => rpc.call('plugins.installDev', { path, ...(keptData ? { keptData } : {}) }), askKeptData(pluginName(inspection)))
 }
 
 // Installs what the market lists. A scanned release shows its pinned access list before anything is
@@ -70,7 +72,30 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
     : { title: t('PluginAccess.installTitle', { name: entry.name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
   const approval = isPinnedPluginEntry(entry) ? marketApproval(entry) : undefined
-  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(entry.name, 'install', isPinnedPluginEntry(entry) ? entry.version : ''))
+  return withKeptData((keptData) => withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess), ...(keptData ? { keptData } : {}) }), askWidened(entry.name, 'install', isPinnedPluginEntry(entry) ? entry.version : '')), askKeptData(entry.name))
+}
+
+// Neither is preselected, as when uninstalling; required holds the button until one is picked.
+export function KeptDataChoice({ onPick }: { onPick: (choice: PluginKeptDataChoice) => void }) {
+  const name = useId()
+  return <fieldset className="plugin-data-choice">
+    <legend>{t('PluginKeptData.question')}</legend>
+    <label><input type="radio" name={name} required onChange={() => onPick('use')} />{t('PluginKeptData.use')}<span className="plugin-data-hint">{t('PluginKeptData.useHint')}</span></label>
+    <label><input type="radio" name={name} required onChange={() => onPick('delete')} />{t('PluginKeptData.delete')}<span className="plugin-data-hint">{t('PluginUninstall.deleteHint')}</span></label>
+  </fieldset>
+}
+
+function askKeptData(name: string): (refusal: PluginKeptDataRefusal) => Promise<PluginKeptDataChoice | null> {
+  return async ({ from }) => {
+    let choice: PluginKeptDataChoice | null = null
+    const confirmed = await askConfirm({
+      title: t('PluginKeptData.title', { name }),
+      message: !from ? t('PluginKeptData.bodyUnknown') : t('PluginKeptData.body', { origin: from.kind === 'github' ? from.repository : pluginOrigin({ origin: from }).text }),
+      confirm: t('PluginAccess.installConfirm'),
+      content: <KeptDataChoice onPick={(picked) => { choice = picked }} />
+    })
+    return confirmed ? choice : null
+  }
 }
 
 function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {

@@ -1,12 +1,12 @@
 import { SupportActions } from './ContactAuthor'
 import { useState } from 'react'
-import { AGENT_KINDS, type AgentKind, type PluginInfo } from '@antumi/protocol'
+import { agentsUsingCli, type AgentKind, type PluginInfo } from '@antumi/protocol'
 import { receivePlugins, upgradeAgentCli, useCore, useHostKey } from '../core-store'
 import { openHostSettings } from '../front-host'
 import { cliErrorText, cliStatusText } from '../agent-cli-text'
 import { agentLabel } from '../labels'
 import { t } from '../i18n'
-import { agentUpdateOffered, checkMaintenanceUpdates, ignoreAgentUpdate, useMaintenanceUpdates } from '../maintenance-updates'
+import { cliUpdates, checkMaintenanceUpdates, ignoreAgentUpdate, useMaintenanceUpdates } from '../maintenance-updates'
 import { useHostPreferences } from '../host-preferences'
 import { checkForUpdate, skipUpdate, useUpdate, updateOffered } from '../update-state'
 import { pluginName } from '../plugin-name'
@@ -33,10 +33,7 @@ export function UpdatesButton() {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pluginUpdates = plugins?.filter((plugin) => plugin.update?.availability === 'available') ?? []
-  const agentUpdates = AGENT_KINDS.flatMap((kind) => {
-    const status = statuses[kind]
-    return status && (agentUpdateOffered(status, ignored) || status.phase === 'starting' || status.phase === 'running') ? [status] : []
-  })
+  const agentUpdates = [...cliUpdates(statuses, ignored).values()]
   const appUpdate = updateOffered(state)
   const count = Number(appUpdate) + pluginUpdates.length + agentUpdates.length
   const details = (section: string) => { setOpen(false); openHostSettings(host, section) }
@@ -87,11 +84,12 @@ export function UpdatesButton() {
           <div className="maintenance-heading"><strong>Agent</strong><button className="button ghost" onClick={() => details('agents')}>{t('InstalledAgentsSettings.details')}</button></div>
           <p className="update-hint">{t('Updates.backendAgents')} · {backendLabel}</p>
           {agentUpdates.map((status) => {
+            const agents = agentsUsingCli(status.agent)
             const version = status.latestVersion
             const running = status.phase === 'starting' || status.phase === 'running'
-            const inUse = status.blockers.length > 0 || Object.values(conversations).some((conversation) => conversation.agent === status.agent && conversation.sessionId !== null)
+            const inUse = status.blockers.length > 0 || Object.values(conversations).some((conversation) => agents.includes(conversation.agent) && conversation.sessionId !== null)
             return <div className="maintenance-row" key={status.agent}>
-              <div><span>{agentLabel(status.agent)}</span><p className="update-hint">{status.currentVersion} → {version}</p>
+              <div><span>{agents.map(agentLabel).join(' / ')}</span><p className="update-hint">{status.currentVersion} → {version}</p>
                 {(running || inUse) && <p className="update-hint">{running ? cliStatusText(status) : t('Updates.agentInUse')}</p>}
                 {status.error && <p className="update-error">{cliErrorText(status.error)}</p>}
               </div>

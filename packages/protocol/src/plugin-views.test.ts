@@ -50,6 +50,8 @@ describe('a view tree', () => {
     ['an unknown node deep inside', { children: [{ type: 'section', children: [stat(), { type: 'video', url: 'x' }] }] }, false],
     ['an unknown tone', { children: [{ type: 'stat', label: 'a', value: 'b', tone: 'pink' }] }, false],
     ['an icon not in the set', { children: [{ type: 'list', items: [{ title: 't', icon: 'rocket' }] }] }, false],
+    ['a form field required unless another is filled in', { children: [{ type: 'form', fields: [{ key: 'site', type: 'text', label: 'Site', required: false }, { key: 'name', type: 'text', label: 'Name', required: true, requiredUnless: 'site' }], submit: action }] }, false],
+    ['a form field that binds secrets', { children: [{ type: 'form', fields: [{ key: 'site', type: 'url', label: 'Site', required: true, bindsCredential: true }], submit: action }] }, false],
     ['a secret in a form', { children: [{ type: 'form', fields: [{ key: 'token', type: 'secret', label: 'Token', required: true }], submit: action }] }, false],
     ['a form with the same key twice', { children: [{ type: 'form', fields: [{ key: 'a', type: 'text', label: 'A', required: false }, { key: 'a', type: 'text', label: 'A', required: false }], submit: action }] }, false],
     ['an action with a bad command id', { children: [{ type: 'actions', actions: [{ label: 'x', command: 'Bad Id' }] }] }, false]

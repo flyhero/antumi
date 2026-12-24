@@ -84,6 +84,7 @@ import { cleanSlug, slugPrompt } from './branch-slug'
 import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit-message'
 import { accountQuickDeps, QuickRequests } from './quick-request'
 import { chatItemsFor } from './plugin-chat-cards'
+import { MessageAdditions, withAsked } from './message-additions'
 import { withPromptAddition, type PromptAddition } from './plugin-prompt-context'
 import { pluginFeatureReady, pluginRpcHandlers, type PluginRpcParts } from './plugin-rpc-handlers'
 import { TranslationService } from './translation-service'
@@ -195,7 +196,8 @@ export function createRpcHandlers(
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
-  const promptContext = pluginParts?.promptContext
+  const memory = pluginParts?.memory
+  const additions = pluginParts?.additions ?? new MessageAdditions()
   const profileDeletionDependencies = (id: string) => (related: readonly Conversation[]): AgentProfileDeletionBlocker[] => {
     const blockers: AgentProfileDeletionBlocker[] = []
     const tasks = service.list()
@@ -486,8 +488,9 @@ export function createRpcHandlers(
     })
   }
   // addition: what plugins added after the user's text, which goes to the agent with it; what reads
-  // the user's words (repair replies, memory review) gets theirs alone.
-  const sendUserMessage = ({ id, text, images, queue, steer, ref, references, deliveryAttempt }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void, addition?: PromptAddition) => {
+  // the user's words (repair replies, memory review) gets theirs alone. at: when the user sent it,
+  // before that was asked for.
+  const sendUserMessage = ({ id, text, images, queue, steer, ref, references, deliveryAttempt }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void, addition?: PromptAddition, at = Date.now()) => {
     notChannel(id)
     const sent = addition ? withPromptAddition(text, references, addition) : { text, references }
     let repair: ReturnType<NonNullable<typeof sources.automatic>['beforeUserReply']>
@@ -513,6 +516,7 @@ export function createRpcHandlers(
         }
       }
       reviews?.userSaid(id, text)
+      memory?.said(id, text, ref, references, 'own', at)
       return OK
     }).then((result) => {
       repair?.(true)
@@ -550,7 +554,13 @@ export function createRpcHandlers(
     })
   }
   wechat?.setActions({
-    send: (id, text, ref, check) => sendUserMessage({ id, text, ref, queue: false, steer: false }, check),
+    // The owner's own words too, so the memory store is asked; other plugins' context stays out.
+    send: (id, text, ref, check) => {
+      const message = { id, text, ref, queue: false, steer: false }
+      const at = Date.now()
+      const adding = additions.remembered(id, text, ref)
+      return adding ? additions.sending(id, adding, (addition) => sendUserMessage(message, check, addition ?? undefined, at)) : sendUserMessage(message, check)
+    },
     interrupt: interruptUserTurn,
     resume: (id, check, agentId) => {
       const beforeStart = () => {
@@ -818,7 +828,7 @@ export function createRpcHandlers(
     'squads.activeRuns': () => squadService().activeRuns(),
     'squads.finishedWorks': ({ id }) => squadService().finishedWorks(id),
     'squads.runs': ({ id }) => squadService().runs(id),
-    'squads.start': ({ id, squadId, plan, planFirst, permissionMode, allowBypass }) => squadService().start(id, allowBypass, { permissionMode }, squadId, plan, planFirst),
+    'squads.start': ({ id, squadId, plan, planFirst, permissionMode, allowBypass }) => squadService().start(id, allowBypass, { permissionMode, recall: true }, squadId, plan, planFirst),
     'squads.control': ({ id, action }) => squadService().control(id, action),
     'squads.grantBypass': ({ id }) => squadService().grantBypass(id),
     'squads.setPermissionMode': ({ id, permissionMode }) => squadService().setPermissionMode(id, permissionMode),
@@ -1160,11 +1170,15 @@ export function createRpcHandlers(
     'tasks.redo': ({ id, reason }) => userTask(id, () => service.redo(id, reason)),
     'tasks.cancel': ({ id, reason }) => userTask(id, () => service.cancel(id, reason)),
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
-    'tasks.start': ({ id, allowBypass, unattended, ...options }) => userActs.start(id, allowBypass, options, unattended ? chatSettings.current().unattendedMode : undefined),
+    'tasks.start': ({ id, allowBypass, unattended, ...options }) => userActs.start(id, allowBypass, { ...options, recall: true }, unattended ? chatSettings.current().unattendedMode : undefined),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
     'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
-    'tasks.handoff': ({ id, agent, note, allowBypass, permissionMode, model, effort, references, images, modelProvider, serviceTier, account }) => service.handoff(id, agent, note, allowBypass, { permissionMode, model, effort, references, images, modelProvider, serviceTier, account }),
+    'tasks.handoff': async ({ id, agent, note, allowBypass, permissionMode, model, effort, references, images, modelProvider, serviceTier, account }) => {
+      const { conversationId } = service.get(id)
+      const said = await withAsked(conversationId ? additions.remembered(conversationId, note, undefined, references) : null, note, references)
+      return service.handoff(id, agent, said.text, allowBypass, { permissionMode, model, effort, references: said.references, images, modelProvider, serviceTier, account })
+    },
     'tasks.savePlan': ({ id, stageId, requestId }) => service.savePlan(id, stageId, requestId),
     'tasks.delete': async ({ id }) => {
       await service.delete(id)
@@ -1266,19 +1280,26 @@ export function createRpcHandlers(
     'todos.remove': ({ id, groupId, itemId }) => todosOf(id).remove(id, groupId, itemId),
     'conversations.setArchived': ({ id, archived }) => { notChannel(id); return conversations.setArchived(id, archived) },
     'conversations.continue': ({ id, allowBypass, skipProjectSetup }) => continueAsUser(id, allowBypass, skipProjectSetup),
-    'conversations.handoff': ({ id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, images, modelProvider, serviceTier, account }) => { sources.automatic?.takeover(id); return conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references, images, modelProvider, serviceTier, account }) },
+    'conversations.handoff': async ({ id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, images, modelProvider, serviceTier, account }) => {
+      sources.automatic?.takeover(id)
+      const said = await withAsked(additions.remembered(id, note, undefined, references), note, references)
+      return conversations.handoff(id, agent, said.text, stopRunning, allowBypass, { permissionMode, model, effort, references: said.references, images, modelProvider, serviceTier, account })
+    },
     'conversations.fork': ({ id, stageId, itemId }) => conversations.fork(id, stageId, itemId),
     'conversations.rewindCheck': ({ id, stageId, itemId }) => conversations.rewindCheck(id, stageId, itemId),
     'conversations.rewind': ({ id, stageId, itemId, text, images, references, restoreFiles }) => {
       notChannel(id)
+      const at = Date.now()
       return userSent(id, async () => {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
         // Sent again in its place, the edited message gets fresh context as a new one does.
-        const addition = await promptContext?.prepare(id, text, undefined, references)
+        const adding = additions.prepare(id, text, undefined, references)
+        const addition = adding ? await adding : null
         const sent = addition ? withPromptAddition(text, references, addition) : { text, references }
         const result = await conversations.rewind(id, stageId, itemId, sent.text, images, sent.references, restoreFiles)
         reviews?.userSaid(id, text)
+        memory?.said(id, text, undefined, references, 'own', at)
         return result
       })
     },
@@ -1305,11 +1326,12 @@ export function createRpcHandlers(
       }
       check()
       // Where a person's message from a client enters (and conversations.rewind, an edited one sent
-      // again): plugins may add context to it here, and nowhere a plugin, routine, channel,
-      // delegation or queue sends from.
-      const adding = promptContext?.prepare(params.id, params.text, params.ref, params.references)
+      // again): plugins may add context to it here, and the memory store what it remembers, and
+      // nowhere a plugin, routine, channel, delegation or queue sends from.
+      const at = Date.now()
+      const adding = additions.prepare(params.id, params.text, params.ref, params.references)
       if (!adding) return sendUserMessage(params, check)
-      return adding.then((addition) => sendUserMessage(params, check, addition ?? undefined))
+      return additions.sending(params.id, adding, (addition) => sendUserMessage(params, check, addition ?? undefined, at))
     },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
     'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },

@@ -4,7 +4,7 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { usePerform } from '../core-store'
 import { getLanguage, t } from '../i18n'
 import { pluginName } from '../plugin-name'
-import { errorField, initialForm, localizedField, settingsChange, settingsDirty, settingsErrors, type PluginSettingsParts, type SettingsForm } from '../plugin-settings-form'
+import { errorField, initialForm, localizedField, rebindingFields, requiredFields, settingsChange, settingsDirty, settingsErrors, type PluginSettingsParts, type SettingsForm } from '../plugin-settings-form'
 import { CloseIcon } from './icons'
 import { NamedTitle } from './HostPicker'
 import { PluginFieldRow } from './PluginFieldRow'
@@ -40,10 +40,13 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
   }, [plugin.id, parts.fields, perform])
 
   const fields = state?.fields ?? []
+  const rebinding = state && form ? rebindingFields(state, form)[0] : undefined
+  const required = state && form ? requiredFields(state, form) : null
   const dirty = state !== null && form !== null && settingsDirty(state, form)
   const edit = (patch: (current: SettingsForm) => SettingsForm, key: string) => {
     setForm((current) => current && patch(current))
-    setErrors(({ [key]: _gone, ...rest }) => rest)
+    // Filling this one in may be what another waited for.
+    setErrors((current) => Object.fromEntries(Object.entries(current).filter(([at]) => at !== key && fields.find((field) => field.key === at)?.requiredUnless !== key)))
     setFormError(null)
     setSavedNote(false)
   }
@@ -74,7 +77,7 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
   }
 
   const control = (field: PluginSettingField) => {
-    if (field.type !== 'secret') return <PluginFieldRow key={field.key} field={field} value={form?.values[field.key]} error={errors[field.key]} disabled={saving} idPrefix={ids} onChange={(value) => setValue(field.key, value)} />
+    if (field.type !== 'secret') return <PluginFieldRow key={field.key} field={field} required={required?.has(field.key)} value={form?.values[field.key]} error={errors[field.key]} disabled={saving} idPrefix={ids} onChange={(value) => setValue(field.key, value)} />
     const own = localizedField(field, getLanguage())
     const id = `${ids}-${field.key}`
     const error = errors[field.key]
@@ -82,7 +85,9 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
     const common = { id, 'aria-invalid': error ? true : undefined, 'aria-describedby': described, disabled: saving }
     const className = own.mono ? 'input mono' : 'input'
     const draft = form?.secrets[field.key] ?? { edit: 'keep' as const, value: '' }
-    const isSet = state?.secrets[field.key] === true
+    const held = state?.secrets[field.key] === true
+    // Saving clears it once a field it is bound to was changed: a new one is asked for, with none to keep.
+    const isSet = held && !rebinding
     const input = isSet && draft.edit !== 'replace'
       ? <div className="plugin-secret">
         <span className="plugin-secret-state" data-cleared={draft.edit === 'clear' || undefined}>{draft.edit === 'clear' ? t('PluginSettingsForm.secretWillClear') : t('PluginSettingsForm.secretSet')}</span>
@@ -99,8 +104,9 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
         {isSet && <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'keep', value: '' })}>{t('ChatCommandSettings.cancel')}</button>}
       </div>
     return <div key={field.key} className="settings-field">
-      <label className="settings-field-label" htmlFor={id}>{own.label}{field.required && <span className="plugin-setting-required" aria-hidden="true"> *</span>}</label>
+      <label className="settings-field-label" htmlFor={id}>{own.label}{required?.has(field.key) && <span className="plugin-setting-required" aria-hidden="true"> *</span>}</label>
       {input}
+      {held && rebinding && <p className="settings-field-hint plugin-secret-rebound" role="status">{t('PluginSettingsForm.secretRebound', { name: localizedField(rebinding, getLanguage()).label })}</p>}
       {own.hint && <p id={described} className="settings-field-hint">{own.hint}</p>}
       {error && <p className="settings-field-hint plugin-setting-error" role="alert">{error}</p>}
     </div>

@@ -594,6 +594,8 @@
     "whatThisSquadDoesShownInTheSquad": "这个团队负责什么，显示在团队列表里",
     "backToSquad": "返回「{name}」",
     "needTwoMembers": "团队至少要有队长和一名成员",
+    "nameRequired": "请填写团队名称",
+    "memberNameRequired": "请填写成员名称",
     "discardUnsaved": "连不上 {host}，「{name}」的改动还没保存。要放弃这些改动吗？",
     "autosaved": "已自动保存",
     "notSaved": "还没保存：{message}",
@@ -3450,6 +3452,7 @@
     "state.failed": "未完成"
   },
   "agentCli": {
+    "sharedUpdate": "随 {agent} 一起升级",
     "targetNotReached": "检测到版本变化，但未达到目标版本；请查看输出并重新检查。",
     "checking": "正在检查 CLI 版本…",
     "channelNative": "官方安装",
@@ -8418,6 +8421,7 @@
     "invalidValue": "这个值不可用",
     "secretSet": "已设置",
     "secretWillClear": "保存后清除",
+    "secretRebound": "{name}已改动。原来保存的会在保存时清除，不会用于新的{name}，需要的话请重新填写。",
     "secretPlaceholder": "输入内容",
     "replace": "更换",
     "clear": "清除",
@@ -8477,6 +8481,8 @@
     "quota": "读取额度",
     "checkinInspect": "查询签到",
     "checkinClaim": "提交签到",
+    "memoryRecall": "查找记忆",
+    "memoryRemember": "保存记忆",
     "context": "补充上下文",
     "handshake": "加载检查",
     "login": "登录",
@@ -8574,6 +8580,8 @@
   },
   "PluginMention": {
     "contextChip": "{plugin} 补充的上下文：{title}",
+    "memoryChip": "记忆库 {label}",
+    "memoryChipTitled": "记忆库 {label}：{title}",
     "chipHint": "{plugin}：{title}",
     "chipMenu": "插件引用",
     "openInBrowser": "在内置浏览器中打开",
@@ -8592,6 +8600,16 @@
     "when": "发送{condition}的消息时，会补充上下文（{label}）",
     "paused": "补充上下文已暂停：连续失败多次，Antumi 不再向它询问。最近一次错误：{error}",
     "resumed": "已恢复补充上下文"
+  },
+  "PluginMemory": {
+    "mark": "记忆库",
+    "when": "你每次发送消息前会先问它，附上相关的记忆（{label}）",
+    "whenRemembering": "你每次发送消息前会先问它，附上相关的记忆，发送后把这条消息交给它保存（{label}）",
+    "turnsOff": "同时只能开着一个记忆库，打开它会停用「{name}」。",
+    "switched": "插件已启用，「{name}」已停用",
+    "nameWithId": "{name}（{id}）",
+    "paused": "记忆库已暂停：连续失败多次，Antumi 不再向它询问。最近一次错误：{error}",
+    "resumed": "已恢复记忆库"
   },
   "PluginBeforeTool": {
     "when": "智能体{actions}前会先问它，它可以拦下（{label}）",

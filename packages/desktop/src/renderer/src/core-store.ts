@@ -75,6 +75,7 @@ import { PLUGIN_CHECKINS_FEATURE, receivePluginCheckins } from './plugin-checkin
 import { PLUGIN_QUOTAS_FEATURE, receivePluginQuotas } from './plugin-quotas'
 import { emitPluginPageEvents } from './plugin-page-event-bus'
 import { emitPluginViewChanged } from './plugin-view-events'
+import { followPluginLanguage } from './plugin-language'
 import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { isPluginPanel } from './utility-panel-order'
 import { forgetPluginPageFiles } from './plugin-page-files'
@@ -2272,7 +2273,10 @@ export function startHostConnection(host: HostKey, scope: 'app' | 'requests' | '
         if (full && rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => coreOf(host).setState({ skillRepos })).catch(() => {})
         if (full && rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => coreOf(host).setState({ mcpServers })).catch(() => {})
         // A list that answers after a change was announced would be the older of the two.
-        if (full && rpc.features.includes('plugins')) void rpc.call('plugins.list', {}).then((plugins) => { if (!pluginsChanged) receivePlugins(host, plugins) }).catch(() => {})
+        if (full && rpc.features.includes('plugins')) {
+          followPluginLanguage(rpc)
+          void rpc.call('plugins.list', { language: getLanguage() }).then((plugins) => { if (!pluginsChanged) receivePlugins(host, plugins) }).catch(() => {})
+        }
         if (full && rpc.features.includes('plugin-state')) void rpc.call('plugins.state', {}).then((state) => { if (coreOf(host).getState().rpc === rpc) receivePluginsState(host, state) }).catch(() => {})
         if (full && rpc.features.includes('environment')) void loadEnvironment(host, rpc).catch(() => {})
         if (full) {

@@ -137,6 +137,12 @@ export class AgentMemoryService {
     return checkout ?? path.resolve(directory)
   }
 
+  // The user's project a conversation works in, as projectKey names it; null where there is none, a
+  // folder Antumi made for it being none of theirs, or git cannot say.
+  async projectOf(conversation: Conversation): Promise<string | null> {
+    return conversation.managedWorkspace ? null : (await this.place(conversation)).project
+  }
+
   // Reference projects are read, not worked in: they count only when it has no other.
   private async place(conversation: Conversation): Promise<Place> {
     const reference = conversation.referencePaths ?? []

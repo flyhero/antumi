@@ -1,4 +1,4 @@
-import type { AgentKind, ChatReference } from '@antumi/protocol'
+import { isAddedContext, type AgentKind, type ChatReference } from '@antumi/protocol'
 import { pathText } from '../../harmony/entry/src/main/ets/model/mentions'
 
 // A file already kept by core for this conversation, carried in a message as a file reference.
@@ -14,9 +14,10 @@ export function uploadedFiles(references: readonly ChatReference[] = []): Upload
     : [])
 }
 
-// The text as the user wrote it, without the paths core needs to give its agent the files.
+// The text as the user wrote it, without the paths core needs to give its agent the files, nor what
+// plugins added after it.
 export function textWithoutUploadedFiles(text: string, references: readonly ChatReference[] = []): string {
-  const ranges = references.filter(isUploaded).map((reference) => [reference.start, reference.end] as const)
+  const ranges = references.filter((reference) => isUploaded(reference) || isAddedContext(reference)).map((reference) => [reference.start, reference.end] as const)
     .filter(([start, end]) => start >= 0 && end <= text.length && start < end)
     .sort((a, b) => b[0] - a[0])
   let shown = text

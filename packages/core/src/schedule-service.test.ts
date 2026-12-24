@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { scheduledRunMessage, Task, type AgentKind, type AgentUsage, type ChatItem, type Routine, type ScheduledRun, type ScheduleTaskBlocker, type UnattendedMode } from '@antumi/protocol'
 import { CONTINUE_TEXT, SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './agent-prompt'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import { pngBytes } from './image-fixtures'
 import { ConversationService } from './conversation-service'
@@ -192,6 +193,25 @@ describe('ScheduleService', () => {
     await due()
     expect(run(scheduled.id)).toMatchObject({ status: 'failed', error: 'agent-unattended-unsupported' })
     expect(starts).toEqual([])
+  })
+
+  it('gives a scheduled message what the memory store has on it, and asks nothing about going on in Antumi\'s words', async () => {
+    let outside = false
+    const store2 = memoryFixture({ conversation: (id) => ({ ...conversations.get(id), ...(outside ? { autoInvestigationId: 'a' } : {}) }) })
+    schedules.setMemory(store2.additions)
+    const conversation = await conversations.create('claude', [])
+    schedules.create({ kind: 'conversation', conversationId: conversation.id, text: 'Tidy the docs' }, clock)
+    await due()
+    expect(memoriesIn(conversations.chatPage(conversation.id).items)).toEqual([[REMEMBERED]])
+    expect(store2.asked()).toEqual(['Tidy the docs'])
+    schedules.create({ kind: 'conversation', conversationId: conversation.id, text: '' }, clock)
+    await due()
+    outside = true
+    schedules.create({ kind: 'conversation', conversationId: conversation.id, text: 'And the tests' }, clock)
+    await due()
+    expect(memoriesIn(conversations.chatPage(conversation.id).items)).toEqual([[REMEMBERED], [], []])
+    expect(store2.asked()).toHaveLength(1)
+    expect(store2.remember).not.toHaveBeenCalled()
   })
 
   it('runs a conversation on a model provider whatever the agent\'s own quota says, and waits on no reset of it', async () => {

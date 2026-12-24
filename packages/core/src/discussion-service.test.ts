@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfile, DEFAULT_DISCUSSION_REQUIREMENTS, type Discussion, type DiscussionCreate, type DiscussionPost, type ModelProviderInput } from '@antumi/protocol'
 import { DatabaseSync } from 'node:sqlite'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import { AttachmentSweeper, SWEEP_GRACE_MS } from './attachment-sweep'
 import { pngBytes } from './image-fixtures'
@@ -145,6 +146,24 @@ describe('DiscussionService', () => {
     }
     return (await providers.save(input)).id
   }
+
+  it('gives every member what the memory store has on each of the user\'s posts, asked and handed over once a post', async () => {
+    const store2 = memoryFixture({ conversation: (id) => conversations.get(id) })
+    discussions.setMemory(store2.additions, store2.memory)
+    const discussion = await discussions.create(fields())
+    await until(() => state(discussion.id) === 'done')
+    for (const name of ['Ann', 'Bob', 'Cid']) expect(memoriesIn(userItems(discussion, name))).toEqual([[REMEMBERED], ...userItems(discussion, name).slice(1).map(() => [])])
+    expect(store2.asked()).toEqual([TOPIC])
+    await discussions.post(discussion.id, 'What about the phone?', [by(discussion, 'Ann').id, by(discussion, 'Bob').id])
+    await until(() => discussions.posts(discussion.id).filter((post) => post.kind === 'reply' && post.state === 'done').length === 2)
+    expect(memoriesIn(userItems(discussion, 'Ann')).at(-1)).toEqual([REMEMBERED])
+    expect(memoriesIn(userItems(discussion, 'Bob')).at(-1)).toEqual([REMEMBERED])
+    expect(store2.asked()).toEqual([TOPIC, 'What about the phone?'])
+    await until(() => store2.remember.mock.calls.length === 2)
+    expect(store2.remember.mock.calls.map((call) => call[1].text)).toEqual([TOPIC, 'What about the phone?'])
+    // What the group shows of the post is the user's words alone.
+    expect(discussions.posts(discussion.id).some((post) => post.text.includes('记忆库'))).toBe(false)
+  })
 
   it('runs independent openings, rebuttals that see only the others, then the chair sums up', async () => {
     const discussion = await discussions.create(fields())

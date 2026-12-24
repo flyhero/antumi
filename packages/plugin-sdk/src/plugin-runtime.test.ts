@@ -352,7 +352,7 @@ describe('plugin SDK host channel', () => {
   it('says in its handshake which new methods it answers', async () => {
     const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
     await h.run('schedule', { id: 'sync', context: callContext })
-    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'], events: ['plugin.installed'] } })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'memoryRecall', 'memoryRemember', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'], events: ['plugin.installed'] } })
   })
 
   it('answers host.has from what core says, or the methods of a core that does not', async () => {
@@ -477,7 +477,7 @@ const pageEventsManifest = PluginManifest.parse({
   ...manifest,
   contributes: { pages: [{ id: 'live', label: 'Live', entry: 'live/index.html' }], events: ['plugin.installed', 'plugin.updated'] }
 })
-function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'beforeTool' | 'quotas' | 'checkins'>) {
+function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'memory' | 'beforeTool' | 'quotas' | 'checkins'>) {
   const input = new PassThrough()
   const output = new PassThrough()
   const messages: (typeof PluginMessage._output)[] = []
@@ -520,6 +520,36 @@ const composerManifest = PluginManifest.parse({
   contributes: { mentions: [{ id: 'issues', label: 'Issues' }], promptContext: { label: 'Issue keys', match: { pattern: '\\b[A-Z]{2,10}-\\d+\\b' } } },
   access: { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
 })
+describe('plugin SDK memory store', () => {
+  const storing = (remember?: boolean) => PluginManifest.parse({
+    ...manifest, engines: { antumi: '>=0.23.4-beta.4' }, contributes: { memory: { label: 'Mem0', ...(remember === undefined ? {} : { remember }) } },
+    access: { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
+  })
+  const recall = () => null
+  const remember = () => {}
+
+  it('takes the handlers the manifest declares, and only those', () => {
+    expect(() => composerHarness(storing(), {})).toThrow('memory.recall handler')
+    expect(() => composerHarness(manifest, { memory: { recall } })).toThrow('memory.recall handler')
+    expect(() => composerHarness(storing(true), { memory: { recall } })).toThrow('memory.remember handler')
+    expect(() => composerHarness(storing(), { memory: { recall, remember } })).toThrow('memory.remember handler')
+    expect(() => composerHarness(storing(false), { memory: { recall, remember } })).toThrow('memory.remember handler')
+    expect(() => composerHarness(storing(true), { memory: { recall, remember } })).not.toThrow()
+  })
+
+  it('answers with what it remembers or nothing, says what is wrong with anything else, and takes a message to keep', async () => {
+    const kept: unknown[] = []
+    const run = (method: string, answer: unknown) => composerHarness(storing(true), { memory: { recall: () => JSON.parse(JSON.stringify(answer ?? null)), remember: (message, { locale }) => { kept.push([message, locale]) } } }).run(method, { text: 'hello', conversationId: 'c1', context: callContext })
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    expect(await run('memoryRecall', { title: '1 memory', text: 'Prefers pnpm.' })).toEqual({ type: 'result', id: 'call', result: { title: '1 memory', text: 'Prefers pnpm.' } })
+    expect(timeout).toHaveBeenLastCalledWith(4500)
+    expect(await run('memoryRecall', undefined)).toMatchObject({ result: null })
+    expect(await run('memoryRecall', { text: 'x'.repeat(4001) })).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringContaining('memory.recall 的结果无效') } })
+    expect(await run('memoryRemember', undefined)).toEqual({ type: 'result', id: 'call', result: {} })
+    expect(kept).toEqual([[{ text: 'hello', conversationId: 'c1' }, 'en']])
+  })
+})
+
 describe('plugin SDK beforeTool', () => {
   const guard = PluginManifest.parse({
     ...manifest, contributes: { beforeTool: { label: 'Pushes', match: { kinds: ['command'] } } },

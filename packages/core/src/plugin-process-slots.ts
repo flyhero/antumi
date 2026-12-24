@@ -2,7 +2,7 @@ import type { PluginMethod } from '@antumi/protocol'
 import { SourceError } from './source-error'
 
 // Across all plugins. An idle plugin process takes about 50 to 60 MB, so 12 stay well under 1 GB;
-// what a page (4), a message being sent (3) and the menus beside them ask for at once fits without waiting.
+// what a page (4), a message being sent (4) and the menus beside them ask for at once fits without waiting.
 export const MAX_PLUGIN_PROCESSES = 12
 // One more than events and schedules may take (MAX_EVENT_PROCESSES), so they never hold up every
 // source but while plugins' quotas are read too (two at most, every 5 minutes or less often); the other 7 are
@@ -15,11 +15,11 @@ type Kind = 'waited' | 'background' | 'none'
 // source's writes and single items count as waited, as they mostly follow what a person did.
 // none: a login is mostly the user reading its questions, for up to 15 minutes.
 const KIND: Readonly<Record<PluginMethod, Kind>> = {
-  page: 'waited', command: 'waited', view: 'waited', mention: 'waited', context: 'waited', tool: 'waited', beforeTool: 'waited', checkinInspect: 'waited', checkinClaim: 'waited',
+  page: 'waited', command: 'waited', view: 'waited', mention: 'waited', context: 'waited', memoryRecall: 'waited', tool: 'waited', beforeTool: 'waited', checkinInspect: 'waited', checkinClaim: 'waited',
   normalizeSettings: 'waited', normalizeKey: 'waited', fetch: 'waited', image: 'waited', transitions: 'waited', transition: 'waited', comment: 'waited',
   // Part of a load whose handshake already waited its turn, with only 10 seconds of its own.
   envCredential: 'waited',
-  handshake: 'background', event: 'background', schedule: 'background', quota: 'background', list: 'background', comments: 'background',
+  handshake: 'background', event: 'background', schedule: 'background', memoryRemember: 'background', quota: 'background', list: 'background', comments: 'background',
   login: 'none'
 }
 

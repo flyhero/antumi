@@ -47,6 +47,12 @@ export function promptContextText(declaration: NonNullable<PluginInfo['promptCon
   return t('PluginPromptContext.when', { condition: matchText(declaration.match), label })
 }
 
+// What the memory store is asked and handed, in words.
+export function memoryText(declaration: NonNullable<PluginInfo['memory']>): string {
+  const label = translation(declaration.translations)?.label ?? declaration.label
+  return t(declaration.remember ? 'PluginMemory.whenRemembering' : 'PluginMemory.when', { label })
+}
+
 const TOOL_KIND_TEXT = { command: 'PluginBeforeTool.command', edit: 'PluginBeforeTool.edit', other: 'PluginBeforeTool.other' } as const satisfies Record<BeforeToolKind, MessageKey>
 
 // What a plugin is asked about before an agent does it, in words.
@@ -58,10 +64,10 @@ export function beforeToolText(declaration: NonNullable<PluginInfo['beforeTool']
 }
 
 // Which of a plugin's declarations the core in use understands: one it does not is not listed.
-export type RunsFeatures = { events: boolean; promptContext: boolean; beforeTool: boolean; mentions: boolean; quotas: boolean; checkins: boolean }
-const ALL_FEATURES: RunsFeatures = { events: true, promptContext: true, beforeTool: true, mentions: true, quotas: true, checkins: true }
+export type RunsFeatures = { events: boolean; promptContext: boolean; memory: boolean; beforeTool: boolean; mentions: boolean; quotas: boolean; checkins: boolean }
+const ALL_FEATURES: RunsFeatures = { events: true, promptContext: true, memory: true, beforeTool: true, mentions: true, quotas: true, checkins: true }
 
-type Runs = Pick<PluginInfo, 'events' | 'schedules' | 'promptContext' | 'beforeTool' | 'mentions' | 'quotas' | 'checkins'>
+type Runs = Pick<PluginInfo, 'events' | 'schedules' | 'promptContext' | 'memory' | 'beforeTool' | 'mentions' | 'quotas' | 'checkins'>
 // When the plugin runs on its own, or does something to a message, in plain words, one line each;
 // none when it never does.
 export function pluginRunsLines(plugin: Runs, features: RunsFeatures = ALL_FEATURES): string[] {
@@ -74,6 +80,7 @@ export function pluginRunsLines(plugin: Runs, features: RunsFeatures = ALL_FEATU
     ...(quotas.length > 0 ? [t('PluginEvents.quotas', { titles: titles(quotas) })] : []),
     ...(checkins.length > 0 ? [t('PluginEvents.checkins', { titles: titles(checkins) })] : []),
     ...(features.promptContext && plugin.promptContext ? [promptContextText(plugin.promptContext)] : []),
+    ...(features.memory && plugin.memory ? [memoryText(plugin.memory)] : []),
     ...(features.beforeTool && plugin.beforeTool ? [beforeToolText(plugin.beforeTool)] : []),
     ...(mentions.length > 0 ? [t('PluginMention.sources', { labels: mentions.map((source) => translation(source.translations)?.label ?? source.label).join(t('labels.listSeparator')) })] : [])
   ]

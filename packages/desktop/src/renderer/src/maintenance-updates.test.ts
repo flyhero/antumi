@@ -6,7 +6,7 @@ const core = vi.hoisted(() => ({ getState: vi.fn(), setState: vi.fn(), receivePl
 vi.mock('./core-store', () => ({ receivePlugins: core.receivePlugins }))
 vi.mock('./hosts', async (load) => ({ ...await load<typeof import('./hosts')>(), coreOf: () => core }))
 
-import { agentUpdateOffered, checkMaintenanceUpdates, ignoreAgentUpdate, useMaintenanceUpdates } from './maintenance-updates'
+import { agentUpdateOffered, cliUpdates, checkMaintenanceUpdates, ignoreAgentUpdate, useMaintenanceUpdates } from './maintenance-updates'
 import { TEST_HOST } from './test-host'
 import { setHostPreference, useHostPreferences } from './host-preferences'
 import { registerHost } from './hosts'
@@ -33,6 +33,21 @@ it('hides just the ignored release for the same agent on the same host', () => {
   expect(agentUpdateOffered(pi, here)).toBe(true)
   expect(agentUpdateOffered(codex, there)).toBe(true)
   expect(agentUpdateOffered(pi, there)).toBe(false)
+})
+
+it('offers and ignores a shared CLI once per host, preferring a running upgrade on an older core', () => {
+  const workbuddy: AgentCliStatus = { ...initialAgentCliStatus('workbuddy'), availability: 'available', latestVersion: '2.0.0' }
+  const codebuddy: AgentCliStatus = { ...workbuddy, agent: 'codebuddy' }
+  const statuses = { codebuddy, workbuddy }
+  expect(cliUpdates(statuses).size).toBe(1)
+  expect(cliUpdates(statuses, { workbuddy: '2.0.0' }).size).toBe(0)
+  ignoreAgentUpdate(TEST_HOST, 'workbuddy', '2.0.0')
+  const ignored = useHostPreferences.of(TEST_HOST).getState().ignoredAgentUpdates
+  expect(cliUpdates(statuses, ignored).size).toBe(0)
+  expect(cliUpdates({ codebuddy: { ...codebuddy, latestVersion: '2.1.0' } }, ignored).size).toBe(1)
+  const running: AgentCliStatus = { ...workbuddy, phase: 'running' }
+  expect([...cliUpdates({ codebuddy, workbuddy: running }).values()]).toEqual([running])
+  expect(cliUpdates({ codebuddy, workbuddy: running }, ignored).size).toBe(1)
 })
 
 it('uses feature negotiation and never calls a new method on an older core', async () => {

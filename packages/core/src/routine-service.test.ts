@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, agentMode, heldMode, nextOccurrence, RoutineHandoff, scheduledRunMessage, Squad, Task, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
+import { scheduledRunIn, AgentProfile, agentMode, heldMode, nextOccurrence, RoutineHandoff, scheduledRunMessage, Squad, Task, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
 import { LOOK_ONLY_NOTE, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -253,6 +254,20 @@ describe('RoutineService', () => {
     clock = dueAt
     await routines.pass()
     expect(runs(routine.id)).toMatchObject([{ agent: 'antigravity', dueAt }])
+  })
+
+  it('gives each run what the memory store has on its prompt', async () => {
+    const store2 = memoryFixture({ conversation: (id) => conversations.get(id) })
+    schedules.setMemory(store2.additions)
+    const { routine, dueAt } = dailySoon()
+    clock = dueAt
+    await tick()
+    const { conversationId } = runs(routine.id)[0]!
+    const [item] = conversations.chatPage(conversationId!).items.filter((each) => each.kind === 'user')
+    expect(memoriesIn([item!])).toEqual([[REMEMBERED]])
+    // Still read as the routine's run, with its note apart.
+    expect(item?.kind === 'user' ? scheduledRunIn(item.text)?.routine : null).toBe(routine.title)
+    expect(store2.asked()).toEqual([routine.target.text])
   })
 
   it('opens a conversation when the routine comes due, named for it, and settles the run when the turn ends', async () => {

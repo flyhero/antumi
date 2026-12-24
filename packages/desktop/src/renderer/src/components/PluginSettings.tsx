@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
-import type { PluginInfo, PluginMarket, PluginMarketEntry, RecommendedPlugin } from '@antumi/protocol'
-import { type Perform, receivePlugins, receivePluginsState, setChatSettings, useCore, useHostKey, usePerform } from '../core-store'
+import type { PluginInfo, PluginMarket, PluginMarketEntry, RecommendedPlugin, RpcConnection } from '@antumi/protocol'
+import { receivePlugins, receivePluginsState, setChatSettings, useCore, useHostKey, usePerform } from '../core-store'
 import { pickPlugin } from '../desktop-bridge'
 import { t } from '../i18n'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
@@ -71,14 +71,14 @@ export function PluginSettings() {
     } finally { setMarketLoading(false) }
   }
 
-  const run = async (action: Parameters<Perform>[0], message: string, at: StatusAt = 'top', done?: () => void) => {
+  const run = async <T,>(action: (rpc: RpcConnection) => Promise<T>, message: string | ((result: T) => string), at: StatusAt = 'top', done?: () => void) => {
     if (busy) return
     setPending(at)
     setStatus(null)
     try {
       const result = await perform(action)
       if (result !== null) {
-        setStatus({ text: message, at })
+        setStatus({ text: typeof message === 'string' ? message : message(result), at })
         done?.()
         const updated = await perform((connection) => connection.call('plugins.list', {}))
         if (updated) receivePlugins(host, updated)

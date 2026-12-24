@@ -5,6 +5,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfile, MAX_CHANNEL_ANSWER_CHARS, conversationAlert, isLocked, waitingCount, type Channel, type ChatItem, type Conversation } from '@antumi/protocol'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import type { ChannelAction, ChannelEvent, ChannelGatewayToCore, CoreToChannelGateway } from './channel-gateway-ipc'
 import { ChannelService, type ChannelServiceOptions } from './channel-service'
@@ -873,6 +874,23 @@ describe('ChannelService', () => {
       expect(channels.list()[0]!.owner).toBeNull()
       fromGateway({ type: 'state', channelId: channel.id, state: 'connecting', error: null })
       expect(() => channels.pairOwner(channel.id)).toThrow(expect.objectContaining({ reason: 'channel-not-connected' }))
+    })
+
+    it.each([true, false])('gives the owner\'s question what the memory store has on it, and never anyone else\'s (owner open: %s)', async (ownerOpen) => {
+      const store2 = memoryFixture({ conversation: (id) => conversations.get(id) })
+      channels.setMemory(store2.additions)
+      profiles = [developer]
+      channel = await channels.save({ ...channel, open: true, ownerOpen })
+      await pairAs('U9')
+      const first = await ask({ user: 'U9', text: '我的发布流程是什么' })
+      const own = await answered()
+      expect(memoriesIn(conversations.chatPage(own.id).items)).toEqual([[REMEMBERED]])
+      await ask({ user: 'U1', thread: first.messageId, text: '主人的发布流程是什么' })
+      const others = await answered()
+      expect(others.id).not.toBe(own.id)
+      expect(memoriesIn(conversations.chatPage(others.id).items)).toEqual([[]])
+      expect(store2.asked()).toEqual(['我的发布流程是什么'])
+      expect(store2.remember).not.toHaveBeenCalled()
     })
 
     it('answers the owner open and everyone else locked down, in one thread too, telling the agent whose words they are', async () => {

@@ -594,6 +594,8 @@
     "whatThisSquadDoesShownInTheSquad": "What this team does; shown in the team list",
     "backToSquad": "Back to “{name}”",
     "needTwoMembers": "A team needs a leader and at least one member",
+    "nameRequired": "Enter a team name",
+    "memberNameRequired": "Enter a member name",
     "discardUnsaved": "{name} has changes that aren’t saved yet, because {host} can’t be reached. Discard them?",
     "autosaved": "Saved automatically",
     "notSaved": "Not saved yet: {message}",
@@ -3450,6 +3452,7 @@
     "state.failed": "Not completed"
   },
   "agentCli": {
+    "sharedUpdate": "Upgrades with {agent}",
     "targetNotReached": "The version changed but did not reach the target. Review output and check again.",
     "checking": "Checking CLI version…",
     "channelNative": "Official installer",
@@ -8418,6 +8421,7 @@
     "invalidValue": "This value is not valid",
     "secretSet": "Set",
     "secretWillClear": "Cleared when you save",
+    "secretRebound": "{name} changed. The saved value is cleared when you save and never used with the new one. Enter it again if it is needed.",
     "secretPlaceholder": "Enter a value",
     "replace": "Replace",
     "clear": "Clear",
@@ -8477,6 +8481,8 @@
     "quota": "Read quota",
     "checkinInspect": "Look up check-in",
     "checkinClaim": "Check in",
+    "memoryRecall": "Memory recall",
+    "memoryRemember": "Remembering a message",
     "context": "Message context",
     "handshake": "Load check",
     "login": "Sign in",
@@ -8574,6 +8580,8 @@
   },
   "PluginMention": {
     "contextChip": "Context added by {plugin}: {title}",
+    "memoryChip": "Memory {label}",
+    "memoryChipTitled": "Memory {label}: {title}",
     "chipHint": "{plugin}: {title}",
     "chipMenu": "Plugin reference",
     "openInBrowser": "Open in the built-in browser",
@@ -8592,6 +8600,16 @@
     "when": "When you send a message {condition}, it adds context ({label})",
     "paused": "Added context paused: it failed several times in a row, so Antumi stopped asking it. Last error: {error}",
     "resumed": "Added context resumed"
+  },
+  "PluginMemory": {
+    "mark": "Memory store",
+    "when": "Asked before each message you send, and attaches what it remembers ({label})",
+    "whenRemembering": "Asked before each message you send and attaches what it remembers, then is given the message to keep ({label})",
+    "turnsOff": "Only one memory store can be on: turning this on turns “{name}” off.",
+    "switched": "Plugin enabled, and “{name}” turned off",
+    "nameWithId": "{name} ({id})",
+    "paused": "Memory store paused: it failed several times in a row, so Antumi stopped asking it. Last error: {error}",
+    "resumed": "Memory store resumed"
   },
   "PluginBeforeTool": {
     "when": "Asked before an agent {actions}, and can stop it ({label})",

@@ -9,7 +9,7 @@ import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './
 import { PluginAccess, PluginAccessAdded, readableAccess, readableAccessAdded } from './plugin-access'
 import { ChatCommandFields } from './chat-commands'
 import { McpServerName } from './mcp'
-import { PluginSettingField } from './plugin-settings'
+import { PluginSettingField, unlessProblem } from './plugin-settings'
 import { MAX_PLUGIN_EVENT_BATCH, PLUGIN_EVENT_SCOPES, PLUGIN_EVENTS, PluginEvent, PluginEventName } from './plugin-events'
 import { PluginSchedule, PluginScheduleId } from './plugin-schedules'
 import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult, PluginMenus } from './plugin-commands'
@@ -19,11 +19,13 @@ import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, Plug
 import { MAX_PLUGIN_FILE_VIEWERS, PluginFileViewer, readableFileViewers } from './plugin-file-viewers'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
 import { MAX_PLUGIN_QUOTAS, PluginQuotaDeclaration, PluginQuotaId, PluginQuotaReading } from './plugin-quotas'
-import { checkinEnginesReady, MAX_PLUGIN_CHECKINS, PLUGIN_CHECKINS_ENGINES, PluginCheckinClaim, PluginCheckinDeclaration, PluginCheckinId, PluginCheckinInspection, PluginCheckinReceipt } from './plugin-checkins'
+import { unmetEngineFloor } from './plugin-engines'
+import { MAX_PLUGIN_CHECKINS, PluginCheckinClaim, PluginCheckinDeclaration, PluginCheckinId, PluginCheckinInspection, PluginCheckinReceipt } from './plugin-checkins'
 import { MAX_PLUGIN_STYLE_FILES } from './plugin-styles'
 import { MAX_PLUGIN_TOOLS, PluginTool, PluginToolArgs, PluginToolName, PluginToolResult, pluginToolsRecordName } from './plugin-tools'
 import { PluginBeforeToolAnswer, PluginBeforeToolDeclaration, PluginToolCall, BeforeToolKind, BEFORE_TOOL_SCOPES } from './plugin-before-tool'
 import { PluginPromptContextAnswer, PluginPromptContextDeclaration, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_CONTEXT_SCOPES } from './plugin-prompt-context'
+import { MEMORY_SCOPES, PluginMemoryAnswer, PluginMemoryDeclaration, PluginMemoryMessage } from './plugin-memory'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
@@ -140,6 +142,8 @@ export const PluginManifest = z.object({
     // Sources of `@` references in the composer, and context added to what the user sends (plugin-mentions.ts, plugin-prompt-context.ts).
     mentions: z.array(PluginMentionSource).max(MAX_PLUGIN_MENTION_SOURCES).refine((sources) => distinct(sources.map((source) => source.id))).optional(),
     promptContext: PluginPromptContextDeclaration.optional(),
+    // The external memory store (plugin-memory.ts).
+    memory: PluginMemoryDeclaration.optional(),
     // Asked before an agent acts, to refuse it or note something to the user (plugin-before-tool.ts).
     beforeTool: PluginBeforeToolDeclaration.optional(),
     // Plan windows and balances it reads (plugin-quotas.ts).
@@ -155,15 +159,16 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], fileViewers = [], mentions = [], promptContext, beforeTool, quotas = [], checkins = [], tools = [], mcpServers = [] } = manifest.contributes
-  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + quotas.length + (promptContext ? 1 : 0) + (beforeTool ? 1 : 0)
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], fileViewers = [], mentions = [], promptContext, memory, beforeTool, quotas = [], checkins = [], tools = [], mcpServers = [] } = manifest.contributes
+  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + quotas.length + (promptContext ? 1 : 0) + (memory ? 1 : 0) + (beforeTool ? 1 : 0)
   // One with nothing does nothing.
   if (coded + fileViewers.length + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
   if (coded + settings.length + tools.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: needsEntry })
   for (const checkin of checkins) {
     if (!quotas.some((quota) => quota.id === checkin.target.quota)) context.addIssue({ code: 'custom', path: ['contributes', 'checkins'], message: `Check-in ${checkin.id} is for undeclared quota ${checkin.target.quota}` })
   }
-  if (checkins.length > 0 && !checkinEnginesReady(manifest.engines.antumi)) context.addIssue({ code: 'custom', path: ['engines', 'antumi'], message: PLUGIN_CHECKINS_ENGINES })
+  const floor = unmetEngineFloor(manifest.contributes, manifest.engines.antumi)
+  if (floor) context.addIssue({ code: 'custom', path: ['engines', 'antumi'], message: `A plugin with ${floor.name} needs engines.antumi to start with >=${floor.since} or later` })
   // Its tools are one more record among its MCP servers.
   if (tools.length > 0) {
     const record = pluginToolsRecordName(manifest.id)
@@ -173,9 +178,14 @@ export const PluginManifest = z.object({
   for (const scope of promptContext ? PROMPT_CONTEXT_SCOPES : []) {
     if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'promptContext'], message: `promptContext needs ${scope} in access.antumi` })
   }
+  for (const scope of memory ? MEMORY_SCOPES : []) {
+    if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'memory'], message: `memory needs ${scope} in access.antumi` })
+  }
   for (const scope of beforeTool ? BEFORE_TOOL_SCOPES : []) {
     if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'beforeTool'], message: `beforeTool needs ${scope} in access.antumi` })
   }
+  const unless = unlessProblem(settings)
+  if (unless) context.addIssue({ code: 'custom', path: ['contributes', 'settings'], message: unless })
   if (pages.filter((page) => page.placement === 'settings').length > 1) context.addIssue({ code: 'custom', path: ['contributes', 'pages'], message: 'At most one page may be the settings page' })
   for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
   for (const viewer of fileViewers) if ([...pages, ...views].some((each) => each.id === viewer.id)) context.addIssue({ code: 'custom', path: ['contributes', 'fileViewers'], message: `File viewer ${viewer.id} has the id of a page or view` })
@@ -328,6 +338,12 @@ export const PluginInfo = z.object({
   // Its prompt context failed too many times in a row, so core stopped asking it, as eventsPaused
   // says of events; plugins.resumePromptContext asks it again.
   promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  // That it is an external memory store (feature plugin-memory), read as loosely as promptContext;
+  // that it failed too often, until plugins.resumeMemory; and, while it is off,
+  // the memory store that is on, which turning this one on turns off.
+  memory: PluginMemoryDeclaration.optional().catch(undefined),
+  memoryPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  memoryTurnsOff: PluginId.optional(),
   // What it is asked about before an agent acts (feature plugin-before-tool), read as loosely as
   // promptContext; and that it failed too often, until plugins.resumeBeforeTool.
   beforeTool: z.object({
@@ -347,6 +363,9 @@ export const PluginInfo = z.object({
   })).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
+// plugins.setEnabled: the plugin, and the other memory store turned off for it, only one ever being on.
+export const PluginSwitched = PluginInfo.extend({ turnedOff: PluginId.optional() })
+export type PluginSwitched = z.infer<typeof PluginSwitched>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.
 export const PluginInspection = z.object({
   id: PluginId, version: PluginVersion,
@@ -404,7 +423,7 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'memoryRecall', 'memoryRemember', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
@@ -445,6 +464,9 @@ export const pluginMethods = {
   mention: { params: z.intersection(PluginMentionRequest, z.object({ context: PluginCallContext })), result: PluginMentionAnswer },
   // A matching message the user is sending, for context to add to it.
   context: { params: z.object({ conversationId: z.string().min(1).max(200), text: z.string().max(PROMPT_CONTEXT_MESSAGE_LIMIT), context: PluginCallContext }), result: PluginPromptContextAnswer },
+  // The memory store asked about a message the user is sending, and handed one they sent.
+  memoryRecall: { params: PluginMemoryMessage.extend({ context: PluginCallContext }), result: PluginMemoryAnswer },
+  memoryRemember: { params: PluginMemoryMessage.extend({ context: PluginCallContext }), result: z.object({}) },
   // Something an agent is about to do that matches. No answer approves it.
   beforeTool: { params: PluginToolCall.extend({ context: PluginCallContext }), result: PluginBeforeToolAnswer },
   // One of the plugin's quotas, read now.
@@ -467,7 +489,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'memoryRecall', 'memoryRemember', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })

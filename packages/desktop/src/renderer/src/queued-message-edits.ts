@@ -1,6 +1,5 @@
-import { RpcError, type ChatQueued, type RpcConnection } from '@antumi/protocol'
+import { RpcError, withoutAddedContext, type ChatQueued, type RpcConnection } from '@antumi/protocol'
 import { forgetQueuedEdit, queueEditsOf, rememberQueuedEdit } from './composer-drafts'
-import { withoutAddedContext } from './added-context'
 import { canEditInComposer, editInComposer } from './composer-insertions'
 import { perform } from './core-store'
 import { useWindow } from './window-store'

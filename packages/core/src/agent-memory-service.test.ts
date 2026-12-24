@@ -184,6 +184,11 @@ describe('a saved agent\'s memory', () => {
       // A folder outside git is its own project; the user's entry for a worktree lands with the agent's.
       expect((await real.of(elsewhere))?.project).toBe(project)
       expect((await real.save(reviewer.id, '用户写的', worktree)).project).toBe(repo)
+      // The same key for whoever else asks, whatever agent works there; never a folder of Antumi's own.
+      const place = { ...deps.chats.get(elsewhere), profile: null, projectPaths: [worktree] }
+      expect(await real.projectOf(place)).toBe(repo)
+      expect(await real.projectOf({ ...place, managedWorkspace: true })).toBeNull()
+      expect(await real.projectOf({ ...place, projectPaths: [] })).toBeNull()
       await expect(real.save(reviewer.id, '相对路径', 'repo')).rejects.toMatchObject({ reason: 'invalid-params' })
     })
 

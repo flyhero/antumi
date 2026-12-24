@@ -103,6 +103,52 @@ describe('CLI maintenance lifecycle', () => {
     expect((await service.list('codex', true))[0]?.compatibility).toEqual({ checkedVersion: '1.0.0', newer: 'current', rollbackCommand: null })
   })
 
+  it('checks and upgrades one shared CLI once, keeping both agent identities and caches in sync', async () => {
+    const { service, deps, sessions, changed, version, restart } = setup()
+    await Promise.all([service.list('workbuddy'), service.list('codebuddy')])
+    expect(deps.latest).toHaveBeenCalledTimes(1)
+    const [work, code] = await Promise.all([service.upgrade('workbuddy'), service.upgrade('codebuddy')])
+    expect(work.status.agent).toBe('workbuddy')
+    expect(code.status.agent).toBe('codebuddy')
+    expect(work.terminal?.id).toBe(code.terminal?.id)
+    expect(deps.terminals.upgradeCli).toHaveBeenCalledTimes(1)
+    expect(agentCliAccess.blocked('codebuddy')).toBe(true)
+    expect((await service.list('codebuddy', true))[0]?.phase).toBe('running')
+    version('2.0.0')
+    sessions[0]!.exited = true
+    sessions[0]!.exitCode = 0
+    await service.reconcile()
+    const restored = restart()
+    for (const agent of ['codebuddy', 'workbuddy'] as const) {
+      const result = { agent, currentVersion: '2.0.0', availability: 'current', phase: 'succeeded' }
+      expect(changed).toContainEqual(expect.objectContaining(result))
+      expect(deps.invalidate).toHaveBeenCalledWith(agent)
+      expect((await restored.list(agent))[0]).toMatchObject(result)
+      expect(agentCliAccess.blocked(agent)).toBe(false)
+    }
+    expect(deps.latest).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes a shared upgrade and accepts cancellation through the other agent', async () => {
+    const { service, restart } = setup()
+    await service.upgrade('workbuddy')
+    const restored = restart()
+    expect(agentCliAccess.blocked('codebuddy')).toBe(true)
+    expect(await restored.cancel('codebuddy')).toMatchObject({ agent: 'codebuddy', phase: 'cancelled' })
+    expect((await restored.list('workbuddy'))[0]?.phase).toBe('cancelled')
+    expect(agentCliAccess.blocked('workbuddy')).toBe(false)
+  })
+
+  it('guards a shared CLI against short calls and live sessions under the other agent', async () => {
+    const { service, sessions, deps } = setup()
+    await agentCliAccess.use('workbuddy', async () => {
+      expect((await service.upgrade('codebuddy')).status.error).toBe('agent-cli-active')
+    })
+    sessions.push({ sessionId: 'idle', agent: 'codebuddy', io: 'pipe', exited: false, exitCode: null })
+    expect((await service.upgrade('workbuddy')).status).toMatchObject({ error: 'agent-cli-active', blockers: ['idle'] })
+    expect(deps.terminals.upgradeCli).not.toHaveBeenCalled()
+  })
+
   it('keeps the way back once an upgrade has installed the unchecked release', async () => {
     const { service, sessions, version, checked } = setup()
     checked('1.5.0', { command: 'npm', args: ['install', '-g', '@openai/codex@1.5.0'] })

@@ -7,6 +7,7 @@ import { AgentProfile, AutoInvestigationConfig, agentDescriptor, conversationAle
 import { automaticInstructions, investigationBrief } from './investigation-brief'
 import { sourceHubLaunch } from './source-hub'
 import { investigationRef } from './source-investigation-service'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import { AttachmentStore } from './attachment-store'
@@ -1517,6 +1518,19 @@ describe('squad execution', () => {
     await expect(steer()).rejects.toMatchObject({ reason: 'squad-managed' })
     expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
     expect(current().works).toHaveLength(1)
+  })
+
+  it.each([[false, REMEMBERED], [true, undefined]])('gives the team what the memory store has on its work, unless the task is not the user\'s (%s)', async (outside, block) => {
+    const store2 = memoryFixture({ conversation: (id) => chats.get(id), squadRun: (id) => squads.runOf(id), outsideTask: () => outside })
+    service.setMemory(store2.additions); squads.setMemory(store2.additions)
+    await squads.start(taskId, false, { permissionMode: 'ask', recall: true })
+    const expected = block ? [block] : []
+    expect(memoriesIn(chats.chatPage(leaderId()).items)).toEqual([expected])
+    const work = await dispatch(id(2))
+    await releaseLeader()
+    await squads.steer(leaderId(), work.id, 'Keep the API')
+    expect(memoriesIn(chats.chatPage(current().works[0]!.conversationId!).items)).toEqual([expected, expected])
+    expect(store2.asked()).toEqual(outside ? [] : ['Feature\n\nAcceptance criteria', 'Do this part and report validation', 'Keep the API'])
   })
 
   it('takes the user\'s message into a member\'s running turn, and nothing else from them', async () => {

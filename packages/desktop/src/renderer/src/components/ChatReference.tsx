@@ -7,7 +7,7 @@ import { selectConversation, useCore, useHostKey } from '../core-store'
 import { selectSquad } from '../window-store'
 import { revealFile } from '../desktop-bridge'
 import { openWebPage } from '../browser-state'
-import { pluginName } from '../plugin-name'
+import { memoryChipText, pluginName } from '../plugin-name'
 import { showChatFile } from '../file-actions'
 import { t } from '../i18n'
 import { useChatFiles } from './ChatContextMenu'
@@ -32,15 +32,13 @@ export function ReferenceIcon({ target }: { target: ChatReferenceTarget }) {
 }
 
 // What a plugin gave a message as pasted text (a picked `@` item, or context it added), as the chip
-// says it: the item's title with the plugin's name; added context worded as such.
+// says it: the item's title with the plugin's name; added context and memories worded as such.
 function useOriginText(target: ChatReferenceTarget): { label: string; plugin: string; hint: string } | null {
   const origin = target.kind === 'file' ? target.pasted?.origin : undefined
-  const name = useCore((state) => {
-    const plugin = origin ? state.plugins?.find((each) => each.id === origin.plugin) : undefined
-    return plugin ? pluginName(plugin) : origin?.plugin ?? ''
-  })
+  const plugin = useCore((state) => origin ? state.plugins?.find((each) => each.id === origin.plugin) : undefined)
+  const name = plugin ? pluginName(plugin) : origin?.plugin ?? ''
   if (!origin) return null
-  const label = origin.context ? t('PluginMention.contextChip', { plugin: name, title: origin.title }) : origin.title
+  const label = origin.memory ? memoryChipText(origin.title, plugin) : origin.context ? t('PluginMention.contextChip', { plugin: name, title: origin.title }) : origin.title
   return { label, plugin: name, hint: origin.context ? label : t('PluginMention.chipHint', { plugin: name, title: origin.title }) }
 }
 

@@ -27,6 +27,7 @@ it('keeps where a plugin\'s pasted text came from, and reads one without as befo
   const origin = { plugin: 'acme.tracker', title: 'ABC-1 Login fails', source: 'issues', item: 'ABC-1', url: 'https://tracker.test/ABC-1' }
   expect(ChatReferenceTarget.parse({ ...pasted, pasted: { lines: 3, origin } })).toEqual({ ...pasted, pasted: { lines: 3, origin } })
   expect(ChatReferenceTarget.parse({ ...pasted, pasted: { lines: 3, origin: { plugin: 'acme.tracker', title: 'Context', context: true } } })).toMatchObject({ pasted: { origin: { context: true } } })
+  expect(ChatReferenceTarget.parse({ ...pasted, pasted: { lines: 3, origin: { plugin: 'acme.mem', title: 'Mem0', context: true, memory: true } } })).toMatchObject({ pasted: { origin: { context: true, memory: true } } })
   // One a later version writes differently costs the origin, not the reference.
   expect(ChatReferenceTarget.parse({ ...pasted, pasted: { lines: 3, origin: { plugin: 'acme.tracker', title: 'x', url: 'file:///etc' } } })).toEqual(pasted)
 })

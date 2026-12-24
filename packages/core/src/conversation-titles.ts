@@ -1,4 +1,5 @@
 import { isHelper, type ChatItem, type Conversation, type ConversationMessage, type TitleNaming } from '@antumi/protocol'
+import { withoutMemoryBlock } from './added-block'
 import type { ConversationStore } from './conversation-store'
 
 export type TitleGenerator = (conversation: Conversation, prompt: string) => Promise<string>
@@ -13,7 +14,7 @@ export function cleanConversationTitle(text: string): string | null {
 
 export function conversationTitlePrompt(messages: readonly Pick<ConversationMessage, 'role' | 'text'>[], latest: boolean): string {
   const round = messages.filter((message) => message.role === 'user' || message.role === 'assistant')
-    .slice(-8).map((message) => ({ role: message.role, text: message.text.slice(0, 4000) }))
+    .slice(-8).map((message) => ({ role: message.role, text: (message.role === 'user' ? withoutMemoryBlock(message.text) : message.text).slice(0, 4000) }))
   return [
     `请将以下${latest ? '最新一轮' : '第一轮'}对话概括成一个便于查找的会话标题。`,
     '标题应概括用户想解决的具体问题或工作主题，使用用户的语言，保留必要的项目名、技术名或工单号。',

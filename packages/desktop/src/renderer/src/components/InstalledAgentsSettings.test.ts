@@ -6,6 +6,7 @@ import type { CoreState } from '../core-store'
 import { useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
+import { SettingsUpdateCount } from './SettingsUpdateCount'
 import { clearDraftModelChoice, InstalledAgentsSettings, RunSettingsDialog } from './InstalledAgentsSettings'
 import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
 import { DEFAULT_HOST_PREFERENCES, useHostPreferences } from '../host-preferences'
@@ -221,6 +222,37 @@ describe('InstalledAgentsSettings', () => {
     expect(running).toContain('停止升级')
     expect(running).not.toContain('>升级<')
     expect(running).toContain('>已就绪<')
+  })
+
+  it('counts a shared CLI once and keeps its upgrade action on an enabled row', () => {
+    const path = '/bin/codebuddy'
+    const environment: Environment = { checks: [
+      { tool: 'codebuddy', status: 'ok', signedIn: true, version: '1.0.0', path },
+      { tool: 'workbuddy', status: 'ok', signedIn: true, version: '1.0.0', path }
+    ], checkedAt: 0, searchPath: [] }
+    const cli = (agent: AgentKind): AgentCliStatus => ({ ...initialAgentCliStatus(agent), path, canUpgrade: true,
+      channel: 'npm', availability: 'available', currentVersion: '1.0.0', latestVersion: '2.0.0', checkedAt: 1 })
+    testCore.setState({ environment, rpc: connection(['agent-cli-maintenance']), agentCli: { workbuddy: cli('workbuddy'), codebuddy: cli('codebuddy') } })
+    const html = render()
+    expect(html).toContain('1 个可更新')
+    expect(html.split('>升级<').length - 1).toBe(1)
+    expect(renderToStaticMarkup(createElement(SettingsUpdateCount, { section: 'agents' }))).toContain('>1<')
+    useHostPreferences.of(TEST_HOST).setState({ disabledAgents: ['codebuddy'] })
+    expect(render()).toContain('随 WorkBuddy 一起升级')
+  })
+
+  it('marks a failed upgrade of a shared CLI only on the row that can try it again', () => {
+    const path = '/bin/codebuddy'
+    const environment: Environment = { checks: [
+      { tool: 'codebuddy', status: 'ok', signedIn: true, version: '1.0.0', path },
+      { tool: 'workbuddy', status: 'ok', signedIn: true, version: '1.0.0', path }
+    ], checkedAt: 0, searchPath: [] }
+    const failed = (agent: AgentKind): AgentCliStatus => ({ ...initialAgentCliStatus(agent), path, canUpgrade: true, channel: 'npm',
+      availability: 'available', currentVersion: '1.0.0', latestVersion: '2.0.0', checkedAt: 1, phase: 'error', error: 'agent-cli-active' })
+    testCore.setState({ environment, rpc: connection(['agent-cli-maintenance']), agentCli: { codebuddy: failed('codebuddy'), workbuddy: failed('workbuddy') } })
+    const html = render()
+    expect(html.split('data-level="danger"').length - 1).toBe(1)
+    expect(html).toContain('随 CodeBuddy 一起升级')
   })
 
   it('names what an agent needs in a short status and keeps the full sentence in its folded part', () => {

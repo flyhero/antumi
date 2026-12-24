@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatReference } from '@antumi/protocol'
+import type { ChatReference } from './chat-reference'
 import { withoutAddedContext } from './added-context'
 
 const file = (start: number, end: number, context: boolean): ChatReference => ({

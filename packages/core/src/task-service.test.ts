@@ -12,6 +12,7 @@ import { AgentRunStore } from './agent-run-store'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { codex } from './agents/codex/codex-adapter'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -116,6 +117,21 @@ describe('TaskService', () => {
       expect(git(repo, 'branch', '--show-current')).toBe(branch)
       expect(git(repo, 'status', '--porcelain')).toBe('')
     } finally { fixes.close() }
+  })
+
+  it.each([
+    ['one the user or a schedule starts', true, false, [[REMEMBERED]]],
+    ['a start nobody asked it for', false, false, [[]]],
+    ['a task whose outcome goes to others', true, true, [[]]]
+  ])('opens %s with what the memory store has on the task, where it should', async (_name, recall, outside, expected) => {
+    const store2 = memoryFixture({ conversation: (id) => conversations.get(id), outsideTask: () => outside })
+    service.setMemory(store2.additions)
+    const task = service.create({ title: 'Dark mode', details: 'Follow the system', repos: [initRepo(`memory-${String(recall)}-${String(outside)}`)], agent: 'claude' })
+    const started = await service.start(task.id, true, undefined, { permissionMode: 'bypass', recall })
+    expect(memoriesIn(conversations.chatPage(started.conversationId!).items)).toEqual(expected)
+    expect(store2.asked()).toEqual(expected[0]!.length ? ['Dark mode\n\nFollow the system'] : [])
+    // How it was started is not part of how it launches.
+    expect(service.get(task.id).launch).not.toHaveProperty('recall')
   })
 
   it('writes a creation link with the task, and makes no task when the link refuses', () => {

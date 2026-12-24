@@ -5,6 +5,8 @@ import type { PluginOrigins } from './plugin-origins'
 import { pluginPageEventMethods } from './plugin-page-events'
 import type { PluginCheckins } from './plugin-checkins'
 import type { PluginBeforeTool } from './plugin-before-tool'
+import type { MessageAdditions } from './message-additions'
+import type { PluginMemory } from './plugin-memory'
 import type { PluginPromptContext } from './plugin-prompt-context'
 import type { PluginQuotas } from './plugin-quotas'
 import type { PluginService } from './plugin-service'
@@ -28,6 +30,10 @@ export type PluginRpcParts = {
   pages?: Pick<PluginEvents, 'subscribePage' | 'unsubscribePage' | 'dropClient'>
   // Context plugins add to a message a person sends (feature plugin-prompt-context).
   promptContext?: Pick<PluginPromptContext, 'prepare'>
+  // The plugin that is the memory store (feature plugin-memory).
+  memory?: Pick<PluginMemory, 'recall' | 'said' | 'active' | 'servesOthers'>
+  // What both put after a message, in one line per conversation with what services send agents.
+  additions?: MessageAdditions
   // Plugins asked before an agent acts (feature plugin-before-tool), which ConversationService does.
   beforeTool?: PluginBeforeTool
   // The tools plugins give agents (feature plugin-tools).
@@ -47,6 +53,7 @@ export function pluginFeatureReady(feature: string, plugins: PluginService | und
     (feature !== 'plugin-mentions' || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-tools' || Boolean(plugins?.hostReady() && parts?.tools)) &&
     (feature !== 'plugin-before-tool' || Boolean(plugins?.hostReady() && parts?.beforeTool)) &&
+    (feature !== 'plugin-memory' || Boolean(plugins?.hostReady() && parts?.memory)) &&
     (feature !== 'plugin-prompt-context' || Boolean(plugins?.hostReady() && parts?.promptContext))
 }
 
@@ -76,7 +83,11 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
     'plugins.market': ({ refresh }) => pluginService().market(refresh),
     'plugins.installMarket': ({ id, acceptAccess, approval }) => pluginService().installMarket(id, acceptAccess, approval),
-    'plugins.list': (_params, connection) => pluginService().list().map((info) => pluginInfoFor(connection, info)),
+    'plugins.list': ({ language }, connection) => {
+      const listed = pluginService().list()
+      pluginService().rememberLanguage(language)
+      return listed.map((info) => pluginInfoFor(connection, info))
+    },
     'plugins.state': () => pluginService().state(),
     'plugins.runs': ({ id }) => pluginService().runs(id),
     'plugins.setAllOff': ({ off }) => pluginService().setAllOff(off),
@@ -85,11 +96,15 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.inspect': ({ source }) => pluginService().inspect(source),
     'plugins.githubPackages': ({ repository }) => pluginService().githubPackages(repository),
     'plugins.update': ({ id, acceptAccess, approval }) => pluginService().update(id, acceptAccess, approval),
-    'plugins.setEnabled': async ({ id, enabled }, connection) => pluginInfoFor(connection, await pluginService().setEnabled(id, enabled)),
+    'plugins.setEnabled': async ({ id, enabled }, connection) => {
+      const { turnedOff, ...info } = await pluginService().setEnabled(id, enabled)
+      return { ...pluginInfoFor(connection, info), ...(turnedOff ? { turnedOff } : {}) }
+    },
     'plugins.installDev': ({ path }) => pluginService().installDev(path),
     'plugins.inspectDev': ({ path }) => pluginService().inspectDev(path),
     'plugins.resumeEvents': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeEvents(id)),
     'plugins.resumePromptContext': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumePromptContext(id)),
+    'plugins.resumeMemory': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeMemory(id)),
     'plugins.resumeBeforeTool': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeBeforeTool(id)),
     'plugins.reloadDev': ({ id }) => pluginService().reloadDev(id),
     'plugins.inspectVersion': ({ id, version }) => pluginService().inspectVersion(id, version),

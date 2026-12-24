@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, Squad, SquadRun, Task, createRpcClient, squadTakesMode, startModes, type ChatPermissionMode, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { AgentProfile, Squad, SquadFields, SquadRun, Task, createRpcClient, squadTakesMode, startModes, type ChatPermissionMode, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { actionableItems, attentionCount, noticesBetween } from './attention'
 import { openAttentionItem, openConversationTarget } from './core-store'
 import { selectSquad, useWindow } from './window-store'
@@ -8,7 +8,7 @@ import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMod
 import { getLocale, setLocale } from './i18n'
 import { reasonText } from './labels'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
-import { SquadsEntry, SquadsView } from './components/Squads'
+import { SquadsEntry, SquadsView, squadProblemText } from './components/Squads'
 import { useConfirmDialog } from './confirm-dialog'
 import { grantBypass, SquadWorkPanel } from './components/SquadWorkPanel'
 import { squadMemberModeSwitchable } from './components/ChatOptionsBar'
@@ -93,6 +93,32 @@ describe('squad member settings', () => {
       expect(squadReadOnlyIssueText(issue)).toContain('只读成员「Review」使用的 Gemini CLI')
       setLocale('en')
       expect(squadReadOnlyIssueText(issue)).toContain('Read-only member Review uses Gemini CLI')
+    } finally { setLocale(previous) }
+  })
+
+  it('distinguishes empty team names, empty member names, and too few members in validation messages', () => {
+    const previous = getLocale()
+    const [lead, dev] = members(['claude'])
+    if (!lead || !dev) throw new Error('the prefilled roster needs members')
+    const problemOf = (fields: SquadFields) => {
+      const parsed = SquadFields.safeParse(fields)
+      if (parsed.success) throw new Error('expected validation failure')
+      return squadProblemText(parsed.error.issues[0])
+    }
+    try {
+      setLocale('zh-CN')
+      expect(problemOf({ name: '   ', members: [lead, dev], leaderId: lead.id })).toBe('请填写团队名称')
+      expect(problemOf({ name: 'Delivery', members: [lead], leaderId: lead.id })).toBe('团队至少要有队长和一名成员')
+      expect(problemOf({ name: 'Delivery', members: [lead, { ...dev, name: '   ' }], leaderId: lead.id })).toBe('请填写成员名称')
+      expect(problemOf({ name: 'Delivery', members: [lead, { ...dev, name: lead.name }], leaderId: lead.id })).toBe('成员标识和名称不能重复')
+      expect(squadProblemText(undefined)).toBe('请检查团队配置')
+
+      setLocale('en')
+      expect(problemOf({ name: '', members: [lead, dev], leaderId: lead.id })).toBe('Enter a team name')
+      expect(problemOf({ name: 'Delivery', members: [lead], leaderId: lead.id })).toBe('A team needs a leader and at least one member')
+      expect(problemOf({ name: 'Delivery', members: [lead, { ...dev, name: '' }], leaderId: lead.id })).toBe('Enter a member name')
+      expect(problemOf({ name: 'Delivery', members: [lead, { ...dev, name: lead.name }], leaderId: lead.id })).toBe('Member IDs and names must be unique')
+      expect(squadProblemText(undefined)).toBe('Check team configuration')
     } finally { setLocale(previous) }
   })
 })

@@ -594,6 +594,8 @@
     "whatThisSquadDoesShownInTheSquad": "O que esta equipe faz; mostrado na lista da equipe",
     "backToSquad": "Voltar para “{name}”",
     "needTwoMembers": "Uma equipe precisa de um líder e pelo menos um membro",
+    "nameRequired": "Insira um nome para a equipe",
+    "memberNameRequired": "Insira um nome para o membro",
     "discardUnsaved": "{name} tem alterações ainda não salvas, porque não é possível acessar {host}. Descartá-las?",
     "autosaved": "Salvo automaticamente",
     "notSaved": "Ainda não salvo: {message}",
@@ -3450,6 +3452,7 @@
     "state.failed": "Não concluído"
   },
   "agentCli": {
+    "sharedUpdate": "Atualiza junto com {agent}",
     "targetNotReached": "A versão mudou, mas não atingiu a meta. Revise a saída e verifique novamente.",
     "checking": "Verificando a versão CLI…",
     "channelNative": "Instalador oficial",
@@ -8418,6 +8421,7 @@
     "invalidValue": "Este valor não é válido",
     "secretSet": "Definir",
     "secretWillClear": "Limpo quando você salva",
+    "secretRebound": "{name} foi alterado. O valor salvo é apagado ao salvar e nunca é usado com o novo. Preencha de novo se for necessário.",
     "secretPlaceholder": "Insira um valor",
     "replace": "Substituir",
     "clear": "Claro",
@@ -8477,6 +8481,8 @@
     "quota": "Ler cota",
     "checkinInspect": "Consultar check-in",
     "checkinClaim": "Fazer check-in",
+    "memoryRecall": "Busca na memória",
+    "memoryRemember": "Gravação na memória",
     "context": "Contexto da mensagem",
     "handshake": "Verificação de carregamento",
     "login": "Login",
@@ -8574,6 +8580,8 @@
   },
   "PluginMention": {
     "contextChip": "Contexto adicionado por {plugin}: {title}",
+    "memoryChip": "Memória {label}",
+    "memoryChipTitled": "Memória {label}: {title}",
     "chipHint": "{plugin}: {title}",
     "chipMenu": "Referência de plug-in",
     "openInBrowser": "Abra no navegador integrado",
@@ -8592,6 +8600,16 @@
     "when": "Quando você envia uma mensagem {condition}, ela adiciona contexto ({label})",
     "paused": "Adicionado contexto pausado: falhou várias vezes seguidas, então Antumi parou de perguntar. Último erro: {error}",
     "resumed": "Contexto adicionado retomado"
+  },
+  "PluginMemory": {
+    "mark": "Memória",
+    "when": "Consultado antes de cada mensagem que você envia, e anexa o que lembra ({label})",
+    "whenRemembering": "Consultado antes de cada mensagem que você envia, anexa o que lembra e depois recebe a mensagem para guardar ({label})",
+    "turnsOff": "Só uma memória pode ficar ativa: ativar esta desativa “{name}”.",
+    "switched": "Plugin ativado e “{name}” desativado",
+    "nameWithId": "{name} ({id})",
+    "paused": "Memória pausada: falhou várias vezes seguidas, então o Antumi parou de consultá-la. Último erro: {error}",
+    "resumed": "Memória retomada"
   },
   "PluginBeforeTool": {
     "when": "Consultado antes de um agente {actions}, e pode impedir ({label})",

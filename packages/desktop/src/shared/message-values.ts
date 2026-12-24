@@ -581,6 +581,8 @@ export interface MessageValues {
   "Squads.whatThisSquadDoesShownInTheSquad": NoValues
   "Squads.backToSquad": { name: unknown }
   "Squads.needTwoMembers": NoValues
+  "Squads.nameRequired": NoValues
+  "Squads.memberNameRequired": NoValues
   "Squads.discardUnsaved": { name: unknown; host: unknown }
   "Squads.autosaved": NoValues
   "Squads.notSaved": { message: unknown }
@@ -3283,6 +3285,7 @@ export interface MessageValues {
   "UsageAnalytics.state.pending": NoValues
   "UsageAnalytics.state.completed": NoValues
   "UsageAnalytics.state.failed": NoValues
+  "agentCli.sharedUpdate": { agent: unknown }
   "agentCli.targetNotReached": NoValues
   "agentCli.checking": NoValues
   "agentCli.channelNative": NoValues
@@ -7741,6 +7744,7 @@ export interface MessageValues {
   "PluginSettingsForm.invalidValue": NoValues
   "PluginSettingsForm.secretSet": NoValues
   "PluginSettingsForm.secretWillClear": NoValues
+  "PluginSettingsForm.secretRebound": { name: unknown }
   "PluginSettingsForm.secretPlaceholder": NoValues
   "PluginSettingsForm.replace": NoValues
   "PluginSettingsForm.clear": NoValues
@@ -7796,6 +7800,8 @@ export interface MessageValues {
   "PluginRuns.quota": NoValues
   "PluginRuns.checkinInspect": NoValues
   "PluginRuns.checkinClaim": NoValues
+  "PluginRuns.memoryRecall": NoValues
+  "PluginRuns.memoryRemember": NoValues
   "PluginRuns.context": NoValues
   "PluginRuns.handshake": NoValues
   "PluginRuns.login": NoValues
@@ -7879,6 +7885,8 @@ export interface MessageValues {
   "PluginLooks.refusedPalette": { plugin: unknown; path: unknown; reason: unknown }
   "PluginLooks.refusedTheme": { plugin: unknown; path: unknown; reason: unknown }
   "PluginMention.contextChip": { plugin: unknown; title: unknown }
+  "PluginMention.memoryChip": { label: unknown }
+  "PluginMention.memoryChipTitled": { label: unknown; title: unknown }
   "PluginMention.chipHint": { plugin: unknown; title: unknown }
   "PluginMention.chipMenu": NoValues
   "PluginMention.openInBrowser": NoValues
@@ -7895,6 +7903,14 @@ export interface MessageValues {
   "PluginPromptContext.when": { condition: unknown; label: unknown }
   "PluginPromptContext.paused": { error: unknown }
   "PluginPromptContext.resumed": NoValues
+  "PluginMemory.mark": NoValues
+  "PluginMemory.when": { label: unknown }
+  "PluginMemory.whenRemembering": { label: unknown }
+  "PluginMemory.turnsOff": { name: unknown }
+  "PluginMemory.switched": { name: unknown }
+  "PluginMemory.nameWithId": { name: unknown; id: unknown }
+  "PluginMemory.paused": { error: unknown }
+  "PluginMemory.resumed": NoValues
   "PluginBeforeTool.when": { actions: unknown; label: unknown }
   "PluginBeforeTool.whenMatching": { actions: unknown; condition: unknown; label: unknown }
   "PluginBeforeTool.command": NoValues

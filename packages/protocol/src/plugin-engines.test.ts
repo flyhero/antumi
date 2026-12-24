@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { PluginManifest } from './plugin'
+import { PLUGIN_ENGINE_FLOORS, unmetEngineFloor } from './plugin-engines'
+
+const setting = (extra: Record<string, unknown>) => ({ key: 'server', type: 'url', label: 'Server', required: false, ...extra })
+const token = { key: 'token', type: 'secret', label: 'Token', required: true, requiredUnless: 'server' }
+const quota = { quotas: [{ id: 'plan', title: 'Plan' }] }
+const checkins = [{ id: 'daily', target: { quota: 'plan' }, timeZone: 'UTC' }]
+const problems = (antumi: string, contributes: Record<string, unknown>) => {
+  const result = PluginManifest.safeParse({ id: 'demo.plugin', version: '1.0.0', engines: { antumi }, entry: { runtime: 'node', main: 'main.mjs' }, contributes, access: { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] } })
+  return result.success ? [] : result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+}
+
+describe('what a plugin declares only from a certain Antumi on', () => {
+  it.each([
+    ['a memory store', { memory: { label: 'Mem0' } }],
+    ['bindsCredential', { ...quota, settings: [setting({ bindsCredential: true })] }],
+    ['bindsCredential', { ...quota, settings: [setting({ bindsCredential: false })] }],
+    ['requiredUnless', { ...quota, settings: [setting({}), token] }]
+  ])('needs every range to start there: %s', (name, contributes) => {
+    for (const range of ['>=0.23.4-beta.4', '>=0.23.4-beta.4 <1.0.0', '>=0.23.4', '>=0.23.4-beta.4 <0.24.0 || >=0.25.0']) expect([range, problems(range, contributes)]).toEqual([range, []])
+    for (const range of ['*', '>=0.23.4-beta.3', '^0.23.4', '>=0.24.0 || >=0.23.4-beta.3', '<1.0.0']) expect([range, problems(range, contributes)]).toEqual([range, [expect.stringMatching(new RegExp(`^engines\\.antumi: .*${name}.*>=0\\.23\\.4-beta\\.4`))]])
+  })
+
+  it('leaves other declarations to any range', () => {
+    expect(problems('*', { ...quota, settings: [setting({}), { ...token, requiredUnless: undefined }] })).toEqual([])
+    expect(unmetEngineFloor(undefined, '*')).toBeNull()
+  })
+
+  it('names the highest one first, so that meeting it meets the others', () => {
+    const all = { ...quota, checkins, memory: { label: 'Mem0' }, settings: [setting({ bindsCredential: true }), token] }
+    expect(PLUGIN_ENGINE_FLOORS.every(({ declared }) => declared(all))).toBe(true)
+    expect(unmetEngineFloor(all, '*')?.id).toBe('memory')
+    expect(unmetEngineFloor(all, '>=0.23.4-beta.3')?.id).toBe('memory')
+    expect(unmetEngineFloor(all, '>=0.23.4-beta.4')).toBeNull()
+    expect(unmetEngineFloor({ ...quota, checkins }, '*')?.id).toBe('checkins')
+  })
+})

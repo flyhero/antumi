@@ -223,6 +223,25 @@ it('takes `@` sources and prompt context on a plugin with an entry, prompt conte
   expect(PluginManifest.parse(old)).toEqual(old)
 })
 
+it('takes a memory store, which needs an entry and both conversation scopes', () => {
+  const memory = { label: '记忆', translations: { en: { label: 'Memory' } }, remember: true }
+  const access = { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
+  const only = { ...manifest, engines: { antumi: '>=0.23.4-beta.4' }, contributes: { memory }, access }
+  expect(PluginManifest.parse(only).contributes).toMatchObject({ memory })
+  const problems = (fields: Record<string, unknown>) => {
+    const result = PluginManifest.safeParse({ ...only, ...fields })
+    return result.success ? [] : result.error.issues.map((issue) => issue.message)
+  }
+  expect(problems({ access: { antumi: [{ scope: 'conversations:send' }] } })).toEqual(['memory needs conversations:content in access.antumi'])
+  expect(problems({ access: undefined })).toHaveLength(2)
+  expect(problems({ entry: undefined })).toEqual([expect.stringContaining('need an entry')])
+  expect(problems({ contributes: { memory: { label: 'x'.repeat(65) } } })).not.toEqual([])
+  const base = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
+  expect(PluginInfo.parse({ ...base, memory, memoryTurnsOff: 'a.other', memoryPaused: { error: 'broke', at: 1 } })).toMatchObject({ memory, memoryTurnsOff: 'a.other', memoryPaused: { error: 'broke', at: 1 } })
+  // One a newer core writes differently costs the field, not the listing.
+  expect(PluginInfo.parse({ ...base, memory: { label: 1 } }).memory).toBeUndefined()
+})
+
 it('lists a plugin\'s `@` sources and prompt context, leaving out what a client cannot read rather than the plugin', () => {
   const base = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
   const info = PluginInfo.parse({ ...base, mentions: [{ id: 'issues', label: 'Issues' }, { id: 'Bad Id', label: 'x' }], promptContext: { label: 'Keys', match: { pattern: '(?<=newer)syntax' } }, promptContextPaused: { error: 'broke', at: 1 } })

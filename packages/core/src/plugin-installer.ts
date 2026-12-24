@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginSwitched, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
 import { renameWhenFree } from './patient-rename'
 import type { PluginData } from './plugin-data'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
@@ -307,19 +307,19 @@ export class PluginInstaller {
     return { ...origin, tag: undefined }
   }
 
-  setEnabled(id: string, enabled: boolean): Promise<PluginInfo> {
+  // turnedOff: the other memory store that went off for this one.
+  setEnabled(id: string, enabled: boolean): Promise<PluginSwitched> {
     return this.registry.serialize(async () => {
       const record = this.registry.record(id)
+      const switched = (turnedOff: string | undefined): PluginSwitched => ({ ...this.listing.info(id), ...(turnedOff ? { turnedOff } : {}) })
       // Turning one off is always allowed; running the author's files again needs the switch.
       if (record.dev && enabled) this.requireDevMode()
       const candidate = enabled ? await this.registry.prepare(this.registry.directoryOf(record), false, record.dev ? undefined : record.manifest) : undefined
       if (record.dev) {
         if (candidate && candidate.manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${id} 不一致`)
-        await this.registry.activate({ ...record, enabled, manifest: candidate?.manifest ?? record.manifest }, candidate)
-        return this.listing.info(id)
+        return switched(await this.registry.activate({ ...record, enabled, manifest: candidate?.manifest ?? record.manifest }, candidate, candidate, enabled))
       }
-      await this.registry.activate({ ...record, enabled }, candidate)
-      return this.listing.info(id)
+      return switched(await this.registry.activate({ ...record, enabled }, candidate, candidate, enabled))
     })
   }
 

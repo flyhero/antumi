@@ -1,6 +1,7 @@
-import { validChatReferences, type ChatReference } from '@antumi/protocol'
+import { validChatReferences, type ChatReference } from './chat-reference'
 
-const isAddedContext = (reference: ChatReference) => reference.target.kind === 'file' && reference.target.pasted?.origin?.context === true
+// Text a plugin gave and core put after the user's: context, or what a memory store remembers.
+export const isAddedContext = (reference: ChatReference): boolean => reference.target.kind === 'file' && reference.target.pasted?.origin?.context === true
 
 // A sent message as the person wrote it: what plugins added after their text (core's pasted-text
 // references with origin context, each after a blank line) cut out, and the other references

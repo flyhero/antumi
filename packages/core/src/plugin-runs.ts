@@ -15,7 +15,7 @@ const MASK = '•••'
 const NAMES: { [M in PluginMethod]: (params: PluginParams<M>) => string | undefined } = {
   page: (params) => params.method, command: (params) => params.id, view: (params) => params.id, schedule: (params) => params.id, quota: (params) => params.id, checkinInspect: (params) => params.id, checkinClaim: (params) => params.id,
   event: (params) => [...new Set(params.events.map((event) => event.name))].join(', '), mention: (params) => params.source,
-  tool: (params) => params.name, beforeTool: (params) => params.tool, context: () => undefined, handshake: () => undefined,
+  tool: (params) => params.name, beforeTool: (params) => params.tool, context: () => undefined, memoryRecall: () => undefined, memoryRemember: () => undefined, handshake: () => undefined,
   envCredential: (params) => params.source, normalizeSettings: (params) => params.source, normalizeKey: (params) => params.source, login: (params) => params.source,
   list: (params) => params.source, fetch: (params) => params.source, comments: (params) => params.source, image: (params) => params.source,
   transitions: (params) => params.source, transition: (params) => params.source, comment: (params) => params.source

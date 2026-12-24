@@ -9,6 +9,10 @@ export const PLUGIN_RATE_LIMITS = {
   message: 30,
   // Context added to messages people send: ordinary use matches many an hour, and it costs no one's quota.
   promptContext: 120,
+  // The memory store asked about, and handed, each message the user sends: more than anyone types,
+  // so it only stops a client gone wrong.
+  memoryRecall: 600,
+  memoryRemember: 600,
   // Asked before agents act: one every two seconds, hour round, holds several agents hard at work.
   // Past it calls go on unasked, so it only stops a match so broad it would keep the machine busy.
   beforeTool: 1800,

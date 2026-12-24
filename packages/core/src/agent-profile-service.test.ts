@@ -10,6 +10,7 @@ import { agentCallOpen, agentUpdateMessage, delegationWritingMessage, rpcSchemas
 import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { BACKGROUND_WAIT_MS } from './background-work'
 import { AgentProfileStore } from './agent-profile-store'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AgentMemoryStore } from './agent-memory-store'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
@@ -2086,6 +2087,35 @@ describe('reusable agent roles and delegated work', () => {
       complete(child.sessionId!, 'Reviewed the module and the migration')
       await waitFor(() => store.call(call.id).delivered)
       expect(store.call(call.id)).toMatchObject({ state: 'completed', result: 'Reviewed the module and the migration' })
+    })
+
+    it('gives a member what the memory store has on its work and on what its caller adds, and nothing beneath an outsider\'s conversation', async () => {
+      let outsider = false
+      const store2 = memoryFixture({ conversation: (id) => ({ ...chats.get(id), ...(outsider && id === parentId ? { autoInvestigationId: 'a' } : {}) }) })
+      profiles.setMemory(store2.additions)
+      const call = await profiles.dispatch(parentId, reviewer.id, 'Review the module')
+      await waitFor(() => store.call(call.id).state === 'running')
+      await profiles.steer(parentId, call.id, 'Look at the tests too')
+      expect(store2.asked()).toEqual(['Review the module', 'Look at the tests too'])
+      expect(memoriesIn(chats.chatPage(call.conversationId).items)).toEqual([[REMEMBERED], [REMEMBERED]])
+      await profiles.redirect(parentId, call.id, 'Now the docs')
+      await waitFor(() => store.call(call.id).state === 'running')
+      expect(store2.asked().at(-1)).toBe('Now the docs\n\nReview the module')
+      outsider = true
+      const other = await profiles.dispatch(parentId, reviewer.id, 'Review again')
+      await waitFor(() => store.call(other.id).state === 'running')
+      expect(memoriesIn(chats.chatPage(other.conversationId).items)).toEqual([[]])
+      expect(store2.asked()).toHaveLength(3)
+      expect(store2.remember).not.toHaveBeenCalled()
+    })
+
+    it('dispatches all the same when the memory store fails', async () => {
+      const broken = memoryFixture({ conversation: (id) => chats.get(id) })
+      broken.recall.mockRejectedValue(new Error('down'))
+      profiles.setMemory(broken.additions)
+      const call = await profiles.dispatch(parentId, reviewer.id, 'Review the module')
+      await waitFor(() => store.call(call.id).state === 'running')
+      expect(memoriesIn(chats.chatPage(call.conversationId).items)).toEqual([[]])
     })
 
     it('takes the caller passing a word on to its own member at work, and to no other', async () => {

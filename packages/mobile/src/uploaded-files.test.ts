@@ -26,6 +26,14 @@ describe('uploaded files in a message', () => {
     expect(textWithoutUploadedFiles(message.text, message.references)).toBe('')
   })
 
+  it('shows the message without what plugins added after it', () => {
+    const file = appendUploadedFiles('看看附件', [report], 'claude')
+    const text = `${file.text}\n\n（记忆库…）`
+    const added = { start: file.text.length + 2, end: text.length, target: { kind: 'file' as const, path: '/m.txt', relative: null, pasted: { lines: 1, origin: { plugin: 'acme.mem', title: 'Mem0', context: true as const } } } }
+    expect(textWithoutUploadedFiles(text, [...file.references, added])).toBe('看看附件')
+    expect(uploadedFiles([...file.references, added])).toEqual([report])
+  })
+
   it('removes only the appended file block, leaving earlier text offsets untouched', () => {
     const text = '看 @a.ts\n\n文件在这里'
     const message = appendUploadedFiles(text, [report], 'codex')

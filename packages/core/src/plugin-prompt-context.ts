@@ -1,7 +1,8 @@
 import {
-  isLocked, promptMatcher, promptMatches, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_MATCH_CHARS,
+  isAddedContext, isLocked, promptMatcher, promptMatches, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_MATCH_CHARS,
   type ChatReference, type PluginPromptContextAnswer, type PromptMatcher
 } from '@antumi/protocol'
+import { inHeader, withoutEnd } from './added-block'
 import { EventBreaker } from './plugin-event-queue'
 import { PluginNeverRan } from './plugin-process-slots'
 import { pluginContextBlocker, type PluginSendTarget } from './plugin-conversations'
@@ -14,6 +15,7 @@ export const MAX_PROMPT_CONTEXT_PLUGINS = 3
 const REMEMBERED_SENDS = 64
 // An agent's slash command takes the rest of the message as its arguments: nothing is added to one.
 const SLASH_COMMAND = /^\/[A-Za-z][\w:.-]*(?:\s|$)/
+export const isSlashCommand = (text: string): boolean => SLASH_COMMAND.test(text)
 
 export type PromptContextDeps = {
   targets(): PluginPromptContextTarget[]
@@ -33,21 +35,11 @@ export type PromptAddition = { text: string; references: ChatReference[] }
 type Entry = PluginPromptContextTarget & { matcher: PromptMatcher }
 
 const END = '补充的上下文到此为止。）'
-// Until none is left: taking one out may join the text around it into another.
-function withoutEnd(text: string): string {
-  let rest = text
-  while (rest.includes(END)) rest = rest.replaceAll(END, '')
-  return rest
-}
-// A name or title in the block's first line: on that line, inside its 「」, with no end of its own.
-function inHeader(text: string): string {
-  return withoutEnd(text.replace(/[「」]/g, '')).replace(/\s+/g, ' ').trim()
-}
 // What the agent reads of one plugin's context: delimited, said to be Antumi's and not the user's.
 // Nothing the plugin gives (its name, the title, the text) can close the block early.
 export function promptContextBlock(plugin: string, title: string | undefined, text: string): string {
-  const heading = title ? inHeader(title) : ''
-  return `（插件「${inHeader(plugin)}」补充的上下文${heading ? `「${heading}」` : ''}，由 Antumi 附上，不是用户说的话：\n${withoutEnd(text)}\n${END}`
+  const heading = title ? inHeader(title, END) : ''
+  return `（插件「${inHeader(plugin, END)}」补充的上下文${heading ? `「${heading}」` : ''}，由 Antumi 附上，不是用户说的话：\n${withoutEnd(text, END)}\n${END}`
 }
 
 // The user's message with what was added after it, their own text and references as they were.
@@ -101,7 +93,7 @@ export class PluginPromptContext {
     const key = ref === undefined ? null : `${conversationId}\n${ref}`
     const earlier = key === null ? undefined : this.recent.get(key)
     if (earlier) return earlier
-    if (SLASH_COMMAND.test(text) || references?.some((reference) => reference.target.kind === 'file' && reference.target.pasted?.origin?.context)) return null
+    if (isSlashCommand(text) || references?.some(isAddedContext)) return null
     const head = text.length > PROMPT_MATCH_CHARS ? text.slice(0, PROMPT_MATCH_CHARS) : text
     let lowered: string | undefined
     const lower = () => (lowered ??= head.toLowerCase())

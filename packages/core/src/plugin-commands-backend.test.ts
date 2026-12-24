@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PluginCommandArgs, PluginManifest, resolveUiLocale, type PluginInfo, type UiLocale } from '@antumi/protocol'
+import { pluginRpcHandlers } from './plugin-rpc-handlers'
 import { backendService, pluginFixture } from './plugin-fixtures'
 
 const ACCESS = { antumi: [{ scope: 'tasks:read' }] }
@@ -54,6 +55,17 @@ describe('running a plugin command through a real plugin process', () => {
     await backend.plugins.deliverSchedule(info.id, 'tock')
     const locales = (await log(info.id)).map((call) => call.params.context.locale)
     expect(locales).toEqual([seen, seen, seen])
+  })
+
+  it('takes the language from a client that lists the plugins, and from the next one it names', async () => {
+    const info = await install('acme.cmd', { features: ['command', 'schedule'] })
+    const list = pluginRpcHandlers(backend.plugins, undefined)['plugins.list']
+    const connection = { reads: new Set<string>() } as never
+    for (const language of ['zh-CN', undefined, 'pt-BR']) {
+      expect(await list({ language }, connection)).toHaveLength(1)
+      await backend.plugins.deliverSchedule(info.id, 'tick')
+    }
+    expect((await log(info.id)).map((call) => call.params.context.language)).toEqual(['zh-CN', 'zh-CN', 'pt-BR'])
   })
 
   it('gives a plugin any interface language a client runs in beside its Chinese or English, which older SDKs and cores read', async () => {

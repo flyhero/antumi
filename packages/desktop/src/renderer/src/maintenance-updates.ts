@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import type { AgentCliStatus, AgentKind, RpcConnection } from '@antumi/protocol'
+import { AGENT_KINDS, agentCliOwner, agentsUsingCli, type AgentCliStatus, type AgentKind, type RpcConnection } from '@antumi/protocol'
 import type { HostKey } from '../../shared/backend-location'
 import { mergeCliStatuses } from './agent-cli-state'
 import { receivePlugins, useCore, useHostKey } from './core-store'
@@ -13,12 +13,29 @@ const checkingOf = perHost((): { rpc: RpcConnection | null } => ({ rpc: null }))
 type IgnoredVersions = HostPreferences['ignoredAgentUpdates']
 
 export function agentUpdateOffered(status: AgentCliStatus, ignored?: IgnoredVersions): boolean {
-  return status.availability === 'available' && status.latestVersion !== ignored?.[status.agent]
+  return status.availability === 'available' && !agentsUsingCli(status.agent).some((kind) => ignored?.[kind] === status.latestVersion)
+}
+
+// Keep a running upgrade visible even if its version was ignored. A previous core may
+// report it only on the agent that started it.
+export function cliUpdates(statuses: Partial<Record<AgentKind, AgentCliStatus>>, ignored?: IgnoredVersions, kinds: readonly AgentKind[] = AGENT_KINDS) {
+  const updates = new Map<AgentKind, AgentCliStatus>()
+  for (const kind of kinds) {
+    const status = statuses[kind]
+    if (!status) continue
+    const owner = agentCliOwner(kind)
+    const previous = updates.get(owner)
+    if (previous?.phase === 'starting' || previous?.phase === 'running') continue
+    if (status.phase === 'starting' || status.phase === 'running' || (!previous && agentUpdateOffered(status, ignored))) updates.set(owner, status)
+  }
+  return updates
 }
 
 export function ignoreAgentUpdate(host: HostKey, agent: AgentKind, version: string): void {
   const { ignoredAgentUpdates } = useHostPreferences.of(host).getState()
-  setHostPreference(host, 'ignoredAgentUpdates', { ...ignoredAgentUpdates, [agent]: version })
+  const next = { ...ignoredAgentUpdates }
+  for (const kind of agentsUsingCli(agent)) next[kind] = version
+  setHostPreference(host, 'ignoredAgentUpdates', next)
 }
 
 export async function checkMaintenanceUpdates(host: HostKey, refresh = false): Promise<void> {

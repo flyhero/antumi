@@ -18,6 +18,7 @@ import {
   type AgentUsage,
   type ChatItem,
   type ChatPermissionMode,
+  type ChatReference,
   type Conversation,
   type LimitRef,
   type RequestedTarget,
@@ -31,6 +32,7 @@ import {
 import { CONTINUE_TEXT } from './agent-prompt'
 import { checkUnattended } from './agents'
 import type { ConversationService } from './conversation-service'
+import { withAsked, type InstructionMemory } from './message-additions'
 import { Rejection } from './rejection'
 import type { TaskCreationLink } from './task-store'
 
@@ -740,6 +742,13 @@ export class ScheduleService {
     }
   }
 
+  private memory: InstructionMemory | null = null
+  setMemory(memory: InstructionMemory): void { this.memory = memory }
+  // What the run asks, with what the memory store has on it. A run tried again is not asked about twice.
+  private recalled(conversationId: string, text: string, run: Row, references?: ChatReference[]): Promise<{ text: string; references?: ChatReference[] }> {
+    return withAsked(this.memory?.instructed(conversationId, text, scheduleRef(run)), text, references)
+  }
+
   // Starts the run; resolves to the conversation it went on in.
   private async fire(run: Row): Promise<string | null> {
     const mode = this.deps.mode()
@@ -777,7 +786,9 @@ export class ScheduleService {
       : () => this.deps.conversations.continue(conversation.id, bypass)
     // A run that took a limit over continues the stopped turn, not the plan.
     const text = target.text || (target.resumes ? CONTINUE_TEXT : '')
-    await this.deps.conversations.runScheduled(conversation.id, text, target.images ?? [], mode, ready, scheduleRef(run), target.references)
+    // Asked about what the user wrote alone: going on after a limit is Antumi's to say.
+    const said = target.text ? await this.recalled(conversation.id, text, run, target.references) : { text, references: target.references }
+    await this.deps.conversations.runScheduled(conversation.id, said.text, target.images ?? [], mode, ready, scheduleRef(run), said.references)
     return conversation.id
   }
 
@@ -809,7 +820,8 @@ export class ScheduleService {
     }
     if (run.conversationId !== id) this.settle(run, { conversation_id: id })
     const ready = () => this.deps.conversations.continue(id, bypass)
-    await this.deps.conversations.runScheduled(id, target.text, target.images ?? [], mode, ready, scheduleRef(run), undefined, reuse, undefined, false, routine.title)
+    const said = await this.recalled(id, target.text, run)
+    await this.deps.conversations.runScheduled(id, said.text, target.images ?? [], mode, ready, scheduleRef(run), said.references, reuse, undefined, false, routine.title)
     return id
   }
 
@@ -850,7 +862,8 @@ export class ScheduleService {
     }
     if (run.conversationId !== conversationId) this.settle(run, { conversation_id: conversationId })
     const ready = () => this.deps.conversations.continue(conversationId, bypass)
-    await this.deps.conversations.runScheduled(conversationId, target.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), undefined, reuse,
+    const said = await this.recalled(conversationId, target.text, run)
+    await this.deps.conversations.runScheduled(conversationId, said.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), said.references, reuse,
       how.kind === 'waits' ? { permission, waits: true } : undefined, lookOnly, routine.title)
     return conversationId
   }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale } from './i18n'
-import { beforeToolText, pluginRunsLines, pluginRunsWhen, promptContextText, scheduleText } from './plugin-events-view'
+import { beforeToolText, memoryText, pluginRunsLines, pluginRunsWhen, promptContextText, scheduleText } from './plugin-events-view'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -42,8 +42,16 @@ describe('what a plugin adds to a message, in words', () => {
     const guard = { label: '推送', match: { kinds: ['command' as const], keywords: ['git push'] } }
     const plugin = { events: ['turn.ended' as const], promptContext: declaration, beforeTool: guard, mentions: [{ id: 'issues', label: '工单' }, { id: 'docs', label: '文档' }] }
     expect(pluginRunsLines(plugin)).toEqual(['一轮对话结束时', promptContextText(declaration), beforeToolText(guard), '可在输入框用 @ 引用：工单、文档'])
-    expect(pluginRunsLines(plugin, { events: false, promptContext: false, beforeTool: false, mentions: true, quotas: false, checkins: false })).toEqual(['可在输入框用 @ 引用：工单、文档'])
-    expect(pluginRunsLines(plugin, { events: true, promptContext: false, beforeTool: false, mentions: false, quotas: false, checkins: false })).toEqual(['一轮对话结束时'])
+    expect(pluginRunsLines(plugin, { events: false, promptContext: false, memory: false, beforeTool: false, mentions: true, quotas: false, checkins: false })).toEqual(['可在输入框用 @ 引用：工单、文档'])
+    expect(pluginRunsLines(plugin, { events: true, promptContext: false, memory: false, beforeTool: false, mentions: false, quotas: false, checkins: false })).toEqual(['一轮对话结束时'])
+  })
+
+  it('says what the memory store is asked and handed', () => {
+    const memory = { label: '记忆', translations: { en: { label: 'Mem0' } } }
+    expect(pluginRunsLines({ memory })).toEqual(['你每次发送消息前会先问它，附上相关的记忆（记忆）'])
+    expect(memoryText({ ...memory, remember: true })).toBe('你每次发送消息前会先问它，附上相关的记忆，发送后把这条消息交给它保存（记忆）')
+    setLocale('en')
+    expect(memoryText(memory)).toBe('Asked before each message you send, and attaches what it remembers (Mem0)')
   })
 
   it('says a check-in is made when the user asks, never on its own', () => {
@@ -54,7 +62,7 @@ describe('what a plugin adds to a message, in words', () => {
   it('says it reads quotas and how often, in one line', () => {
     const plugin = { quotas: [{ id: 'plan', title: '网关套餐' }, { id: 'wallet', title: '余额' }] }
     expect(pluginRunsLines(plugin)).toEqual(['一般每 15 分钟读取一次额度，最快 5 分钟一次（网关套餐、余额）'])
-    expect(pluginRunsLines(plugin, { events: true, promptContext: true, beforeTool: true, mentions: true, quotas: false, checkins: false })).toEqual([])
+    expect(pluginRunsLines(plugin, { events: true, promptContext: true, memory: true, beforeTool: true, mentions: true, quotas: false, checkins: false })).toEqual([])
   })
 })
 

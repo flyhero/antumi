@@ -420,6 +420,18 @@ describe('CLI upgrade admission', () => {
     callbacks.exit({ exitCode: 0 })
   })
 
+  it('guards both names of a shared CLI until the upgrade exits', () => {
+    const host = createSessionHost(() => {})
+    host.handlers.spawn({ ...launch, agent: 'workbuddy' })
+    expect(() => host.handlers.spawnCliUpgrade({ ...launch, agent: 'codebuddy', upgradeId })).toThrow('agent-cli-active')
+    callbacks.exit({ exitCode: 0 })
+    host.handlers.spawnCliUpgrade({ ...launch, agent: 'codebuddy', upgradeId })
+    expect(() => host.handlers.spawn({ ...launch, agent: 'workbuddy' })).toThrow('agent-cli-maintenance-running')
+    expect(() => host.handlers.spawnPipe({ ...launch, agent: 'workbuddy' })).toThrow('agent-cli-maintenance-running')
+    callbacks.exit({ exitCode: 0 })
+    expect(() => host.handlers.spawn({ ...launch, agent: 'workbuddy' })).not.toThrow()
+  })
+
   it('atomically prevents same-agent starts and concurrent upgrades while allowing other agents and terminals', () => {
     const host = createSessionHost(() => {})
     const upgrade = host.handlers.spawnCliUpgrade({ ...launch, agent: 'codex', upgradeId })

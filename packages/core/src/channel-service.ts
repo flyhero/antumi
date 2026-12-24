@@ -55,6 +55,7 @@ import type { TaskService } from './task-service'
 import { projectsOf } from './channel-tools/project'
 import type { ConversationService, OwnerRequest } from './conversation-service'
 import type { CredentialStore } from './credential-store'
+import { withAsked, type InstructionMemory } from './message-additions'
 import { Rejection } from './rejection'
 import { isSqliteBusy } from './sqlite-busy'
 
@@ -1095,6 +1096,9 @@ export class ChannelService {
     this.tick()
   }
 
+  private memory: InstructionMemory | null = null
+  setMemory(memory: InstructionMemory): void { this.memory = memory }
+
   private async run(queued: StoredRequest, channel: StoredChannel, profile: AgentProfile): Promise<void> {
     const { conversations } = this.options
     if (queued.wecom && !queued.text && !queued.images.length) {
@@ -1165,7 +1169,11 @@ export class ChannelService {
     }
     // Started with other tools than its channel now gives: started again, with them.
     if (this.retooled.delete(conversationId)) await conversations.stop(conversationId).catch(() => {})
+    // Asked while the agent starts, and only about the owner's words: anyone else's question could
+    // draw the owner's memory out into the reply.
+    const asked = owner && queued.text ? this.memory?.instructed(conversationId, queued.text, queued.id, 'owner', queued.createdAt) : null
     await conversations.continue(conversationId)
+    const { text, references } = await withAsked(asked, queued.text || '请看图片。')
     const stored = this.store.request(queued.id)
     if (queued.wecom) {
       const current = this.store.channel(channel.id)
@@ -1176,10 +1184,9 @@ export class ChannelService {
       }
     }
     const request = stored ?? queued
-    const text = request.text || '请看图片。'
     await this.markOpen(conversationId)
     try {
-      await conversations.send(conversationId, text, request.images, false, false, request.id)
+      await conversations.send(conversationId, text, request.images, false, false, request.id, ...(references ? [references] : []))
     } catch (error) {
       if (this.requeued(request, conversationId, error)) return
       // Without its images the message can still go only where they are what was refused.
@@ -1190,7 +1197,7 @@ export class ChannelService {
         return
       }
       this.store.updateRequest(request.id, { notes: [...request.notes, refused.note] })
-      await conversations.send(conversationId, text, [], false, false, request.id)
+      await conversations.send(conversationId, text, [], false, false, request.id, ...(references ? [references] : []))
     }
     // It may have ended before this returned.
     const now = this.store.request(queued.id)

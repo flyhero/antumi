@@ -2,10 +2,11 @@ import { SupportActions } from './ContactAuthor'
 import type { HostKey } from '../../../shared/backend-location'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { AGENT_KINDS, type ChatSettings, AUTO_BACKEND, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
+import { AGENT_KINDS, type ChatSettings, AUTO_BACKEND, agentCliOwner, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
 import { refreshAgentCli, upgradeAgentCli, cancelAgentCliUpgrade, selectConversation, installAgentCli, refreshEnvironment, setChatSettings, useCore, useHostKey } from '../core-store'
 import { showTerminal } from '../window-store'
 import { agentsInOrder, reorderAgents } from '../installed-agents'
+import { cliUpdates } from '../maintenance-updates'
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText, cliCompatibilityText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
 import { agentLabel, reasonText } from '../labels'
@@ -191,7 +192,7 @@ function withInlineCode(text: string): ReactNode[] {
 }
 
 // An installed CLI's update state, read once for the row's header and its expanded part.
-function useCliMaintenance(kind: AgentKind, check: EnvironmentCheck) {
+function useCliMaintenance(kind: AgentKind, check: EnvironmentCheck, sharedWith: AgentKind | null) {
   const host = useHostKey()
   const supported = useCore((s) => s.rpc?.features.includes('agent-cli-maintenance') ?? false)
   const status = useCore((s) => supported ? s.agentCli[kind] : undefined)
@@ -206,12 +207,12 @@ function useCliMaintenance(kind: AgentKind, check: EnvironmentCheck) {
   }
   const backendOutdated = cliBackendOutdated(status?.error ?? null)
   const operationVisible = Boolean(status && status.phase !== 'idle' && !backendOutdated)
-  const updateAvailable = status?.availability === 'available'
+  const updateAvailable = !sharedWith && status?.availability === 'available'
   const canUpgradeInApp = Boolean(status?.canUpgrade && !backendOutdated)
   // Only core proves how a CLI was installed; a guessed command could install a second copy.
   const upgradeCommand = status?.upgradeCommand ?? null
   return {
-    supported, status, opening, busy, running, upgrade, backendOutdated, operationVisible, updateAvailable, canUpgradeInApp, upgradeCommand,
+    supported, status, opening, busy, running, upgrade, sharedWith, backendOutdated, operationVisible, updateAvailable, canUpgradeInApp, upgradeCommand,
     blockers: Object.values(conversations).filter((each) => each.sessionId && status?.blockers.includes(each.sessionId)),
     error: status?.error && !backendOutdated ? cliErrorText(status.error) : null,
     path: check.path ?? status?.path,
@@ -239,7 +240,9 @@ function CliMaintenance({ kind, check, cli, updateShown }: { kind: AgentKind; ch
   )
   return (
     <div className="agent-cli-maintenance">
-      {operationVisible && status ? (
+      {cli.sharedWith && !running && !updateShown ? (
+        <p className="settings-row-description">{t('agentCli.sharedUpdate', { agent: agentLabel(cli.sharedWith) })}</p>
+      ) : operationVisible && status ? (
         !running && <p className="settings-row-description" role="status">{cliStatusText(status)}</p>
       ) : updateAvailable && !updateShown && (
         <p className="settings-row-description">{status?.latestVersion ? t('agentCli.updateTo', { version: status.latestVersion }) : t('agentCli.available')}</p>
@@ -279,7 +282,7 @@ function CliMaintenance({ kind, check, cli, updateShown }: { kind: AgentKind; ch
         )}
         {supported && <p className="settings-row-description">{status ? cliStatusText(status) : t('agentCli.checking')}</p>}
         {!operationVisible && error && <p className="settings-row-description">{error}<SupportActions error={error} /></p>}
-        {settled && (canUpgradeInApp ? (
+        {settled && !cli.sharedWith && (canUpgradeInApp ? (
           <>
             <div className="agent-install-actions">
               {!running && checkUpgradeButton}
@@ -337,7 +340,8 @@ function rowStatus({ kind, enabled, check, readiness, cli, native, at }: {
 }): RowStatus {
   const status = cli.status
   if (cli.running && status) return { text: cliStatusText(status), level: 'progress' }
-  if (cli.operationVisible && status?.phase === 'error') return { text: cliStatusText(status), level: 'danger' }
+  // A failed upgrade is said once, on the row that can try it again.
+  if (!cli.sharedWith && cli.operationVisible && status?.phase === 'error') return { text: cliStatusText(status), level: 'danger' }
   if (!enabled) return { text: t('InstalledAgentsSettings.disabled'), level: 'muted' }
   if (check.requiresStandaloneCli) return { text: t('InstalledAgentsSettings.needsCli'), level: 'warning' }
   switch (readiness.state) {
@@ -348,6 +352,7 @@ function rowStatus({ kind, enabled, check, readiness, cli, native, at }: {
     case 'needs-account': return { text: t('InstalledAgentsSettings.needsSignIn'), level: 'warning' }
     case 'needs-provider': return { text: t('InstalledAgentsSettings.needsProvider'), level: 'warning' }
   }
+  if (cli.sharedWith) return { text: t('agentCli.sharedUpdate', { agent: agentLabel(cli.sharedWith) }), level: 'muted', update: true }
   if (cli.updateAvailable) {
     return { text: status?.latestVersion ? t('InstalledAgentsSettings.updateShort', { version: status.latestVersion }) : t('agentCli.available'), level: 'warning', update: true }
   }
@@ -376,7 +381,7 @@ type AgentDragHandlers = {
   onNudge: (kind: AgentKind, delta: -1 | 1) => void
 }
 
-function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check: EnvironmentCheck; enabled: boolean; last: boolean; drag: AgentDragHandlers }) {
+function AgentRow({ kind, check, enabled, last, drag, updateAgent }: { kind: AgentKind; updateAgent?: AgentKind; check: EnvironmentCheck; enabled: boolean; last: boolean; drag: AgentDragHandlers }) {
   const at = useHostPlace()
   const host = useHostKey()
   const labelId = useId()
@@ -387,7 +392,8 @@ function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check
   const disabled = useHostPreferences((s) => s.disabledAgents)
   const probes = useProviderProbes((s) => s.probes)
   const readiness = agentReadiness(kind, environment, disabled, providers, probes)
-  const cli = useCliMaintenance(kind, check)
+  const sharedWith = updateAgent && updateAgent !== kind ? updateAgent : null
+  const cli = useCliMaintenance(kind, check, sharedWith)
   const [nativeModels, setNativeModels] = useState<NativeModelsCheck>({ state: 'idle' })
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const checkNative = enabled && check.status === 'ok' && !check.problem && agentDescriptor(kind).environment.verifyNativeModels
@@ -428,10 +434,10 @@ function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check
   const [runSettingsOpen, setRunSettingsOpen] = useState(false)
   const version = check.requiresStandaloneCli ? null : currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   // What went wrong, or a conversation holding an upgrade back, is shown without asking.
-  const open = expanded ?? (Boolean(cli.operationVisible && cli.error) || cli.blockers.length > 0)
+  const open = expanded ?? (!sharedWith && (Boolean(cli.operationVisible && cli.error) || cli.blockers.length > 0))
   const toggle = () => setExpanded(!open)
   // The row's one action: stopping what runs, else the update, else the check its state asks for.
-  const action = cli.running ? (
+  const action = !sharedWith && cli.running ? (
     <button type="button" className="button" onClick={() => void cancelAgentCliUpgrade(host, kind)}>{t('agentCli.cancel')}</button>
   ) : cli.canUpgradeInApp && cli.updateAvailable ? (
     <button type="button" className="button" disabled={cli.busy} onClick={() => void cli.upgrade()}>
@@ -681,8 +687,10 @@ export function InstalledAgentsSettings() {
   const missing = AGENT_KINDS.filter((kind) => checkOf(kind)?.status === 'missing')
   const other = environment?.detectedAgents?.filter((agent) => !AGENT_KINDS.some((kind) => kind === agent.id)) ?? []
   const enabledCount = found.filter(({ kind }) => !disabled.includes(kind)).length
-  const updates = maintenanceSupported ? found.filter(({ kind }) => cliStatuses[kind]?.availability === 'available').length : 0
   const kinds = found.map(({ kind }) => kind)
+  // Prefer an enabled row for the single upgrade action, respecting the user's order.
+  const updateOrder = [...kinds.filter((kind) => !disabled.includes(kind)), ...kinds.filter((kind) => disabled.includes(kind))]
+  const updates = maintenanceSupported ? cliUpdates(cliStatuses, undefined, updateOrder) : null
   const move = (from: number, to: number) => {
     if (from < 0 || to < 0 || from === to) return
     const next = [...kinds]
@@ -745,12 +753,13 @@ export function InstalledAgentsSettings() {
           </details>
         </div>
       )}
-      <Group title={t('InstalledAgentsSettings.installed')} count={found.length} note={updates > 0 ? t('InstalledAgentsSettings.updatesCount', { count: updates }) : null}>
+      <Group title={t('InstalledAgentsSettings.installed')} count={found.length} note={updates?.size ? t('InstalledAgentsSettings.updatesCount', { count: updates.size }) : null}>
         {found.map(({ kind, check }) => (
           <AgentRow
             key={JSON.stringify([kind, check.path, check.version])}
             kind={kind}
             check={check}
+            updateAgent={updates?.get(agentCliOwner(kind))?.agent}
             enabled={!disabled.includes(kind)}
             last={enabledCount <= 1}
             drag={{

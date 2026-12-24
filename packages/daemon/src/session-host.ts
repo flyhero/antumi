@@ -1,4 +1,4 @@
-import { PROCESS_OWNER_ENV, type AgentKind } from '@antumi/protocol'
+import { agentCliOwner, PROCESS_OWNER_ENV, type AgentKind } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { processImage, type DaemonEvent, type DaemonMethod, type DaemonParsedParams, type DaemonResult, type SessionInfo, type SessionIo } from '@antumi/protocol/node'
@@ -156,7 +156,7 @@ export function createSessionHost(emit: (event: DaemonEvent) => void, awake: Awa
 
   function guard(agent?: AgentKind): void {
     if (retiring) throw new Error('daemon-retiring')
-    if (agent && [...sessions.values()].some((session) => session.exitCode === null && session.upgradeId && session.agent === agent)) throw new Error('agent-cli-maintenance-running')
+    if (agent && [...sessions.values()].some((session) => session.exitCode === null && session.upgradeId && session.agent && agentCliOwner(session.agent) === agentCliOwner(agent))) throw new Error('agent-cli-maintenance-running')
   }
 
   const handlers: DaemonHandlers = {
@@ -173,7 +173,7 @@ export function createSessionHost(emit: (event: DaemonEvent) => void, awake: Awa
     spawnCliUpgrade({ agent, upgradeId, cols, rows, ...launch }) {
       if (retiring) throw new Error('daemon-retiring')
       if ([...sessions.values()].some((session) => session.exitCode === null && session.upgradeId)) throw new Error('agent-cli-maintenance-running')
-      if ([...sessions.values()].some((session) => session.exitCode === null && (session.agent === agent || (session.io === 'pipe' && !session.agent)))) throw new Error('agent-cli-active')
+      if ([...sessions.values()].some((session) => session.exitCode === null && (session.agent ? agentCliOwner(session.agent) === agentCliOwner(agent) : session.io === 'pipe'))) throw new Error('agent-cli-active')
       return track('pty', (events) => startPty(launch, cols, rows, events), agent, upgradeId, undefined, { cols, rows })
     },
     spawn({ cols, rows, ...launch }) {

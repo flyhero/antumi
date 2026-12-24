@@ -70,13 +70,16 @@ describe('bridgeScriptFromProbe', () => {
 })
 
 // A host whose ssh answers with the probe output given and then exits zero: the probe reads
-// stdout, so a fake child is three streams, a no-op kill, and handlers that include an exit.
-function probeHost(output: string): PeerSshHost {
-  return {
+// stdout, so a fake child is three streams, a no-op kill, and handlers that include an exit. The
+// argv of every run is recorded so a test can see what ssh was handed.
+function probeHost(output: string): PeerSshHost & { spawnedArgs: string[][] } {
+  const spawnedArgs: string[][] = []
+  const host = {
     platform: 'linux',
     env: {},
     isFile: () => true,
-    spawn: () => {
+    spawn: (_file: string, args: string[]) => {
+      spawnedArgs.push(args)
       const stdout = new PassThrough()
       const handlers = new Map<string, ((...args: unknown[]) => void) | undefined>()
       const child = {
@@ -95,6 +98,7 @@ function probeHost(output: string): PeerSshHost {
       return child as never
     }
   }
+  return Object.assign(host, { spawnedArgs }) as PeerSshHost & { spawnedArgs: string[][] }
 }
 
 // A host standing for a Windows far node: its cmd answers the POSIX probe with "not recognized",
@@ -137,6 +141,14 @@ describe('probeBridgeScript', () => {
   it('resolves the newest folder that holds a peer-bridge.mjs', async () => {
     const script = await probeBridgeScript('dev@my-box', probeHost('ANTUMI_HOME=/home/dev\n0.9.0-def\n0.10.0-abc\nANTUMI_BACKENDS=2\n'))
     expect(script).toBe('/home/dev/.antumi/backend/0.10.0-abc/peer-bridge.mjs')
+  })
+
+  it('rides Antumi\'s own identity in the probe argv when one is given', async () => {
+    const host = probeHost('ANTUMI_HOME=/home/dev\n0.10.0-abc\nANTUMI_BACKENDS=1\n')
+    await probeBridgeScript('dev@my-box', host, '/home/me/.ssh/antumi_ed25519')
+    expect(host.spawnedArgs[0]).toContain('-i')
+    expect(host.spawnedArgs[0]).toContain('/home/me/.ssh/antumi_ed25519')
+    expect(host.spawnedArgs[0]).toContain('IdentitiesOnly=yes')
   })
 
   it('refuses an outdated peer: backends exist but none carries a peer-bridge', async () => {

@@ -93,13 +93,13 @@ const PROBE_TIMEOUT_MS = 20_000
 
 // One ssh run of a probe command, its output and exit collected. Nothing is interpreted here;
 // `timedOut` says the timer killed the run, which alone is never a verdict about the target.
-function probeOnce(destination: string, command: string, host: PeerSshHost): Promise<{ out: string; err: string; code: number | null; timedOut?: boolean }> {
+function probeOnce(destination: string, command: string, host: PeerSshHost, identity?: string | null): Promise<{ out: string; err: string; code: number | null; timedOut?: boolean }> {
   return new Promise((resolve, reject) => {
     const file = sshExecutable(host)
     if (!file) { reject(new Rejection('ssh-not-found', '本机找不到 ssh，无法连接远端节点')); return }
     let child: ChildProcess
     try {
-      child = host.spawn(file, sshArgs(destination, command), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      child = host.spawn(file, sshArgs(destination, command, identity), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     } catch (error) {
       reject(error instanceof Rejection ? error : new Rejection('peer-bridge-probe', '无法执行 SSH 探测', error instanceof Error ? error.message : String(error)))
       return
@@ -159,11 +159,11 @@ function probeOutcome(run: { out: string; err: string; code: number | null; time
 // (a cmd or PowerShell default shell that cannot run `/bin/sh`), so Linux, macOS and Windows peers
 // all come through the same door. Every failure is a Rejection with the reason the user can act on
 // (FR-01), never a bare Error the caller would mistake for a transient drop.
-export async function probeBridgeScript(destination: string, host: PeerSshHost = nodePeerSshHost()): Promise<string | null> {
+export async function probeBridgeScript(destination: string, host: PeerSshHost = nodePeerSshHost(), identity?: string | null): Promise<string | null> {
   if (!validSshDestination(destination)) throw new Rejection('ssh-bad-destination', 'SSH 目标地址无效')
   let posix: { out: string; err: string; code: number | null }
   try {
-    posix = await probeOnce(destination, remoteCommand(['/bin/sh', '-c', PROBE_COMMAND]), host)
+    posix = await probeOnce(destination, remoteCommand(['/bin/sh', '-c', PROBE_COMMAND]), host, identity)
   } catch (error) {
     throw error instanceof Rejection ? error : new Rejection('peer-bridge-probe', '无法执行 SSH 探测', error instanceof Error ? error.message : String(error))
   }
@@ -176,7 +176,7 @@ export async function probeBridgeScript(destination: string, host: PeerSshHost =
   // The far shell is a Windows one: ask PowerShell, whose answer the same parser reads.
   let win: { out: string; err: string; code: number | null }
   try {
-    win = await probeOnce(destination, windowsPowerShellCommand(WINDOWS_PROBE_SCRIPT), host)
+    win = await probeOnce(destination, windowsPowerShellCommand(WINDOWS_PROBE_SCRIPT), host, identity)
   } catch (error) {
     throw error instanceof Rejection ? error : new Rejection('peer-bridge-probe', '无法执行 SSH 探测', error instanceof Error ? error.message : String(error))
   }
@@ -190,13 +190,13 @@ export async function probeBridgeScript(destination: string, host: PeerSshHost =
 // holds no backend archive at all (a backend without the script is refused by the probe itself as
 // `peer-bridge-outdated`). `manual` is the operator's own full path, when the probe found nothing
 // and the settings page carries one (design-T9b §5.2, the fallback the PRD asks for).
-export async function resolveBridgeCommand(destination: string, manual?: string | null, host: PeerSshHost = nodePeerSshHost()): Promise<string[]> {
+export async function resolveBridgeCommand(destination: string, manual?: string | null, host: PeerSshHost = nodePeerSshHost(), identity?: string | null): Promise<string[]> {
   if (manual && manual.trim().length > 0) {
     const path = manual.trim()
     // A drive-letter manual path belongs to a Windows target, where nothing walks `/usr/bin/env`.
     return /^[A-Za-z]:[\\/]/.test(path) ? ['node', path] : ['/usr/bin/env', 'node', path]
   }
-  const script = await probeBridgeScript(destination, host)
+  const script = await probeBridgeScript(destination, host, identity)
   if (!script) throw new Rejection('peer-bridge-missing', '对端未安装 Antumi 后端，可先在对端安装并运行一次 Antumi，或在节点设置里填写手动路径')
   return /^[A-Za-z]:[\\/]/.test(script) ? ['node', script] : ['/usr/bin/env', 'node', script]
 }

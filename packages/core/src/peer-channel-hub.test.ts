@@ -14,6 +14,8 @@ import type { PeerSshHost } from './peer-ssh'
 // the ssh process in with two byte streams and a host that records what was spawned.
 describe('PeerChannelHub', () => {
   const identity = { nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }
+  // Antumi's own key stands in for the identity resolution: the default would walk the real ~/.ssh.
+  const identityKey = async () => ({ file: '/home/me/.ssh/antumi_ed25519', dedicated: true, line: 'ssh-ed25519 AAATest me' })
 
   // A host that records the argv it was asked to spawn and answers with two byte streams. The
   // stdin it hands out also records what was written to it, so a test can read the config line.
@@ -41,7 +43,7 @@ describe('PeerChannelHub', () => {
     const peers = {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
-    const hub = new PeerChannelHub({ peers, identity: () => identity, host })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, identityKey })
     // The probe is not stubbed here: resolveBridgeCommand would run over ssh. Instead, exercise the
     // cache by calling channel twice and checking the config line was written once per connect.
     // (The probe itself is covered in peer-bridge-path.test.ts.)
@@ -55,7 +57,7 @@ describe('PeerChannelHub', () => {
     const peers = {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
-    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, identityKey, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
     const [first, second] = await Promise.all([hub.channel('peer-1'), hub.channel('peer-1')])
     expect(first).toBe(second)
     await hub.close()
@@ -67,7 +69,7 @@ describe('PeerChannelHub', () => {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
     // Stub the path resolution by pointing manualBridgePath at a fixed path: no probe runs.
-    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, identityKey, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
     const transport = await hub.channel('peer-1')
     // connect() is what spawns the bridge; the fake node never answers, so it stays pending — the
     // config line has already been written by then, which is what this test asserts.
@@ -85,6 +87,10 @@ describe('PeerChannelHub', () => {
     })
     expect(spawned).toHaveLength(1)
     expect(spawned[0]?.destination).toBe('dev@my-box')
+    // Antumi's own key rides as -i, with the default key search switched off behind it.
+    expect(spawned[0]?.args).toContain('-i')
+    expect(spawned[0]?.args).toContain('/home/me/.ssh/antumi_ed25519')
+    expect(spawned[0]?.args).toContain('IdentitiesOnly=yes')
     await transport.close()
   })
 
@@ -97,7 +103,7 @@ describe('PeerChannelHub', () => {
         direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0
       })
     } as unknown as PeerService
-    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, identityKey, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
     const transport = await hub.channel('peer-1')
     void transport.connect('peer-1').catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -128,7 +134,7 @@ describe('PeerChannelHub', () => {
           direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0
         })
       } as unknown as PeerService
-      const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
+      const hub = new PeerChannelHub({ peers, identity: () => identity, host, identityKey, manualBridgePath: () => '/opt/antumi/peer-bridge.mjs' })
       const transport = await hub.channel('peer-1')
       void transport.connect('peer-1').catch(() => {})
       await new Promise((resolve) => setTimeout(resolve, 10))
@@ -186,7 +192,7 @@ describe('PeerChannelHub', () => {
     const peers = {
       get: (id: string) => ({ id, name: 'Studio', target: 'dev@my-box', autoAccept: false, status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'fp-b', direction: 'outbound', createdAt: 0, revokedAt: null, lastContactAt: 0 })
     } as unknown as PeerService
-    const hub = new PeerChannelHub({ peers, identity: () => identity, host, manualBridgePath: () => { pathCalls++; return '/opt/antumi/peer-bridge.mjs' } })
+    const hub = new PeerChannelHub({ peers, identity: () => identity, host, identityKey, manualBridgePath: () => { pathCalls++; return '/opt/antumi/peer-bridge.mjs' } })
     const transport = await hub.channel('peer-1')
     void transport.connect('peer-1').catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 10))

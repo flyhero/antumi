@@ -30,6 +30,14 @@ describe('peer-ssh argument shapes', () => {
     expect(args).toContain('--')
   })
 
+  it('hands Antumi\'s own identity to ssh ahead of everything, and none without one', () => {
+    const mine = sshArgs('dev@my-box', 'node peer-bridge.mjs', '/home/me/.ssh/antumi_ed25519')
+    expect(mine.slice(0, 4)).toEqual(['-i', '/home/me/.ssh/antumi_ed25519', '-o', 'IdentitiesOnly=yes'])
+    // No identity, no -i: ssh searches its defaults, as peers installed before did.
+    expect(sshArgs('dev@my-box', 'node peer-bridge.mjs')).not.toContain('-i')
+    expect(sshArgs('dev@my-box', 'node peer-bridge.mjs', null)).not.toContain('-i')
+  })
+
   it('refuses a destination that is an option, has whitespace, or is empty', () => {
     expect(validSshDestination('-oProxyCommand=rm')).toBe(false)
     expect(validSshDestination('dev @box')).toBe(false)

@@ -37,34 +37,83 @@ function homeOf(host: PeerKeyHost): string | null {
   return host.env.HOME ?? host.env.USERPROFILE ?? null
 }
 
-// This machine's public key line, creating an ed25519 keypair first when none exists (the same
-// thing `ssh-keygen` on first login does). The private key never leaves this machine.
-export async function localPublicKey(host: PeerKeyHost): Promise<{ file: string; line: string }> {
+// Antumi's own SSH identity for peer channels (`~/.ssh/antumi_ed25519`), never the user's personal
+// key by preference: that one may carry a passphrase, and a passphrase-protected key answers
+// sshd's offer but cannot sign under BatchMode — the server accepts the key, then the client sends
+// nothing, and the login fails as if the key were not there.
+const PEER_IDENTITY_NAME = 'antumi_ed25519'
+
+export type PeerIdentityKey = {
+  // The private half every ssh of the channel hands over with -i.
+  file: string
+  // True when the file is Antumi's own key; false when the user's password-less key is reused
+  // (then no -i rides along and ssh searches its defaults, as peers installed before did).
+  dedicated: boolean
+  // The public half to install on the far node.
+  line: string
+}
+
+// `ssh-keygen -y` reads a private key without unlocking it: a passphrase-protected one fails, a
+// password-less one answers its public line. Cached per file — the verdict only changes when the
+// file is replaced, and every ssh run of the channel would otherwise pay one ssh-keygen.
+const passphraseFree = new Map<string, boolean>()
+
+async function keyWithoutPassphrase(host: PeerKeyHost, privFile: string): Promise<boolean> {
+  const cached = passphraseFree.get(privFile)
+  if (cached !== undefined) return cached
+  const keygen = sshFileOf(host, 'ssh-keygen.exe')
+  if (!host.isFile(keygen)) return false
+  const run = await collect(host.spawn(keygen, ['-y', '-P', '', '-f', privFile], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }), 30_000)
+  const free = run.code === 0
+  passphraseFree.set(privFile, free)
+  return free
+}
+
+// Exported for the tests, which stand several machines through one process: a stale verdict would
+// leak between them.
+export function clearPassphraseCacheForTests(): void {
+  passphraseFree.clear()
+}
+
+// This machine's SSH identity for the peer channel, made ready: Antumi's own antumi_ed25519 when
+// it exists or no usable key does, else the user's own password-less key — an upgrade must keep a
+// peer installed with that one connected. `dedicated` decides whether ssh gets `-i`.
+export async function peerIdentityKey(host: PeerKeyHost): Promise<PeerIdentityKey> {
   const home = homeOf(host)
   if (!home) throw new Rejection('peer-key-install', '本机找不到用户主目录，无法生成 SSH 密钥')
   const join = host.platform === 'win32'
     ? (parts: string[]) => parts.join('\\')
     : (parts: string[]) => parts.join('/')
-  const readKey = (file: string) => {
-    const held = host.isFile(file) ? host.readFile(file) : null
-    const line = held?.trim().split('\n')[0]?.trim() ?? ''
-    return line.length > 0 ? line : null
-  }
-  for (const name of ['id_ed25519.pub', 'id_ecdsa.pub', 'id_rsa.pub']) {
-    const pubFile = join([home, '.ssh', name])
-    const line = readKey(pubFile)
-    if (line) return { file: pubFile.slice(0, -4), line }
-  }
-  // No key yet: make one, then read it back. `-N ''` keeps it password-less; a passphrase-protected
-  // key would ask the channel for it on every connection, which the channel cannot answer.
   const keygen = sshFileOf(host, 'ssh-keygen.exe')
+  const lineOf = async (privFile: string): Promise<string | null> => {
+    const held = host.isFile(`${privFile}.pub`) ? host.readFile(`${privFile}.pub`) : null
+    const line = held?.trim().split('\n')[0]?.trim() ?? ''
+    if (line.length > 0) return line
+    // No .pub beside it: derive the public half from the private one.
+    if (!host.isFile(keygen)) return null
+    const run = await collect(host.spawn(keygen, ['-y', '-P', '', '-f', privFile], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }), 30_000)
+    const derived = run.stdout.trim().split('\n')[0]?.trim() ?? ''
+    return derived.length > 0 ? derived : null
+  }
+  const dedicated = join([home, '.ssh', PEER_IDENTITY_NAME])
+  if (host.isFile(dedicated)) {
+    const line = await lineOf(dedicated)
+    if (line) return { file: dedicated, dedicated: true, line }
+  }
+  for (const name of ['id_ed25519', 'id_ecdsa', 'id_rsa']) {
+    const privFile = join([home, '.ssh', name])
+    if (!host.isFile(privFile)) continue
+    if (!(await keyWithoutPassphrase(host, privFile))) continue
+    const line = await lineOf(privFile)
+    if (line) return { file: privFile, dedicated: false, line }
+  }
+  // Nothing usable: make Antumi's own key, password-less by construction (`-N ''`).
   if (!host.isFile(keygen)) throw new Rejection('ssh-not-found', '本机找不到 ssh-keygen，无法生成 SSH 密钥')
-  const keyFile = join([home, '.ssh', 'id_ed25519'])
-  const child = host.spawn(keygen, ['-t', 'ed25519', '-N', '', '-q', '-f', keyFile], { stdio: 'ignore', windowsHide: true })
+  const child = host.spawn(keygen, ['-t', 'ed25519', '-N', '', '-q', '-f', dedicated], { stdio: 'ignore', windowsHide: true })
   await collect(child, 30_000)
-  const line = readKey(`${keyFile}.pub`)
+  const line = await lineOf(dedicated)
   if (!line) throw new Rejection('peer-key-install', '本机 SSH 密钥生成失败，请在终端手动执行 ssh-keygen 后重试')
-  return { file: keyFile, line }
+  return { file: dedicated, dedicated: true, line }
 }
 
 // One run of a child, its exit and streams collected. Nothing else of the child is used.
@@ -150,7 +199,7 @@ export function windowsInstallScript(keyLine: string): string {
 export async function installPeerKey(destination: string, password: string, host: PeerKeyHost): Promise<{ publicKeyFile: string; publicKey: string }> {
   if (!validSshDestination(destination)) throw new Rejection('ssh-bad-destination', 'SSH 目标地址无效')
   if (password.length === 0) throw new Rejection('ssh-bad-password', '请填写对方 SSH 账号的密码')
-  const key = await localPublicKey(host)
+  const key = await peerIdentityKey(host)
   const windows = host.platform === 'win32'
   const ssh = sshFileOf(host, 'ssh.exe')
   if (!host.isFile(ssh)) throw new Rejection('ssh-not-found', '本机找不到 ssh，无法安装公钥')

@@ -83,16 +83,19 @@ export const PEER_SSH_OPTIONS = [
   'PermitLocalCommand=no'
 ] as const
 
-export function sshArgs(destination: string, command: string): string[] {
+export function sshArgs(destination: string, command: string, identity?: string | null): string[] {
   if (!validSshDestination(destination)) throw new Rejection('ssh-bad-destination', 'SSH 目标地址无效')
-  return ['-T', ...PEER_SSH_OPTIONS.flatMap((option) => ['-o', option]), '--', destination, command]
+  // Antumi's own identity when the channel has one: IdentitiesOnly keeps ssh from also trying the
+  // user's personal keys, which may sit behind a passphrase BatchMode can never answer.
+  const mine = identity ? ['-i', identity, '-o', 'IdentitiesOnly=yes'] : []
+  return [...mine, '-T', ...PEER_SSH_OPTIONS.flatMap((option) => ['-o', option]), '--', destination, command]
 }
 
 // Starts the peer bridge on the host with piped, binary-clean stdio. Throws `ssh-not-found`.
-export function sshSpawn(host: PeerSshHost, destination: string, argv: readonly string[]): ChildProcess {
+export function sshSpawn(host: PeerSshHost, destination: string, argv: readonly string[], identity?: string | null): ChildProcess {
   const file = sshExecutable(host)
   if (!file) throw new Rejection('ssh-not-found', '本机找不到 ssh，无法连接远端节点')
-  return host.spawn(file, sshArgs(destination, remoteCommandFor(argv)), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  return host.spawn(file, sshArgs(destination, remoteCommandFor(argv), identity), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
 }
 
 // What ssh's stderr says when the connection itself failed, before any handshake could happen: a
@@ -116,8 +119,8 @@ export function sshFailureFrom(stderr: string): Rejection | null {
 // Starts the peer bridge and writes its config as the first line of stdin (design-T9b §3.2): the
 // bridge reads that line, then the frames that follow. The token is never in the config — the
 // bridge reads core.json on the target itself.
-export function spawnPeerBridge(host: PeerSshHost, destination: string, argv: readonly string[], config: string): ChildProcess {
-  const child = sshSpawn(host, destination, argv)
+export function spawnPeerBridge(host: PeerSshHost, destination: string, argv: readonly string[], config: string, identity?: string | null): ChildProcess {
+  const child = sshSpawn(host, destination, argv, identity)
   child.stdin?.on('error', () => {})
   child.stdin?.write(config + '\n')
   return child

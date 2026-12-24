@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { installPeerKey, localPublicKey, remoteText, type PeerKeyHost } from './peer-key-install'
+import { clearPassphraseCacheForTests, installPeerKey, peerIdentityKey, remoteText, type PeerKeyHost } from './peer-key-install'
 import { remoteCommandFor, windowsPowerShellCommand } from './peer-ssh'
 
 // The installer drives two programs over the host: ssh-keygen when this machine holds no key, and
@@ -32,9 +32,11 @@ function fakeChild(stderr = '', stdout = ''): ChildProcess {
 // and runs the PowerShell script that follows, answering with the marker the installer waits for.
 function windowsRemoteHost(winStdout = 'ANTUMI_KEY_OK', winStderr = ''): PeerKeyHost & { spawned: Spawned[]; written: Map<string, string>; removed: string[] } {
   const host = fakeHost()
+  host.written.set('/home/me/.ssh/id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----')
   host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here\n')
   host.spawn = (file, args, options) => {
     host.spawned.push({ file, args, options })
+    if (file === '/usr/bin/ssh-keygen') return fakeChild('', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here')
     const isWindowsScript = (args.at(-1) ?? '').includes('EncodedCommand')
     return fakeChild(isWindowsScript ? winStderr : `'printf' 不是内部或外部命令，也不是可运行的程序\n`, isWindowsScript ? winStdout : '')
   }
@@ -58,8 +60,12 @@ function fakeHost(over: FakeHostOver = {}): PeerKeyHost & { spawned: Spawned[]; 
       || written.has(file),
     spawn: (file, args, options) => {
       spawned.push({ file, args, options })
-      if (file === '/usr/bin/ssh-keygen') written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here\n')
-      return fakeChild(over.spawnStderr ?? '')
+      if (file === '/usr/bin/ssh-keygen') {
+        // A `-t` generation writes the .pub beside the new key; a `-y` probe writes nothing.
+        const f = args.includes('-t') && args.includes('-f') ? args[args.indexOf('-f') + 1] ?? '' : ''
+        if (f) written.set(`${f}.pub`, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here\n')
+      }
+      return fakeChild(over.spawnStderr ?? '', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here')
     },
     ...over
   }
@@ -83,9 +89,11 @@ describe('installPeerKey', () => {
   it('generates a key when none exists, then installs it with one passworded ssh run', async () => {
     const host = fakeHost()
     const answer = await installPeerKey('dev@10.0.0.2', 'secret-pass', host)
-    expect(answer).toEqual({ publicKeyFile: '/home/me/.ssh/id_ed25519', publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here' })
+    expect(answer).toEqual({ publicKeyFile: '/home/me/.ssh/antumi_ed25519', publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here' })
     // The keygen ran first, then the ssh run.
     expect(host.spawned.map((run) => run.file)).toEqual(['/usr/bin/ssh-keygen', '/usr/bin/ssh'])
+    expect(host.spawned[0]?.args).toContain('-f')
+    expect(host.spawned[0]?.args).toContain('/home/me/.ssh/antumi_ed25519')
     const ssh = host.spawned[1]
     if (!ssh) throw new Error('ssh did not run')
     // First contact's host key is accepted by itself; only password auth is offered; the remote
@@ -105,12 +113,41 @@ describe('installPeerKey', () => {
     expect(host.removed).toEqual([askpass])
   })
 
-  it('reuses an existing key without running ssh-keygen', async () => {
+  it('reuses a password-less existing key, checking it with one ssh-keygen probe', async () => {
     const host = fakeHost()
+    host.written.set('/home/me/.ssh/id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----')
     host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAExisting me@here\n')
     const answer = await installPeerKey('dev@10.0.0.2', 'pw', host)
     expect(answer.publicKey).toBe('ssh-ed25519 AAAAExisting me@here')
-    expect(host.spawned.map((run) => run.file)).toEqual(['/usr/bin/ssh'])
+    expect(answer.publicKeyFile).toBe('/home/me/.ssh/id_ed25519')
+    // The -y probe read the private key without unlocking it, then the ssh run installed the key.
+    expect(host.spawned.map((run) => run.file)).toEqual(['/usr/bin/ssh-keygen', '/usr/bin/ssh'])
+    expect(host.spawned[0]?.args).toContain('-y')
+  })
+
+  it('makes its own key when the user key exists but carries a passphrase', async () => {
+    clearPassphraseCacheForTests()
+    const host = fakeHost()
+    host.written.set('/home/me/.ssh/id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----ENCRYPTED-----')
+    host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAEncrypted me@here\n')
+    // A passphrase-protected key fails the -y probe; the ssh-keygen that follows makes
+    // antumi_ed25519 instead, so BatchMode never faces a passphrase it cannot answer.
+    host.spawn = (file, args, options) => {
+      host.spawned.push({ file, args, options })
+      if (file === '/usr/bin/ssh-keygen') {
+        const f = args.includes('-f') ? args[args.indexOf('-f') + 1] ?? '' : ''
+        if (f) host.written.set(`${f}.pub`, 'ssh-ed25519 AAAAMade me@here\n')
+        return args.includes('-P')
+          ? fakeChild('Load key "/home/me/.ssh/id_ed25519": incorrect passphrase supplied to decrypt private key')
+          : fakeChild('', 'ssh-ed25519 AAAAMade me@here')
+      }
+      return fakeChild()
+    }
+    const answer = await installPeerKey('dev@10.0.0.2', 'pw', host)
+    expect(answer.publicKeyFile).toBe('/home/me/.ssh/antumi_ed25519')
+    expect(answer.publicKey).toBe('ssh-ed25519 AAAAMade me@here')
+    // The -y probe failed, the dedicated key was made, and the ssh run installed it.
+    expect(host.spawned.map((run) => run.file)).toEqual(['/usr/bin/ssh-keygen', '/usr/bin/ssh-keygen', '/usr/bin/ssh'])
   })
 
   it('answers a rejected password with one clear reason instead of a generic failure', async () => {
@@ -134,9 +171,11 @@ describe('installPeerKey', () => {
   it('reads a GBK answer from a Windows remote instead of leaving it garbled', async () => {
     // "中文" in GBK (cp936); as UTF-8 it is invalid and would come back as replacement characters.
     const host = fakeHost()
+    host.written.set('/home/me/.ssh/id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----')
     host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAExisting me@here\n')
     host.spawn = (file, args, options) => {
       host.spawned.push({ file, args, options })
+      if (file === '/usr/bin/ssh-keygen') return fakeChild('', 'ssh-ed25519 AAAAExisting me@here')
       const child = new PassThrough() as unknown as ChildProcess
       const err = new PassThrough()
       err.end(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
@@ -162,10 +201,12 @@ describe('installPeerKey', () => {
   })
 
   it('on Windows the password rides in the run env and the askpass is a cmd script', async () => {
+    clearPassphraseCacheForTests()
     const host = fakeHost({ platform: 'win32', env: { SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\me' } })
+    host.written.set('C:\\Users\\me\\.ssh\\id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----')
     host.written.set('C:\\Users\\me\\.ssh\\id_ed25519.pub', 'ssh-ed25519 AAAAWin me@here\n')
     await installPeerKey('dev@10.0.0.2', 'win-pass', host)
-    const ssh = host.spawned[0]
+    const ssh = host.spawned.find((run) => run.file.endsWith('\\ssh.exe'))
     if (!ssh) throw new Error('ssh did not run')
     expect(ssh.file).toBe('C:\\Windows\\System32\\OpenSSH\\ssh.exe')
     expect(ssh.args.join(' ')).not.toContain('win-pass')
@@ -177,17 +218,47 @@ describe('installPeerKey', () => {
   })
 })
 
-describe('localPublicKey', () => {
-  it('answers the ed25519 public key line when the key exists', async () => {
+describe('peerIdentityKey', () => {
+  it("prefers Antumi's own dedicated key when it exists", async () => {
     const host = fakeHost()
+    host.written.set('/home/me/.ssh/antumi_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----')
+    host.written.set('/home/me/.ssh/antumi_ed25519.pub', 'ssh-ed25519 AAAAOwn me@here\n')
+    expect(await peerIdentityKey(host)).toEqual({ file: '/home/me/.ssh/antumi_ed25519', dedicated: true, line: 'ssh-ed25519 AAAAOwn me@here' })
+  })
+
+  it("reuses the user's password-less key so a peer installed with it stays connected", async () => {
+    clearPassphraseCacheForTests()
+    const host = fakeHost()
+    host.written.set('/home/me/.ssh/id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----')
     host.written.set('/home/me/.ssh/id_ed25519.pub', 'ssh-ed25519 AAAAHere me@here\n')
-    expect(await localPublicKey(host)).toEqual({ file: '/home/me/.ssh/id_ed25519', line: 'ssh-ed25519 AAAAHere me@here' })
+    expect(await peerIdentityKey(host)).toEqual({ file: '/home/me/.ssh/id_ed25519', dedicated: false, line: 'ssh-ed25519 AAAAHere me@here' })
   })
 
   it('falls back to an rsa key when no ed25519 key exists', async () => {
+    clearPassphraseCacheForTests()
     const host = fakeHost()
+    host.written.set('/home/me/.ssh/id_rsa', '-----BEGIN OPENSSH PRIVATE KEY-----')
     host.written.set('/home/me/.ssh/id_rsa.pub', 'ssh-rsa AAAARsa me@here\n')
-    expect((await localPublicKey(host)).file).toBe('/home/me/.ssh/id_rsa')
+    expect(await peerIdentityKey(host)).toEqual({ file: '/home/me/.ssh/id_rsa', dedicated: false, line: 'ssh-rsa AAAARsa me@here' })
+  })
+
+  it('generates the dedicated key when the user key is passphrase-protected', async () => {
+    clearPassphraseCacheForTests()
+    const host = fakeHost({ env: { HOME: '/home/enc' } })
+    host.written.set('/home/enc/.ssh/id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----ENCRYPTED-----')
+    host.spawn = (file, args, options) => {
+      host.spawned.push({ file, args, options })
+      if (file === '/usr/bin/ssh-keygen') {
+        const f = args.includes('-f') ? args[args.indexOf('-f') + 1] ?? '' : ''
+        if (f) host.written.set(`${f}.pub`, 'ssh-ed25519 AAAAMade me@here\n')
+        // The -y probe fails on a passphrase-protected key; a generation succeeds.
+        return args.includes('-P')
+          ? fakeChild('Load key "/home/enc/.ssh/id_ed25519": incorrect passphrase supplied to decrypt private key')
+          : fakeChild('', 'ssh-ed25519 AAAAMade me@here')
+      }
+      return fakeChild()
+    }
+    expect(await peerIdentityKey(host)).toEqual({ file: '/home/enc/.ssh/antumi_ed25519', dedicated: true, line: 'ssh-ed25519 AAAAMade me@here' })
   })
 })
 
@@ -197,8 +268,9 @@ describe('a Windows far node', () => {
     const answer = await installPeerKey('bs0@10.0.0.2', 'secret-pass', host)
     expect(answer.publicKey).toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@here')
     // Two ssh runs: the POSIX script first, then the PowerShell one that carried the key.
-    expect(host.spawned.map((run) => run.args.at(-1))).toHaveLength(2)
-    const [first, second] = host.spawned
+    const sshRuns = host.spawned.filter((run) => run.file === '/usr/bin/ssh')
+    expect(sshRuns.map((run) => run.args.at(-1))).toHaveLength(2)
+    const [first, second] = sshRuns
     if (!first || !second) throw new Error('both runs must have happened')
     expect(second.args.at(-1)).toContain('EncodedCommand')
     // The PowerShell script is readable from its base64 and lands the key where Windows OpenSSH

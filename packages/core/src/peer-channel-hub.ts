@@ -3,6 +3,7 @@ import type { Readable, Writable } from 'node:stream'
 import { PeerTransport } from './peer-transport'
 import { nodePeerSshHost, spawnPeerBridge, type PeerSshHost } from './peer-ssh'
 import { resolveBridgeCommand } from './peer-bridge-path'
+import { nodePeerKeyHost, peerIdentityKey, type PeerIdentityKey } from './peer-key-install'
 import type { PeerService } from './peer-service'
 import type { NodeIdentity } from '@antumi/protocol/node'
 import { Rejection } from './rejection'
@@ -35,6 +36,9 @@ export type PeerChannelHubOptions = {
   // Called when the far node refused a handshake saying the pairing is revoked (FR-09/MC-04).
   onRevoked?: (peerId: string) => void
   host?: PeerSshHost
+  // This machine's SSH identity for the channel; the default resolves Antumi's own key (or the
+  // user's password-less one). Injectable so tests never touch the real ~/.ssh.
+  identityKey?: () => Promise<PeerIdentityKey>
 }
 
 export class PeerChannelHub {
@@ -45,9 +49,11 @@ export class PeerChannelHub {
   // The bridge command per target, once probed; a failed probe leaves no entry, so a retry probes.
   private readonly bridgeCommands = new Map<string, string[]>()
   private readonly host: PeerSshHost
+  private readonly resolveIdentity: () => Promise<PeerIdentityKey>
 
   constructor(private readonly options: PeerChannelHubOptions) {
     this.host = options.host ?? nodePeerSshHost()
+    this.resolveIdentity = options.identityKey ?? (() => peerIdentityKey(nodePeerKeyHost()))
   }
 
   // The transport for a peer, dialing it when it is not up. The bridge path is resolved before a
@@ -66,7 +72,11 @@ export class PeerChannelHub {
 
   private async open(peerId: string): Promise<PeerTransport> {
     const peer = this.options.peers.get(peerId)
-    const command = await this.bridgeCommand(peer.target)
+    // One identity resolution per open: Antumi's own key rides as -i; the user's password-less key
+    // needs none. `dedicated` false keeps the pre-identity behavior of the default key search.
+    const identityKey = await this.resolveIdentity()
+    const identityFile = identityKey.dedicated ? identityKey.file : null
+    const command = await this.bridgeCommand(peer.target, identityFile)
     const hostname = os.hostname().trim().slice(0, 80)
     // Only this node's facts go in the config: the bridge resolves its own home, its own pairing
     // record and its own autoAccept on the far machine. `callbackTarget` is this node's own SSH
@@ -93,7 +103,7 @@ export class PeerChannelHub {
       onDisconnected: this.options.onDisconnected,
       onRevoked: this.options.onRevoked,
       spawn: (target) => {
-        const child = spawnPeerBridge(this.host, target, command, config)
+        const child = spawnPeerBridge(this.host, target, command, config, identityFile)
         return { stdin: child.stdin as Writable, stdout: child.stdout as Readable, stderr: child.stderr as Readable | null }
       }
     })
@@ -102,10 +112,10 @@ export class PeerChannelHub {
   }
 
   // The bridge command for a target: the cached one, or a fresh probe. `manual` wins when set.
-  private async bridgeCommand(target: string): Promise<string[]> {
+  private async bridgeCommand(target: string, identity?: string | null): Promise<string[]> {
     const cached = this.bridgeCommands.get(target)
     if (cached) return cached
-    const command = await resolveBridgeCommand(target, this.options.manualBridgePath?.(target) ?? null)
+    const command = await resolveBridgeCommand(target, this.options.manualBridgePath?.(target) ?? null, this.host, identity)
     this.bridgeCommands.set(target, command)
     return command
   }

@@ -7,7 +7,7 @@ import { canRevealFile, revealFile } from '../desktop-bridge'
 import { reasonText, STATUS_LABEL } from '../labels'
 import { externalPicked, formatBytes, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary, type WorktreeGroupId, type WorktreeRow } from '../worktree-groups'
 import { cleanWorktrees, refreshWorktrees, useWorktrees, whileCleaning } from '../worktree-store'
-import { cleanOneByOne, type CleanProgress } from '../worktree-cleaning'
+import { cleanOneByOne, cleaningOf, type CleanProgress, type RowCleaning } from '../worktree-cleaning'
 import { CheckIcon, CloseIcon, FolderIcon, TerminalIcon } from './icons'
 import { Spinner } from './Spinner'
 import { projectName, useProjectLocation } from './ProjectPicker'
@@ -64,16 +64,6 @@ function branchOutcome(branch: WorktreeBranchResult): string {
     // A reason from a newer core.
     default: return t('WorktreeManager.branchKept')
   }
-}
-
-// Where a row stands in a clean under way: queued, going now, or gone (folding away).
-type RowCleaning = 'waiting' | 'current' | 'removed'
-
-function cleaningOf(progress: CleanProgress | undefined, path: string): RowCleaning | undefined {
-  if (!progress) return undefined
-  if (progress.removed.has(path)) return 'removed'
-  if (progress.current === path) return 'current'
-  return progress.failed.has(path) ? undefined : 'waiting'
 }
 
 function RowState({ row, cleaning, failure }: { row: WorktreeRow; cleaning: RowCleaning | undefined; failure: string | undefined }) {

@@ -13310,6 +13310,24 @@ summary.plugin-run:focus-visible { outline: 2px solid var(--focus); outline-offs
 .error-toast { pointer-events: auto; }
 .error-toast .toast-message { flex: 1 1 auto; }
 
+/* Pairing requests stack from the bottom up; each card answers on its own row. */
+.peer-request-cards {
+  position: fixed;
+  z-index: 100;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.peer-request-toast { position: static; transform: none; pointer-events: auto; }
+.peer-request-toast .toast-icon { color: var(--accent); }
+.peer-request-toast .toast-message { flex: 1 1 auto; }
+.peer-request-toast .button { flex: none; }
+
+
 .provider-quota-alert {
   --provider-alert-color: var(--warning);
   --provider-alert-text: var(--warning-text);

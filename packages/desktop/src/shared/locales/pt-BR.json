@@ -2988,6 +2988,9 @@
     "openReleases": "Abrir downloads"
   },
   "PeerSettings": {
+    "requestNotice": "O computador \"{name}\" quer parear com este",
+    "requestNoticeAria": "Pedidos de pareamento",
+    "openSettings": "Configurações",
     "workflow": "Como funciona",
     "workflowThisDevice": "Este computador",
     "workflowHoldsKey": "guarda a chave privada",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { PeerTarget, type Peer } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { perform, setNodeActivityOpen, useCore } from '../core-store'
@@ -18,20 +18,10 @@ export function useFederatedSquadsSupported(): boolean {
 
 export function PeerSettings() {
   const rpc = useCore((s) => s.rpc)
-  const [peers, setPeers] = useState<Peer[]>([])
+  // The records live in the store, kept current by core's peers.changed; this page only edits.
+  const peers = useCore((s) => s.peers) ?? []
   const [adding, setAdding] = useState(false)
   const [connecting, setConnecting] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!rpc) return
-    let live = true
-    const off = rpc.on('peers.changed', ({ peers: next }) => { if (live) setPeers(next) })
-    void perform((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next) })
-    return () => {
-      live = false
-      off()
-    }
-  }, [rpc])
 
   const add = async (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string; password?: string }) => {
     // The password, typed once, only installs this machine's public key on the far node — it is
@@ -59,12 +49,12 @@ export function PeerSettings() {
 
   const confirm = async (peer: Peer) => {
     // The other node's identity rides in the pairing request; the owner only says yes or no.
-    const confirmed = await perform((rpc) => rpc.call('peers.confirm', {
+    // The record turns paired when core's peers.changed reaches the store.
+    await perform((rpc) => rpc.call('peers.confirm', {
       requestId: peer.id,
       nodeId: peer.nodeId ?? '',
       publicKeyFingerprint: peer.publicKeyFingerprint ?? ''
     }))
-    if (confirmed) setPeers((held) => held.map((p) => p.id === peer.id ? { ...p, status: 'paired' as const } : p))
   }
 
   const refuse = async (peer: Peer) => {

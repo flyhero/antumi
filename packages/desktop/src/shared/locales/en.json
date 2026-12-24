@@ -2988,6 +2988,9 @@
     "openReleases": "Open downloads"
   },
   "PeerSettings": {
+    "requestNotice": "\"{name}\" wants to pair with this computer",
+    "requestNoticeAria": "Pairing requests",
+    "openSettings": "Settings",
     "workflow": "How it works",
     "workflowThisDevice": "This computer",
     "workflowHoldsKey": "holds the private key",

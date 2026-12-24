@@ -11,6 +11,7 @@ import { confirmSwitch } from './components/BackendLocationSettings'
 import { inboxNoticesBetween } from './inbox-news'
 import { currentInstalledAgents } from './installed-agents'
 import { usePreferences, type Preferences } from './preferences'
+import { pendingPeerRequests } from './peer-requests'
 import { quotaNoticesBetween } from './quota-notices'
 import { newlyWaiting } from './request-popup'
 import { routineNoticesBetween } from './routines'
@@ -39,7 +40,8 @@ export function startNotifications(): void {
     else if (target.kind === 'inbox') {
       setInboxOpen(true)
       setInboxTab(target.key)
-    } else setRoutinesOpen(true, 'routines')
+    } else if (target.kind === 'settings') setSettingsOpen(true, target.section)
+    else setRoutinesOpen(true, 'routines')
   }
   // The switch already restarted the app; the target is waiting in main once core answers.
   let pendingTaken = false
@@ -52,11 +54,12 @@ export function startNotifications(): void {
   const toldTurns = new Set<string>()
   const toldFailures = new Set<string>()
   const toldStops = new Set<string>()
+  const toldPeerRequests = new Set<string>()
   let prev = useCore.getState()
   let badge = -1
   useCore.subscribe((next) => {
-    if (next.conversations !== prev.conversations || next.tasks !== prev.tasks || next.unseen !== prev.unseen || next.routines !== prev.routines || next.squadRuns !== prev.squadRuns) {
-      const count = attentionCount(next)
+    if (next.conversations !== prev.conversations || next.tasks !== prev.tasks || next.unseen !== prev.unseen || next.routines !== prev.routines || next.squadRuns !== prev.squadRuns || next.peers !== prev.peers) {
+      const count = attentionCount(next) + pendingPeerRequests(next.peers).length
       if (count !== badge) {
         badge = count
         setBadge(count)
@@ -69,6 +72,16 @@ export function startNotifications(): void {
     }
     // Only what the user allowed notifications for, and told of once however many windows are open.
     if (next.pluginNotification && next.pluginNotification !== prev.pluginNotification && usePreferences.getState().notifications) notify(pluginNotice(next.pluginNotification, next.plugins))
+    // A pairing request waits on the owner wherever they are, told of once each: the system
+    // notification only when the window is away, since in front the card speaks for itself.
+    if (next.peers !== prev.peers && usePreferences.getState().notifications) {
+      for (const request of pendingPeerRequests(next.peers)) {
+        if (toldPeerRequests.has(request.id)) continue
+        toldPeerRequests.add(request.id)
+        if (toldPeerRequests.size > 500) toldPeerRequests.delete(toldPeerRequests.values().next().value!)
+        if (away) notify({ title: 'Antumi', body: t('PeerSettings.requestNotice', { name: request.name }), target: { kind: 'settings', section: 'peers' } })
+      }
+    }
     const failure = next.workFailure
     if (failure && failure !== prev.workFailure && !toldFailures.has(failure.id)) {
       toldFailures.add(failure.id)

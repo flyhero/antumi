@@ -1,4 +1,4 @@
-import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, PeerAuditEvent, RemoteWork, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, Peer, PeerAuditEvent, RemoteWork, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLanguage, t } from './i18n'
@@ -275,6 +275,9 @@ export type CoreState = {
   nodeActivityKind: string | null
   nodeActivityWorks: RemoteWork[]
   nodeActivityAudit: PeerAuditEvent[]
+  // Every node record as core last listed it; null until the listing arrives, and null on a core
+  // without cross-host nodes. Feeds the pairing-request prompts as well as the settings page.
+  peers: Peer[] | null
   // The routines as core keeps them, each with how many of its runs the user has yet to look at;
   // empty on a core without them.
   routines: Routine[]
@@ -439,6 +442,7 @@ export const useCore = create<CoreState>()(() => ({
   nodeActivityKind: null,
   nodeActivityWorks: [],
   nodeActivityAudit: [],
+  peers: null,
   overviewOpen: true,
   guideOpen: false,
   overviewView: 'now',
@@ -2895,6 +2899,14 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         // Cross-host work (feature federated-squads, FR-06/FR-10): the node-activity page keeps
         // its works and trail live while open, and the audit broadcast arrives from every record.
         if (full && rpc.features.includes('federated-squads')) {
+          // What changed before the listing resolved wins: the notification may carry an answer
+          // the listing asked for earlier does not have.
+          let peersListed = false
+          rpc.on('peers.changed', ({ peers }) => { peersListed = true; useCore.setState({ peers }) })
+          void optionalStartupRead(rpc.call('peers.list', {})).then((list) => {
+            if (!list) return
+            useCore.setState((s) => s.rpc === rpc && !peersListed ? { peers: list } : s)
+          })
           const workChanges = new Map<string, RemoteWork | null>()
           const auditChanges = new Map<string, PeerAuditEvent | null>()
           rpc.on('remoteWorks.changed', ({ work }) => {

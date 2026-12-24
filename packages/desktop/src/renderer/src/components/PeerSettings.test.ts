@@ -50,19 +50,17 @@ vi.mock('zustand', async (load) => {
   } }
 })
 
-// A fake core: peers.list answers with what the test set, peers.* calls are recorded, and a test can
-// push a peers.changed notification in.
-const fake = vi.hoisted(() => ({ peers: [] as Peer[], calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((peers: Peer[]) => void) | null }))
+// A fake core: peers.* calls are recorded, and the records themselves now live in the store (kept
+// current by core-store's subscription, which a test sets directly).
+const fake = vi.hoisted(() => ({ calls: [] as Array<{ method: string; params: unknown }> }))
 
 function connection(): RpcConnection {
   const client = createRpcClient((frame) => {
     const request = JSON.parse(frame) as { id: number; method: string; params: Record<string, unknown> }
     fake.calls.push({ method: request.method, params: request.params })
-    if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.peers }))
-    else if (request.method.startsWith('peers.')) client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { ok: true } }))
+    if (request.method.startsWith('peers.')) client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { ok: true } }))
     else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
   })
-  fake.notify = (peers) => { fake.peers = peers; client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'peers.changed', params: { peers } })) }
   return { ...client, features: ['federated-squads'], close() {}, closed: new Promise(() => {}) }
 }
 
@@ -99,10 +97,8 @@ beforeEach(() => {
   hooks.values.clear()
   hooks.pending.length = 0
   hooks.cursor = 0
-  fake.peers = []
   fake.calls = []
-  fake.notify = null
-  useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: connection() }, true)
+  useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: connection(), peers: [] }, true)
   setLocale('zh-CN')
 })
 
@@ -130,11 +126,11 @@ describe('the nodes settings page', () => {
   })
 
   it('groups paired, inbound and outbound nodes with their own actions', async () => {
-    fake.peers = [
+    useCore.setState({ peers: [
       peer({ id: '22222222-2222-4222-8222-222222222222', name: '已配对节点', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() }),
       peer({ id: '33333333-3333-4333-8333-333333333333', name: '待确认节点', direction: 'inbound' }),
       peer({ id: '44444444-4444-4333-8333-333333333333', name: '等对方', direction: 'outbound' })
-    ]
+    ] })
     const html = await renderSettled()
     expect(html).toContain('等你确认')
     expect(html).toContain('等对方确认')
@@ -152,9 +148,9 @@ describe('the nodes settings page', () => {
   })
 
   it('shows an offline paired node as paired, not as a pending inbound request', async () => {
-    fake.peers = [
+    useCore.setState({ peers: [
       peer({ id: '55555555-5555-4555-8555-555555555555', name: '离线节点', direction: 'inbound', status: 'disconnected', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() })
-    ]
+    ] })
     const html = await renderSettled()
     expect(html).toContain('已配对 · 离线')
     expect(html).toContain('撤销')
@@ -165,19 +161,17 @@ describe('the nodes settings page', () => {
     expect(html).not.toContain('拒绝')
   })
 
-  it('follows a peers.changed notification', async () => {
-    await renderSettled()
+  it('follows the store, which core-store keeps current with peers.changed', async () => {
     expect(await renderSettled()).not.toContain('已配对节点')
-    fake.notify?.([peer({ name: '已配对节点', status: 'paired' })])
-    await new Promise((resolve) => setImmediate(resolve))
+    useCore.setState({ peers: [peer({ name: '已配对节点', status: 'paired' })] })
     expect(await renderSettled()).toContain('已配对节点')
   })
 
   it('offers the callback target to edit on outbound and paired rows', async () => {
-    fake.peers = [
+    useCore.setState({ peers: [
       peer({ id: '66666666-6666-4666-8666-666666666666', name: '等对方', direction: 'outbound' }),
       peer({ id: '77777777-7777-4777-8777-777777777777', name: '已配对', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now(), callbackTarget: 'me@studio' })
-    ]
+    ] })
     const html = await renderSettled()
     // Both rows carry the callback-target editor; the paired one shows its saved value.
     expect(html).toContain('本机回拨 SSH 目标')

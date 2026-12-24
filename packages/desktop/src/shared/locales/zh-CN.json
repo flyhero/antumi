@@ -2988,6 +2988,9 @@
     "openReleases": "打开下载页"
   },
   "PeerSettings": {
+    "requestNotice": "「{name}」想与这台电脑配对",
+    "requestNoticeAria": "配对请求",
+    "openSettings": "去设置",
     "workflow": "工作原理",
     "workflowThisDevice": "本机",
     "workflowHoldsKey": "持有私钥",

@@ -2843,6 +2843,9 @@ export interface MessageValues {
   "MobileSettings.harmony": NoValues
   "MobileSettings.harmonyDescription": NoValues
   "MobileSettings.openReleases": NoValues
+  "PeerSettings.requestNotice": { name: unknown }
+  "PeerSettings.requestNoticeAria": NoValues
+  "PeerSettings.openSettings": NoValues
   "PeerSettings.workflow": NoValues
   "PeerSettings.workflowThisDevice": NoValues
   "PeerSettings.workflowHoldsKey": NoValues

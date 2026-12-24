@@ -103,7 +103,8 @@ export function ImageViewer({
   const fit = () => setView((view) => ({ ...view, zoom: 1, pan: { x: 0, y: 0 } }))
   const movable = natural !== null && overhangs(natural, stage, view)
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!movable || event.button !== 0 || event.target !== event.currentTarget.querySelector('img')) return
+    // Control-click is macOS's right click: a drag would take its menu, and never see the button come up.
+    if (!movable || event.button !== 0 || event.ctrlKey || event.target !== event.currentTarget.querySelector('img')) return
     event.currentTarget.setPointerCapture(event.pointerId)
     setDrag({ pointer: event.pointerId, from: { x: event.clientX, y: event.clientY }, pan: view.pan })
   }
@@ -139,6 +140,8 @@ export function ImageViewer({
         onClose()
       }}
       onClick={(event) => event.target === dialog.current && onClose()}
+      // The image's own menu is the system's; the chat's must not open behind the dialog.
+      onContextMenu={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLInputElement) {
           return

@@ -1,5 +1,18 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { ContextMenuParams, MenuItemConstructorOptions } from 'electron'
+import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
+import { PREVIEW_SCHEME } from '../shared/file-preview'
 import { nativeText, type NativeLabel } from './native-text'
+
+// Copy the decoded image in place. The renderer can display preview files but cannot fetch them.
+export function imageContextMenu(
+  language: string,
+  { mediaType, hasImageContents, srcURL, x, y }: Pick<ContextMenuParams, 'mediaType' | 'hasImageContents' | 'srcURL' | 'x' | 'y'>,
+  copy: (x: number, y: number) => void
+) {
+  if (mediaType !== 'image' || !hasImageContents) return []
+  if (!['blob', PREVIEW_SCHEME, AGENT_PREVIEW_SCHEME].some((scheme) => srcURL.startsWith(`${scheme}:`))) return []
+  return [{ label: nativeText(language, 'Native.copyImage'), click: () => copy(x, y) }]
+}
 
 // Keep the stock desktop actions while making their authored labels follow the interface.
 export function applicationMenu(language: string, platform: string): MenuItemConstructorOptions[] {

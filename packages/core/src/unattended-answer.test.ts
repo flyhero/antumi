@@ -56,9 +56,10 @@ describe('unattendedAnswer', () => {
 
   it('lets what only reads through when the run may read, judging a command by its full text', () => {
     expect(unattendedAnswer(approval({ title: 'gh issue view 26', choices }), 'acceptEdits', 'only', 'gh issue view 26')).toEqual({ decision: 'allow', choice: 'once' })
-    expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', 'ls\nrm -rf build')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', 'ls\nrm -rf build')).toEqual({ decision: 'deny', message: `${READ_ONLY_DENIAL}\n没通过的是这一段：rm -rf build` })
     expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', null)).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
-    expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'npm test' }), 'acceptEdits', 'allow', 'npm test')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'npm test' }), 'acceptEdits', 'allow', 'npm test')).toEqual({ decision: 'deny', message: `${READ_ONLY_DENIAL}\n没通过的是这一段：npm test` })
+    expect(unattendedAnswer(approval({ title: 'cd /work/web' }), 'acceptEdits', 'only', 'cd /work/web && rg foo', [], { roots: ['/work/web'], nullInput: true })).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ tool: 'Read', title: 'src/a.ts' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__browser_click', title: 'Submit' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     // An investigation the source lets open a task: core checks it, so a planning agent's ask passes.

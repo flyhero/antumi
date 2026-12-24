@@ -70,7 +70,7 @@ export interface AcpDialect {
   // a denial detail (and optional title) when a read-only stage must automatically refuse a
   // permission request (for example Kiro V3's host-resolved _meta.kiro.consent fs_write / shell
   // requests or non-read-only execute commands).
-  readOnlyRefusal?(params: unknown, context: { name: string; kind?: string; command: string | null }): { detail: string; title?: string } | null
+  readOnlyRefusal?(params: unknown, context: { name: string; kind?: string; command: string | null; roots?: readonly string[] }): { detail: string; title?: string } | null
   // Bypass is controlled by a process launch flag rather than session/set_config_option, so
   // entering or leaving bypass requires restarting the process (and resuming the session).
   readonly processBypass?: boolean

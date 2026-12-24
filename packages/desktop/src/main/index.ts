@@ -5,7 +5,7 @@ import { readFile, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { basename, dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type OpenDialogOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type OpenDialogOptions, type WebContents } from 'electron'
 import { z } from 'zod'
 import { agentDescriptor, AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, isAgentKind, VISUALIZATION_SCHEME, type CoreEndpoint } from '@antumi/protocol'
 import { antumiPaths, runningCore } from '@antumi/protocol/node'
@@ -16,7 +16,8 @@ import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSy
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
 import { trayIconPath, trayMenuTemplate, WindowCloseController } from './system-tray'
-import { applicationMenu } from './application-menu'
+import { applicationMenu, imageContextMenu } from './application-menu'
+import { copyImageOnly } from './image-copy'
 import { hasNativeText, loadNativeText, nativeText, type NativeArgs, type NativeKey, type NativeLabel } from './native-text'
 import { offeredLanguage } from '../shared/ui-languages'
 import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
@@ -325,6 +326,17 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
   const release = () => { visualizationPages.remove(owner); agentPreviewPages.remove(owner); pluginPages.removeOwner(owner) }
   win.webContents.on('destroyed', release)
   win.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => { if (isMainFrame) release() })
+  win.webContents.on('context-menu', (_event, params) => {
+    const contents = win.webContents
+    if (params.frame !== contents.mainFrame) return
+    const items = imageContextMenu(uiLanguage, params, (x, y) => {
+      if (!contents.isDestroyed()) void copyImageOnly(params.srcURL, () => contents.copyImageAt(x, y), {
+        read: async () => (await clipboard.read()).map((item) => ({ types: item.types, getType: (type) => item.getType(type) })),
+        keep: (png) => clipboard.write([new ClipboardItem({ 'image/png': png })])
+      })
+    })
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win })
+  })
   // A file dropped outside a drop target would otherwise replace the app with that file.
   win.webContents.on('will-navigate', (event, url) => {
     if (url !== win.webContents.getURL()) {

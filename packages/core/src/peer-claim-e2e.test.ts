@@ -12,8 +12,8 @@ import { TaskStore } from './task-store'
 
 // The end-to-end claim of a peer connection (design-T9b §6.2, T9b-7): the bridge on the other
 // machine opens a loopback WebSocket and says system.hello with a peer client; core checks the
-// pairing record and holds the connection to PEER_METHODS for that side. The whitelist and the
-// direction rule are core's (FR-07); this test drives them through the real server.
+// pairing record and holds the connection to PEER_METHODS. The whitelist is core's (FR-07); this
+// test drives it through the real server.
 function stubHandlers(implemented: Partial<RpcHandlers>): RpcHandlers {
   const missing = () => { throw new Rejection('not-in-test') }
   return Object.fromEntries(
@@ -51,6 +51,7 @@ describe('a peer connection claimed by system.hello (T9b-7)', () => {
         },
         'remoteWorks.dispatch': () => ({ id: id(1), squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', state: 'running', instruction: 'go', capability: 'develop', retryOf: null, attempts: 1, result: null, error: null, git: null, delivered: false, createdAt: 0, updatedAt: 0 }),
         'remoteWorks.deliverResult': () => ({ id: id(1), squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', state: 'completed', instruction: 'go', capability: 'develop', retryOf: null, attempts: 1, result: 'done', error: null, git: null, delivered: false, createdAt: 0, updatedAt: 0 }),
+        'projects.list': () => ['D:\\work\\repo'],
         'tasks.list': () => []
       })
     })
@@ -81,8 +82,8 @@ describe('a peer connection claimed by system.hello (T9b-7)', () => {
       await client.call('system.hello', { protocolVersion: PROTOCOL_VERSION, client: { kind: 'peer', peerId: id(4), nodeId: 'node-b', direction: 'initiator' } })
       // The initiator may push work in.
       await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', instruction: 'go', capability: 'develop' })).resolves.toMatchObject({ id: id(1) })
-      // …but may not call back with a result: that is the executor's method.
-      await expect(client.call('remoteWorks.deliverResult', { workId: id(1), state: 'completed', result: 'done', error: null, git: null })).rejects.toMatchObject({ reason: 'peer-not-allowed' })
+      // …and read the far node's inventory: the whitelist is symmetric now (FR-07).
+      await expect(client.call('projects.list', {})).resolves.toBeDefined()
     } finally {
       client.close()
       await client.closed
@@ -96,9 +97,10 @@ describe('a peer connection claimed by system.hello (T9b-7)', () => {
     const client = await connectRpc(url)
     try {
       await client.call('system.hello', { protocolVersion: PROTOCOL_VERSION, client: { kind: 'peer', peerId: peer.id, nodeId: 'node-b', direction: 'initiator' } })
-      // The executor may only call back with a result; it may not push work in.
+      // The executor may deliver results back and push work in too — the whitelist is symmetric
+      // now, since either node may lead a team whose members run on the other (FR-07).
       await expect(client.call('remoteWorks.deliverResult', { workId: id(1), state: 'completed', result: 'done', error: null, git: null })).resolves.toMatchObject({ id: id(1) })
-      await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: peer.id, ref: 'x-1', instruction: 'go', capability: 'develop' })).rejects.toMatchObject({ reason: 'peer-not-allowed' })
+      await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: peer.id, ref: 'x-1', instruction: 'go', capability: 'develop' })).resolves.toMatchObject({ id: id(1) })
     } finally {
       client.close()
       await client.closed

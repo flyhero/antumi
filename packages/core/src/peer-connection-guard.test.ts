@@ -47,9 +47,11 @@ describe('PeerConnectionGuard', () => {
     expect(() => guard.check({ peerId, method: 'tasks.list', direction: 'initiator' })).toThrow(/not-allowed|白名单/)
   })
 
-  it('refuses a method the caller\'s side may not (FR-07)', () => {
-    // The executor may only call back with a result; it may not push work in.
-    expect(() => guard.check({ peerId, method: 'remoteWorks.dispatch', direction: 'executor' })).toThrow(/not-allowed|白名单/)
+  it('lets either side call the whole whitelist — direction no longer gates methods (FR-07)', () => {
+    // The executor pushes work in; the initiator delivers results back; both read inventory.
+    expect(() => guard.check({ peerId, method: 'remoteWorks.dispatch', direction: 'executor' })).not.toThrow()
+    expect(() => guard.check({ peerId, method: 'remoteWorks.deliverResult', direction: 'initiator' })).not.toThrow()
+    expect(() => guard.check({ peerId, method: 'projects.list', direction: 'executor' })).not.toThrow()
   })
 
   it('refuses a peer that is not paired (FR-01)', () => {

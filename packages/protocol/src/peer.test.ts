@@ -33,26 +33,16 @@ describe('the peer allowlist (FR-07)', () => {
     // Pairing answers stay with the owner on this computer: the channel's frames carry the
     // handshake, never an rpc from the other node (FR-01).
     for (const method of ['conversations.send', 'tasks.start', 'mobile.revoke', 'agentProfiles.save', 'squads.start', 'remoteWorks.retry', 'projects.recent', 'peers.confirm', 'peers.refuse'] as const) {
-      expect(peerMayCall(method, 'initiator'), method).toBe(false)
-      expect(peerMayCall(method, 'executor'), method).toBe(false)
+      expect(peerMayCall(method), method).toBe(false)
     }
   })
 
-  it('lets each side call only its own methods', () => {
-    // The paired node acting as the executor calls back into the initiator: it delivers results.
-    expect(peerMayCall('remoteWorks.deliverResult', 'executor')).toBe(true)
-    expect(peerMayCall('remoteWorks.waiting', 'executor')).toBe(true)
-    expect(peerMayCall('teamSync.ownerRoleSync', 'executor')).toBe(true)
-    expect(peerMayCall('teamSync.ownerRoleSync', 'initiator')).toBe(false)
-    // The paired node acting as the initiator pushes work into the executor.
-    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'teamSync.remove', 'projects.list', 'system.environment'] as const) {
-      expect(peerMayCall(method, 'initiator'), method).toBe(true)
+  it('lets both sides of the pairing call the whole list (FR-07)', () => {
+    // Either node may lead a team whose members run on the other, so the direction split is gone:
+    // push, callback and inventory methods all pass from both sides.
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'remoteWorks.deliverResult', 'remoteWorks.waiting', 'teamSync.push', 'teamSync.remove', 'teamSync.ownerRoleSync', 'projects.list', 'system.environment'] as const) {
+      expect(peerMayCall(method), method).toBe(true)
     }
-    expect(peerMayCall('remoteWorks.dispatch', 'executor'), 'remoteWorks.dispatch').toBe(false)
-    expect(peerMayCall('remoteWorks.waiting', 'initiator'), 'remoteWorks.waiting').toBe(false)
-    expect(peerMayCall('remoteWorks.answerQuestion', 'executor'), 'remoteWorks.answerQuestion').toBe(false)
-    expect(peerMayCall('peers.confirm', 'executor'), 'peers.confirm').toBe(false)
-    expect(peerMayCall('remoteWorks.deliverResult', 'initiator'), 'remoteWorks.deliverResult').toBe(false)
   })
 })
 

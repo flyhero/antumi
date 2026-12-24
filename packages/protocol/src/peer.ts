@@ -91,30 +91,14 @@ export function isPeerMethod(method: string): method is RpcMethod {
   return PEER_METHODS.has(method as RpcMethod)
 }
 
-// What each side of a pairing may call on the other (FR-07). A paired node that acts as the
-// executor calls back into the initiator with nothing but the work's result; a paired node that acts
-// as the initiator pushes work in and lists the projects the executor holds.
-// Every other method is refused either way.
-export const PEER_CALLBACK_METHODS: readonly RpcMethod[] = ['remoteWorks.deliverResult', 'remoteWorks.waiting', 'teamSync.ownerRoleSync']
-export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
-  'remoteWorks.dispatch',
-  'remoteWorks.cancel',
-  'remoteWorks.query',
-  'remoteWorks.sendBack',
-  'remoteWorks.answerQuestion',
-  'teamSync.push',
-  'teamSync.remove',
-  'projects.list',
-  'system.environment'
-]
-
-// Whether a paired node may call the method on this node. `direction` says which side of the
-// pairing the caller is: the executor (it accepted work from the initiator and calls back with a
-// result) or the initiator (it pushed work to the executor).
+// Whether a paired node may call the method on this node (FR-07). The whole list is callable from
+// both sides of a pairing: the trust behind a pairing is the owner of both machines (FR-01), and
+// either node may lead a team whose members run on the other — so a node that is the executor of
+// one pairing still reads the far node's inventory and pushes work into it. Direction still rides
+// the hello for the record and the audit trail; it no longer gates methods.
 export type PeerDirection = 'initiator' | 'executor'
-export function peerMayCall(method: RpcMethod, direction: PeerDirection): boolean {
-  if (!PEER_METHODS.has(method)) return false
-  return direction === 'executor' ? PEER_CALLBACK_METHODS.includes(method) : PEER_PUSH_METHODS.includes(method)
+export function peerMayCall(method: RpcMethod): boolean {
+  return PEER_METHODS.has(method)
 }
 
 // The per-minute call ceiling (FR-10): a node's connection may make at most `limit` calls in any

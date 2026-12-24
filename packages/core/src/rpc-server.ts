@@ -190,9 +190,9 @@ export function startRpcServer(options: {
           'sentAt' in params ? params.sentAt : undefined
         )
       }
-      // Before any handler: a paired node's request that its side of the pairing may not make never
-      // reaches one (FR-07).
-      if (connection.peer && !peerMayCall(method, connection.peer.direction)) {
+      // Before any handler: a paired node's request outside the cross-host whitelist never reaches
+      // one (FR-07). The list is symmetric — either side of a pairing may call all of it.
+      if (connection.peer && !peerMayCall(method)) {
         return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to this node`, 'peer-not-allowed')
       }
       const result = await dispatch(method, params, connection)

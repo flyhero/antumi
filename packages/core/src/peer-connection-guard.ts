@@ -1,4 +1,4 @@
-import { PEER_METHODS, PEER_RATE_LIMIT, peerMayCall, peerRateLimited, peerSequenceCheck, type PeerSequenceState, type RpcMethod } from '@antumi/protocol'
+import { PEER_RATE_LIMIT, peerMayCall, peerRateLimited, peerSequenceCheck, type PeerSequenceState, type RpcMethod } from '@antumi/protocol'
 import { PeerAuditStore } from './peer-audit-store'
 import { PeerStore } from './peer-store'
 import { Rejection } from './rejection'
@@ -23,9 +23,10 @@ export type PeerCall = {
 }
 
 // The gate every cross-host call passes before its handler runs (docs/PRD 跨主机智能体团队, FR-07/
-// FR-10): the peer must be paired, the method must be one its side may call, the channel's node id
-// must match the pairing, the call must stay under the per-minute ceiling, and a ref the run already
-// took is never taken twice. Every refusal rides into the audit trail (FR-10).
+// FR-10): the peer must be paired, the method must be whitelisted (symmetric — either side may call
+// the whole list), the channel's node id must match the pairing, the call must stay under the
+// per-minute ceiling, and a ref the run already took is never taken twice. Every refusal rides into
+// the audit trail (FR-10).
 export class PeerConnectionGuard {
   private readonly now: () => number
   private readonly limited: (peerId: string) => () => boolean
@@ -76,7 +77,7 @@ export class PeerConnectionGuard {
   check(call: PeerCall): void {
     const peer = this.peers.find(call.peerId)
     if (!peer || peer.status !== 'paired') throw new Rejection('not-paired', '该节点未配对')
-    if (!PEER_METHODS.has(call.method) || !peerMayCall(call.method, call.direction)) {
+    if (!peerMayCall(call.method)) {
       throw new Rejection('not-allowed', '该方法不在跨机白名单内')
     }
     if (call.identity && call.identity.nodeId !== peer.nodeId) {

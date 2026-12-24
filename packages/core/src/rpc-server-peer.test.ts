@@ -79,11 +79,10 @@ describe('startRpcServer peer connections', () => {
     }
   })
 
-  it('refuses a method the caller\'s side may not (FR-07)', async () => {
-    // The executor may only call back with a result; it may not push work in.
+  it('lets the executor push work in too — the whitelist is symmetric (FR-07)', async () => {
     const client = await heldAs((connection) => { connection.peer = { peerId: id(4), direction: 'executor', nodeId: 'node-b' } })
     try {
-      await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', instruction: 'go', capability: 'develop' })).rejects.toMatchObject({ reason: 'peer-not-allowed' })
+      await expect(client.call('remoteWorks.dispatch', { squadRunId: id(2), memberId: id(3), peerId: id(4), ref: 'x-1', instruction: 'go', capability: 'develop' })).resolves.toMatchObject({ id: id(1) })
     } finally {
       client.close()
       await client.closed

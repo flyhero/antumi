@@ -19,9 +19,10 @@ const READ_ONLY_WINDOWS = typeof process !== 'undefined' && process.platform ===
 // What a word may hold unquoted. On Windows no % (cmd expands %NAME%) and no comma: PowerShell
 // passes a,--pre=x on as two arguments, the second an option this never saw.
 const READ_ONLY_BARE = READ_ONLY_WINDOWS ? /^[A-Za-z0-9_.\/:=@+~-]$/ : /^[A-Za-z0-9_.\/:=@%,+~-]$/
-// Inside double quotes the shell still expands $ and backquotes, and reads \ and ! (history).
+// Inside double quotes the shell still expands $ and backquotes, and reads ! (history) and a \ before
+// one of these, a quote or another \; any other \ it passes on as it is ("a\|b").
 // PowerShell also takes curly quotes as quotes and dashes as -, so there only printable ASCII.
-const READ_ONLY_DOUBLE_QUOTED = READ_ONLY_WINDOWS ? /[^\x20-\x7e]|[$\x60\\!%^]/ : /[\x00-\x1f\x7f$\x60\\!]/
+const READ_ONLY_DOUBLE_QUOTED = READ_ONLY_WINDOWS ? /[^\x20-\x7e]|[$\x60\\!%^]/ : /[\x00-\x1f\x7f$\x60!]|\\(?:\\|$)/
 // Not &>: dash and ash read cmd &>/dev/null as cmd & >/dev/null, the command sent to the background.
 const READ_ONLY_REDIRECT = /^(?:[12]?>>?\/dev\/null|[12]?>&[12])$/
 const READ_ONLY_REDIRECT_OPEN = /^[12]?>>?$/
@@ -34,7 +35,10 @@ const READ_ONLY_POWERSHELL_ALIASES = new Set(['cat', 'ls', 'echo', 'sort', 'diff
 // becomes at most names starting with HEAD. Never the first folder of an absolute path (/d*/zero),
 // nor names starting with a dot (.* takes in .. in some shells).
 function readOnlyPattern(shape) {
-  if (/^[\^-]/.test(shape) || shape.includes('***')) return false
+  if (shape.includes('***')) return false
+  // --include=*.ts becomes at most other names for the same option, whose value only filters.
+  if (/^--(?:include|exclude|exclude-dir)=[^\/^]*$/.test(shape)) return true
+  if (/^[\^-]/.test(shape)) return false
   const glob = shape.search(/[*?]/)
   if (glob >= 0 && !shape.slice(0, glob).includes('/')) return false
   const segments = shape.split('/').filter((segment) => segment && segment !== '.')
@@ -53,6 +57,8 @@ function readOnlyParts(command) {
   const texts = []
   // Which parts read the one before through a pipe, rather than the agent's own input.
   const piped = [false]
+  // Whether what ended the last part (a pipe, && or ||) needs another after it.
+  let joined = false
   let text = ''
   let shape = ''
   let started = false
@@ -78,13 +84,23 @@ function readOnlyParts(command) {
     if (char === ' ' || char === '\t') {
       end()
     } else if (char === '\n' || char === ';' || char === '|') {
+      if (char === '\n') {
+        end()
+        // A blank line, or a line ended by a pipe or &&: the part has yet to start.
+        if (parts[parts.length - 1].length === 0) {
+          start = at + 1
+          continue
+        }
+      }
       const pipe = char === '|' && next !== '|'
       split(at, pipe)
+      joined = char === '|'
       if (char === '|' && next === '|') at++
       start = at + 1
     } else if (char === '&') {
       if (next === '&') {
         split(at, false)
+        joined = true
         at++
         start = at + 1
       } else if (started && !quoted && text.endsWith('>')) {
@@ -121,8 +137,9 @@ function readOnlyParts(command) {
       text += char
       started = true
       redirect = true
-    } else if ((READ_ONLY_BARE.test(char) || (!READ_ONLY_WINDOWS && /[*?^]/.test(char))) && (started || (char !== '=' && char !== '@'))) {
-      // A word may not start with = (zsh: =cmd is a path, =(…) runs it) or @ (PowerShell splats).
+    } else if ((READ_ONLY_BARE.test(char) || (!READ_ONLY_WINDOWS && /[*?^]/.test(char))) && (text || (char !== '=' && char !== '@'))) {
+      // A word may not start with = (zsh: =cmd is a path, =(…) runs it), an empty quote before it
+      // or not, or @ (PowerShell splats).
       text += char
       shape += char
       started = true
@@ -132,6 +149,8 @@ function readOnlyParts(command) {
   }
   end()
   texts.push(command.slice(start))
+  // Nothing after a last ; or newline.
+  if (!joined && parts.length > 1 && parts[parts.length - 1].length === 0) parts.pop()
   const out = []
   for (const [at, part] of parts.entries()) {
     const words = []
@@ -151,7 +170,7 @@ function readOnlyParts(command) {
       if (!READ_ONLY_REDIRECT_OPEN.test(word.text) || !target || target.redirect || target.quoted || target.text !== '/dev/null') return texts[at]
       index++
     }
-    if (words.length === 0) return texts[at]
+    if (words.length === 0) return texts[at].trim() ? texts[at] : command
     words.piped = piped[at]
     words.said = texts[at]
     out.push(words)
@@ -414,7 +433,9 @@ const READ_ONLY_TOOLS = {
   tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]), words: READ_ONLY_TAIL_WORDS, input: readOnlyInput(1, ['-n', '-c', '--lines', '--bytes']) },
   sed: { options: (word) => word === '-n', words: READ_ONLY_SED_WORDS },
   // printf -v sets a variable instead of printing, and its name may run a command: -v 'a[$(id)]'.
-  printf: { options: READ_ONLY_ANY, words: (args) => args.length > 0 && !args[0].startsWith('-') },
+  // zsh works out a number it is given (%d, or a width of *) as arithmetic, which runs one the same
+  // way: only text.
+  printf: { options: READ_ONLY_ANY, words: (args) => args.length > 0 && !args[0].startsWith('-') && /^(?:[^%]|%%|%-?\d*(?:\.\d+)?[sb])*$/.test(args[0]) },
   rg: {
     options: readOnlyOptions('iSsFnNHIlcwxvoUuLapqb0', [
       '--', '-e', '-f', '-g', '-t', '-T', '-m', '-A', '-B', '-C', '-d', '-M', '-r', '-j',
@@ -490,7 +511,7 @@ const READ_ONLY_TOOLS = {
 }
 
 // These take their words by count or place, which a glob's names would change.
-const READ_ONLY_COUNTED = ['uniq', 'gh', 'cd']
+const READ_ONLY_COUNTED = ['uniq', 'gh', 'cd', 'printf']
 
 // The first part of the command that may do more than read, as text (empty for an empty one), or
 // null where every part only reads.

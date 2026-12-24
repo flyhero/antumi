@@ -124,7 +124,7 @@ describe('readOnlyCommand', () => {
       'cat $(which sh)', 'ls `pwd`', 'echo "$PWD"', 'sleep 5 &', 'cat "unclosed', '', 'ls ; ; ls', '| ls', 'ls |', 'ls # x',
       'find . -exe${E}c id {} +', "find . $'-exec' sh {} +", 'find . {-exec,touch,x,"{}",+}', 'rg {--pre=sh,x} f', 'rg x *', 'ls [ab]',
       // Whitespace the shell does not split at, a line continued, zsh's own expansions, PowerShell's splat.
-      'echo hi\v>>out', 'echo hi\f>out', 'echo hi >out', 'cat x >y', 'ls a\r', 'find . -ex\\\nec id ;', 'cat =(id)', 'ls -d .(e:id:)',
+      'echo hi\v>>out', 'echo hi\f>out', 'echo hi >out', 'cat x >y', 'ls a\r', 'find . -ex\\\nec id ;', 'cat =(id)', 'cat ""=ls', 'ls -d .(e:id:)',
       '@args', "rg 'a''b' f", 'echo "a\\"; rg {--pre=sh,x} f'
     ]) expect(readOnlyCommand(command), command).toBe(false)
   })
@@ -219,6 +219,43 @@ describe('readOnlyCommand', () => {
     ]) expect(readOnlyCommand(command), command).toBe(false)
     const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
     for (const command of ['git show HEAD^', 'ls src/*.ts']) expect(windows(command), command).toBe(false)
+  })
+
+  it('gives printf only text: zsh runs what a number holds', () => {
+    for (const command of [
+      "printf '%d' 'path[$(touch P)]'", "printf '%*s' 'path[$(touch P)]' x", "printf '%.*s' 'path[$(touch P)]' x", "printf '%s %x' a 'path[$(touch P)]'",
+      "printf '%%%d' 1", "printf '%1$d' 1", "printf '%(%F)T' 1", 'printf "%"',
+      // A file name for a format.
+      'printf src/*'
+    ]) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ["printf '%s\\n' a", "printf '%-10s|%.3s\\n' a b", "printf '100%%\\n'", 'printf "%b" x', "printf 'a\\nb\\n'"]) {
+      expect(readOnlyCommand(command), command).toBe(true)
+    }
+  })
+
+  it('takes a backslash in double quotes where the shell passes it on', () => {
+    for (const command of ['grep -n "a\\|b" src/a.ts', 'rg "foo\\(" src', 'grep -rnE "\\bfoo\\.bar\\b" src']) expect(readOnlyCommand(command), command).toBe(true)
+    for (const command of [
+      'grep "a\\\\" f', 'grep "a\\"; id; \\"" f', 'grep "\\$(id)" f', 'grep "\\`id\\`" f', 'grep "a\\!b" f', 'grep "a\\\nb" f', 'grep "(a)\\1" f', 'grep a\\|b f'
+    ]) expect(readOnlyCommand(command), command).toBe(false)
+    const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
+    expect(windows('grep "a\\|b" f')).toBe(false)
+  })
+
+  it('takes blank lines, a line ended by a pipe or &&, and a last ; or newline', () => {
+    for (const command of ['ls\n\nls', '\nls\n', 'ls;', 'ls ;\n', 'ls &&\n  pwd', 'ls ||\n\n pwd', 'cat f |\n head -5', 'ls;\nls']) expect(readOnlyCommand(command), command).toBe(true)
+    for (const command of ['\n', ';', 'ls &&', 'ls |\n', 'ls ||\n', 'ls;; ls', '; ls', 'ls\n| cat', 'ls\n\nnpm test', 'ls;\nhead -5', 'cat f |\n sh']) {
+      expect(readOnlyCommand(command), command).toBe(false)
+    }
+    // Never without saying what: an empty part has no words of its own.
+    expect(readOnlyRefusal('ls;; ls')).toBe('ls;; ls')
+  })
+
+  it('takes an unquoted pattern in --include and --exclude', () => {
+    for (const command of ['grep -rn foo --include=*.ts src', 'grep -rn foo src --exclude=*.test.ts --exclude-dir=dist*']) expect(readOnlyCommand(command), command).toBe(true)
+    for (const command of ['rg --include=* x src', 'sort --o*=x f', 'grep -rn foo --*=x src', 'grep -rn foo --include*=x src', 'find . --include=*']) {
+      expect(readOnlyCommand(command), command).toBe(false)
+    }
   })
 
   it('says which part did not pass', () => {

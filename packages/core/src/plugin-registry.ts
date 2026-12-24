@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginInstallSource, type PluginManifest, type PluginsState } from '@antumi/protocol'
+import { resolveUiLocale, type InterfaceLanguage, type PluginBrowserSite, type PluginIconImage, type PluginInstallSource, type PluginManifest, type PluginsState } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
+import type { BrowserService } from './browser-service'
+import { pluginBrowserKey } from './plugin-browser'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
 import { PluginProcessSlots } from './plugin-process-slots'
@@ -66,6 +69,7 @@ export type PluginRegistryOptions = {
   promptContext?: { reset(id: string): void }
   memory?: { reset(id: string): void }
   beforeTool?: { reset(id: string): void }
+  browser?: Pick<BrowserService, 'pluginSession'>
   // Whether a package of this id from `to` may take over from the one installed from `from`.
   sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean
   hooks: PluginRegistryHooks
@@ -149,6 +153,12 @@ export class PluginRegistry {
 
   directoryOf(record: Installed): string {
     return record.dev && record.origin.kind === 'local' ? record.origin.path : path.join(this.root, record.manifest.id, record.manifest.version)
+  }
+
+  // What a plugin's browser sessions are named after, beside its id and the site.
+  browserNamespace(id: string): string {
+    const own = this.registry.browserSessions?.[id]
+    return own ? `${this.root}\0${own}` : this.root
   }
 
   private get pointer(): string { return path.join(this.root, 'active.json') }
@@ -368,11 +378,16 @@ export class PluginRegistry {
     try {
       // A dev plugin's settings change as it is written: saved ones are not held to the old shape.
       if (checked && !record.dev) await this.validateSettings(checked)
-      if (!before) await this.partFromLast(record)
+      const parted = !before && await this.partFromLast(record)
       const { [id]: _back, ...departed } = this.registry.departed ?? {}
+      const { [id]: sites = [], ...departedSites } = this.registry.departedSites ?? {}
+      const lastNamespace = this.browserNamespace(id)
       const next: Registry = {
         ...this.registry,
         departed,
+        departedSites,
+        // New sessions, not only cleared ones: the app that holds the old may be closed now.
+        ...(parted ? { browserSessions: { ...this.registry.browserSessions, [id]: randomUUID() } } : {}),
         // An update or a switch keeps the plugin where it was; only a new one goes last.
         plugins: this.registry.plugins.some((entry) => entry.manifest.id === id)
           ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry === other ? { ...entry, enabled: false } : entry)
@@ -381,6 +396,7 @@ export class PluginRegistry {
       }
       await this.save(next)
       this.registry = next
+      if (parted) this.clearBrowserSessions(id, [...sites, ...record.manifest.browserSites ?? []], lastNamespace)
       // A new version's settings: what it no longer declares goes.
       await settings?.retain(id, record.manifest.contributes.settings ?? []).catch((error: unknown) => console.error(`[plugins] settings of ${id} could not be updated: ${message(error)}`))
       this.loaded.get(id)?.process?.stop()
@@ -424,13 +440,25 @@ export class PluginRegistry {
   // Sources outlive their plugin with the user's sign-in on them. The next plugin of that id gets it
   // only when it comes from where the last one did; any other starts signed out. One whose last origin
   // was not kept (removed by an older core, or built into Antumi then) counts as bundled: only the
-  // market's own takes over.
-  private async partFromLast(record: Installed): Promise<void> {
+  // market's own takes over. True when it does not come from there.
+  private async partFromLast(record: Installed): Promise<boolean> {
     const { manifest: { id, contributes }, origin } = record
-    if (origin.kind !== 'bundled' && this.options.sameOrigin(id, this.registry.departed?.[id] ?? { kind: 'bundled' }, origin)) return
+    if (origin.kind !== 'bundled' && this.options.sameOrigin(id, this.registry.departed?.[id] ?? { kind: 'bundled' }, origin)) return false
     // Those it leaves out too: a later version of it could name them, and would then match its own origin.
     const owned = Object.keys(this.registry.owners).filter((source) => this.registry.owners[source] === id)
     for (const source of new Set([...owned, ...contributes.sources.map((each) => each.id)])) await this.options.sources.forgetCredentials(source)
+    return true
+  }
+
+  // Signs the plugins that had this id before out of the built-in browser. Not waited for: nothing
+  // names these sessions any more, so with no app open they are only left on disk.
+  private clearBrowserSessions(id: string, sites: readonly PluginBrowserSite[], namespace: string): void {
+    const { browser } = this.options
+    if (!browser) return
+    for (const [key, site] of new Map(sites.map((site) => [pluginBrowserKey(id, site, namespace), site]))) {
+      void browser.pluginSession({ key, site, request: { action: 'disconnect', site: site.id } })
+        .catch((error: unknown) => console.error(`[plugins] an earlier ${id}'s browser sign-in to ${site.origin} could not be cleared: ${message(error)}`))
+    }
   }
 
   // A dev plugin that no longer loads keeps its record and says why: it stops serving, and its
@@ -454,7 +482,7 @@ export class PluginRegistry {
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.options.sources.pause(ids)
     try {
-      const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id), departed: { ...this.registry.departed, [id]: record.origin } }
+      const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id), departed: { ...this.registry.departed, [id]: record.origin }, departedSites: { ...this.registry.departedSites, [id]: record.manifest.browserSites ?? [] } }
       await this.save(next)
       this.registry = next
       this.loaded.get(id)?.process?.stop()

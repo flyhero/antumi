@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { InterfaceLanguage, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
+import { InterfaceLanguage, PluginBrowserSite, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
 import type { PluginProcess } from './plugin-process'
 import type { SourceProvider } from './source-provider'
 
@@ -22,6 +22,11 @@ export const Registry = z.object({ version: z.literal(1), plugins: z.array(Insta
   // Where an uninstalled plugin whose sources keep their sign-in came from, by its id: only a package
   // from there is given it again (PluginRegistry.partFromLast).
   departed: z.record(z.string(), Installed.shape.origin).optional(),
+  // The sites an uninstalled plugin could be signed in to in the built-in browser, by its id.
+  departedSites: z.record(z.string(), z.array(PluginBrowserSite)).optional(),
+  // By plugin id, once one from elsewhere took the id: what sets its browser sessions apart from
+  // those of the plugins before it (PluginRegistry.browserNamespace).
+  browserSessions: z.record(z.string(), z.string()).optional(),
   allOff: z.boolean().optional(), locale: UiLocale.optional().catch(undefined), language: InterfaceLanguage.optional().catch(undefined) })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.

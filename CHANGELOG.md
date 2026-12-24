@@ -68,6 +68,7 @@
 - 网络慢或插件加载慢时，OpenCode 会话不再报「没有提供 permissionMode」而启动失败。
 - 续跑的会话换成 Cursor 等不能无人值守的 Agent 后，定时任务到点会自动暂停，不再让 Antumi 的后台反复重启。（感谢 @luffify 贡献）
 - 卸载插件后装上另一个来处的同 ID 插件时，不再接手原来的登录，需要重新登录。（感谢 @lenville 贡献）
+- 卸载插件后装上另一个来处的同 ID 插件时，也不再接手它在内置浏览器里的登录。（感谢 @lenville 贡献）
 - Claude Code 的「自动判断」拦下操作导致回合失败时，失败原因不再显示成模型的回复。（感谢 @EchoanH 贡献）
 - 事项自动化的只读分析用 Claude Code、Codex 或 OpenCode 启动时，不再运行项目自带的 hooks、插件和 MCP 服务。（感谢 @lenville 贡献）
 - 移交过成员工作的团队任务不再无法删除。（感谢 @urzeye 贡献）

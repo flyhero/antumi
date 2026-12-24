@@ -51,6 +51,7 @@ describe('ScheduleService', () => {
   // it heard of.
   let routine: Routine | null
   let picked: AgentKind
+  let routinePass: () => Promise<void>
   let heard: ScheduledRun[]
   let beforeQuotaWait: ((agent: AgentKind) => Promise<void>) | undefined
 
@@ -90,7 +91,7 @@ describe('ScheduleService', () => {
       emit: (runs) => { announced = runs },
       limitChanged: (conversationId, limit) => limits.announce(conversationId, limit),
       routines: {
-        pass: async () => {},
+        pass: () => routinePass(),
         get: (id) => (routine?.id === id ? routine : null),
         pickAgent: () => picked,
         runChanged: (changed) => { heard.push(changed) }
@@ -167,6 +168,7 @@ describe('ScheduleService', () => {
     starts = []
     dependencies = new Map()
     routine = null
+    routinePass = async () => {}
     picked = 'claude'
     heard = []
     serve()
@@ -353,6 +355,28 @@ describe('ScheduleService', () => {
     await settle()
     expect(run(approval.id)).toMatchObject({ status: 'cancelled', error: 'plan-answered' })
     expect(run(message.id)?.status).toBe('waiting')
+  })
+
+  it('runs the pass asked for during one that fails, then and later, and only logs the failure', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let passes = 0
+    let failing = true
+    routinePass = async () => {
+      passes += 1
+      if (failing) {
+        failing = false
+        throw new Error('disk I/O error')
+      }
+    }
+    for (const total of [2, 4]) {
+      failing = total === 2
+      schedules.kick()
+      schedules.kick()
+      await vi.waitFor(() => expect(passes).toBe(total))
+      await settle()
+    }
+    expect(logged).toHaveBeenCalledOnce()
+    logged.mockRestore()
   })
 
   it('goes one run per agent at a time, in the order the user put them', async () => {

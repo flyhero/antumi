@@ -149,8 +149,14 @@ export class SquadService {
     for (const member of squad.members) {
       const mode = member.permissionMode
       if (!mode || member.id === squad.leaderId || member.capability !== 'develop' || squadMemberOwnMode({ profile: member.profile }) !== null) continue
+      if (!squadTeamModes(true).includes(mode)) throw new Rejection('chat-option-invalid', `成员「${member.name}」的智能体不支持所选权限模式`)
+      // A remote member's agent and the modes it offers live on its own node (FR-02): this node's
+      // catalog cannot vouch for them, so its mode is re-validated by the executor when the work is
+      // dispatched (FR-03). Checking it here against the local agents would refuse a team whose
+      // remote agent simply does not exist on this machine.
+      if (member.nodeId) continue
       const offered = await this.chats.startModesFor(member.agent, providerOf(member), mode === 'auto' ? member.model : undefined)
-      if (!squadTeamModes(true).includes(mode) || !offered.includes(mode)) throw new Rejection('chat-option-invalid', `成员「${member.name}」的智能体不支持所选权限模式`)
+      if (!offered.includes(mode)) throw new Rejection('chat-option-invalid', `成员「${member.name}」的智能体不支持所选权限模式`)
     }
   }
   // id: an import keeps the id it came with, so references to the team in the same file stay whole.

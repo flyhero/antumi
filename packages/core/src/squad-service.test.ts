@@ -1018,6 +1018,13 @@ describe('squad execution', () => {
       // A reader's is not its to use, so not checked.
       expect((await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(4) ? { ...member, permissionMode: 'plan' } : member) })).members[3]?.permissionMode).toBe('plan')
     })
+
+    it('saves a remote member\'s mode without the local catalog — the executor re-checks it (FR-02/FR-03)', async () => {
+      // The agent runs on the far node: this machine has no catalog for it, so the mode is not
+      // held to what the local agents offer.
+      const saved = await squads.update(squad.id, developers({}, { agent: 'cursor', nodeId: id(9), permissionMode: 'acceptEdits' }))
+      expect(saved.members.map((member) => member.permissionMode)).toEqual([undefined, undefined, 'acceptEdits', undefined])
+    })
   })
 
   it('hands read-only work to a member on an agent with no read-only mode', async () => {

@@ -318,7 +318,6 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'chat-stop-timeout': t('labels.agentStopTimedOut'),
   'daemon-outdated': t('labels.runningDaemonIsTooOldForChatRestart'),
   'stage-not-found': t('labels.earlierChatHistoryNotFound'),
-  'chat-option-invalid': t('labels.thisOptionIsUnavailableHere'),
   'chat-nothing-queued': t('labels.noQueuedMessages'),
   'chat-no-steer': t('labels.thisAgentCannotAcceptInstructionsDuringATurn'),
   'chat-no-stop': t('labels.thisAgentCannotStopBackgroundWork'),
@@ -430,6 +429,8 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'worktree-root-in-git': t('labels.worktreeRootInGit'),
   'worktree-root-unwritable': t('labels.worktreeRootUnwritable'),
   'chat-start-failed': t('labels.agentCouldNotStartInChatMode'),
+  // The agent's or squad's own words name the member, the mode or the option that cannot run.
+  'chat-option-invalid': t('labels.thisOptionIsUnavailableHere'),
   // What the agent printed, cut to a line; the rest is under 查看详情.
   'chat-catalog-exited': t('labels.chatCatalogExited'),
   'chat-catalog-failed': t('labels.chatCatalogFailed'),

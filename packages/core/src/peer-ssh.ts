@@ -61,11 +61,21 @@ export function windowsPowerShellCommand(script: string): string {
   return `powershell -NoProfile -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`
 }
 
+// What a far node said, decoded: a Windows remote answers in its OEM codepage (GBK on zh-CN
+// Windows), so bytes that are not valid UTF-8 get one GBK try before settling for replacement
+// characters — an unreadable reason is no reason at all.
+export function remoteText(raw: Buffer): string {
+  const utf8 = raw.toString('utf8')
+  if (!utf8.includes('\uFFFD')) return utf8
+  try { return new TextDecoder('gbk').decode(raw) } catch { return utf8 }
+}
+
 // What a far node's stderr says when its login shell knew none of the words it was given — a
 // Windows target whose default shell is cmd or PowerShell, not one that is unreachable or
-// refusing. Shared by the probe and the key install, which both try the POSIX way first.
+// refusing. Shared by the probe and the key install, which both try the POSIX way first. cmd
+// answers `/bin/sh` with the path-not-found line, PowerShell with the cmdlet one.
 export function nonPosixAnswer(stderr: string): boolean {
-  return /not recognized|不是内部或外部命令|无法将|is not recognized as the name of a cmdlet/i.test(stderr)
+  return /not recognized|不是内部或外部命令|无法将|is not recognized as the name of a cmdlet|系统找不到指定的路径|The system cannot find the path specified/i.test(stderr)
 }
 
 // Every connection: never a prompt (there is no terminal to answer it), none of what the user's

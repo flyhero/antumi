@@ -2,7 +2,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { statSync } from 'node:fs'
 import os from 'node:os'
 import fs from 'node:fs'
-import { remoteCommand, shellQuote, windowsPowerShellCommand, nonPosixAnswer, sshFailureFrom, validSshDestination } from './peer-ssh'
+import { remoteCommand, remoteText, shellQuote, windowsPowerShellCommand, nonPosixAnswer, sshFailureFrom, validSshDestination } from './peer-ssh'
 import { Rejection } from './rejection'
 
 // The one-time SSH trust bootstrap (settings → 跨主机节点): the operator types the far node's
@@ -133,14 +133,8 @@ function collect(child: ChildProcess, killAfterMs: number): Promise<{ code: numb
   })
 }
 
-// What a far node said, decoded: a Windows remote answers in its OEM codepage (GBK on zh-CN
-// Windows), so bytes that are not valid UTF-8 get one GBK try before settling for replacement
-// characters — an unreadable reason is no reason at all.
-export function remoteText(raw: Buffer): string {
-  const utf8 = raw.toString('utf8')
-  if (!utf8.includes('\uFFFD')) return utf8
-  try { return new TextDecoder('gbk').decode(raw) } catch { return utf8 }
-}
+// What a far node said, decoded: shared with the peer channel (peer-ssh.ts remoteText).
+export { remoteText } from './peer-ssh'
 
 // The POSIX remote script: make ~/.ssh safe and writable by its owner only, then add the key once —
 // `grep -qxF` makes a rerun a no-op instead of a second copy.

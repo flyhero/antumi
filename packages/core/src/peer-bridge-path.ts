@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
-import { nodePeerSshHost, remoteCommand, sshArgs, sshExecutable, sshFailureFrom, validSshDestination, windowsPowerShellCommand, nonPosixAnswer, type PeerSshHost } from './peer-ssh'
+import { nodePeerSshHost, remoteCommand, remoteText, sshArgs, sshExecutable, sshFailureFrom, validSshDestination, windowsPowerShellCommand, nonPosixAnswer, type PeerSshHost } from './peer-ssh'
 import { Rejection } from './rejection'
 
 // Where the peer bridge lives on the target machine (design-T9b §5.2): the backend archive the
@@ -104,31 +104,31 @@ function probeOnce(destination: string, command: string, host: PeerSshHost, iden
       reject(error instanceof Rejection ? error : new Rejection('peer-bridge-probe', '无法执行 SSH 探测', error instanceof Error ? error.message : String(error)))
       return
     }
-    let out = ''
-    let err = ''
+    let out: Buffer[] = []
+    let err: Buffer[] = []
     let settled = false
-    let timedOut = false
-    const finish = (answer: { out: string; err: string; code: number | null; timedOut?: boolean }) => {
+    const finish = (code: number | null, timedOut = false) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve(answer)
+      // A zh-CN Windows remote answers in GBK: decode before the answer is read at all, or the
+      // words that tell a Windows shell from a refusing one come through as replacement characters.
+      resolve({ out: remoteText(Buffer.concat(out)), err: remoteText(Buffer.concat(err)), code, timedOut })
     }
     const timer = setTimeout(() => {
-      timedOut = true
       child.kill()
-      finish({ out, err, code: null, timedOut })
+      finish(null, true)
     }, PROBE_TIMEOUT_MS)
     timer.unref()
-    child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
-    child.stderr?.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
+    child.stdout?.on('data', (chunk: Buffer) => { out.push(chunk) })
+    child.stderr?.on('data', (chunk: Buffer) => { err.push(chunk) })
     child.on('error', (error: NodeJS.ErrnoException) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       reject(new Rejection(error.code === 'ENOENT' ? 'ssh-not-found' : 'peer-bridge-probe', error.code === 'ENOENT' ? '本机找不到 ssh，无法连接远端节点' : '无法执行 SSH 探测', error.message))
     })
-    child.on('exit', (code) => finish({ out, err, code }))
+    child.on('exit', (code) => finish(code))
   })
 }
 

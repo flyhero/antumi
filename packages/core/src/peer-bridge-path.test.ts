@@ -103,8 +103,9 @@ function probeHost(output: string): PeerSshHost & { spawnedArgs: string[][] } {
 
 // A host standing for a Windows far node: its cmd answers the POSIX probe with "not recognized",
 // then PowerShell answers the Windows probe with the output given. The commands each run took are
-// recorded so a test can see which probe reached the target.
-function windowsProbeHost(winOutput: string): PeerSshHost & { commands: string[] } {
+// recorded so a test can see which probe reached the target. `posixErr` replaces the cmd answer's
+// bytes — a zh-CN Windows writes GBK, which must still read as a Windows answer after decoding.
+function windowsProbeHost(winOutput: string, posixErr?: Buffer): PeerSshHost & { commands: string[] } {
   const commands: string[] = []
   const host = {
     platform: 'linux',
@@ -128,7 +129,7 @@ function windowsProbeHost(winOutput: string): PeerSshHost & { commands: string[]
         }
       }
       if (isWindowsProbe) stdout.end(winOutput)
-      else stderr.end("'printf' 不是内部或外部命令，也不是可运行的程序\n")
+      else stderr.end(posixErr ?? Buffer.from("'printf' 不是内部或外部命令，也不是可运行的程序\n"))
       // Exit only after the probe has had its tick to read its streams.
       setTimeout(() => handlers.get('exit')?.(isWindowsProbe ? 0 : 1), 10)
       return child as never
@@ -181,6 +182,16 @@ describe('probeBridgeScript', () => {
     await expect(probeBridgeScript('bs0@win-box', windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\nANTUMI_BACKENDS=1\n')))
       .rejects.toMatchObject({ reason: 'peer-bridge-outdated' })
     expect(await probeBridgeScript('bs0@win-box', windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\nANTUMI_BACKENDS=0\n'))).toBeNull()
+  })
+
+  it('reads a zh-CN cmd answer through GBK before judging it a Windows node', async () => {
+    // cmd answers `/bin/sh` with the path-not-found line in its OEM codepage: the raw GBK bytes
+    // carry no UTF-8 meaning, so decoding must come before the Windows-probe decision.
+    const gbk = Buffer.from([0xcf, 0xb5, 0xcd, 0xb3, 0xd5, 0xd2, 0xb2, 0xbb, 0xb5, 0xbd, 0xd6, 0xb8, 0xb6, 0xa8, 0xb5, 0xc4, 0xc2, 0xb7, 0xbe, 0xb6, 0x0d, 0x0a])
+    const host = windowsProbeHost('ANTUMI_HOME=C:\\Users\\bs0\n0.23.4-abc\nANTUMI_BACKENDS=1\n', gbk)
+    const script = await probeBridgeScript('bs0@win-box', host)
+    expect(script).toBe('C:\\Users\\bs0\\.antumi\\backend\\0.23.4-abc\\peer-bridge.mjs')
+    expect(host.commands).toHaveLength(2)
   })
 })
 

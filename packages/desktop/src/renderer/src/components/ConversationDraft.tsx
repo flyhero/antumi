@@ -617,8 +617,9 @@ export function ConversationDraft() {
       note: provider ? provider.name : quotaText(verdict, usageDisplay, now)
     }
   })
+  const accountReadings = useCore((s) => s.accountUsage)
   const accountChoice = agent && !providerId && rpc?.features.includes('conversation-accounts') && accounts && accountsSupported(agent)
-    ? accountPickerOptions(accounts, agent, pickedAccount, at) : null
+    ? accountPickerOptions(accounts, agent, pickedAccount, at, { usage: accountReadings, display: usageDisplay, now }) : null
   const served = agent ? servingProviders(providers, agent) : []
   const takesProviders = Boolean(agent && agentDescriptor(agent).capabilities.modelProviders.length > 0 && (served.length > 0 || providerId))
   const missingProvider = Boolean(providerId && !served.some((each) => each.id === providerId))

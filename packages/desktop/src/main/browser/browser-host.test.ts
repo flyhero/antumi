@@ -26,6 +26,8 @@ const fake = await vi.hoisted(async () => {
   class FakeSession extends EventEmitter {
     gate: GateListener | null = null
     setProxy = vi.fn(async (_config: unknown) => {})
+    setPermissionCheckHandler = vi.fn()
+    setPermissionRequestHandler = vi.fn()
     cookies: { get: () => Promise<unknown[]> } = { get: async () => [] }
     clearStorageData = vi.fn(async () => {})
     clearCache = async () => {}
@@ -149,7 +151,7 @@ const confirmOpen = vi.fn<(file: string, host: HostKey) => Promise<boolean>>()
 // The host as the app starts it, on whichever machine it is on; again for a restart.
 async function start(owner: HostKey = 'local') {
   const partitions = await BrowserPartitions.load(path.join(dir, 'browser-partitions.json'), owner)
-  return startBrowserHost(new WindowSlot(false), hostFile, partitions, () => true, confirmOpen, (key) => key)
+  return startBrowserHost(new WindowSlot(false), hostFile, partitions, () => true, confirmOpen, (key) => key, async () => false)
 }
 async function restart(owner?: HostKey) {
   await host.shutdown()
@@ -346,6 +348,7 @@ describe('a machine\'s session', () => {
       expect(session.gate).not.toBeNull()
       expect(session.webRequest.onBeforeSendHeaders).toHaveBeenCalledOnce()
       expect(session.listenerCount('will-download')).toBe(1)
+      expect(session.setPermissionRequestHandler).toHaveBeenCalledOnce()
     }
   })
 

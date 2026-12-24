@@ -197,6 +197,17 @@ describe('quoting a whole reply', () => {
   })
 })
 
+describe('the list of sent messages', () => {
+  it('is a tick each along the edge once there are two', () => {
+    useChat.setState({ [conversation.id]: { items: [first], before: null } }, true)
+    expect(render()).not.toContain('chat-message-tick')
+    useChat.setState({ [conversation.id]: { items: [first, next], before: null } }, true)
+    const html = render()
+    expect(html.match(/class="chat-message-tick"/g)).toHaveLength(2)
+    expect(html).toContain('aria-label="继续排查"')
+  })
+})
+
 describe('outgoing messages', () => {
   const ref = '22222222-2222-4222-8222-222222222222'
   const outgoing = { ref, text: '立即发送的内容', images: [], stageId: 'pending', at: 2 }
@@ -220,7 +231,7 @@ describe('outgoing messages', () => {
   it('shows the local bubble with sending status before any server message', () => {
     keepChatDelivery(conversation.id, outgoing)
     const html = render()
-    expect(html.match(/立即发送的内容/g)).toHaveLength(1)
+    expect(html.match(/>[^<]*立即发送的内容/g)).toHaveLength(1)
     expect(html).toContain('发送中…')
   })
 
@@ -229,7 +240,7 @@ describe('outgoing messages', () => {
     useChatDeliveries.setState({ [conversation.id]: [{ ...outgoing, phase: 'failed', error: '网络断开' }] })
     useChat.setState({ [conversation.id]: { items: [first, message(`u:${ref}`, outgoing.text)], before: null } }, true)
     const html = render()
-    expect(html.match(/立即发送的内容/g)).toHaveLength(1)
+    expect(html.match(/>[^<]*立即发送的内容/g)).toHaveLength(1)
     expect(html).toContain('发送失败')
     expect(html).toContain('查看详情')
     expect(html).toContain('aria-expanded="false"')

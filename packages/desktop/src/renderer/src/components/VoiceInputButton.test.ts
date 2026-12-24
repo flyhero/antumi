@@ -35,6 +35,7 @@ function stubVoice(patch: Partial<VoiceInputHandle> = {}): VoiceInputHandle {
     noticeTone: 'warning',
     subscribeMeter: () => () => {},
     getMeter: () => ({ level: 0, speaking: false }),
+    getFrame: () => null,
     async start() { return true },
     async stop() {},
     async cancel() {},

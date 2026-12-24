@@ -18,6 +18,8 @@ import { ModelRoutePicker } from './ModelRoutePicker'
 import { RouteBadge, routeText } from './RouteBadge'
 import { agentLabel } from '../labels'
 import { useHostPlace } from '../host-place'
+import { usePreferences } from '../preferences'
+import { useNow } from '../usage-format'
 import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon, ShieldXIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
@@ -193,6 +195,9 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const accountsOn = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
   const accounts = useCore((s) => s.accounts)
+  const accountReadings = useCore((s) => s.accountUsage)
+  const usageDisplay = usePreferences((s) => s.usageDisplay)
+  const now = useNow(60_000)
   const activeProvider = providerFor(providers, conversation.modelProvider, agent)
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
   // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
@@ -272,7 +277,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const fixedHint = t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration')
   // The agent's own accounts list under its own entry, which then shows even with no provider to pick.
   const accountChoice = accountsOn && accounts && accountsSupported(agent) && !conversation.modelProvider && !isHelper(conversation)
-    ? accountPickerOptions(accounts, agent, next?.account ?? null, at) : null
+    ? accountPickerOptions(accounts, agent, next?.account ?? null, at, { usage: accountReadings, display: usageDisplay, now }) : null
   const served = providerSwitchable ? servingProviders(providers, agent) : []
   // A provider set by a role, team or group chat shows in its column, locked, with what it means.
   const fixedRoute = providerSwitchable ? null : routeText(conversation, at)

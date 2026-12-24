@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import type { SkillRepo } from '@antumi/protocol'
+import { Conversation, type SkillRepo } from '@antumi/protocol'
 import { useWindow } from '../window-store'
 import { activeSkillAddTab, skillAddTabs, SkillsSettingsSection } from './SkillsSettingsSection'
 import { testCore, renderToStaticMarkup } from '../test-host'
@@ -22,6 +22,10 @@ vi.mock('zustand', async (importOriginal) => {
 
 const commit = 'a'.repeat(40)
 const repo = (url: string): SkillRepo => ({ id: url.split('/').pop() ?? url, url, commit, previousCommit: null, installedAt: 0, updatedAt: 0, plugin: null, skills: [] })
+const here = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: '审查订单改动', titleLocked: false, agent: 'claude', workspacePath: '/work/shop-web', projectPaths: ['/work/shop-web'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
+const GONE = '33333333-3333-4333-8333-333333333333'
+// Words learned from a conversation, kept in the library under the name they gave themselves.
+const learned = (name: string, conversationId: string): SkillRepo => ({ id: `learned-${name}`, url: `learned:${name}`, commit, previousCommit: null, installedAt: 0, updatedAt: 0, plugin: null, skills: [{ name, description: '按仓库里的约定改代码。', dir: `skills/${name}`, problem: null }], source: { kind: 'conversation', conversationId } })
 
 beforeEach(() => {
   testCore.setState({ ...testCore.getInitialState(), connection: 'connected', skillRepos: [] }, true)
@@ -87,6 +91,39 @@ describe('SkillsSettingsSection', () => {
       expect(render()).toContain('本机技能')
       expect(render()).not.toContain('从文件夹导入')
     } finally { vi.stubGlobal('window', previous) }
+  })
+
+  it('lists a learned skill under the name it gave itself, and says where it came from', () => {
+    testCore.setState({ rpc: { features: ['skills-activation'] } as never, skillRepos: [learned('notes', here.id)], conversations: { [here.id]: here } })
+    const html = renderToStaticMarkup(createElement(SkillsSettingsSection))
+    expect(html).toContain('>notes</strong>')
+    expect(html).toContain('按仓库里的约定改代码。')
+    expect(html).toContain('来自会话')
+    // No address: nothing to clone, so the words themselves stand in the row.
+    expect(html).not.toContain('class="skill-library-url mono"')
+    expect(html).toContain('>跳回原会话</button>')
+    expect(html).toContain('>查看全文</button>')
+    expect(html).toContain('>编辑</button>')
+    expect(html).toContain('>移除</button>')
+  })
+
+  it('offers only what words learned from a conversation can do, and nothing a repository can', () => {
+    testCore.setState({ rpc: { features: ['skills-activation'] } as never, skillRepos: [learned('notes', here.id)], conversations: { [here.id]: here } })
+    const html = renderToStaticMarkup(createElement(SkillsSettingsSection))
+    // There is no repository to update, and no README to read: both belong to a pinned address.
+    expect(html).not.toContain('>检查更新</button>')
+    expect(html).not.toContain('>说明</button>')
+    // The address a repository is pinned to is never shown; the words stand in its place.
+    expect(html).toContain('class="skill-library-url"')
+    expect(html).not.toContain('class="skill-library-url mono"')
+  })
+
+  it('names a conversation a learned skill came from, and offers nothing to open once it is gone', () => {
+    testCore.setState({ rpc: { features: ['skills-activation'] } as never, skillRepos: [learned('notes', GONE)] })
+    const html = renderToStaticMarkup(createElement(SkillsSettingsSection))
+    expect(html).toContain('来自会话')
+    expect(html).toContain('原会话已删除')
+    expect(html).not.toContain('>跳回原会话</button>')
   })
 
   const workbuddy = { tool: 'workbuddy', status: 'ok', version: null, path: '/bin/codebuddy', signedIn: null } as const

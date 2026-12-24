@@ -46,6 +46,7 @@ import { useInitialMessages } from '../initial-messages'
 import { usePermissionSwitching } from '../permission-switching'
 import { keepChatDelivery, NO_DELIVERIES, useChatDeliveries, withQueuedDeliveries } from '../chat-deliveries'
 import { sendChatDelivery } from '../chat-delivery-send'
+import { useShareDictation } from '../voice/dictation-meter'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { usePromptEnhance } from '../prompt-enhance'
@@ -470,6 +471,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
     hidden: hidden || dockHidden,
     resetKey: id
   })
+  useShareDictation(id, voice)
   const inputHistory = useComposerHistory({
     conversationId: id,
     input: editorRef,

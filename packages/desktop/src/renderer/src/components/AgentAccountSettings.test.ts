@@ -307,4 +307,55 @@ describe('account settings availability', () => {
       { value: 'default', disabled: true, description: '校验失败' }
     ])
   })
+
+  it('includes per-account quota status and urgency level in AccountPicker options', () => {
+    const now = Date.parse('2026-10-09T07:30:00Z')
+    const accountsState = {
+      accounts: [
+        account('workbuddy', { id: 'a1', label: '主号', signedIn: true, edition: 'international', creditsFrom: 'browser' }),
+        account('workbuddy', { id: 'a2', label: '备用', signedIn: true, edition: 'international', creditsFrom: 'browser' }),
+        account('workbuddy', { id: 'a3', label: '无令牌', signedIn: true, edition: 'international' }),
+        account('workbuddy', { id: 'a4', label: '校验中', signedIn: false, authState: 'checking', edition: 'international' })
+      ],
+      active: { workbuddy: 'a2' },
+      autoSwitch: true
+    }
+    const readings: AgentUsage[] = [
+      {
+        agent: 'workbuddy',
+        account: 'a1',
+        status: 'ok',
+        windows: [{ kind: 'monthly', model: null, usedPercent: 100, windowMinutes: 43_200, resetsAt: null }],
+        plan: null,
+        error: null,
+        updatedAt: now - 1000,
+        resetCredits: null
+      },
+      {
+        agent: 'workbuddy',
+        account: 'a2',
+        status: 'ok',
+        windows: [{ kind: 'monthly', model: null, usedPercent: 30, windowMinutes: 43_200, resetsAt: null }],
+        plan: null,
+        error: null,
+        updatedAt: now - 1000,
+        resetCredits: null
+      }
+    ]
+    const picker = accountPickerOptions(accountsState, 'workbuddy', 'a1', undefined, { usage: readings, display: 'remaining', now })
+    expect(picker).not.toBeNull()
+    expect(picker!.options.map((opt) => ({ value: opt.value, status: opt.status, level: opt.level }))).toEqual([
+      { value: '', status: '本月 剩 70%', level: 'normal' },
+      { value: 'a1', status: '已用完', level: 'critical' },
+      { value: 'a2', status: '本月 剩 70%', level: 'normal' },
+      { value: 'a3', status: '还没有额度数据', level: undefined },
+      { value: 'a4', status: undefined, level: undefined }
+    ])
+
+    const usedPicker = accountPickerOptions(accountsState, 'workbuddy', 'a1', undefined, { usage: readings, display: 'used', now })
+    expect(usedPicker!.options.find((opt) => opt.value === 'a2')).toMatchObject({ status: '本月 30%', level: 'normal' })
+
+    const noReadings = accountPickerOptions(accountsState, 'workbuddy', 'a1', undefined, { usage: [], display: 'remaining', now })
+    expect(noReadings!.options.every((opt) => opt.status === undefined)).toBe(true)
+  })
 })

@@ -8,6 +8,7 @@ import { currentShortcutLabel } from '../keyboard-shortcuts'
 import { reasonText } from '../labels'
 import type { ManagedInput } from '../managed-input'
 import { usePreferences } from '../preferences'
+import { useShareDictation } from '../voice/dictation-meter'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { sendsMessage, steersMessage } from './ChatComposer'
 import { ChatAddMenu, ChatImageStrip, composerImageInput } from './ChatImages'
@@ -63,6 +64,7 @@ export function ManagedComposer({ conversation, way, state = null }: { conversat
     saveComposerDraft(draftKey, { ...draft, images: update(draft.images) })
   }, uploading, (update) => updateInput(id, (current) => ({ uploading: update(current.uploading) })))
   const voice = useVoiceInput({ textarea: inputRef, setText: updateText, disabled: busy, resetKey: id })
+  useShareDictation(id, voice)
   const sendKey = currentShortcutLabel('send-message', usePreferences((state) => state.panelShortcuts))
   const hasImages = images.length > 0
   const imagesBlocked = hasImages && !imagesSupported

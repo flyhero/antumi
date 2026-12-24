@@ -980,7 +980,7 @@ exports[`a window on one host > draws the worktrees page as before 1`] = `
 <header class="worktrees-header">
 <div class="worktrees-heading">
 <h2>Worktree</h2>
-<p class="muted">0 total · 1 KB used · 0 cleanable</p>
+<p class="muted">0 total · 0 KB used · 0 cleanable</p>
 <p class="muted">By default, cleanup deletes only worktree directories. Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory.</p>
 </div>
 <button type="button" class="button primary worktrees-clean" disabled="">Clean selected (0)</button>

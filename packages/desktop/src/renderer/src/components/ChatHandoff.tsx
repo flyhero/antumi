@@ -7,6 +7,7 @@ import { useCore, useTaskHandoffSupported, useHostKey, usePerform } from '../cor
 import { openHostSettings } from '../front-host'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
+import { usePreferences } from '../preferences'
 import { useNow } from '../usage-format'
 import { accountPickerOptions } from './AccountPicker'
 import { confirmQuota, modelText, quotaLevel } from './AgentQuota'
@@ -121,6 +122,9 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const accountsOn = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
   const accounts = useCore((s) => s.accounts)
+  const accountReadings = useCore((s) => s.accountUsage)
+  const usageDisplay = usePreferences((s) => s.usageDisplay)
+  const now = useNow(60_000)
   // An agent the conversation's provider serves goes on on it, unless the user picks another;
   // another, on its own account.
   const targetProvider = handoffProvider(providers, conversation.modelProvider, picked)
@@ -129,7 +133,7 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const reported = conversation.agentChoices !== undefined
   const kept = agent ? conversation.agentChoices?.[agent] : undefined
   const ownAccounts = agent && supported.route && accountsOn && accounts && accountsSupported(agent) && !providerId
-    ? (value: string | null) => accountPickerOptions(accounts, agent, value, at) : null
+    ? (value: string | null) => accountPickerOptions(accounts, agent, value, at, { usage: accountReadings, display: usageDisplay, now }) : null
   const account = handoffKept(picked?.account, kept?.account, reported, (value) => ownAccounts?.(value)?.picked ?? null)
   const accountChoice = ownAccounts?.(account.shown) ?? null
   const { catalog, refreshing, refreshFailed, refresh } = useAgentCatalogState(agent, supported.models, targetProvider, providerId, reported ? account.shown : picked?.account)

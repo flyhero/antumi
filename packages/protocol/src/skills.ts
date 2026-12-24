@@ -23,12 +23,18 @@ export const SkillActivation = z.object({
 })
 export type SkillActivation = z.infer<typeof SkillActivation>
 
+// Where a learned skill came from: the conversation it was summarized from.
+export const SkillRepoSource = z.object({ kind: z.literal('conversation'), conversationId: z.string().uuid() })
+export type SkillRepoSource = z.infer<typeof SkillRepoSource>
+
 // previousCommit: where an update came from, for one rollback; null until an update.
 // pluginId: set when a plugin owns the entry. It then holds no git repository: url is `plugin:<id>`
 // and commit a digest of the plugin's version and skills, which keeps an older client parsing it.
+// A learned entry has a local git repository like an imported folder (so rollback works); url is
+// `learned:<id>` and source names the conversation it was summarized from.
 export const SkillRepo = z.object({
   id: SkillRepoId,
-  // An HTTPS repository URL or the absolute path of an imported skill folder on core.
+  // An HTTPS repository URL, the absolute path of an imported skill folder on core, or `learned:<id>`.
   url: z.string(),
   commit: CommitSha,
   previousCommit: CommitSha.nullable(),
@@ -39,7 +45,9 @@ export const SkillRepo = z.object({
   skills: z.array(SkillEntry),
   // Absent on repositories installed before activation settings; preserves feature-provided skills.
   activation: SkillActivation.optional(),
-  previousActivation: SkillActivation.nullable().optional()
+  previousActivation: SkillActivation.nullable().optional(),
+  // Set on repositories summarized from a conversation; the conversation may since be deleted.
+  source: SkillRepoSource.optional()
 })
 export type SkillRepo = z.infer<typeof SkillRepo>
 

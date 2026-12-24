@@ -7258,11 +7258,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A scrollbar that takes room would shift the centred messages off the composer: reserve its room
    on both sides, once there is room to spare. Full width has nothing to centre. */
 @container (min-width: 832px) {
-  .chat-view:not([data-width]) > .chat-list,
-  .chat-view[data-width='narrow'] > .chat-list { scrollbar-gutter: stable both-edges; }
+  .chat-view:not([data-width]) .chat-list,
+  .chat-view[data-width='narrow'] .chat-list { scrollbar-gutter: stable both-edges; }
 }
 @container (min-width: 1232px) {
-  .chat-view[data-width='medium'] > .chat-list { scrollbar-gutter: stable both-edges; }
+  .chat-view[data-width='medium'] .chat-list { scrollbar-gutter: stable both-edges; }
 }
 
 .chat-entry {
@@ -9795,6 +9795,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-picker-item-suffix { margin-left: auto; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .chat-picker-item-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-muted); font-size: 11px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.chat-picker-item-status { color: var(--text-muted); font-size: 11px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-picker-item-status:is([data-level='warning'], [data-level='critical']) { color: var(--level-color); }
 .chat-picker-item .menu-check { align-self: center; }
 /* A kept server carries its rename and remove actions beside it, visible without hovering. */
 .chat-picker-row { gap: 2px; }

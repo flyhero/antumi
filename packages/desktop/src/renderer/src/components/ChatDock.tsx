@@ -16,7 +16,6 @@ import type { RepairPermission } from './ChatOptionsBar'
 import { ManagedComposer } from './ManagedComposer'
 import { managedInput } from '../managed-input'
 import { archiveConversation } from './ConversationActions'
-import { ChatMessageList, type SentMessage } from './ChatMessageList'
 import { ChatPinnedCommands } from './ChatPinnedCommands'
 import { ChatPlanCard } from './ChatPlan'
 import { ChatProjects } from './ChatProjects'
@@ -146,7 +145,7 @@ function PaneReply({ conversationId, pane }: { conversationId: string; pane: Con
 }
 
 // Everything that waits on the user sits here, above the composer, so it cannot scroll out of view.
-export function ChatDock({ conversation, state, pending, tools, finishedCalls, onPrevious, sent, onJump, onSendNow, repairPermission, compact = false, waiting: others = null }: {
+export function ChatDock({ conversation, state, pending, tools, finishedCalls, onPrevious, onSendNow, repairPermission, compact = false, waiting: others = null }: {
   compact?: boolean
   // What agents working for this chat wait on, answered here (AgentRequests).
   waiting?: ReactNode
@@ -157,8 +156,6 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
   tools: ReadonlyMap<string, ToolItem>
   finishedCalls: number
   onPrevious: () => void
-  sent: readonly SentMessage[]
-  onJump: (key: string) => void
   onSendNow: () => void
   repairPermission?: RepairPermission
 }) {
@@ -192,7 +189,6 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
         {inspectable && <ChangesChip conversation={conversation} finishedCalls={finishedCalls} />}
         <ChatPinnedCommands conversation={conversation} shown={!waiting && !archived && !resting && !delegated} />
         {surface.sourceUpdates && <SourceUpdatesButton target={surface.sourceUpdates} />}
-        <ChatMessageList messages={sent} onJump={onJump} />
         <button type="button" className="tool-button" aria-label={t('ChatDock.previousMessage')} data-tooltip={t('ChatDock.previousMessage')} onClick={onPrevious}>
           <ArrowUpIcon />
         </button>

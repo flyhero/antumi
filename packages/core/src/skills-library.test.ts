@@ -462,4 +462,135 @@ describe('SkillsLibrary', () => {
     git(upstream, 'commit', '-q', '-m', 'symlinked skill')
     await expect(library.install(url())).rejects.toMatchObject({ reason: 'skills-none-found' })
   })
+
+  describe('saveLearned', () => {
+    const first = '11111111-1111-4111-8111-111111111111'
+    const second = '22222222-2222-4222-8222-222222222222'
+    // What a saved skill is held as: one SKILL.md, without trailing blank lines.
+    const skill = (description: string) => `---\nname: notes\ndescription: ${description}\n---\nUse it.`
+    const dir = (id: string) => path.join(root, 'home', 'skills', 'repos', id)
+
+    it('saves a skill a conversation produced, on for every agent that takes skills', async () => {
+      const saved = await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      expect(saved).toMatchObject({
+        id: 'learned-notes',
+        url: 'learned:learned-notes',
+        previousCommit: null,
+        plugin: null,
+        skills: [{ name: 'notes', description: 'Takes notes.', dir: '.', problem: null }],
+        activation: { mode: 'all', skills: ['notes'], agents: null },
+        source: { kind: 'conversation', conversationId: first }
+      })
+      expect(saved.commit).toMatch(/^[0-9a-f]{40}$/)
+      expect(git(dir(saved.id), 'rev-parse', 'HEAD')).toBe(saved.commit)
+      expect(library.learnedSkills()).toEqual([{ name: 'notes', description: 'Takes notes.' }])
+      expect(await library.readLearned(saved.id)).toBe(skill('Takes notes.'))
+      expect(await library.learnedByName('notes')).toEqual({ id: 'learned-notes', text: skill('Takes notes.') })
+      expect((await library.bundleForAgent('claude'))?.skills).toEqual([{ repo: 'learned-notes', skill: 'notes' }])
+      expect(changes.at(-1)).toEqual([saved])
+    })
+
+    it('updates a saved skill in place, keeping its history, and rolls back to the earlier text', async () => {
+      const old = await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      const moved = await library.saveLearned({ text: skill('Takes screenshots.'), conversationId: second })
+      expect(moved).toMatchObject({ id: 'learned-notes', previousCommit: old.commit, skills: [{ name: 'notes', description: 'Takes screenshots.', dir: '.', problem: null }], source: { kind: 'conversation', conversationId: second } })
+      expect(git(dir(moved.id), 'rev-parse', 'HEAD')).toBe(moved.commit)
+      expect(await library.readLearned(moved.id)).toBe(skill('Takes screenshots.'))
+      expect(await library.learnedByName('notes')).toEqual({ id: 'learned-notes', text: skill('Takes screenshots.') })
+
+      const back = await library.rollback(moved.id)
+      expect(back).toMatchObject({ commit: old.commit, previousCommit: moved.commit })
+      expect(await library.readLearned(moved.id)).toBe(skill('Takes notes.'))
+      expect((await library.bundleForAgent('claude'))?.skills).toEqual([{ repo: 'learned-notes', skill: 'notes' }])
+    })
+
+    it('keeps the activation a rename replaced, and brings the old name back on rollback', async () => {
+      const saved = await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      await library.setActivation(saved.id, { mode: 'selected', skills: ['notes'], agents: null })
+      const renamed = '---\nname: screenshots\ndescription: Takes screenshots.\n---\nUse it.'
+      const moved = await library.saveLearned({ text: renamed, id: saved.id })
+      expect(moved).toMatchObject({ id: 'learned-notes', skills: [{ name: 'screenshots', description: 'Takes screenshots.', dir: '.', problem: null }], activation: { mode: 'selected', skills: ['screenshots'], agents: null }, previousActivation: { mode: 'selected', skills: ['notes'], agents: null } })
+      expect(await library.readLearned(moved.id)).toBe(renamed)
+
+      const back = await library.rollback(moved.id)
+      expect(back).toMatchObject({ commit: saved.commit, previousCommit: moved.commit, activation: { mode: 'selected', skills: ['notes'], agents: null } })
+      expect((await library.bundleForAgent('claude'))?.skills).toEqual([{ repo: 'learned-notes', skill: 'notes' }])
+    })
+
+    it('keeps the conversation a skill was learned from until another one saves it', async () => {
+      const saved = await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      const again = await library.saveLearned({ text: skill('Takes notes again.'), id: saved.id })
+      expect(again).toMatchObject({ id: 'learned-notes', source: { kind: 'conversation', conversationId: first } })
+      expect(await library.readLearned(saved.id)).toBe(skill('Takes notes again.'))
+    })
+
+    it('lets a learned skill take a name an installed repository holds without enabling it', async () => {
+      const installed = await library.install(url())
+      expect(installed.skills.map((entry) => entry.name)).toEqual(['notes'])
+      const saved = await library.saveLearned({ text: '---\nname: draft\ndescription: Takes drafts.\n---\nUse it.', conversationId: first })
+      expect(saved.id).toBe('learned-draft')
+      // Only another learned skill holds the name: an installed repository the user has enabled nothing from leaves
+      // `notes` free for a skill of its own.
+      const moved = await library.saveLearned({ text: '---\nname: notes\ndescription: Takes notes.\n---\nUse it.', id: saved.id })
+      expect(moved).toMatchObject({ id: 'learned-draft', skills: [{ name: 'notes', description: 'Takes notes.', dir: '.', problem: null }] })
+      expect(library.learnedSkills()).toEqual([{ name: 'notes', description: 'Takes notes.' }])
+      expect(await library.learnedByName('notes')).toEqual({ id: 'learned-draft', text: '---\nname: notes\ndescription: Takes notes.\n---\nUse it.' })
+      expect(readdirSync(path.join(root, 'home', 'skills', 'repos')).sort()).toEqual(['learned-draft', 'root-upstream'])
+    })
+
+    it('refuses a rename into a name another learned skill already holds', async () => {
+      await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      await library.saveLearned({ text: '---\nname: screenshots\ndescription: Takes screenshots.\n---\nUse it.', conversationId: second })
+      expect(library.learnedSkills()).toEqual([{ name: 'notes', description: 'Takes notes.' }, { name: 'screenshots', description: 'Takes screenshots.' }])
+      const saved = await library.saveLearned({ text: '---\nname: draft\ndescription: Takes drafts.\n---\nUse it.', conversationId: first })
+      expect(saved.id).toBe('learned-draft')
+      await expect(library.saveLearned({ text: '---\nname: screenshots\ndescription: Takes a picture.\n---\nUse it.', id: saved.id }))
+        .rejects.toMatchObject({ reason: 'skills-name-conflict' })
+      expect(await library.readLearned(saved.id)).toBe('---\nname: draft\ndescription: Takes drafts.\n---\nUse it.')
+      expect((await library.learnedByName('screenshots'))?.id).toBe('learned-screenshots')
+    })
+
+    it('chooses another id when a directory the lock does not name already sits there', async () => {
+      const taken = dir('learned-notes')
+      mkdirSync(path.join(taken, 'skills'), { recursive: true })
+      writeFileSync(path.join(taken, 'SKILL.md'), '---\nname: notes\ndescription: Not this one.\n---\nUse it.')
+      const saved = await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      expect(saved.id).toBe('learned-notes-2')
+      expect(await library.readLearned(saved.id)).toBe(skill('Takes notes.'))
+      // What was there stays, and a directory the library never saved is not one it reads as a skill.
+      expect(readFileSync(path.join(taken, 'SKILL.md'), 'utf8')).toContain('Not this one.')
+      expect(library.list().map((repo) => repo.id)).toEqual(['learned-notes-2'])
+    })
+
+    it('refuses a name an enabled repository already uses, and leaves the library alone', async () => {
+      await library.install(url())
+      await library.setActivation('root-upstream', { mode: 'all', skills: [], agents: null })
+      await expect(library.saveLearned({ text: skill('Takes notes.'), conversationId: first }))
+        .rejects.toMatchObject({ reason: 'skills-name-conflict' })
+      expect(library.list().map((repo) => repo.id)).toEqual(['root-upstream'])
+      expect(readdirSync(path.join(root, 'home', 'skills', 'repos'))).toEqual(['root-upstream'])
+      expect(JSON.parse(readFileSync(path.join(root, 'home', 'skills', 'skills.json'), 'utf8')).repos.map((repo: { id: string }) => repo.id)).toEqual(['root-upstream'])
+    })
+
+    it('will not update a learned skill from a repository, and removes it with its bundles', async () => {
+      const saved = await library.saveLearned({ text: skill('Takes notes.'), conversationId: first })
+      await expect(library.checkUpdate(saved.id)).rejects.toMatchObject({ reason: 'skills-learned-managed' })
+      await expect(library.update(saved.id, saved.commit)).rejects.toMatchObject({ reason: 'skills-learned-managed' })
+      expect(await library.readme(saved.id)).toBeNull()
+      const bundle = await library.bundleForAgent('claude')
+      await library.remove(saved.id)
+      expect(library.list()).toEqual([])
+      expect(existsSync(dir(saved.id))).toBe(false)
+      expect(existsSync(bundle?.dir ?? '')).toBe(false)
+    })
+
+    it('needs a conversation, and leaves nothing behind when the text is not a skill', async () => {
+      await expect(library.saveLearned({ text: skill('Takes notes.') })).rejects.toMatchObject({ reason: 'invalid-params' })
+      await expect(library.saveLearned({ text: '# no frontmatter', conversationId: first }))
+        .rejects.toMatchObject({ reason: 'skills-no-frontmatter' })
+      expect(existsSync(path.join(root, 'home', 'skills', 'repos'))).toBe(false)
+      expect(existsSync(path.join(root, 'home', 'skills', 'skills.json'))).toBe(false)
+      expect(library.list()).toEqual([])
+    })
+  })
 })

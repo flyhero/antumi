@@ -3,12 +3,17 @@
 // the same text, so every agent is held to one check.
 //
 // It is a whitelist, not a list of what is dangerous. The command must be plain words in a narrow
-// alphabet (no $, backquote, backslash, glob, brace, paren, redirection other than to /dev/null or
-// another stream), so what the shell runs is what is read here, in bash, zsh, sh or PowerShell
-// alike. Each part's command must be a known reading tool, and every word of it that starts with -
-// must be one of that tool's options known to only read; anything else, an option this does not
-// know included, is refused. Values of options are not skipped: a value that starts with - is judged
-// as an option, which can only refuse more.
+// alphabet (no $, backquote, backslash, brace, paren, redirection other than to /dev/null or another
+// stream, and a glob only where the names it becomes start with a folder), so what the shell runs is
+// what is read here, in bash, zsh, sh or PowerShell alike. Each part's command must be a known
+// reading tool, and every word of it that starts with - must be one of that tool's options known to
+// only read; anything else, an option this does not know included, is refused. Values of options are
+// not skipped: a value that starts with - is judged as an option, which can only refuse more.
+//
+// readOnlyRefusal gives the part that did not pass, so the agent knows what to change, and
+// readOnlyCommand only whether all did. shell is what the caller knows of the shell: roots, the
+// conversation's own project folders, and nullInput, that commands read /dev/null as their input.
+export type ReadOnlyShell = { roots?: readonly string[]; nullInput?: boolean }
 export const READ_ONLY_COMMAND_SOURCE = String.raw`
 const READ_ONLY_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32'
 // What a word may hold unquoted. On Windows no % (cmd expands %NAME%) and no comma: PowerShell
@@ -24,23 +29,48 @@ const READ_ONLY_REDIRECT_OPEN = /^[12]?>>?$/
 // (cat -Wait never ends, -ErrorAction Inquire waits on a prompt), not the tools' below.
 const READ_ONLY_POWERSHELL_ALIASES = new Set(['cat', 'ls', 'echo', 'sort', 'diff', 'pwd'])
 
+// Whether the names a word with * ? or ^ becomes all start with a folder it names, none with a -.
+// shape is the word with what was quoted taken out of it. zsh may read ^ as a glob too, so HEAD^
+// becomes at most names starting with HEAD. Never the first folder of an absolute path (/d*/zero),
+// nor names starting with a dot (.* takes in .. in some shells).
+function readOnlyPattern(shape) {
+  if (/^[\^-]/.test(shape) || shape.includes('***')) return false
+  const glob = shape.search(/[*?]/)
+  if (glob >= 0 && !shape.slice(0, glob).includes('/')) return false
+  const segments = shape.split('/').filter((segment) => segment && segment !== '.')
+  if (segments.some((segment) => segment === '..' || /^\..*[*?^]/.test(segment))) return false
+  return !shape.startsWith('/') || !/[*?^]/.test(segments[0])
+}
+
 // The command's parts (split at |, ||, &&, ; and newlines), each a list of words as the shell passes
-// them on, or null for anything outside the narrow syntax.
+// them on, or as text the part outside the narrow syntax, up to what made it so.
 function readOnlyParts(command) {
-  if (typeof command !== 'string' || command.length > 8000) return null
+  if (typeof command !== 'string') return ''
+  if (command.length > 8000) return command
   const parts = [[]]
+  // Where each part starts, and what it says.
+  let start = 0
+  const texts = []
   // Which parts read the one before through a pipe, rather than the agent's own input.
   const piped = [false]
   let text = ''
+  let shape = ''
   let started = false
   let quoted = false
   let redirect = false
   const end = () => {
-    if (started) parts[parts.length - 1].push({ text, quoted, redirect })
+    if (started) parts[parts.length - 1].push({ text, shape, quoted, redirect })
     text = ''
+    shape = ''
     started = false
     quoted = false
     redirect = false
+  }
+  const split = (at, pipe) => {
+    end()
+    texts.push(command.slice(start, at))
+    parts.push([])
+    piped.push(pipe)
   }
   for (let at = 0; at < command.length; at++) {
     const char = command[at]
@@ -49,41 +79,41 @@ function readOnlyParts(command) {
       end()
     } else if (char === '\n' || char === ';' || char === '|') {
       const pipe = char === '|' && next !== '|'
+      split(at, pipe)
       if (char === '|' && next === '|') at++
-      end()
-      parts.push([])
-      piped.push(pipe)
+      start = at + 1
     } else if (char === '&') {
       if (next === '&') {
+        split(at, false)
         at++
-        end()
-        parts.push([])
-        piped.push(false)
+        start = at + 1
       } else if (started && !quoted && text.endsWith('>')) {
         // 2>&1: a redirection, judged as a whole word below.
         text += char
         started = true
         redirect = true
       } else {
-        return null
+        return command.slice(start, at + 1)
       }
     } else if (char === "'") {
       // cmd does not quote with ', and zsh (RC_QUOTES) reads '' inside quotes as one '.
-      if (READ_ONLY_WINDOWS) return null
+      if (READ_ONLY_WINDOWS) return command.slice(start, at + 1)
       const close = command.indexOf("'", at + 1)
-      if (close < 0 || command[close + 1] === "'") return null
+      if (close < 0 || command[close + 1] === "'") return command.slice(start)
       const inner = command.slice(at + 1, close)
-      if (/[\x00-\x1f\x7f]/.test(inner)) return null
+      if (/[\x00-\x1f\x7f]/.test(inner)) return command.slice(start, close + 1)
       text += inner
+      shape += inner.replace(/[*?^]/g, '_')
       started = true
       quoted = true
       at = close
     } else if (char === '"') {
       const close = command.indexOf('"', at + 1)
-      if (close < 0) return null
+      if (close < 0) return command.slice(start)
       const inner = command.slice(at + 1, close)
-      if (READ_ONLY_DOUBLE_QUOTED.test(inner)) return null
+      if (READ_ONLY_DOUBLE_QUOTED.test(inner)) return command.slice(start, close + 1)
       text += inner
+      shape += inner.replace(/[*?^]/g, '_')
       started = true
       quoted = true
       at = close
@@ -91,32 +121,39 @@ function readOnlyParts(command) {
       text += char
       started = true
       redirect = true
-    } else if (READ_ONLY_BARE.test(char) && (started || (char !== '=' && char !== '@'))) {
+    } else if ((READ_ONLY_BARE.test(char) || (!READ_ONLY_WINDOWS && /[*?^]/.test(char))) && (started || (char !== '=' && char !== '@'))) {
       // A word may not start with = (zsh: =cmd is a path, =(…) runs it) or @ (PowerShell splats).
       text += char
+      shape += char
       started = true
     } else {
-      return null
+      return command.slice(start, at + 1)
     }
   }
   end()
+  texts.push(command.slice(start))
   const out = []
   for (const [at, part] of parts.entries()) {
     const words = []
     for (let index = 0; index < part.length; index++) {
       const word = part[index]
       if (!word.redirect) {
+        if (/[*?^]/.test(word.shape)) {
+          if (!readOnlyPattern(word.shape)) return texts[at]
+          words.expands = true
+        }
         words.push(word.text)
         continue
       }
-      if (word.quoted) return null
+      if (word.quoted) return texts[at]
       if (READ_ONLY_REDIRECT.test(word.text)) continue
       const target = part[index + 1]
-      if (!READ_ONLY_REDIRECT_OPEN.test(word.text) || !target || target.redirect || target.quoted || target.text !== '/dev/null') return null
+      if (!READ_ONLY_REDIRECT_OPEN.test(word.text) || !target || target.redirect || target.quoted || target.text !== '/dev/null') return texts[at]
       index++
     }
-    if (words.length === 0) return null
+    if (words.length === 0) return texts[at]
     words.piped = piped[at]
+    words.said = texts[at]
     out.push(words)
   }
   return out
@@ -173,11 +210,21 @@ const READ_ONLY_GIT = {
   remote: readOnlyOptions('', ['-v', '--verbose'], [])
 }
 
-function readOnlyGit(args) {
-  // Only the repository the agent works in, and nothing before the subcommand but --no-pager: -C or
-  // --git-dir can pick a bare repository checked in as files, whose own config runs programs, and
-  // -c sets one.
-  const rest = args[0] === '--no-pager' ? args.slice(1) : args
+// One of the conversation's own project folders, itself: a folder under one may be a bare
+// repository checked in as files, whose own config runs programs.
+function readOnlyRoot(word, shell) {
+  const plain = (folder) => {
+    const spelled = folder.replace(/\\/g, '/').replace(/(.)\/+$/, '$1')
+    return READ_ONLY_WINDOWS ? spelled.toLowerCase() : spelled
+  }
+  return (shell.roots || []).some((root) => !/[*?^]/.test(root) && plain(root) === plain(word))
+}
+
+function readOnlyGit(args, shell) {
+  // Only the repository the agent works in or another project's, and nothing else before the
+  // subcommand but --no-pager: --git-dir can pick a bare repository too, and -c sets its config.
+  let rest = args
+  while (rest[0] === '--no-pager' || (rest[0] === '-C' && readOnlyRoot(rest[1] || '', shell))) rest = rest.slice(rest[0] === '-C' ? 2 : 1)
   // %G? and its kin in a format check signatures (as %(signature) does in branch's and tag's): git
   // runs gpg, or the gpgsm or ssh-keygen a forged commit's signature picks.
   if (rest.some((word) => word.includes('%G') || word.includes('%(signature'))) return false
@@ -274,11 +321,19 @@ const READ_ONLY_GREP_VALUED = ['-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '
 const READ_ONLY_GREP_INPUT = (args) =>
   readOnlyOperands(args, READ_ONLY_GREP_VALUED) >= (args.some((word) => /^(-e|-f|--regexp|--file)/.test(word)) ? 1 : 2)
 // grep reads a device it meets as a file (BSD's by default, and -D read for any): only -D skip, and
-// a search through folders kept to the project's own, never from / or up out of it, where /dev is.
+// a search through folders kept clear of where devices are.
 const READ_ONLY_GREP_RECURSIVE = (word, index, args) => (/^-[A-Za-z]*[rR]/.test(word) && !word.startsWith('--')) ||
   ['--recursive', '--dereference-recursive', '--directories=recurse'].includes(word) || (word === '-d' && args[index + 1] === 'recurse')
 // -d and --directories take read, skip or recurse as written: BSD grep reads RECURSE as recurse.
 const READ_ONLY_GREP_DIRECTORIES = ['read', 'skip', 'recurse']
+// Not up out of a folder, whose end no word shows, nor / or a system's folders of devices and pipes.
+function readOnlyFolder(word) {
+  const segments = word.split(/[\\/]/).filter((segment) => segment && segment !== '.')
+  if (segments.includes('..') || word.startsWith('\\')) return false
+  if (word.startsWith('~')) return /^~\/./.test(word)
+  if (/^[A-Za-z]:/.test(word)) return /^[A-Za-z]:\//.test(word) && segments.length > 1
+  return !word.startsWith('/') || (segments.length > 0 && !['dev', 'proc', 'sys', 'run'].includes(segments[0].toLowerCase()))
+}
 function readOnlyGrep(args) {
   if (args.some((word, index) => (word === '-D' && args[index + 1] !== 'skip') || (word.startsWith('--devices=') && word !== '--devices=skip'))) return false
   if (args.some((word, index) => (word === '-d' && !READ_ONLY_GREP_DIRECTORIES.includes(args[index + 1])) ||
@@ -287,7 +342,7 @@ function readOnlyGrep(args) {
   const operands = args.filter((word, index) => !word.startsWith('-') && !READ_ONLY_GREP_VALUED.includes(args[index - 1]))
   // The pattern is the first of them unless -e or -f gives it.
   const paths = args.some((word) => /^(-e|-f|--regexp|--file)/.test(word)) ? operands : operands.slice(1)
-  return paths.every((word) => !(/^[\\/~]/.test(word) || /^[A-Za-z]:/.test(word) || word.split(/[\\/]/).includes('..')))
+  return paths.every(readOnlyFolder)
 }
 const readOnlyInput = (count, valued = []) => (args) => readOnlyOperands(args, valued) >= count
 // rg given no path searches its input, not the folder, where that is no terminal.
@@ -298,7 +353,8 @@ const READ_ONLY_RG_INPUT = (args) => args.includes('--files') || args.includes('
   readOnlyOperands(args, READ_ONLY_RG_VALUED) >= (args.some((word) => /^(-e|-f|--regexp)/.test(word)) ? 1 : 2)
 
 // A device or process file however its path is spelled (//dev/stdin, /./dev/zero, ../../dev/stdin,
-// --file=/dev/stdin, -f/dev/stdin), but /dev/null. A plain path down the folder (scripts/dev) is none.
+// --file=/dev/stdin, -f/dev/stdin), but /dev/null. A folder called dev further down is none
+// (scripts/dev, /home/me/dev), where no .. may lead out through a link.
 // On Windows, a device under any folder and with any extension (CON, NUL.txt, sub\COM1: cat CON
 // waits on the console), and a PowerShell drive (env:GH_TOKEN, HKLM:\...) but a disk's (C:).
 function readOnlyWindowsDevice(word) {
@@ -312,6 +368,7 @@ function readOnlySystemFile(given) {
   const word = given.toLowerCase()
   const segments = word.split('/').flatMap((segment) => segment.split('='))
   if (!segments.includes('dev') && !segments.includes('proc')) return false
+  if (word.startsWith('~/') && !segments.includes('..')) return false
   const plain = !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('=') && !segments.includes('..')
   if (plain) return false
   const kept = []
@@ -319,6 +376,7 @@ function readOnlySystemFile(given) {
     if (segment === '..') kept.pop()
     else if (segment && segment !== '.') kept.push(segment)
   }
+  if (word.startsWith('/') && !segments.includes('..')) return ['dev', 'proc'].includes(kept[0]) && kept.join('/') !== 'dev/null'
   return !(word.startsWith('/') && kept.join('/') === 'dev/null')
 }
 
@@ -425,38 +483,49 @@ const READ_ONLY_TOOLS = {
     input: (args) => args.includes('-n') || args.includes('--null-input') || readOnlyOperands(args, []) >= 2
   },
   git: { options: READ_ONLY_ANY, words: readOnlyGit },
-  gh: { options: READ_ONLY_ANY, words: readOnlyGh }
+  gh: { options: READ_ONLY_ANY, words: readOnlyGh },
+  // Only to a project's folder: a git run after it, or in the shell an agent keeps open, is in the
+  // folder it left.
+  cd: { options: () => false, words: (args, shell) => args.length === 1 && readOnlyRoot(args[0], shell) }
 }
 
-// Whether every part of the command only reads; false for what cannot be read as plain words. There
-// is no cd: a later git run in the folder it left (a shell an agent keeps open) could be in a bare
-// repository checked in as files.
+// These take their words by count or place, which a glob's names would change.
+const READ_ONLY_COUNTED = ['uniq', 'gh', 'cd']
+
+// The first part of the command that may do more than read, as text (empty for an empty one), or
+// null where every part only reads.
 //
 // On Windows no word is a cmd switch (sort /O writes a file) or a UNC path (//host/share, which
 // reaches that host and hands it the user's NTLM hash), and PowerShell's own commands get no options.
 //
 // Nothing that never ends either: no device or process file (/dev/zero, /proc/self/fd/0) but
 // /dev/null, no backreference (\1: grep backtracks on it without end), and a tool that would read
-// the agent's own input, which may never close, only from a pipe: given no file of its own (cat
-// alone, grep x), or - for one.
-function readOnlyCommand(command) {
+// the agent's own input, which may never close, only from a pipe or where that is /dev/null: given
+// no file of its own (cat alone, grep x), or - for one.
+function readOnlyRefusal(command, shell = {}) {
+  const said = (text) => text.trim().length > 200 ? text.trim().slice(0, 200) + '…' : text.trim()
   const parts = readOnlyParts(command)
-  if (!parts) return false
-  return parts.every((part) => {
+  if (typeof parts === 'string') return said(parts)
+  const refused = parts.find((part) => {
     const [tool, ...args] = part
     const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_TOOLS, tool) ? READ_ONLY_TOOLS[tool] : null
-    if (!spec) return false
+    if (!spec || (part.expands && READ_ONLY_COUNTED.includes(tool))) return true
     // No address in any word, an option's value included, as quotes leave it: omp's own bash
     // reads ssh://, pr:// and its other schemes in cat, ls, grep and the rest, and connects.
-    if (args.some((word) => readOnlySystemFile(word) || /\\[1-9]/.test(word) || /[A-Za-z0-9+.-]:\/\//.test(word))) return false
+    if (args.some((word) => readOnlySystemFile(word) || /\\[1-9]/.test(word) || /[A-Za-z0-9+.-]:\/\//.test(word))) return true
     // Input given as an option's value is input too: --files-from=-, --from-file=-.
-    if (!part.piped && (args.some((word) => word === '-' || word.endsWith('=-')) || (spec.input && !spec.input(args)))) return false
+    if (!part.piped && !shell.nullInput && (args.some((word) => word === '-' || word.endsWith('=-')) || (spec.input && !spec.input(args)))) return true
     // A short option's value given with it (git blame -SCON) names a file as well.
     if (READ_ONLY_WINDOWS && args.some((word) => word.startsWith('/') || word.includes('//') || readOnlyWindowsDevice(word) ||
       (/^-[A-Za-z]./.test(word) && readOnlyWindowsDevice(word.slice(2))) ||
-      (READ_ONLY_POWERSHELL_ALIASES.has(tool) && word.startsWith('-')))) return false
-    if (!args.every((word) => !word.startsWith('-') || word === '-' || spec.options(word))) return false
-    return !spec.words || spec.words(args)
+      (READ_ONLY_POWERSHELL_ALIASES.has(tool) && word.startsWith('-')))) return true
+    if (!args.every((word) => !word.startsWith('-') || word === '-' || spec.options(word))) return true
+    return Boolean(spec.words) && !spec.words(args, shell)
   })
+  return refused ? said(refused.said) : null
+}
+
+function readOnlyCommand(command, shell) {
+  return readOnlyRefusal(command, shell) === null
 }
 `

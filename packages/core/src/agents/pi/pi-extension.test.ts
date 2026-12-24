@@ -93,11 +93,12 @@ describe('Antumi extension for Pi', () => {
   })
 
   it.each(['plan', 'readOnly'] as const)('enforces read-only tools in %s mode', async (mode) => {
-    const { blocked } = await load({ ...CONFIG, mode })
+    const { blocked } = await load({ ...CONFIG, mode, workDirs: ['/tmp'] })
     for (const tool of ['read', 'grep', 'find', 'ls', 'mcp__antumi__show_preview']) expect(await blocked(tool, { path: 'a' })).toBeNull()
     for (const command of [
       'git log --oneline', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"', 'cat ~/notes.md',
       'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src', 'rg foo src | head', 'find . -name "a|b"',
+      'rg foo', 'cd /tmp && ls', `git -C ${process.cwd()} log -1`,
     ]) expect(await blocked('bash', { command })).toBeNull()
     const singleQuoted = await blocked('bash', { command: "rg -n 'alpha|beta' README.md" })
     if (process.platform === 'win32') expect(singleQuoted).toContain('只读命令')
@@ -113,6 +114,7 @@ describe('Antumi extension for Pi', () => {
       'find . {-exec,touch,x,"{}",+}', 'rg {--pre=sh,x} f', 'git grep -e x {-Osh,.}', 'rg x *', 'ls [ab]', 'cat =(id)',
       'rg --hostname-bin=./evil x f', 'tree -R -H . d', 'file -C -m mg', 'git log -p --ext-diff', 'echo hi\v>>out', 'find . -ex\\\nec id ;',
     ]) expect(await blocked('bash', { command })).toContain('只读命令')
+    expect(await blocked('bash', { command: 'ls && npm test' })).toContain('「npm test」')
     const modeLabel = mode === 'plan' ? '规划模式' : '只读模式'
     expect(await blocked('edit', { path: 'a' })).toContain(modeLabel)
     expect(await blocked('mcp__antumi__terminal_run', { command: 'ls' })).toContain(modeLabel)

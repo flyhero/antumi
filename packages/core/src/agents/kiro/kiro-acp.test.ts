@@ -222,7 +222,7 @@ describe('Kiro CLI ACP v3', () => {
     const [denyShell] = driver.due()
     expect(denyShell).toEqual({ jsonrpc: '2.0', id: 8, result: { outcome: { outcome: 'selected', optionId: 'reject' } } })
     driver.apply({ dir: 'out', at: 1850, frame: denyShell })
-    expect(items(driver, 'approval')[1]).toMatchObject({ resolution: 'denied', detail: '只读模式，Antumi 已拒绝执行非只读命令' })
+    expect(items(driver, 'approval')[1]).toMatchObject({ resolution: 'denied', detail: `只读模式，Antumi 已拒绝执行非只读命令，没通过的是「python -c "open('x','w').write('1')"」` })
 
     // Kiro V3 _meta.kiro.consent fs_write and shell requests are auto-denied even without toolCall.kind/rawInput.
     driver.apply({
@@ -269,7 +269,7 @@ describe('Kiro CLI ACP v3', () => {
     const [denyConsentShell] = driver.due()
     expect(denyConsentShell).toEqual({ jsonrpc: '2.0', id: 10, result: { outcome: { outcome: 'selected', optionId: 'reject' } } })
     driver.apply({ dir: 'out', at: 1960, frame: denyConsentShell })
-    expect(items(driver, 'approval')[3]).toMatchObject({ resolution: 'denied', title: 'npm run build', detail: '只读模式，Antumi 已拒绝执行非只读命令' })
+    expect(items(driver, 'approval')[3]).toMatchObject({ resolution: 'denied', title: 'npm run build', detail: '只读模式，Antumi 已拒绝执行非只读命令，没通过的是「npm run build」' })
 
     // Confirmed read-only commands remain available for normal approval.
     driver.apply({

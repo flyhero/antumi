@@ -1,4 +1,4 @@
-import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
+import { READ_ONLY_COMMAND_SOURCE, type ReadOnlyShell } from '@antumi/protocol'
 
 // What a shell command may be remembered by: the words a later command must start with to go
 // through without asking. Short enough to be worth keeping (git add, not git add -A src/a.ts),
@@ -192,9 +192,14 @@ export function wrappedShellScript(words: readonly string[]): string | null {
 
 // What only reads, run with nobody there to ask (an automatic investigation): judged by the same
 // whitelist Pi and omp load (protocol's agents/read-only-command.ts), evaluated here from its source.
-const readOnlyCheck = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)() as (command: string) => boolean
+const readOnlyCheck = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyRefusal`)() as (command: string, shell?: ReadOnlyShell) => string | null
 
-// Whether every part of the command only reads; false for what cannot be read as plain words.
-export function readOnlyCommand(command: string): boolean {
-  return readOnlyCheck(command)
+// The first part of the command that may do more than read, or cannot be read as plain words; null
+// where every part only reads.
+export function readOnlyRefusal(command: string, shell?: ReadOnlyShell): string | null {
+  return readOnlyCheck(command, shell)
+}
+
+export function readOnlyCommand(command: string, shell?: ReadOnlyShell): boolean {
+  return readOnlyRefusal(command, shell) === null
 }

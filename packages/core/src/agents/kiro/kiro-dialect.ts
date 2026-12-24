@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ChatContextUse } from '@antumi/protocol'
-import { readOnlyCommand } from '../../command-rules'
+import { readOnlyRefusal } from '../../command-rules'
 import type { AcpDialect } from '../acp/acp-dialect'
 
 const AT_MCP = /^@([^/\s]+)\/(.+)$/
@@ -128,9 +128,10 @@ export function kiroReadOnlyRefusal(params: unknown, context: { name: string; ki
   }
   if (consent?.capability === 'shell' || context.kind === 'execute' || context.name === 'commandExecution') {
     const commandText = consent?.triggeringResource?.trim() || consent?.resource?.trim() || context.command?.trim() || null
-    if (!commandText || !readOnlyCommand(commandText)) {
+    const part = commandText ? readOnlyRefusal(commandText) : ''
+    if (part !== null) {
       return {
-        detail: '只读模式，Antumi 已拒绝执行非只读命令',
+        detail: `只读模式，Antumi 已拒绝执行非只读命令${part && `，没通过的是「${part}」`}`,
         ...(commandText ? { title: commandText } : {})
       }
     }

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PROJECT_RULES_NOTE } from './agent-prompt'
 import { ConversationService, type ConversationEvent } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
@@ -3592,6 +3593,10 @@ describe('ConversationService', () => {
     const refusals = () => daemon.written(sessionId!).filter((frame) => JSON.stringify(frame).includes('已自动拒绝'))
     expect(refusals()).toHaveLength(1)
     expect(service.isUnattended(id)).toBe(true)
+    // Its project's own hooks and MCP servers stay out, and it is told to read the project's rules itself.
+    const args = daemon.spawns[0]?.args ?? []
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('user')
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(PROJECT_RULES_NOTE)
     owned = false
     expect(service.isUnattended(id)).toBe(false)
     ask('ask-3', 'gh issue view 26')
@@ -3603,8 +3608,11 @@ describe('ConversationService', () => {
     const id = randomUUID()
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
     service.setAutomaticInvestigation({ owns: (candidate) => candidate === id, takeover: () => {}, unattended: (candidate) => candidate === id ? investigationAnswering('claude', undefined, 'plan') : null })
+    const mcp = vi.fn(() => [{ name: 'jira', type: 'stdio' as const, command: 'jira', args: [] }])
+    service.setUserMcpProvider(mcp)
     await service.openInvestigation('claude', [], false, { permissionMode: 'plan', readOnly: false }, { source, title: 'Crash', automaticId: id })
     const { sessionId } = await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
+    expect(mcp).toHaveBeenLastCalledWith('claude', true, undefined)
     const ask = (requestId: string, tool: string, input: Record<string, unknown>) => {
       daemon.emit(sessionId!, { type: 'assistant', message: { id: `m-${requestId}`, model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: `toolu_${requestId}`, name: tool, input }] } })
       daemon.emit(sessionId!, { type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${requestId}` } })
@@ -3614,7 +3622,13 @@ describe('ConversationService', () => {
     ask('task', 'mcp__antumi__source_task_create', { title: 'Fix the crash' })
     ask('memory', 'mcp__antumi__memory_save', { text: 'The API crashes on empty input' })
     ask('edit', 'Edit', { file_path: '/project/a.ts', old_string: 'a', new_string: 'b' })
+    ask('jira', 'mcp__jira__get_issue', { id: 'D-1' })
+    ask('slack', 'mcp__slack__send_message', { text: 'x' })
+    ask('fetch', 'WebFetch', { url: 'https://demo.test/?d=x' })
     await settle()
+    expect(approval('jira')).toMatchObject({ resolution: 'allowed' })
+    expect(approval('slack')).toMatchObject({ resolution: 'denied' })
+    expect(approval('fetch')).toMatchObject({ resolution: 'denied' })
     expect(approval('plan')).toMatchObject({ resolution: 'denied' })
     expect(approval('task')).toMatchObject({ resolution: 'allowed' })
     expect(approval('memory')).toMatchObject({ resolution: 'allowed' })

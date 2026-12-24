@@ -69,6 +69,7 @@ export class PluginService {
     this.beforeTool = options.beforeTool
     this.registry = new PluginRegistry(root, antumiVersion, {
       sources, config, builtins, settings: options.settings, lifecycle: options.events, promptContext: options.promptContext, beforeTool: options.beforeTool,
+      sameOrigin: (id, from, to) => this.installer.sameOrigin(id, from, to),
       hooks: {
         apply: (record) => this.contributions.apply(record),
         withdraw: (id, forget) => this.contributions.withdraw(id, forget),

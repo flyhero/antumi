@@ -52,6 +52,8 @@ const fake = await vi.hoisted(async () => {
     openHandler: OpenHandler | null = null
     throttled = vi.fn()
     debugger = { isAttached: () => false }
+    mainFrame = { origin: 'https://opener.test' }
+    getURL() { return 'about:blank' }
     constructor(readonly session: FakeSession) { super() }
     getUserAgent() { return this.session.getUserAgent() }
     setUserAgent() {}
@@ -83,6 +85,7 @@ const fake = await vi.hoisted(async () => {
     }
     isDestroyed() { return this.destroyed }
     show() {}
+    setTitle = vi.fn()
     close() { this.destroyed = true; this.emit('closed') }
   }
 

@@ -1,9 +1,23 @@
-import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
-import { PluginAccessList } from './PluginAccessList'
+import { PluginAccessList, PluginContributionList } from './PluginAccessList'
+
+const NO_ACCESS = { antumi: [], network: [], files: [], processes: [] }
+
+// What a package not installed yet asks for and brings for agents to use. One with code and no access list says so; one
+// of data alone has nothing to declare. Its MCP servers and tools go by where they send what agents
+// give them, so they are not named again among the rest.
+export function PluginReview({ inspection }: { inspection: PluginInspection }) {
+  const { mcpServers } = inspection
+  return <>
+    <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : NO_ACCESS)} />
+    {mcpServers && <PluginAccessList access={{ ...NO_ACCESS, mcpServers }} added />}
+    <PluginContributionList contributions={inspection.contributions.filter((item) => !mcpServers || (item.kind !== 'mcpServer' && item.kind !== 'tool'))} />
+  </>
+}
 
 // Installs a package the user picked after showing what it asks for, holding core to that package
 // (plugin-approval). Core without plugin-access takes it as before. Null: the user declined, so
@@ -21,8 +35,7 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
         title: t('PluginAccess.installTitle', { name }),
         message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }),
         confirm: t('PluginAccess.installConfirm'),
-        // A package with code and no list says so; one of data alone has nothing to declare.
-        content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+        content: <PluginReview inspection={inspection} />
       })
   if (!confirmed) return null
   const approval = { ...inspectionApproval(inspection), ...(added ? { added } : {}) }
@@ -37,7 +50,7 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
     title: t('PluginDev.confirmTitle', { name: pluginName(inspection) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
-    content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+    content: <PluginReview inspection={inspection} />
   })
   if (!confirmed) return null
   return rpc.call('plugins.installDev', { path })

@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginManifest, type PluginsState } from '@antumi/protocol'
+import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginInstallSource, type PluginManifest, type PluginsState } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
@@ -58,13 +58,15 @@ export type PluginRegistryHooks = {
 }
 
 export type PluginRegistryOptions = {
-  sources: Pick<SourceService, 'pause' | 'replaceProviders'>
+  sources: Pick<SourceService, 'pause' | 'replaceProviders' | 'forgetCredentials'>
   config: Pick<SourceConfigStore, 'list'>
   builtins: readonly SourceProvider[]
   settings?: Pick<PluginSettingsStore, 'retain' | 'secrets'>
   lifecycle?: PluginLifecycle
   promptContext?: { reset(id: string): void }
   beforeTool?: { reset(id: string): void }
+  // Whether a package of this id from `to` may take over from the one installed from `from`.
+  sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean
   hooks: PluginRegistryHooks
 }
 
@@ -331,8 +333,11 @@ export class PluginRegistry {
     try {
       // A dev plugin's settings change as it is written: saved ones are not held to the old shape.
       if (checked && !record.dev) await this.validateSettings(checked)
+      if (!before) await this.partFromLast(record)
+      const { [id]: _back, ...departed } = this.registry.departed ?? {}
       const next: Registry = {
         ...this.registry,
+        departed,
         // An update or a switch keeps the plugin where it was; only a new one goes last.
         plugins: this.registry.plugins.some((entry) => entry.manifest.id === id)
           ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry)
@@ -365,6 +370,18 @@ export class PluginRegistry {
     }
   }
 
+  // Sources outlive their plugin with the user's sign-in on them. The next plugin of that id gets it
+  // only when it comes from where the last one did; any other starts signed out. One whose last origin
+  // was not kept (removed by an older core, or built into Antumi then) counts as bundled: only the
+  // market's own takes over.
+  private async partFromLast(record: Installed): Promise<void> {
+    const { manifest: { id, contributes }, origin } = record
+    if (origin.kind !== 'bundled' && this.options.sameOrigin(id, this.registry.departed?.[id] ?? { kind: 'bundled' }, origin)) return
+    // Those it leaves out too: a later version of it could name them, and would then match its own origin.
+    const owned = Object.keys(this.registry.owners).filter((source) => this.registry.owners[source] === id)
+    for (const source of new Set([...owned, ...contributes.sources.map((each) => each.id)])) await this.options.sources.forgetCredentials(source)
+  }
+
   // A dev plugin that no longer loads keeps its record and says why: it stops serving, and its
   // skills, servers or commands from the last good load go, until a load succeeds.
   async fail(record: Installed, error: unknown): Promise<void> {
@@ -386,7 +403,9 @@ export class PluginRegistry {
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.options.sources.pause(ids)
     try {
-      await this.commit(this.registry.plugins.filter((plugin) => plugin.manifest.id !== id))
+      const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id), departed: { ...this.registry.departed, [id]: record.origin } }
+      await this.save(next)
+      this.registry = next
       this.loaded.get(id)?.process?.stop()
       this.loaded.delete(id)
       this.problems.delete(id)

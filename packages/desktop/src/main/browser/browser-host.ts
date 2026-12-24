@@ -24,7 +24,7 @@ import { PLUGIN_PARTITION, pluginPartition, type BrowserEntry, type BrowserMachi
 import type { BrowserPartitions } from './browser-partitions'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { opensAsWindow, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
+import { opensAsWindow, popupTitle, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // Longer than the gate's wait, so a navigation held for the user is not a timeout.
 const NAVIGATION_TIMEOUT_MS = 35_000
@@ -154,6 +154,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
   type Popup = { window: BrowserWindow; contentsId: number; tab: Tab }
   const popups = new Map<number, Popup>()
   const popupsOfTab = new Map<string, Set<Popup>>()
+  // From a site's second alert or confirm on, its box offers to stop them: in a loop, they would
+  // keep the user from the whole app.
+  const pageDialogs = () => ({ safeDialogs: true, safeDialogsMessage: label('Native.stopPageDialogs') })
   let server: HostServer | null = null
   let closing = false
 
@@ -339,6 +342,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
     contents.on('input-event', (_event, input) => {
       if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) emit(tab.host, { event: 'userInput', tabId: tab.id })
     })
+    const nameSite = () => popup.setTitle(popupTitle(contents.mainFrame.origin, contents.getURL()))
+    nameSite()
+    contents.on('did-navigate', nameSite)
+    popup.on('page-title-updated', (event) => event.preventDefault())
     popup.once('ready-to-show', () => { if (!popup.isDestroyed()) popup.show() })
     const contentsId = contents.id
     const entry: Popup = { window: popup, contentsId, tab }
@@ -371,7 +378,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
       if (!http && url !== 'about:blank') return { action: 'deny' }
       const partition = partitionOfTab.get(tab.id)
       if (!partition || (popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
-      return { action: 'allow', createWindow: (options) => openPopup(tab, partition, opener, details.features, options).webContents }
+      return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: pageDialogs() }, createWindow: (options) => openPopup(tab, partition, opener, details.features, options).webContents }
     }
     if (!http) return { action: 'deny' }
     openLinkTab(tab, url, byUser)
@@ -386,7 +393,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
     const partition = within ?? await partitionOf(machine)
     // Off the panel a tab rests as a hidden page does (see WindowSlot), its frames and timers held
     // back, so a video or an animation left open costs nothing; keepAwake lifts that for the agent.
-    const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, ...pageDialogs() } })
     view.setBounds({ x: 0, y: 0, ...BROWSER_VIEWPORT })
     const contents = view.webContents
     gate.install(contents.session, reachOf(machine.at.host, partition))

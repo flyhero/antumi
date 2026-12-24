@@ -594,6 +594,7 @@ export interface MessageValues {
   "Squads.remoteEditDisabledHint": { node: unknown }
   "Squads.remoteAgentsInstalled": { agents: unknown }
   "Squads.remoteAgentsNone": NoValues
+  "Squads.remoteAgentsReading": NoValues
   "Squads.remoteAgentsUnavailable": NoValues
   "Squads.remoteAgentMissing": { agent: unknown }
   "Squads.remoteMemberTag": NoValues

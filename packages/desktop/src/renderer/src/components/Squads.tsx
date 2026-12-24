@@ -149,30 +149,42 @@ function useRemoteEditPermissions(): RemoteConfigPermission[] {
 }
 
 // FR-03/HC-02: the project paths a paired node declares via `projects.list`, used to pick the
-// remote member's `repoPath` instead of sending the initiator's own checkout path.
+// remote member's `repoPath` instead of sending the initiator's own checkout path. A cold dial
+// (fresh SSH + bridge) is slow and can fail once, so a miss is retried before it is called final.
 function usePeerProjects(peerId: string | null): string[] {
   const rpc = useCore((state) => state.rpc)
   const [paths, setPaths] = useState<string[]>([])
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads') || !peerId) { setPaths([]); return }
     let live = true
-    void perform<string[]>((rpc) => rpc.call('peers.projects', { peerId })).then((next) => { if (live && next) setPaths(next) }).catch(() => { if (live) setPaths([]) })
+    void perform<string[]>(async (rpc) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { return await rpc.call('peers.projects', { peerId }) } catch { if (attempt === 2 || !live) throw new Error('peer projects unreachable') ; await new Promise((done) => setTimeout(done, 1500)) }
+      }
+      throw new Error('peer projects unreachable')
+    }).then((next) => { if (live && next) setPaths(next) }).catch(() => { if (live) setPaths([]) })
     return () => { live = false }
   }, [rpc, peerId])
   return paths
 }
 
 // FR-03: the agent CLIs a paired node runs, asked over `peers.environment` while a member is bound
-// to it, so the editor says what runs there. Null while it is being read or the binding is local;
-// 'failed' when the node cannot be reached (offline, unpaired).
-function usePeerEnvironment(peerId: string | null): Environment | 'failed' | null {
+// to it, so the editor says what runs there. Null while the binding is local; 'loading' while the
+// node is being read; 'failed' when it cannot be reached (offline, unpaired) after retries — a cold
+// SSH dial is slow and a first failure is not final, so the read is retried before giving up.
+function usePeerEnvironment(peerId: string | null): Environment | 'failed' | 'loading' | null {
   const rpc = useCore((state) => state.rpc)
-  const [said, setSaid] = useState<Environment | 'failed' | null>(null)
+  const [said, setSaid] = useState<Environment | 'failed' | 'loading' | null>(null)
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads') || !peerId) { setSaid(null); return }
     let live = true
-    setSaid(null)
-    void perform<Environment>((rpc) => rpc.call('peers.environment', { peerId })).then((next) => { if (live) setSaid(next ?? 'failed') }).catch(() => { if (live) setSaid('failed') })
+    setSaid('loading')
+    void perform<Environment>(async (rpc) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { return await rpc.call('peers.environment', { peerId }) } catch { if (attempt === 2 || !live) throw new Error('peer environment unreachable'); await new Promise((done) => setTimeout(done, 1500)) }
+      }
+      throw new Error('peer environment unreachable')
+    }).then((next) => { if (live) setSaid(next ?? 'failed') }).catch(() => { if (live) setSaid('failed') })
     return () => { live = false }
   }, [rpc, peerId])
   return said
@@ -493,12 +505,12 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   const remoteProjects = usePeerProjects(remote ? member.nodeId ?? null : null)
   // FR-03: what the bound node runs, so the editor says which agents exist there before dispatching.
   const remoteEnvironment = usePeerEnvironment(remote ? member.nodeId ?? null : null)
-  const remoteAgents = remoteEnvironment && remoteEnvironment !== 'failed'
+  const remoteAgents = remoteEnvironment && remoteEnvironment !== 'failed' && remoteEnvironment !== 'loading'
     ? remoteEnvironment.checks.flatMap((check) => check.tool !== 'git' && check.status !== 'missing' ? [check.tool] : [])
     : null
   // A member bound to a node runs that node's CLIs, so the route picker offers the node's list once
-  // it is readable; the local list would lie about what can run there. While the node's catalog is
-  // being read or cannot be (offline, older core), the local list stands and the hint says why.
+  // it is readable; the local list stands while the read is in flight and on failure, and the hint
+  // below says which is which so a stale list is never mistaken for the node's.
   const pickerAgents = remote && member.nodeId && remoteAgents ? remoteAgents : agents
   const allowRemoteEdit = useRemoteEditPermissions().find((row) => row.memberId === member.id)?.allowRemoteEdit ?? true
   // FR-09: when this member's switch is off, the initiator's editor must not offer edits to the
@@ -580,7 +592,8 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
             {remote && member.nodeId && (
               <>
                 <p className="muted squad-block-hint" role="status">
-                  {remoteAgents ? (remoteAgents.length > 0 ? t('Squads.remoteAgentsInstalled', { agents: remoteAgents.map((agent) => agentLabel(agent)).join(', ') }) : t('Squads.remoteAgentsNone')) : t('Squads.remoteAgentsUnavailable')}
+                  {remoteAgents ? (remoteAgents.length > 0 ? t('Squads.remoteAgentsInstalled', { agents: remoteAgents.map((agent) => agentLabel(agent)).join(', ') }) : t('Squads.remoteAgentsNone'))
+                    : remoteEnvironment === 'loading' ? t('Squads.remoteAgentsReading') : t('Squads.remoteAgentsUnavailable')}
                 </p>
                 {remoteAgents && remoteAgents.length > 0 && !remoteAgents.includes(effectiveAgent) && <p className="modal-error" role="alert">{t('Squads.remoteAgentMissing', { agent: agentLabel(effectiveAgent) })}</p>}
                 <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"

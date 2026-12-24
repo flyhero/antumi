@@ -7,6 +7,7 @@ import { agoText } from '../labels'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
 import { LaptopIcon } from './icons'
 import { PeerWorkflowDiagram } from './PeerWorkflowDiagram'
+import { PeerTeamTopologyDiagram } from './PeerTeamTopologyDiagram'
 import { PeerWorkExchangeDiagram } from './PeerWorkExchangeDiagram'
 
 // 设置 → 跨主机节点 (docs/PRD 跨主机智能体团队, FR-01): the nodes this computer trusts, each paired
@@ -115,6 +116,7 @@ export function PeerSettings() {
   return (
     <>
       <PeerWorkflowDiagram />
+      <PeerTeamTopologyDiagram />
       <PeerWorkExchangeDiagram />
 
       <SettingsGroup title={t('PeerSettings.title')} icon={<LaptopIcon />}>

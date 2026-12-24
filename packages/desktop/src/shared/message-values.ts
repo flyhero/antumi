@@ -2882,6 +2882,18 @@ export interface MessageValues {
   "PeerSettings.workExchangeWriteHint": NoValues
   "PeerSettings.workExchangeFileInline": NoValues
   "PeerSettings.workExchangeHint": NoValues
+  "PeerSettings.topologyTitle": NoValues
+  "PeerSettings.topologyLeader": NoValues
+  "PeerSettings.topologyLeaderHint": NoValues
+  "PeerSettings.topologyMemberA": NoValues
+  "PeerSettings.topologyMemberB": NoValues
+  "PeerSettings.topologyMemberC": NoValues
+  "PeerSettings.topologyMemberHint": NoValues
+  "PeerSettings.topologyDispatchLabel": NoValues
+  "PeerSettings.topologyResultLabel": NoValues
+  "PeerSettings.topologyLegendLeader": NoValues
+  "PeerSettings.topologyLegendMembers": NoValues
+  "PeerSettings.topologyHint": NoValues
   "PeerSettings.title": NoValues
   "PeerSettings.description": NoValues
   "PeerSettings.add": NoValues

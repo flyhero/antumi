@@ -2988,6 +2988,18 @@
     "openReleases": "打开下载页"
   },
   "PeerSettings": {
+    "workflow": "工作原理",
+    "workflowThisDevice": "本机",
+    "workflowHoldsKey": "持有私钥",
+    "workflowFarDevice": "对端电脑",
+    "workflowStoresKey": "存有本机公钥",
+    "workflowStep1": "SSH 免密互信",
+    "workflowStep1Detail": "本机公钥装到对端，之后免密登录",
+    "workflowStep2": "配对",
+    "workflowStep2Detail": "经 SSH 启动对端 bridge，对方确认",
+    "workflowStep3": "回拨",
+    "workflowStep3Detail": "对端凭回拨目标连回本机执行任务",
+    "workflowHint": "本机的私钥从不出机；配对成立后，双方都能经 SSH 找到对方。",
     "title": "跨主机节点",
     "description": "通过 SSH 配对另一台运行 Antumi 的电脑，它的智能体就能加入你在这里组建的团队。",
     "add": "添加节点",

@@ -6,6 +6,7 @@ import { t } from '../i18n'
 import { agoText } from '../labels'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
 import { LaptopIcon } from './icons'
+import { PeerWorkflowDiagram } from './PeerWorkflowDiagram'
 
 // 设置 → 跨主机节点 (docs/PRD 跨主机智能体团队, FR-01): the nodes this computer trusts, each paired
 // over SSH. A pairing starts here (outbound) or arrives from the other node (inbound); the owner
@@ -110,6 +111,8 @@ export function PeerSettings() {
 
   return (
     <>
+      <PeerWorkflowDiagram />
+
       <SettingsGroup title={t('PeerSettings.title')} icon={<LaptopIcon />}>
         <SettingsRow
           label={t('PeerSettings.add')}

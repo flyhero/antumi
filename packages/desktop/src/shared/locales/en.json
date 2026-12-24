@@ -2988,6 +2988,18 @@
     "openReleases": "Open downloads"
   },
   "PeerSettings": {
+    "workflow": "How it works",
+    "workflowThisDevice": "This computer",
+    "workflowHoldsKey": "holds the private key",
+    "workflowFarDevice": "Far computer",
+    "workflowStoresKey": "keeps the public key",
+    "workflowStep1": "SSH key trust",
+    "workflowStep1Detail": "Public key installed on the far node; logins need no password",
+    "workflowStep2": "Pairing",
+    "workflowStep2Detail": "Bridge starts over SSH; the owner confirms",
+    "workflowStep3": "Callback",
+    "workflowStep3Detail": "Callback target lets the far node SSH back for tasks",
+    "workflowHint": "The private key never leaves this computer; once paired, either side can reach the other over SSH.",
     "title": "Cross-host nodes",
     "description": "Pair another computer running Antumi over SSH, and its agents join the teams you run here.",
     "add": "Add a node",

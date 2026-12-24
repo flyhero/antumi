@@ -2843,6 +2843,18 @@ export interface MessageValues {
   "MobileSettings.harmony": NoValues
   "MobileSettings.harmonyDescription": NoValues
   "MobileSettings.openReleases": NoValues
+  "PeerSettings.workflow": NoValues
+  "PeerSettings.workflowThisDevice": NoValues
+  "PeerSettings.workflowHoldsKey": NoValues
+  "PeerSettings.workflowFarDevice": NoValues
+  "PeerSettings.workflowStoresKey": NoValues
+  "PeerSettings.workflowStep1": NoValues
+  "PeerSettings.workflowStep1Detail": NoValues
+  "PeerSettings.workflowStep2": NoValues
+  "PeerSettings.workflowStep2Detail": NoValues
+  "PeerSettings.workflowStep3": NoValues
+  "PeerSettings.workflowStep3Detail": NoValues
+  "PeerSettings.workflowHint": NoValues
   "PeerSettings.title": NoValues
   "PeerSettings.description": NoValues
   "PeerSettings.add": NoValues

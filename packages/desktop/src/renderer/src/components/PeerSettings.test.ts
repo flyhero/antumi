@@ -119,6 +119,16 @@ describe('the nodes settings page', () => {
     expect(html).toContain('添加节点')
   })
 
+  it('opens with the workflow diagram: the three SSH moves between the computers', async () => {
+    const html = await renderSettled()
+    expect(html).toContain('工作原理')
+    expect(html).toContain('SSH 免密互信')
+    expect(html).toContain('本机公钥装到对端，之后免密登录')
+    expect(html).toContain('对端凭回拨目标连回本机执行任务')
+    expect(html).toContain('持有私钥')
+    expect(html).toContain('存有本机公钥')
+  })
+
   it('groups paired, inbound and outbound nodes with their own actions', async () => {
     fake.peers = [
       peer({ id: '22222222-2222-4222-8222-222222222222', name: '已配对节点', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() }),

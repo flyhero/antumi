@@ -2988,6 +2988,18 @@
     "openReleases": "Abrir downloads"
   },
   "PeerSettings": {
+    "workflow": "Como funciona",
+    "workflowThisDevice": "Este computador",
+    "workflowHoldsKey": "guarda a chave privada",
+    "workflowFarDevice": "Outro computador",
+    "workflowStoresKey": "guarda a chave pública",
+    "workflowStep1": "Confiança SSH",
+    "workflowStep1Detail": "Chave pública instalada no outro; login sem senha depois",
+    "workflowStep2": "Pareamento",
+    "workflowStep2Detail": "A ponte inicia via SSH; o dono confirma",
+    "workflowStep3": "Retorno",
+    "workflowStep3Detail": "O destino de retorno traz o outro de volta via SSH",
+    "workflowHint": "A chave privada nunca sai deste computador; pareados, qualquer lado alcança o outro via SSH.",
     "title": "Nós entre computadores",
     "description": "Emparelhe por SSH outro computador com o Antumi e os agentes dele entram nas equipes que você monta aqui.",
     "add": "Adicionar um nó",

@@ -79,6 +79,7 @@ export function TaskExecutorPicker({ task, size }: { task: Task; size?: PickerSi
         value={executorValue(task)}
         placeholder={task.squadId ? t('NewTaskDialog.developmentSquad') : t('TaskExecutorPicker.chooseLater')}
         options={executorOptions(agents, squads, task.squadId ?? null, recommended, profiles, task.profileId ?? null)}
+        search={{ label: t('TaskExecutorPicker.search'), empty: t('TaskExecutorPicker.noMatches') }}
         size={size}
         placement="below"
         align="end"

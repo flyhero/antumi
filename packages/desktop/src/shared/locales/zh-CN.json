@@ -539,6 +539,7 @@
     "developmentSquads": "团队",
     "search": "搜索团队",
     "noSearchMatches": "没有匹配「{query}」的团队。",
+    "dragToReorder": "拖到另一个座位上调整顺序，或按 ←/→",
     "inUse": "使用中 · {value1}",
     "archived": "已归档 · {value1}",
     "noArchivedSquads": "没有归档的团队。",
@@ -601,7 +602,9 @@
     "singleAgent": "单 Agent",
     "developmentSquadMembers": "团队 · {value1} 名成员{value2}",
     "archived": " · 已归档",
-    "taskAssignee": "任务执行者"
+    "taskAssignee": "任务执行者",
+    "search": "搜索智能体或团队",
+    "noMatches": "没有匹配的智能体或团队"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "按「{name}」现在的配置执行：工作指令、工具和模型服务都是它的，没另选模型时也用它的模型。",
@@ -4007,7 +4010,9 @@
     "reasoningEffort": "，推理强度：{effortLabel}",
     "reasoningEffort_373": "推理强度",
     "searchModels": "搜索模型",
-    "noMatchingModels": "没有匹配的模型"
+    "noMatchingModels": "没有匹配的模型",
+    "searchAgents": "搜索智能体",
+    "noMatchingAgents": "没有匹配的智能体"
   },
   "ChatPlan": {
     "scheduleApproval": "预约批准",
@@ -4996,7 +5001,8 @@
     "viewMode": "{value1} 显示方式",
     "source": "源码",
     "selectAFileOnTheLeft": "从左侧选择文件。",
-    "openTheFileTreeToSelectAFile": "打开文件树选择文件。"
+    "openTheFileTreeToSelectAFile": "打开文件树选择文件。",
+    "openWith": "打开方式"
   },
   "FileImage": {
     "imagePreview": "图片预览",
@@ -5030,6 +5036,12 @@
     "renderingMarkdown": "正在渲染 Markdown…",
     "fileContent": "文件内容",
     "copyAllContent": "复制全部内容"
+  },
+  "FileViewer": {
+    "tooLarge": "文件超过 25 MiB，无法预览。",
+    "changing": "文件还在写入，请稍后重新加载。",
+    "install": "安装「{name}」即可预览",
+    "noBackend": "文件查看器没有可以调用的后台。"
   },
   "FileTree": {
     "filterOrTypeToSearchTheEntireProject": "筛选，或输入 ? 搜索整个项目",
@@ -6850,6 +6862,7 @@
     "browserWaiting": "在浏览器里登录完成后，这里会自动继续（最多等 5 分钟）。",
     "browserDone": "登录成功，令牌由 Antumi 自动续期。",
     "browserFailed": "登录没有完成：{value1}",
+    "signInUnreadable": "读不出 {value1} 的登录文件，可能被这台电脑上的文件加密软件拦截。在加密软件里放行 Antumi 和 {value1} 后，再重新登录。",
     "loginEnded": "登录已失效，请重新在浏览器里登录",
     "loginRenewFailed": "令牌续期失败：{value1}。现在的令牌还能用，Antumi 会再试。",
     "browserClose": "关闭",
@@ -7120,6 +7133,23 @@
     "title": "近 {range} 天用量",
     "dayTooltip": "{day} · {tokens} token · {cost}",
     "pricedCost": "金额（已计价的请求）"
+  },
+  "Poster": {
+    "title": "生成海报",
+    "make": "生成海报",
+    "size": "尺寸",
+    "portrait": "3:4",
+    "story": "9:16",
+    "portraitHint": "适合小红书、公众号和朋友圈。",
+    "storyHint": "适合抖音图文：文字在上方，避开底部文案和右侧按钮。",
+    "showDescription": "显示说明",
+    "showModels": "显示模型",
+    "privacy": "海报只有名字、说明、所用工具、模型和完成次数，不含提示词、项目和会话内容。",
+    "finishedCalls": "{count, plural, other {完成 # 次委派}}",
+    "memberFinished": "{count, plural, other {完成 # 件}}",
+    "finishedTogether": "{count, plural, other {一起完成 # 件工作}}",
+    "teamOf": "{count, plural, other {# 人团队}}",
+    "moreMembers": "{count, plural, other {还有 # 位成员}}"
   },
   "UsageShare": {
     "title": "分享用量",
@@ -8289,6 +8319,7 @@
     "title": "插件市场",
     "kindSources": "来源",
     "kindPages": "页面",
+    "kindFileViewers": "文件查看器",
     "kindSkills": "技能",
     "kindChatCommands": "斜杠命令",
     "kindMcpServers": "MCP 服务",
@@ -8376,7 +8407,7 @@
     "sourceItemArrived": "任务来源有新条目时",
     "sourceCommentArrived": "来源条目有新评论时",
     "quotaAlert": "额度提醒时",
-    "quotas": "每 15 分钟读取一次额度（{titles}）",
+    "quotas": "一般每 15 分钟读取一次额度，最快 5 分钟一次（{titles}）",
     "checkins": "启用签到后，在你点「签到」时提交（{titles}）",
     "installed": "插件安装后",
     "updated": "插件更新后",

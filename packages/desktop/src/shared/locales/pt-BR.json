@@ -539,6 +539,7 @@
     "developmentSquads": "Equipes",
     "search": "Equipes de pesquisa",
     "noSearchMatches": "Nenhuma equipe corresponde a “{query}”.",
+    "dragToReorder": "Arraste para outro assento para reordenar, ou pressione ←/→",
     "inUse": "Em uso · {value1}",
     "archived": "Arquivado · {value1}",
     "noArchivedSquads": "Nenhuma equipe arquivada.",
@@ -601,7 +602,9 @@
     "singleAgent": "Agent único",
     "developmentSquadMembers": "Equipe · {value1} {value1, plural, one {membro} other {membros}}{value2}",
     "archived": " · Arquivado",
-    "taskAssignee": "Responsável pela tarefa"
+    "taskAssignee": "Responsável pela tarefa",
+    "search": "Pesquisar agentes e equipes",
+    "noMatches": "Nenhum agente ou equipe correspondente"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "É executado como “{name}” configurado agora: suas instruções, ferramentas e provedor de modelo, e seu modelo, a menos que você escolha um.",
@@ -4007,7 +4010,9 @@
     "reasoningEffort": ", esforço de raciocínio: {effortLabel}",
     "reasoningEffort_373": "Esforço de raciocínio",
     "searchModels": "Pesquisar modelos",
-    "noMatchingModels": "Nenhum modelo correspondente"
+    "noMatchingModels": "Nenhum modelo correspondente",
+    "searchAgents": "Pesquisar agentes",
+    "noMatchingAgents": "Nenhum agente correspondente"
   },
   "ChatPlan": {
     "scheduleApproval": "Aprovação do cronograma",
@@ -4996,7 +5001,8 @@
     "viewMode": "{value1} modo de visualização",
     "source": "Fonte",
     "selectAFileOnTheLeft": "Selecione um arquivo à esquerda.",
-    "openTheFileTreeToSelectAFile": "Abra a árvore de arquivos para selecionar um arquivo."
+    "openTheFileTreeToSelectAFile": "Abra a árvore de arquivos para selecionar um arquivo.",
+    "openWith": "Abrir com"
   },
   "FileImage": {
     "imagePreview": "Visualização da imagem",
@@ -5030,6 +5036,12 @@
     "renderingMarkdown": "Renderizando Markdown…",
     "fileContent": "Conteúdo do arquivo",
     "copyAllContent": "Copie todo o conteúdo"
+  },
+  "FileViewer": {
+    "tooLarge": "Este arquivo excede 25 MiB e não pode ser pré-visualizado.",
+    "changing": "Este arquivo ainda está sendo gravado. Recarregue-o em instantes.",
+    "install": "Instale “{name}” para pré-visualizar",
+    "noBackend": "Um visualizador de arquivos não tem back-end para chamar."
   },
   "FileTree": {
     "filterOrTypeToSearchTheEntireProject": "Filtre ou digite ? para pesquisar todo o projeto",
@@ -6850,6 +6862,7 @@
     "browserWaiting": "Finalize o login no navegador; isso acontece sozinho (até 5 minutos).",
     "browserDone": "Conectado. Antumi renova o token sozinho.",
     "browserFailed": "O login não foi concluído: {value1}",
+    "signInUnreadable": "Não foi possível ler o arquivo de login do {value1}. Um software de criptografia de arquivos neste computador pode estar bloqueando: libere o Antumi e o {value1} nele e entre novamente.",
     "loginEnded": "Este login terminou; faça login novamente no navegador",
     "loginRenewFailed": "Falha na renovação do token: {value1}. O token atual ainda funciona; Antumi tentará novamente.",
     "browserClose": "Fechar",
@@ -7120,6 +7133,23 @@
     "title": "Uso, último {range} {range, plural, one {dia} other {dias}}",
     "dayTooltip": "{day} · {tokens} fichas · {cost}",
     "pricedCost": "Custo (solicitações com preços)"
+  },
+  "Poster": {
+    "title": "Criar pôster",
+    "make": "Criar pôster",
+    "size": "Tamanho",
+    "portrait": "3:4",
+    "story": "9:16",
+    "portraitHint": "Para feeds, artigos e conversas.",
+    "storyHint": "Para publicações em tela cheia: o texto fica no topo, longe da legenda e dos botões.",
+    "showDescription": "Mostrar descrição",
+    "showModels": "Mostrar modelos",
+    "privacy": "O pôster traz só nomes, a descrição, as ferramentas e os modelos usados e quanto foi concluído: nada de instruções, projetos ou conversas.",
+    "finishedCalls": "{count, plural, one {# delegação concluída} other {# delegações concluídas}}",
+    "memberFinished": "{count, plural, one {# feita} other {# feitas}}",
+    "finishedTogether": "{count, plural, one {# trabalho concluído em equipe} other {# trabalhos concluídos em equipe}}",
+    "teamOf": "{count, plural, one {Equipe de #} other {Equipe de #}}",
+    "moreMembers": "{count, plural, one {e mais #} other {e mais #}}"
   },
   "UsageShare": {
     "title": "Compartilhar uso",
@@ -8289,6 +8319,7 @@
     "title": "Mercado de plug-ins",
     "kindSources": "Fontes",
     "kindPages": "Páginas",
+    "kindFileViewers": "Visualizadores de arquivos",
     "kindSkills": "Habilidades",
     "kindChatCommands": "Comandos de barra",
     "kindMcpServers": "Servidores MCP",
@@ -8376,7 +8407,7 @@
     "sourceItemArrived": "quando uma fonte de tarefa tem um novo item",
     "sourceCommentArrived": "quando um item de origem tem um novo comentário",
     "quotaAlert": "quando um alerta de cota é acionado",
-    "quotas": "a cada 15 minutos, para ler cotas ({titles})",
+    "quotas": "em geral a cada 15 minutos, no máximo a cada 5, para ler cotas ({titles})",
     "checkins": "quando você clica em Fazer check-in, depois de ativá-lo ({titles})",
     "installed": "depois de instalado",
     "updated": "depois de atualizado",

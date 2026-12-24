@@ -21,6 +21,8 @@ export const UsageWindow = z.object({
   resetsAt: z.number().nullable(),
   // The service named no kind: it is only the nearest to windowMinutes (a plugin's quota).
   kindFromLength: z.literal(true).optional(),
+  // What the service calls it, shown in place of its kind or length (a plugin's quota).
+  label: z.string().optional(),
   recentRate: z.object({ percentPerHour: z.number().nonnegative(), measuredAt: z.number() }).optional()
 })
 export type UsageWindow = z.infer<typeof UsageWindow>
@@ -132,7 +134,9 @@ export const ProviderPlanUsage = z.object({
   }).optional(),
   // Stable code the UI can localize: 'auth-expired' is the key being refused.
   error: z.string().nullable(),
-  updatedAt: z.number()
+  updatedAt: z.number(),
+  // How long the numbers stand, where they are read less often than usual; else QUOTA_STALE_MS.
+  staleAfterMs: z.number().positive().optional()
 })
 export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
 
@@ -150,6 +154,7 @@ export const PluginQuotas = z.object({ quotas: z.array(z.unknown()).transform((q
 export type QuotaReading = Pick<AgentUsage, 'status' | 'windows' | 'updatedAt'> & {
   wallet?: UsageWallet | null
   subscription?: UsageSubscription | null
+  staleAfterMs?: number
 }
 
 export function usageReadable(kinds: ReadonlySet<string>, usage: AgentUsage): boolean {
@@ -171,6 +176,9 @@ export function usageLevel(usedPercent: number): UsageLevel {
   }
   return usedPercent >= 60 ? 'warning' : 'normal'
 }
+
+// Tells the windows of one reading apart.
+export const usageWindowKey = ({ kind, windowMinutes, model, label }: UsageWindow): string => JSON.stringify([kind, windowMinutes, model, label ?? null])
 
 // The window closest to its cap is the one that will stall the agent first.
 export function tightestWindow(windows: readonly UsageWindow[]): UsageWindow | null {
@@ -204,7 +212,7 @@ export function quotaVerdict(usage: QuotaReading | null | undefined, now: number
       // A window past its reset has started over; its percentage is from before.
       (window.resetsAt === null || window.resetsAt > now)
   )
-  const stale = usage.status === 'error' || now - usage.updatedAt > QUOTA_STALE_MS
+  const stale = usage.status === 'error' || now - usage.updatedAt > (usage.staleAfterMs ?? QUOTA_STALE_MS)
   const window = tightestWindow(windows)
   if (!window) {
     return { state: usage.windows.length > 0 ? 'ok' : 'unknown', window: null, stale }

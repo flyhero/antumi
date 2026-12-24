@@ -16,6 +16,10 @@ describe('windowLabel', () => {
     expect([known('daily', 1440), known('daily', 4320), known('weekly', 10_080), known('weekly', 20_160)]).toEqual(['今天', '3 天', '本周', '14 天'])
     expect([28, 30, 31].map((days) => known('monthly', days * 1440))).toEqual(['本月', '本月', '本月'])
   })
+
+  it('calls a window what its service calls it, with its model', () => {
+    expect([window('monthly'), window('monthly', 'Large')].map((each) => windowLabel({ ...each, kindFromLength: true, label: '加量包' }))).toEqual(['加量包', 'Large 加量包'])
+  })
 })
 
 describe('spendNote', () => {

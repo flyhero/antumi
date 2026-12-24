@@ -43,6 +43,19 @@ describe('a quota reading', () => {
     expect(problems(PluginQuotaReading, { windows: [{ ...window, windowMinutes: 0 }] })).toHaveLength(1)
     expect(problems(PluginQuotaReading, { windows: [window, { ...window, model: null }] })).toEqual([expect.stringContaining('windows.1: Two windows')])
   })
+
+  it('tells windows of one length apart by what they are called', () => {
+    const pack = { ...window, label: '加量包' }
+    expect(problems(PluginQuotaReading, { windows: [window, pack, { ...pack, model: 'large' }, { ...window, label: '赠送包' }] })).toEqual([])
+    expect(problems(PluginQuotaReading, { windows: [pack, { ...pack, label: ' 加量包 ' }] })).toEqual([expect.stringContaining('windows.1: Two windows')])
+    for (const label of [' ', 'x'.repeat(25)]) expect(problems(PluginQuotaReading, { windows: [{ ...window, label }] })).toHaveLength(1)
+  })
+
+  it('takes any time to the next read above zero', () => {
+    const at = (nextReadMinutes: unknown) => problems(PluginQuotaReading, { windows: [window], nextReadMinutes })
+    for (const minutes of [undefined, null, 0.5, 5, 100_000]) expect(at(minutes)).toEqual([])
+    for (const minutes of [0, -5, Number.NaN, '5']) expect(at(minutes)).toHaveLength(1)
+  })
 })
 
 it('goes to clients one by one, and never to a phone', () => {

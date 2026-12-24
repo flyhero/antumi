@@ -1,4 +1,4 @@
-import { quotaVerdict, usageLevel, usagePresentable, type QuotaReading } from '@antumi/protocol'
+import { quotaVerdict, usageLevel, usagePresentable, usageWindowKey, type QuotaReading } from '@antumi/protocol'
 import { t } from '../i18n'
 import { ACCOUNT_UNCONFIRMED } from '../plugin-quotas'
 import { usePreferences } from '../preferences'
@@ -36,7 +36,7 @@ export function SettingsQuotaReadout({ usage, authExpired }: { usage: (QuotaRead
         const valueLabel = display === 'remaining' ? percentText(window, display) : t('AgentQuota.used', { used: Math.round(window.usedPercent) })
         const resetting = window.resetsAt !== null && window.resetsAt <= now
         return (
-          <div className="settings-quota-window" key={`${window.kind}/${window.windowMinutes}/${window.model}`} data-level={usageLevel(window.usedPercent)}>
+          <div className="settings-quota-window" key={usageWindowKey(window)} data-level={usageLevel(window.usedPercent)}>
             <span>{windowLabel(window)}</span>
             {resetting ? <span className="settings-quota-note">{t('UsageBar.resettingSoon')}</span> : <>
               <meter min={0} max={100} value={shownPercent(window, display)} aria-label={`${windowLabel(window)} ${valueLabel}`} />

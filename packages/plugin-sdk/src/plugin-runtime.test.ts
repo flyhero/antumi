@@ -552,6 +552,8 @@ describe('plugin SDK quotas', () => {
 
   it('answers a reading, and says what is wrong with one that is not', async () => {
     expect(await run(() => ({ wallet: { balance: ' $2 ' } }))).toEqual({ type: 'result', id: 'call', result: { wallet: { balance: '$2' } } })
+    const pack = { nextReadMinutes: 5, windows: [{ windowMinutes: 43_200, usedPercent: 5 }, { windowMinutes: 43_200, usedPercent: 1, label: 'Pack' }] }
+    expect(await run(() => pack)).toMatchObject({ type: 'result', result: pack })
     expect(await run(() => ({ windows: [{ windowMinutes: 300, usedPercent: 5, resetsAt: 1_800_000_000 }] }))).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringMatching(/^额度读数无效：windows\.0\.resetsAt: .*milliseconds/) } })
     expect(await run(() => ({}))).toMatchObject({ type: 'error', error: { message: expect.stringContaining('额度读数无效：reading: ') } })
     expect(await run(() => { throw new Error('exit 1') })).toMatchObject({ type: 'error', error: { message: 'exit 1' } })

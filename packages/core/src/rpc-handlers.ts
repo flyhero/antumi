@@ -491,7 +491,7 @@ export function createRpcHandlers(
     let repair: ReturnType<NonNullable<typeof sources.automatic>['beforeUserReply']>
     return userSent(id, async () => {
       // A delegation's or a squad's member only takes a message into the turn it is running.
-      const { parentConversationId, squadRunId } = conversations.get(id)
+      const { parentConversationId, squadRunId, taskId } = conversations.get(id)
       if (steer && !queue && (parentConversationId || squadRunId)) {
         profiles?.guardUser(id)
         squads?.guardUser(id)
@@ -499,6 +499,8 @@ export function createRpcHandlers(
       } else {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
+        // Its agent started before the account was signed in as another: a task's comes back through its task.
+        if (taskId && !steer && !squadRunId && await conversations.leaveChangedSignIn(id)) await service.resumeChat(taskId, undefined, true)
         const messageRef = ref ?? randomUUID()
         repair = sources.automatic?.beforeUserReply(id, text, messageRef, !queue && !steer)
         try {
@@ -747,6 +749,7 @@ export function createRpcHandlers(
         })
       })
     },
+    'agentProfiles.finishedCalls': ({ id }) => ({ count: profileService().finishedCalls(id) }),
     'agentProfiles.available': ({ id }) => profileService().available(id),
     'agentMemories.list': ({ profileId }) => memoryService().list(profileId),
     'agentMemories.save': ({ profileId, id, text, project }) => memoryService().save(profileId, text, project, id),
@@ -811,6 +814,7 @@ export function createRpcHandlers(
     'squads.update': ({ id, ...fields }) => squadService().update(id, fields),
     'squads.archive': ({ id, archived }) => squadService().archive(id, archived),
     'squads.activeRuns': () => squadService().activeRuns(),
+    'squads.finishedWorks': ({ id }) => squadService().finishedWorks(id),
     'squads.runs': ({ id }) => squadService().runs(id),
     'squads.start': ({ id, squadId, plan, planFirst, permissionMode, allowBypass }) => squadService().start(id, allowBypass, { permissionMode }, squadId, plan, planFirst),
     'squads.control': ({ id, action }) => squadService().control(id, action),
@@ -983,6 +987,7 @@ export function createRpcHandlers(
     },
     'mobile.openPreview': (ref, connection) => mobilePreviews.open(connection, ref),
     'mobile.readPreview': ({ id, offset, length }, connection) => ({ data: mobilePreviews.read(connection, id, offset, length).toString('base64') }),
+    'files.readBytes': ({ conversationId, roots, path, offset, length }) => files.readBytes(fileScope(conversationId, roots), path, offset, length),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
     'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
     'system.backendAutostart': () => autostart.status(),

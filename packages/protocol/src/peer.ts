@@ -11,7 +11,12 @@ export const PEER_RATE_LIMIT = 60
 // and its timestamp may be at most 5 minutes away from the receiver's clock. Either bound exceeded
 // means the frame is stale and must not be applied.
 export const PEER_REPLAY_MAX_GAP = 100
-export const PEER_REPLAY_MAX_AGE_MS = 5 * 60 * 1000
+// A frame whose timestamp sits further than this from the receiving node's clock is refused
+// whatever its epoch says: older than a day is a captured replay or a mis-set clock. Inside the
+// window no wall-clock comparison decides anything — two home machines cannot be trusted to hold
+// comparable clocks (an unsynced machine sits minutes off, and Windows time sync steps a clock
+// backwards) — so replay is bounded by the (epoch, seq) pair instead.
+export const PEER_REPLAY_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 export const PeerStatus = z.enum(['paired', 'disconnected', 'revoked'])
 export type PeerStatus = z.infer<typeof PeerStatus>
@@ -120,7 +125,8 @@ export function peerRateLimited(now: () => number = Date.now, limit: number | ((
 
 // The replay state a channel keeps per peer: the highest accepted sequence and the timestamp of
 // the frame that carried it. Kept in memory only — a restart resets the counter to 0, and frames
-// from before the restart are still rejected by their older timestamp (FR-10).
+// from before the restart are bounded by the age window, not by a cross-host clock comparison
+// (FR-10).
 // The optional replay envelope carried by cross-host calls (FR-10). `epoch` identifies one sender
 // process: a restart starts a new epoch and counts sequences from 0 again, while frames from the
 // old epoch are stale. Older cores omit the envelope, so the server's replay gate treats it as
@@ -131,7 +137,7 @@ export const PeerSeqFields = {
   sentAt: z.number().optional()
 }
 export type PeerSequenceState = { epoch: string; seq: number; sentAt: number } | null
-export type PeerSequenceVerdict = { ok: true; state: { epoch: string; seq: number; sentAt: number } } | { ok: false; reason: 'stale-sequence' }
+export type PeerSequenceVerdict = { ok: true; state: { epoch: string; seq: number; sentAt: number } } | { ok: false, reason: 'stale-sequence' }
 
 export function peerSequenceCheck(
   state: PeerSequenceState,
@@ -144,14 +150,13 @@ export function peerSequenceCheck(
   if (sentAt !== undefined && (!Number.isFinite(sentAt) || Math.abs(now - sentAt) > PEER_REPLAY_MAX_AGE_MS)) {
     return { ok: false, reason: 'stale-sequence' }
   }
-  if (state) {
-    if (epoch !== state.epoch) {
-      // A new sender process may count from 0 again; an old epoch's frame is always stale.
-      if (sentAt === undefined || sentAt <= state.sentAt) return { ok: false, reason: 'stale-sequence' }
-      return { ok: true, state: { epoch, seq, sentAt } }
-    }
+  // Replay is bounded by the (epoch, seq) pair, never by comparing the two machines' wall clocks:
+  // an unsynced home machine sits minutes off, and Windows time sync steps a clock backwards, so
+  // a timestamp monotonicity rule would wedge a legitimate channel behind a poisoned high-water
+  // mark. Within one epoch the sequence is the monotonic order; a new epoch (a re-dialed channel
+  // or a restarted sender) starts a fresh sequence space, bounded only by the age window above.
+  if (state && epoch === state.epoch) {
     if (seq <= state.seq) return { ok: false, reason: 'stale-sequence' }
-    if (sentAt !== undefined && sentAt <= state.sentAt) return { ok: false, reason: 'stale-sequence' }
     if (seq - state.seq > PEER_REPLAY_MAX_GAP) return { ok: false, reason: 'stale-sequence' }
   }
   return { ok: true, state: { epoch, seq, sentAt: sentAt ?? now } }

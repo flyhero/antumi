@@ -151,7 +151,7 @@ describe('replay gate on peer connections (FR-10)', () => {
       const at = Date.now()
       await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 1, sentAt: at })).resolves.toMatchObject({ id: id(1) })
       await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 1, sentAt: at + 10 })).rejects.toMatchObject({ reason: 'stale-sequence' })
-      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 2, sentAt: at - 6 * 60_000 })).rejects.toMatchObject({ reason: 'stale-sequence' })
+      await expect(client.call('remoteWorks.dispatch', { ...fields, epoch: 'boot-a', seq: 2, sentAt: at - 25 * 60 * 60_000 })).rejects.toMatchObject({ reason: 'stale-sequence' })
       expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(2)
     } finally {
       client.close()

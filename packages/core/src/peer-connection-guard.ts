@@ -33,7 +33,8 @@ export class PeerConnectionGuard {
   private readonly limit: () => number
 
   // Highest accepted sequence per peer, for the replay check (FR-10). In memory only: a restart
-  // resets the sender to 0, and pre-restart frames are rejected by their older timestamp.
+  // resets the sender's sequence, and pre-restart frames are bounded by the age window, never by
+  // a comparison of the two machines' wall clocks.
   private readonly sequences = new Map<string, PeerSequenceState>()
   // Consecutive refusals per peer (FR-10): a burst is an alarm in the node-activity trail.
   private readonly consecutive = new Map<string, number>()

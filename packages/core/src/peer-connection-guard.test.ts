@@ -111,12 +111,15 @@ describe('PeerConnectionGuard', () => {
     expect(() => guard.checkSequence(peerId, 'remoteWorks.dispatch', 'boot-a', 1, now)).toThrow(/stale-sequence|过期/)
     expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(1)
     expect(() => guard.checkSequence(peerId, 'teamSync.push', 'boot-a', 102, now)).toThrow(/stale-sequence|过期/)
+    expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(2)
+    // The peer's clock was stepped backwards mid-channel: the sequence still decides, not the wall
+    // clock, so a drifted or poisoned timestamp never wedges a legitimate channel.
     now += 6 * 60 * 1000
-    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-a', 2, now - 6 * 60 * 1000)).toThrow(/stale-sequence|过期/)
-    expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(3)
-    // A new sender process may count from 0 again; old frames from boot-a stay stale.
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-a', 2, now - 6 * 60 * 1000)).not.toThrow()
+    // A new sender process may count from 0 again; only the age window bounds old frames.
     expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-b', 1, now)).not.toThrow()
-    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-a', 2, now - 6 * 60 * 1000)).toThrow(/stale-sequence|过期/)
+    expect(() => guard.checkSequence(peerId, 'remoteWorks.deliverResult', 'boot-b', 1, now - 25 * 60 * 60 * 1000)).toThrow(/stale-sequence|过期/)
+    expect(audit.list({ kind: 'replay_refused', peerId })).toHaveLength(3)
   })
 
   it('reads a configurable ceiling and counts consecutive refusals for the alarm (FR-10)', () => {

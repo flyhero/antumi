@@ -73,7 +73,7 @@ describe('the rate limit (FR-10)', () => {
 })
 
 describe('the replay sequence window (FR-10/LP-04)', () => {
-  it('accepts increasing sequences and rejects replays or backwards steps', () => {
+  it('accepts increasing sequences and rejects replays within one epoch', () => {
     const first = peerSequenceCheck(null, 'boot-a', 1, 1_000, 1_000)
     expect(first.ok).toBe(true)
     if (!first.ok) return
@@ -85,7 +85,7 @@ describe('the replay sequence window (FR-10/LP-04)', () => {
     expect(peerSequenceCheck(second.state, 'boot-a', 1, 1_200, 1_200)).toEqual({ ok: false, reason: 'stale-sequence' })
   })
 
-  it('rejects a gap over 100 or a timestamp over 5 minutes old', () => {
+  it('rejects a gap over 100 or a timestamp outside the age window', () => {
     const state = { epoch: 'boot-a', seq: 10, sentAt: 1_000 }
     expect(peerSequenceCheck(state, 'boot-a', 10 + PEER_REPLAY_MAX_GAP, 1_100, 1_100).ok).toBe(true)
     expect(peerSequenceCheck(state, 'boot-a', 10 + PEER_REPLAY_MAX_GAP + 1, 1_100, 1_100)).toEqual({ ok: false, reason: 'stale-sequence' })
@@ -93,11 +93,28 @@ describe('the replay sequence window (FR-10/LP-04)', () => {
     expect(peerSequenceCheck(state, 'boot-a', 11, 1_000 + PEER_REPLAY_MAX_AGE_MS + 1, 1_000)).toEqual({ ok: false, reason: 'stale-sequence' })
   })
 
-  it('allows a restart to count from 0 again but rejects frames from the old epoch', () => {
-    const state = { epoch: 'boot-a', seq: 50, sentAt: 1_000 }
-    expect(peerSequenceCheck(state, 'boot-a', 51, 900, 1_100)).toEqual({ ok: false, reason: 'stale-sequence' })
-    expect(peerSequenceCheck(state, 'boot-b', 1, 900, 1_100)).toEqual({ ok: false, reason: 'stale-sequence' })
-    expect(peerSequenceCheck(state, 'boot-b', 1, 1_200, 1_200).ok).toBe(true)
+  it('judges frames by sequence, never by comparing the two machines wall clocks', () => {
+    // Home machines drift and step: a frame whose timestamp sits minutes behind the receiver's
+    // clock, or whose sender's clock was stepped backwards mid-channel, is judged by its sequence
+    // alone — otherwise a poisoned high-water mark would wedge the channel until real time caught up.
+    const now = 2 * 86_400_000
+    const state = { epoch: 'boot-a', seq: 10, sentAt: now - 60_000 }
+    expect(peerSequenceCheck(state, 'boot-a', 11, now - 11 * 60_000, now).ok).toBe(true)
+    const stepped = peerSequenceCheck(state, 'boot-a', 11, now - 5 * 60_000, now)
+    expect(stepped.ok).toBe(true)
+    if (!stepped.ok) return
+    expect(peerSequenceCheck(stepped.state, 'boot-a', 12, now - 4 * 60_000, now).ok).toBe(true)
+  })
+
+  it('lets a restart count from 0 again under a new epoch; only the age window bounds old frames', () => {
+    const now = 2 * 86_400_000
+    const state = { epoch: 'boot-a', seq: 50, sentAt: now - 60_000 }
+    // A re-dialed channel or restarted sender counts from 1, whatever the recorded timestamp says:
+    // the clocks of two home machines cannot be compared, the window decides.
+    expect(peerSequenceCheck(state, 'boot-b', 1, now - 5 * 60_000, now).ok).toBe(true)
+    // A frame older than the window is refused whatever its epoch claims.
+    expect(peerSequenceCheck(state, 'boot-b', 1, now - PEER_REPLAY_MAX_AGE_MS - 1, now)).toEqual({ ok: false, reason: 'stale-sequence' })
+    expect(peerSequenceCheck(state, 'boot-b', 1, now + 60_000, now).ok).toBe(true)
   })
 })
 

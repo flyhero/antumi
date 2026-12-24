@@ -147,13 +147,16 @@ describe('synced team copy lifecycle (FR-09/MC-04)', () => {
     expect(copy.team.id).toBe(id(1))
   })
 
-  it('accepts the owner role/SOP sync only from the executor side (FR-09/D7)', () => {
+  it('accepts the owner role/SOP sync over a peer channel from either side (FR-09/D7)', () => {
     const origin = peerService.add({ name: 'Origin', target: 'dev@origin', autoAccept: false })
     peerService.confirm({ requestId: origin.id, nodeId: id(4), publicKeyFingerprint: 'fp-origin' })
     const h = handlers()
     const fields = { squadId: id(1), memberId: id(3), role: 'owner role and SOP' }
-    expect(() => h['teamSync.ownerRoleSync'](fields, connection({ peerId: origin.id, nodeId: id(4), direction: 'initiator' }))).toThrow(/白名单/)
+    // A local connection is not a cross-host channel; the whitelist is symmetric (FR-07), so the
+    // role sync rides in either direction over a paired channel.
+    expect(() => h['teamSync.ownerRoleSync'](fields, connection())).toThrow(/不属于跨机通道/)
     expect(onOwnerRoleSync).not.toHaveBeenCalled()
+    expect(h['teamSync.ownerRoleSync'](fields, connection({ peerId: origin.id, nodeId: id(4), direction: 'initiator' }))).toEqual({ ok: true })
     expect(h['teamSync.ownerRoleSync'](fields, connection({ peerId: origin.id, nodeId: id(4), direction: 'executor' }))).toEqual({ ok: true })
     expect(onOwnerRoleSync).toHaveBeenCalledWith(fields, origin.id)
   })

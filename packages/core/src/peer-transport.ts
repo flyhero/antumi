@@ -46,7 +46,8 @@ export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000
 export const PEER_CALL_TIMEOUT_MS = 120_000
 // One epoch per channel instance: a re-dial counts its sequence from 1 again under a new epoch,
 // so the far side accepts the reset instead of mistaking the lower sequence for a replay, while
-// frames from an older channel (or an older process) are refused by their older timestamp (FR-10).
+// frames from an older channel (or an older process) stay bound by the far side's age window
+// (FR-10).
 
 export function handshakeTimeoutFromEnv(): number {
   const raw = Number(process.env.ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS)
@@ -83,7 +84,8 @@ export class PeerTransport {
   private pending = new Map<number, PendingCall>()
   private nextId = 1
   // Monotonic sequence per channel for the peer's replay check (FR-10). Memory only: a restart
-  // starts at 1 again, and pre-restart frames are rejected by their timestamp on the far side.
+  // starts at 1 again under a new epoch, and pre-restart frames stay bound by the far side's age
+  // window, not by a cross-host clock comparison.
   private nextSeq = 1
   private readonly epoch = randomUUID()
   // The route that reads rpc frames off the channel once the handshake is done.

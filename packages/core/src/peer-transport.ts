@@ -120,7 +120,7 @@ export class PeerTransport {
     this.closed = new Promise<void>((resolve) => { this.closedNow = resolve })
     streams.stderr?.on('data', (chunk: Buffer) => {
       this.stderrText = (this.stderrText + chunk.toString('utf8')).slice(-2000)
-      const failure = this.sshFailure()
+      const failure = this.sshFailure() ?? this.bridgeFailure()
       if (failure && this.abortHandshake) {
         const abort = this.abortHandshake
         this.abortHandshake = null
@@ -239,14 +239,35 @@ export class PeerTransport {
       timer.unref()
       this.stdout?.on('data', onData)
       // A channel that drops mid-handshake fails it rather than waiting for an answer that cannot come.
-      void this.closed.then(() => finish(this.sshFailure() ?? new Rejection('channel-lost', '节点通道已断开')))
+      void this.closed.then(() => finish(this.sshFailure() ?? this.bridgeFailure() ?? new Rejection('channel-lost', '节点通道已断开')))
     })
   }
 
-  // ssh's own words when the connection failed before a handshake could happen: a refused login
-  // or an unconfirmed host key is reported at once with what the operator should do (FR-01).
+  // ssh's own words when the connection itself failed, before any handshake could happen: a refused
+  // login or an unconfirmed host key is reported at once with what the operator should do (FR-01).
   private sshFailure(): Rejection | null {
     return sshFailureFrom(this.stderrText)
+  }
+
+  // The bridge's last words when the far core refused the handshake: peer-bridge-main writes
+  // `[antumi-peer-bridge] <reason>` to stderr and exits, which alone would read as a bare channel
+  // drop. The reason is the far core's Rejection as JSON — its business reason and message are the
+  // ones the operator can act on; a plain line is its message as-is. Only complete lines count.
+  private bridgeFailure(): Rejection | null {
+    const at = this.stderrText.lastIndexOf('[antumi-peer-bridge] ')
+    if (at === -1) return null
+    const line = this.stderrText.slice(at + '[antumi-peer-bridge] '.length)
+    const end = line.indexOf('\n')
+    if (end === -1) return null
+    const text = line.slice(0, end).trim()
+    let reason = 'peer-bridge-error'
+    let message = text
+    try {
+      const parsed = JSON.parse(text) as { message?: unknown; data?: { reason?: unknown } }
+      if (typeof parsed.message === 'string' && parsed.message) message = parsed.message
+      if (typeof parsed.data?.reason === 'string' && parsed.data.reason) reason = parsed.data.reason
+    } catch { /* the line is its own message */ }
+    return new Rejection(reason, message)
   }
 
   // Once the pair is written, the channel's frames are rpc answers: route them to the pending call

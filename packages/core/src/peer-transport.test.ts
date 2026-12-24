@@ -142,6 +142,38 @@ describe('PeerTransport', () => {
     await t.close()
   })
 
+  it('reports the far core\'s refusal the bridge carried on stderr instead of a bare channel drop', async () => {
+    // The far core refused with a business reason; peer-bridge-main writes it to stderr and exits.
+    // The transport must pass it through, or the operator sees 「节点通道已断开」 with no hint.
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const stderr = new PassThrough()
+    const t = new PeerTransport(service, {
+      identity: () => ({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }),
+      spawn: () => ({ stdin: toNode, stdout: fromNode, stderr }),
+      now: () => now,
+      handshakeTimeoutMs: 5_000
+    })
+    const connecting = t.connect(peer.id)
+    stderr.write('[antumi-peer-bridge] {"code":-32000,"message":"缺少本节点回拨对方的 SSH 目标，请填写回拨目标或先添加该节点","data":{"reason":"callback-target-missing"}}\n')
+    await expect(connecting).rejects.toMatchObject({ reason: 'callback-target-missing', message: expect.stringContaining('回拨') })
+    await t.close()
+  })
+
+  it('carries a plain bridge failure line as its message', async () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    const stderr = new PassThrough()
+    const t = new PeerTransport(service, {
+      identity: () => ({ nodeId: 'node-a', publicKeyFingerprint: 'fp-a' }),
+      spawn: () => ({ stdin: toNode, stdout: fromNode, stderr }),
+      now: () => now,
+      handshakeTimeoutMs: 5_000
+    })
+    const connecting = t.connect(peer.id)
+    stderr.write('[antumi-peer-bridge] 对端 core.json 不完整\n')
+    await expect(connecting).rejects.toMatchObject({ reason: 'peer-bridge-error', message: expect.stringContaining('core.json') })
+    await t.close()
+  })
+
   it('waits the configured handshake timeout for the owner, not the old 15 seconds (FR-01/MC-03)', async () => {
     // The owner may take a while to confirm (PRD FR-01/MC-03): the handshake waits the configured
     // timeout before dropping the channel, and a short override is honoured.

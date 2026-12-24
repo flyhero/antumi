@@ -4,7 +4,7 @@ import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { pluginName } from '../plugin-name'
-import { inspectionApproval, marketApproval, updateApproval, withApproval, withKeptData } from '../plugin-approval'
+import { inspectionApproval, marketApproval, packageChanged, updateApproval, withApproval, withKeptData } from '../plugin-approval'
 import { PluginAccessList, PluginContributionList } from './PluginAccessList'
 
 const NO_ACCESS = { antumi: [], network: [], files: [], processes: [] }
@@ -119,7 +119,21 @@ function askWidened(name: string, kind: Kind, version: string): (refusal: Plugin
     : askConfirm({ title: t('PluginAccess.widenedTitle', { version }), message: t('PluginAccess.widenedBody', { name }), confirm: t(CONFIRM[kind]) })
 }
 
+// A release newer than the row's can come out before the click. Core refuses it and lists it instead:
+// go on with that one, asking about whatever it adds. Once only, should it change yet again.
 export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo): Promise<PluginInfo | null> {
+  try {
+    return await updateListed(rpc, plugin)
+  } catch (error) {
+    if (!packageChanged(error)) throw error
+    const listed = (await rpc.call('plugins.list', {})).find((entry) => entry.id === plugin.id)
+    const next = listed && updateApproval(listed)
+    if (!next || next.version === updateApproval(plugin)?.version) throw error
+    return updateListed(rpc, listed)
+  }
+}
+
+async function updateListed(rpc: RpcConnection, plugin: PluginInfo): Promise<PluginInfo | null> {
   const update = (approval: PluginApproval | undefined, acceptAccess: boolean) => rpc.call('plugins.update', { id: plugin.id, ...consent(approval, acceptAccess) })
   // Older core neither reports nor asks: the call goes as it always did.
   if (!rpc.features.includes('plugin-access')) return update(undefined, false)

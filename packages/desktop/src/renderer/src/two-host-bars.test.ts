@@ -60,3 +60,11 @@ describe('keeping awake', () => {
     expect(bar(HERE)).toContain('aria-label="Couldn’t keep this computer awake"')
   })
 })
+
+describe('the plugin market', () => {
+  it('is offered beside the statistics where the host in front has one', () => {
+    connected(BOX, { rpc: fakeCore({}, ['dashboard', 'plugin-market']).rpc })
+    expect(bar(BOX)).toMatch(/statusbar-stats.*statusbar-market/s)
+    expect(bar(HERE)).not.toContain('statusbar-market')
+  })
+})

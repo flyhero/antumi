@@ -110,7 +110,7 @@ Entries from top to bottom:
 
 ### The status bar at the bottom
 
-- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), Usage statistics (bar chart, opens **Overview → Statistics** directly), and “N updates available”.
+- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), Usage statistics (bar chart, opens **Overview → Statistics** directly), Plugin market (shop front, opens over the current page), and “N updates available”.
 - Middle: the current account's quota, for example the 5-hour and weekly windows, so you see how long it can still run; accounts can be switched here.
 - Right: entries for the Files, Git, Browser, Terminal and Ports panels (Files, Terminal and Browser can each be dragged into their own window); the coffee cup is **Keep computer awake**; “N schedules” opens the list to view, reschedule or cancel.
 

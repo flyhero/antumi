@@ -4182,18 +4182,18 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .feedback-community-description { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
 .feedback-community-qr { display: block; width: min(100%, 330px); max-height: calc(100dvh - 180px); margin: 0 auto; border-radius: var(--radius-sm); object-fit: contain; }
 
-.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help) {
+.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help, .statusbar-market) {
   width: 24px;
   height: 24px;
   margin-right: 2px;
 }
 
-.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help) svg {
+.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help, .statusbar-market) svg {
   width: 15px;
   height: 15px;
 }
 
-.statusbar-settings[aria-pressed='true'], .statusbar-stats[aria-pressed='true'], .statusbar-help[aria-expanded='true'] {
+.statusbar-settings[aria-pressed='true'], .statusbar-stats[aria-pressed='true'], .statusbar :is(.statusbar-help, .statusbar-market)[aria-expanded='true'] {
   background: var(--surface-muted);
   color: var(--text);
 }

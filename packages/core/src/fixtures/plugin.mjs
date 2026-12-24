@@ -7,6 +7,7 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 let loginId
 let answers = []
 let onHostResult
+let onBrowserResult
 function runHostCalls(id, method) {
   if (!behavior.hostCalls) return false
   const calls = behavior.hostCalls
@@ -30,6 +31,7 @@ const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   const message = JSON.parse(line)
   if (message.type === 'hostResult') { onHostResult?.(message); return }
+  if (message.type === 'browserResult') { onBrowserResult?.(message); return }
   if (message.type === 'answer') {
     answers.push(message.value)
     if (answers.length === 1) send({ type: 'prompt', id: 'second', prompt: { kind: 'secret', label: String(process.pid) } })
@@ -105,6 +107,12 @@ lines.on('line', (line) => {
     loginId = id
     send({ type: 'notify', notice: { message: 'Signing in' } })
     send({ type: 'prompt', id: 'first', prompt: { kind: 'secret', label: String(process.pid) } })
+    return
+  }
+  // behavior.browser: the request a page call makes of its site's session, answered with what came back.
+  if (method === 'page' && behavior.browser) {
+    onBrowserResult = ({ result, error }) => send({ type: 'result', id, result: { result: result ?? { error } } })
+    send({ type: 'browser', id: 'b1', request: behavior.browser })
     return
   }
   if (method === 'page') {

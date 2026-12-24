@@ -38,7 +38,7 @@ export type PluginMemoryAsk = { conversationId: string; text: string; at: number
 // An enabled plugin asked before agents act, as PluginBeforeTool matches it.
 export type PluginBeforeToolTarget = { id: string; name: string; declaration: PluginBeforeToolDeclaration }
 
-export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
+export type CallRegistry = Pick<PluginRegistry, 'root' | 'browserNamespace' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
 // host, data and settings: the host channel, each plugin's data and its settings (features
 // plugin-host and plugin-settings). Without them calls carry no context and offer no host.
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
@@ -163,7 +163,7 @@ export class PluginCalls {
       const context = await this.callContext(record.manifest, locale)
       return await runtime.call('page', { page, method, params, ...(context ? { context } : {}) }, undefined, undefined, browser ? async (request, signal) => {
         signal.throwIfAborted()
-        const resolved = pluginBrowserRequest(record.manifest, request, this.registry.root)
+        const resolved = pluginBrowserRequest(record.manifest, request, this.registry.browserNamespace(id))
         const result = await browser.pluginSession(resolved)
         if (!signal.aborted && result.tabId && request.action === 'open') showTab?.(result.tabId)
         return result

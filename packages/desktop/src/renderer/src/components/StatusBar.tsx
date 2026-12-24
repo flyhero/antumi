@@ -19,6 +19,7 @@ import { pluginPanelKind } from '../utility-panel-order'
 import { setPreference, usePreferences } from '../preferences'
 import { usePorts } from '../port-state'
 import { PluginButtons } from './PluginButtons'
+import { PluginMarketButton } from './PluginMarketButton'
 import { UsageBar } from './UsageBar'
 import { ProviderQuotaAlert } from './ProviderQuotaAlert'
 import { useFolderChanges } from './ConversationInspector'
@@ -597,6 +598,7 @@ export function StatusBar({ panelsInTitleBar }: { panelsInTitleBar: boolean }) {
       <SettingsButton />
       <HelpButton />
       <StatsButton />
+      <PluginMarketButton />
       <EachHost><ConnectionStatus /></EachHost>
       <UpdatesButton />
       <BarHostMark />

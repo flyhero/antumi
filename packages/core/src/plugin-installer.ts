@@ -75,6 +75,17 @@ export class PluginInstaller {
   // The versions the market flags, as the listing shows them.
   flagged() { return this.index.current().flagged }
 
+  // The update to offer: opening the market can bring a newer index than the last check saw, and
+  // updating installs what the index lists now. An index no newer than the check changes nothing.
+  updateOf(record: Installed): Installed['update'] {
+    const checked = record.update
+    if (!checked || record.dev) return checked
+    const { entries, flagged } = this.index.current()
+    const entry = marketEntryFor(record.manifest.id, record.origin, entries)
+    if (!entry || (checked.latestVersion && rcompare(entry.version, checked.latestVersion) >= 0)) return checked
+    return marketUpdate(record.manifest, record.versions, entry, flagged, checked.checkedAt)
+  }
+
   canVerify(record: Installed): boolean {
     const { entries, flagged } = this.index.current()
     const entry = marketEntryFor(record.manifest.id, record.origin, entries)
@@ -485,10 +496,11 @@ export class PluginInstaller {
   private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
     const added = current ? pluginAccessAdded(current.manifest, next) : null
     if (!current || !added) return
+    const offered = this.updateOf(current)
     const seen = consent.approval ? consent.approval.added
       : !consent.acceptAccess ? undefined
       : consent.kept ? added
-      : current.update?.latestVersion === next.version ? current.update.accessAdded : undefined
+      : offered?.latestVersion === next.version ? offered.accessAdded : undefined
     if (seen && accessCovered(added, seen)) return
     const payload: PluginWidenedRefusal = { version: next.version, added }
     throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 需要更多访问权限，请确认后再切换`, undefined, payload)

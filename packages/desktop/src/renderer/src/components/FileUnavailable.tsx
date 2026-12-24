@@ -1,26 +1,21 @@
 import { useEffect, useState } from 'react'
-import type { PluginMarket, PluginMarketEntry, ResolvedFile } from '@antumi/protocol'
-import { receivePlugins, useCore, useHostKey, usePerform } from '../core-store'
+import type { ResolvedFile } from '@antumi/protocol'
+import { useCore, useHostKey } from '../core-store'
 import { canOpenFile } from '../desktop-bridge'
 import { openResolvedFile } from '../file-actions'
 import { t } from '../i18n'
 import { marketFileViewer } from '../plugin-file-viewers'
-import { installFromMarket } from './PluginAccessConfirm'
+import { usePluginMarket } from '../plugin-market'
 import { PluginMarketDialog } from './PluginMarketDialog'
 import './file-unavailable.css'
 
 // The market's entry for a file nothing here opens. The market is asked for only by this: a file of
 // that kind on screen, with no viewer for it.
 function MarketOffer({ path }: { path: string }) {
-  const host = useHostKey()
-  const perform = usePerform()
   const rpc = useCore((state) => state.rpc)
-  const plugins = useCore((state) => state.plugins)
+  const { market, setMarket, loading, installing, load, install, plugins, installedIds } = usePluginMarket()
   const served = rpc?.features.includes('plugin-market') ?? false
-  const [market, setMarket] = useState<PluginMarket | null>(null)
   const [open, setOpen] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [installing, setInstalling] = useState(false)
   useEffect(() => {
     if (!rpc || !served) return
     let current = true
@@ -31,24 +26,10 @@ function MarketOffer({ path }: { path: string }) {
   const entry = market && plugins ? marketFileViewer(market.entries, plugins, path) : null
   if (!entry) return null
 
-  const load = async (refresh: boolean) => {
-    setLoading(true)
-    const found = await perform((rpc) => rpc.call('plugins.market', refresh ? { refresh } : {}))
-    if (found) setMarket(found)
-    setLoading(false)
-  }
   // Once core lists it, the file is shown by it and this offer is gone.
-  const install = async (picked: PluginMarketEntry) => {
-    setInstalling(true)
-    if (await perform((rpc) => installFromMarket(rpc, picked))) {
-      const listed = await perform((rpc) => rpc.call('plugins.list', {}))
-      if (listed) receivePlugins(host, listed)
-    }
-    setInstalling(false)
-  }
   return <>
     <button type="button" className="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('FileViewer.install', { name: entry.name })}</button>
-    {open && <PluginMarketDialog initialId={entry.id} market={market} loading={loading} installedIds={new Set(plugins?.map((plugin) => plugin.id))} ready busy={installing} installing={installing} status={null}
+    {open && <PluginMarketDialog initialId={entry.id} market={market} loading={loading} installedIds={installedIds} ready busy={installing} installing={installing} status={null}
       onLoad={(refresh) => { void load(refresh) }} onInstall={(picked) => { void install(picked) }} onClose={() => setOpen(false)} />}
   </>
 }

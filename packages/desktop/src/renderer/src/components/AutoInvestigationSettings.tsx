@@ -6,6 +6,7 @@ import { getLanguage, getLocale, t } from '../i18n'
 import { selectConversation, useCore, usePerform } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { askConfirm } from '../confirm-dialog'
 import { agentLabel } from '../labels'
 import { resolveSquadRoster } from '../squads'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog } from '../agent-models'
@@ -380,6 +381,12 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   ].filter(Boolean).join(' · ') : t('AutoInvestigation.chooseAgent')
   // An empty note is the default prompt, shown so it can be edited from.
   const prompt = draft.note || DEFAULT_INVESTIGATION_PROMPT[getLocale()]
+  // Turning it on lets text others wrote in an issue lead to a run allowed everything: said once
+  // more, as allowing everything is elsewhere.
+  const setAutoFix = async (enabled: boolean) => {
+    if (enabled && !await askConfirm({ message: t('SourceFix.confirmAutoStart'), confirm: t('SourceFix.turnOn') })) return
+    setDraft((known) => ({ ...known, autoFix: { enabled } }))
+  }
   const save = async () => {
     setBusy(true)
     const result = await perform((client) => client.call('sources.saveAutoInvestigation', { provider, instance, config: draft }))
@@ -411,7 +418,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
             <button type="button" className="button" aria-haspopup="dialog" aria-label={t('SourceAutomation.configureCoordinator')} disabled={busy} onClick={() => setEditing({ agent: draft.agent, modelProvider: draft.modelProvider, model: draft.model, effort: draft.effort, permissionMode: draft.permissionMode, profileId: draft.profileId, squadId: draft.squadId })}>{t('SourceAutomation.configure')}</button>
           </div>
         )} />
-        {tasksSupported && <SettingsRow label={t(taskFirst ? 'SourceFix.autoStart' : 'SourceFix.enable')} description={t(taskFirst ? 'SourceFix.autoStartHint' : 'SourceFix.enableHint')} control={(labelId) => <Toggle labelId={labelId} checked={autoFix.enabled} disabled={busy} onChange={(enabled) => setDraft((known) => ({ ...known, autoFix: { enabled } }))} />} />}
+        {tasksSupported && <SettingsRow label={t(taskFirst ? 'SourceFix.autoStart' : 'SourceFix.enable')} description={t(taskFirst ? 'SourceFix.autoStartHint' : 'SourceFix.enableHint')} control={(labelId) => <Toggle labelId={labelId} checked={autoFix.enabled} disabled={busy} onChange={(enabled) => void setAutoFix(enabled)} />} />}
       </div>
       <div className="settings-field"><span className="settings-field-label">{t(autoFix.enabled || taskFirst ? 'SourceFix.projects' : 'AutoInvestigation.projects')}</span>{(autoFix.enabled || taskFirst) && <p className="settings-field-hint">{t('SourceAutomation.projectsHint')}</p>}<ProjectPicker projects={draft.projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={(projectPaths) => setDraft((known) => ({ ...known, projectPaths }))} locked={busy} /></div>
       <div className="settings-field">

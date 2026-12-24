@@ -143,6 +143,14 @@ type CommandPlan = {
 // values saved here for it, so it is the user's to settle, as a same name under another id is.
 type McpPlan = { transport: ConfigTransferMcpServer['transport']; incomplete: boolean; enabled: boolean; moved: boolean }
 
+// What agents will run or send their calls to, for the user to see before it is imported. One too
+// long to show in full says how long it is, so nothing at its end goes unsaid.
+function mcpTargetText(transport: ConfigTransferMcpServer['transport']): string {
+  const target = transport.type === 'stdio' ? [transport.command, ...transport.args].join(' ') : transport.url
+  const shown = target.length > 400 ? `${target.slice(0, 400)}…（只显示前 400 字，共 ${target.length} 字）` : target
+  return `${transport.type === 'stdio' ? '智能体会运行' : '智能体会把工具调用发到'}：${shown}`
+}
+
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : 'unexpected'
 const emptyMatch = <T>(): Match<T> => ({ action: 'create', target: null, targetId: null })
 
@@ -754,6 +762,7 @@ export class ConfigTransferService {
     if (category === 'mcpServers') {
       const server = bundle.mcpServers.find((entry) => entry.name === sourceId)
       if (!server) return notes
+      notes.push({ code: 'detail', message: mcpTargetText(server.transport) })
       const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
       if (keys.length) notes.push({ code: 'credential-missing', message: `有 ${keys.length} 项环境变量或请求头的值不会随配置文件过来。` })
       const local = match.action === 'conflict' ? this.deps.mcp.list().find((entry) => entry.name === server.name) ?? null : null

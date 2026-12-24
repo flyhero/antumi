@@ -923,8 +923,8 @@ describe('RoutineService', () => {
       expect(handedTasks).toHaveLength(1)
       const [task] = handedTasks
       expect(task).toMatchObject({ title: '日报 · 移交处理', agent: 'codex', status: 'pending', repos: [{ path: project }] })
-      expect(task!.details).toContain('修复审查发现的问题')
-      expect(task!.details).toContain('echo:')
+      // The result is an agent's words, which may repeat what it read: fenced, below the user's own.
+      expect(task!.details).toMatch(/^修复审查发现的问题\n\n[\s\S]*<untrusted-source source="routine">\n[\s\S]*echo:[\s\S]*\n<\/untrusted-source>\n\n——/)
       expect(task!.details).toContain('—— 来自定时任务「日报」的运行结果')
       expect(handedStarts).toEqual([{ id: task!.id, unattended: mode }])
     })

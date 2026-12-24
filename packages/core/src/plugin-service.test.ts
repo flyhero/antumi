@@ -426,6 +426,34 @@ describe('plugin installation and activation', () => {
     expect(sources.list()[0]?.instances[0]?.settings.query).toBe('mine')
   })
 
+  it('gives a source\'s sign-in back only to the plugin that comes from where the last one did', async () => {
+    const pointer = path.join(root, 'plugins/active.json')
+    const signedIn = () => credentials.get('demo', 'default') !== null
+    const reinstallAfter = async (change: (saved: { departed?: Record<string, unknown> }) => void, reinstall: () => Promise<unknown> = () => install('1.0.0')) => {
+      await credentials.set('demo', 'default', { kind: 'token', payload: { token: 'saved-token' }, account: 'Ann', updatedAt: 1 })
+      await plugins.uninstall('demo.source')
+      await plugins.close()
+      const saved = JSON.parse(await readFile(pointer, 'utf8'))
+      change(saved)
+      await writeFile(pointer, JSON.stringify(saved))
+      plugins = createService()
+      await plugins.load()
+      expect(signedIn()).toBe(true)
+      await reinstall()
+    }
+    await install('1.0.0')
+    await reinstallAfter((saved) => { expect(saved.departed).toEqual({ 'demo.source': { kind: 'local', path: expect.any(String) } }) })
+    expect(signedIn()).toBe(true)
+    await reinstallAfter((saved) => { saved.departed = { 'demo.source': { kind: 'github', repository: 'acme/plugins' } } })
+    expect(signedIn()).toBe(false)
+    // Uninstalled by a core that kept no origin.
+    await reinstallAfter((saved) => { delete saved.departed })
+    expect(signedIn()).toBe(false)
+    // One from elsewhere that leaves the source out, for a later version of it to name.
+    await reinstallAfter((saved) => { saved.departed = { 'demo.source': { kind: 'github', repository: 'acme/plugins' } } }, installPage)
+    expect(signedIn()).toBe(false)
+  })
+
   it('preserves source settings on uninstall and retains ownership against another package', async () => {
     await install('1.0.0')
     await config.save({ provider: 'demo', instance: 'default', enabled: true, settings: { query: 'mine' } })

@@ -10,6 +10,7 @@ import {
   pausesForFailures,
   rankAgents,
   ROUTINE_PAUSED_BY_FAILURES,
+  handedOnResult,
   routineRunVerdict,
   routineProfileRun,
   Routine,
@@ -485,8 +486,7 @@ export class RoutineService {
       const name = routine.title.length > 200 - suffix.length ? routine.title.slice(0, 200 - suffix.length) : routine.title
       const task = tasks.create({
         title: `${name}${suffix}`,
-        details: [handoff.instruction?.trim(), run.result ?? '', `—— 来自定时任务「${routine.title}」的运行结果`]
-          .filter((part) => part !== undefined && part !== '').join('\n\n'),
+        details: [handedOnResult(handoff.instruction, run.result ?? ''), `—— 来自定时任务「${routine.title}」的运行结果`].filter(Boolean).join('\n\n'),
         repos,
         ...(handoff.kind === 'agent' ? { agent: handoff.agent } : handoff.kind === 'profile' ? { profileId: handoff.profileId } : { squadId: handoff.squadId })
       }, this.deps.schedules.handoffLink(run.id))

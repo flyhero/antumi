@@ -249,6 +249,10 @@ export function startNote({
   return notes.length ? notes.join('\n\n') : null
 }
 
+// A run started without the project's own configuration (AgentLaunch.skipProjectConfig) may go
+// without its rules too, which some CLIs load with it.
+export const PROJECT_RULES_NOTE = '这次运行没有加载项目自带的 Agent 配置。项目根目录有 AGENTS.md 或 CLAUDE.md、而你还没有看到其中的内容时，先读一遍再开始。'
+
 export const STEP_PROGRESS_NOTE = `处理需要 3 步及以上的多步骤任务时，开始时用 Antumi 的 ${STEP_PROGRESS_TOOL} 工具列出完整步骤清单（每步标明 pending、in_progress 或 completed），每推进或完成一步就再次传入完整列表原地更新状态，全部做完时将所有步骤标成 completed；一两步就能完成的简单任务不必调用。这个清单展示你自己当前工作的实时进度，与记给用户之后处理的待办分开。`
 
 const USER_TODO_NOTE = `回复里列出要用户之后去做的事时（上线前要做的、要用户去验证或配置的、要和别人对齐的、这一轮做不完留到以后的），用 Antumi 的 ${todoToolName('add')} 工具把它们记成这条会话的待办，用户会在 Antumi 里逐项勾掉；记之前用 ${todoToolName('list')} 看看是否已经记过，用户说某件事办完了就用 ${todoToolName('check')} 勾掉。你这一轮自己要做的步骤不要记。`

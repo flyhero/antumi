@@ -495,7 +495,7 @@ export class PluginInstaller {
   // Whether a package from `to` may take over a plugin installed from `from`: the same repository,
   // or two the market's entry names as its own (it moved); or the user's own files both times, which
   // carry no origin to tell apart.
-  private sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
+  sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
     if (to.kind === 'local' || from.kind === 'local') return to.kind === from.kind
     const entry = this.index.current().entries.find((candidate) => candidate.id === id)
     const listed = (repository: string) => Boolean(entry && [entry.repository, ...(entry.previousRepositories ?? [])].some((known) => known.toLowerCase() === repository.toLowerCase()))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { opensAsPopup, opensAsWindow, popupBounds, popupWindowOptions } from './popup-window'
+import { opensAsPopup, opensAsWindow, popupBounds, popupTitle, popupWindowOptions } from './popup-window'
 
 const workArea = { x: 0, y: 0, width: 1440, height: 900 }
 
@@ -44,13 +44,24 @@ describe('where a popup goes', () => {
 describe('the window a popup gets', () => {
   it('stays in the tab session and in the app, whatever the page asked for', () => {
     const options = popupWindowOptions({
-      inherited: { title: 'Sign in', webPreferences: { partition: 'persist:other', nodeIntegration: true } },
+      inherited: { title: 'Sign in', frame: false, alwaysOnTop: true, closable: false, webPreferences: { partition: 'persist:other', nodeIntegration: true } },
       features: 'width=500,height=600',
       parent: { x: 0, y: 0, width: 1440, height: 900 },
       workArea,
       partition: 'persist:antumi-browser'
     })
-    expect(options).toMatchObject({ title: 'Sign in', width: 500, height: 600, x: 470, y: 150, show: false })
+    expect(options).toMatchObject({ width: 500, height: 600, x: 470, y: 150, show: false })
+    for (const name of ['title', 'frame', 'alwaysOnTop', 'closable']) expect(options).not.toHaveProperty(name)
     expect(options.webPreferences).toMatchObject({ partition: 'persist:antumi-browser', sandbox: true, contextIsolation: true, nodeIntegration: false })
+  })
+})
+
+describe('what a popup is called', () => {
+  it('goes by the site in it', () => {
+    expect(popupTitle('https://login.example.com', 'https://login.example.com/oauth?next=1')).toBe('https://login.example.com')
+    // Written by its opener, or sandboxed by its server.
+    expect(popupTitle('https://shop.example', 'about:blank')).toBe('https://shop.example')
+    expect(popupTitle('null', 'https://sandboxed.example/page')).toBe('https://sandboxed.example')
+    expect(popupTitle('null', 'about:blank')).toBe('about:blank')
   })
 })

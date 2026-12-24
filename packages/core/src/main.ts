@@ -47,7 +47,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, mobileAccounts, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkOpen, remoteWorkStateAllows, narrowPermissionMode, ChatPermissionMode, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, mobileAccounts, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, startModes, agentMode, autoConfirmReason, remoteWorkOpen, remoteWorkStateAllows, narrowPermissionMode, ChatPermissionMode, Environment, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint, generateNodeIdentity, readNodeIdentity, writeNodeIdentity } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -2232,6 +2232,15 @@ const peerProjects = async (peerId: string): Promise<string[]> => {
   return Array.isArray(listed) ? listed.filter((item): item is string => typeof item === 'string') : []
 }
 
+// FR-03: the agent CLIs a paired node runs, read over the peer whitelist's `system.environment`.
+// The team editor uses it to say what an agent bound to that node runs on. Parsed here so a peer
+// speaking a newer protocol cannot hand this node a shape it does not understand.
+const peerEnvironment = async (peerId: string): Promise<Environment> => {
+  const transport = await peerChannels.channel(peerId)
+  await transport.connect(peerId)
+  return Environment.parse(await transport.call('system.environment', { refresh: false }))
+}
+
 // FR-01: the operator starts (or retries) a pairing from the settings page; the channel's handshake
 // carries the request to the far node and waits for its owner's decision.
 const peerConnect = async (peerId: string): Promise<void> => {
@@ -2584,7 +2593,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, onRemoteEditChanged, peerConnect, web)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, peerEnvironment, onRemoteEditChanged, peerConnect, web)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

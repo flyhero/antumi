@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RemoteWork, SquadRun, SquadWork } from '@antumi/protocol'
+import { Environment, type RemoteWork, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -147,7 +147,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, peerEnvironment?: (peerId: string) => Promise<Environment>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -160,7 +160,7 @@ describe('squads.dispatch cross-host reroute', () => {
     withForwarder ? forward : undefined,
     withGuard ? peerGuard : undefined,
     remoteExecutor, undefined, undefined, undefined, undefined, cancelPusher,
-    waitHooks, onPeerRemoved, undefined, undefined, peerProjects
+    waitHooks, onPeerRemoved, undefined, undefined, peerProjects, peerEnvironment
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -223,6 +223,14 @@ describe('squads.dispatch cross-host reroute', () => {
     const h = handlers(true, false, undefined, undefined, async () => remoteProjects)
     expect(await h['peers.projects']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).toEqual(remoteProjects)
     await expect(handlers(true)['peers.projects']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).rejects.toThrow(/通道不可用/)
+  })
+
+  it('reads the paired node\'s agent CLIs over system.environment (FR-03)', async () => {
+    const peerId = squads.runs(taskId)[0]!.squad.members.find((member) => member.id === id(2))!.nodeId!
+    const remoteEnvironment = { checks: [{ tool: 'claude', status: 'ok', version: '1.0', path: null, signedIn: null }], searchPath: [], checkedAt: 0 }
+    const h = handlers(true, false, undefined, undefined, undefined, async () => Environment.parse(remoteEnvironment))
+    expect(await h['peers.environment']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).toHaveProperty('checks')
+    await expect(handlers(true)['peers.environment']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).rejects.toThrow(/通道不可用/)
   })
 
   it('forwards a retry under a fresh ref so the executor rebuilds its session (FR-06)', async () => {
@@ -465,7 +473,7 @@ describe('squads.dispatch cross-host reroute', () => {
       attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(),
       usageKinds: new Set(), notify() {}, onClose: () => () => {}
     } as unknown as Connection
-    const cancelled = await handlers(true, false, undefined, undefined, undefined, executor)['remoteWorks.cancel']({ id: work.id }, connection)
+    const cancelled = await handlers(true, false, undefined, undefined, undefined, undefined, executor)['remoteWorks.cancel']({ id: work.id }, connection)
     expect(stopByWork).toHaveBeenCalledWith(work.id)
     expect(cancelled.state).toBe('cancelled')
     expect(cancelled.git).toEqual(facts)
@@ -474,7 +482,7 @@ describe('squads.dispatch cross-host reroute', () => {
   it('only clears cross-host sync state once when a revoked peer is removed again (FR-09/MC-04)', async () => {
     const peer = peerService.list()[0]!
     const onPeerRemoved = vi.fn(async () => {})
-    const h = handlers(true, false, undefined, undefined, undefined, undefined, onPeerRemoved)
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, undefined, onPeerRemoved)
     const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
     await h['peers.remove']({ id: peer.id }, local)
     expect(peerStore.get(peer.id).status).toBe('revoked')

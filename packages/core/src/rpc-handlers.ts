@@ -46,7 +46,7 @@ import { condensedReport, condensePrompt } from './source-report-prompt'
 import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
-import type { RpcMethod } from '@antumi/protocol'
+import type { Environment, RpcMethod } from '@antumi/protocol'
 import { holdToChannelTools, ownsChannelTools, readsAgent, readsTask } from './rpc-server'
 import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
@@ -281,6 +281,8 @@ export function createRpcHandlers(
   onOwnerRoleSync?: (fields: { squadId: string; memberId: string; role: string }, peerId: string) => void,
   // FR-03/HC-02: read the project paths a paired node declares via `projects.list`.
   peerProjects?: (peerId: string) => Promise<string[]>,
+  // FR-03: read the agent CLIs a paired node runs, via its `system.environment`.
+  peerEnvironment?: (peerId: string) => Promise<Environment>,
   // FR-09/D7: a per-member remote-edit switch changed, so the initiator re-pushes affected teams.
   onRemoteEditChanged?: (memberId: string) => void,
   // FR-01: start (or retry) a pairing over the peer channel; the handshake waits for the far
@@ -1173,6 +1175,12 @@ export function createRpcHandlers(
       if (!peerProjects) throw new Rejection('channel-unavailable', '节点通道不可用')
       return peerProjects(peerId)
     },
+    // FR-03: the remote node's agent CLIs, read over the peer whitelist's `system.environment`.
+    // Inventory only — what runs there; never credentials or configuration.
+    'peers.environment': async ({ peerId }) => {
+      if (!peerEnvironment) throw new Rejection('channel-unavailable', '节点通道不可用')
+      return peerEnvironment(peerId)
+    },
     // Cross-host work (feature federated-squads, FR-03/FR-05/FR-06). The leader dispatches a
     // member's work to the node it is on; the executor takes it under its ref, once. Every call
     // passes the guard first (FR-07/FR-10): the per-minute ceiling, the replay check and the
@@ -1628,7 +1636,7 @@ export function createRpcHandlers(
     'system.agentCliStatus': ({ agent, refresh }) => maintenance().list(agent, refresh),
     'system.upgradeAgentCli': ({ agent }) => maintenance().upgrade(agent),
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
-    'system.environment': ({ refresh }) => environment.check(refresh ?? false),
+    'system.environment': ({ refresh }, connection) => { guardPeerCall(connection, 'system.environment'); return environment.check(refresh ?? false) },
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
     'tasks.list': ({ status }, connection) => service.list(status).filter((task) => readsTask(connection, task)),
     'tasks.get': ({ id }, connection) => {

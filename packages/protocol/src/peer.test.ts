@@ -12,7 +12,7 @@ describe('the peer allowlist (FR-07)', () => {
     for (const method of Object.keys(PEER_METHODS)) expect(isPeerMethod(method), method).toBe(true)
   })
 
-  it('keeps the minimal set: dispatch, cancel, query, send back, sync, deliver results', () => {
+  it('keeps the minimal set: dispatch, cancel, query, send back, sync, deliver results, environment', () => {
     expect([...PEER_METHODS].sort()).toEqual([
       'projects.list',
       'remoteWorks.answerQuestion',
@@ -22,6 +22,7 @@ describe('the peer allowlist (FR-07)', () => {
       'remoteWorks.query',
       'remoteWorks.sendBack',
       'remoteWorks.waiting',
+      'system.environment',
       'teamSync.ownerRoleSync',
       'teamSync.push',
       'teamSync.remove'
@@ -44,7 +45,7 @@ describe('the peer allowlist (FR-07)', () => {
     expect(peerMayCall('teamSync.ownerRoleSync', 'executor')).toBe(true)
     expect(peerMayCall('teamSync.ownerRoleSync', 'initiator')).toBe(false)
     // The paired node acting as the initiator pushes work into the executor.
-    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'teamSync.remove', 'projects.list'] as const) {
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'teamSync.push', 'teamSync.remove', 'projects.list', 'system.environment'] as const) {
       expect(peerMayCall(method, 'initiator'), method).toBe(true)
     }
     expect(peerMayCall('remoteWorks.dispatch', 'executor'), 'remoteWorks.dispatch').toBe(false)

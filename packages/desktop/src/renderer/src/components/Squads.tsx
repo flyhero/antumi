@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Peer, type RemoteConfigPermission, type Squad, type SyncedMember, type SyncedTeamCopy } from '@antumi/protocol'
+import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Environment, type Peer, type RemoteConfigPermission, type Squad, type SyncedMember, type SyncedTeamCopy } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -88,15 +88,20 @@ export function SquadsEntry() {
 const leaderOf = (squad: Pick<Squad, 'members' | 'leaderId'>) => squad.members.find((member) => member.id === squad.leaderId) ?? null
 
 // The paired nodes a member may be bound to (feature federated-squads): read once while the page
-// is open, re-read on every peers.changed, so the picker and the seat tags name them live.
+// is open, re-read on every peers.changed, so the picker and the seat tags name them live. Nodes
+// that have paired before but dropped their channel stay listed — the run-node picker marks them
+// offline instead of making them vanish, which would read as "no nodes" (same rule as PeerSettings).
+function pairedHistory(peer: Peer): boolean {
+  return peer.status === 'paired' || (peer.status === 'disconnected' && peer.lastContactAt !== null)
+}
 function usePairedPeers(): Peer[] {
   const rpc = useCore((state) => state.rpc)
   const [peers, setPeers] = useState<Peer[]>([])
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads')) return
     let live = true
-    const off = rpc.on('peers.changed', ({ peers: next }) => { if (live) setPeers(next.filter((each) => each.status === 'paired')) })
-    void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next.filter((each) => each.status === 'paired')) })
+    const off = rpc.on('peers.changed', ({ peers: next }) => { if (live) setPeers(next.filter(pairedHistory)) })
+    void perform<Peer[]>((rpc) => rpc.call('peers.list', {})).then((next) => { if (live && next) setPeers(next.filter(pairedHistory)) })
     return () => { live = false; off() }
   }, [rpc])
   return peers
@@ -155,6 +160,22 @@ function usePeerProjects(peerId: string | null): string[] {
     return () => { live = false }
   }, [rpc, peerId])
   return paths
+}
+
+// FR-03: the agent CLIs a paired node runs, asked over `peers.environment` while a member is bound
+// to it, so the editor says what runs there. Null while it is being read or the binding is local;
+// 'failed' when the node cannot be reached (offline, unpaired).
+function usePeerEnvironment(peerId: string | null): Environment | 'failed' | null {
+  const rpc = useCore((state) => state.rpc)
+  const [said, setSaid] = useState<Environment | 'failed' | null>(null)
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads') || !peerId) { setSaid(null); return }
+    let live = true
+    setSaid(null)
+    void perform<Environment>((rpc) => rpc.call('peers.environment', { peerId })).then((next) => { if (live) setSaid(next ?? 'failed') }).catch(() => { if (live) setSaid('failed') })
+    return () => { live = false }
+  }, [rpc, peerId])
+  return said
 }
 
 // FR-09: a refused or unreachable config push shows why the remote edit did not land.
@@ -470,6 +491,11 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   const nodePeer = member.nodeId ? peers.find((peer) => peer.id === member.nodeId) ?? null : null
   const remote = federated && isRemoteMember(member)
   const remoteProjects = usePeerProjects(remote ? member.nodeId ?? null : null)
+  // FR-03: what the bound node runs, so the editor says which agents exist there before dispatching.
+  const remoteEnvironment = usePeerEnvironment(remote ? member.nodeId ?? null : null)
+  const remoteAgents = remoteEnvironment && remoteEnvironment !== 'failed'
+    ? remoteEnvironment.checks.flatMap((check) => check.tool !== 'git' && check.status !== 'missing' ? [check.tool] : [])
+    : null
   const allowRemoteEdit = useRemoteEditPermissions().find((row) => row.memberId === member.id)?.allowRemoteEdit ?? true
   // FR-09: when this member's switch is off, the initiator's editor must not offer edits to the
   // agent config (role/SOP, engine route, capability, permission mode); the switch itself stays
@@ -544,11 +570,15 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
             {/* Where the member runs (feature federated-squads): this computer or a paired node. */}
             {federated && !leader && <div className="squad-field">{tr('Squads.runNode', { value1: <ChatPicker label={t('Squads.runNodeLabel')} value={member.nodeId ?? ''} placeholder={t('Squads.runNodeLocal')} size="field" placement="below"
                 options={[{ value: '', label: t('Squads.runNodeLocal') },
-                  ...peers.map((peer) => ({ value: peer.id, label: peer.name, description: peer.target }))]}
+                  ...peers.map((peer) => ({ value: peer.id, label: `${peer.name} · ${t(peer.status === 'paired' ? 'Squads.runNodeOnline' : 'Squads.runNodeOffline')}`, description: peer.target }))]}
                 onChange={(value) => onChange({ ...member, nodeId: value || null, repoPath: null })} /> })}</div>}
             {federated && !leader && <p className="muted squad-block-hint">{t('Squads.runNodeHint')}</p>}
             {remote && member.nodeId && (
               <>
+                <p className="muted squad-block-hint" role="status">
+                  {remoteAgents ? (remoteAgents.length > 0 ? t('Squads.remoteAgentsInstalled', { agents: remoteAgents.map((agent) => agentLabel(agent)).join(', ') }) : t('Squads.remoteAgentsNone')) : t('Squads.remoteAgentsUnavailable')}
+                </p>
+                {remoteAgents && remoteAgents.length > 0 && !remoteAgents.includes(effectiveAgent) && <p className="modal-error" role="alert">{t('Squads.remoteAgentMissing', { agent: agentLabel(effectiveAgent) })}</p>}
                 <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"
                   options={[{ value: '', label: t('Squads.remoteRepoAuto') }, ...remoteProjects.map((item) => ({ value: item, label: item }))]}
                   onChange={(value) => onChange({ ...member, repoPath: value || null })} /> })}</div>

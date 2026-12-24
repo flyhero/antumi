@@ -81,7 +81,10 @@ export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'teamSync.push',
   'teamSync.remove',
   'teamSync.ownerRoleSync',
-  'projects.list'
+  'projects.list',
+  // The initiator's editor asks what agent CLIs the executor's machine runs (FR-03), so a member
+  // bound there picks an agent that exists. Read-only inventory of the node's own environment.
+  'system.environment'
 ])
 
 export function isPeerMethod(method: string): method is RpcMethod {
@@ -101,7 +104,8 @@ export const PEER_PUSH_METHODS: readonly RpcMethod[] = [
   'remoteWorks.answerQuestion',
   'teamSync.push',
   'teamSync.remove',
-  'projects.list'
+  'projects.list',
+  'system.environment'
 ]
 
 // Whether a paired node may call the method on this node. `direction` says which side of the

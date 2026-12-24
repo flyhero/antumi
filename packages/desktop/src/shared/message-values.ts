@@ -584,12 +584,18 @@ export interface MessageValues {
   "Squads.runNode": { value1: unknown }
   "Squads.runNodeLabel": NoValues
   "Squads.runNodeLocal": NoValues
+  "Squads.runNodeOnline": NoValues
+  "Squads.runNodeOffline": NoValues
   "Squads.runNodeHint": NoValues
   "Squads.remoteRepoPath": { value1: unknown }
   "Squads.remoteRepoPathLabel": NoValues
   "Squads.remoteRepoAuto": NoValues
   "Squads.allowRemoteEdit": NoValues
   "Squads.remoteEditDisabledHint": { node: unknown }
+  "Squads.remoteAgentsInstalled": { agents: unknown }
+  "Squads.remoteAgentsNone": NoValues
+  "Squads.remoteAgentsUnavailable": NoValues
+  "Squads.remoteAgentMissing": { agent: unknown }
   "Squads.remoteMemberTag": NoValues
   "Squads.crossHostTag": { value1: unknown }
   "Squads.remoteNodeUntrusted": NoValues

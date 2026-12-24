@@ -101,7 +101,7 @@ describe('synced team copy lifecycle (FR-09/MC-04)', () => {
     undefined, undefined, undefined, peerService,
     undefined, teamSync, undefined, undefined, undefined, guard,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, onPeerRemoved,
-    undefined, onOwnerRoleSync, undefined, onRemoteEditChanged
+    undefined, onOwnerRoleSync, undefined, undefined, onRemoteEditChanged
   )
 
   const team = (fields: Partial<SyncedTeam> = {}): SyncedTeam => SyncedTeam.parse({

@@ -582,6 +582,8 @@
     "whatThisSquadDoesShownInTheSquad": "What this team does; shown in the team list",
     "backToSquad": "Back to “{name}”",
     "needTwoMembers": "A team needs a leader and at least one member",
+    "nameRequired": "Enter a team name",
+    "memberNameRequired": "Enter a member name",
     "discardUnsaved": "{name} has changes that aren’t saved yet, because {host} can’t be reached. Discard them?",
     "autosaved": "Saved automatically",
     "notSaved": "Not saved yet: {message}",

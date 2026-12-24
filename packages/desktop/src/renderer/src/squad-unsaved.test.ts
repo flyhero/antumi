@@ -117,3 +117,33 @@ it('saves without asking while the computer answers', async () => {
   expect(asked()).toBeNull()
   expect(box.methods()).toContain('squads.update')
 })
+
+it('reports a localized error when a name is cleared during autosave and restores saved status when typed back', async () => {
+  const statusText = () => elements(page, (each) => each.getAttribute('class') === 'squad-save-status')[0]?.textContent
+  await click('Edit')
+  expect(statusText()).toBe('Saved automatically')
+
+  vi.useFakeTimers()
+  try {
+    type('   ')
+    expect(statusText()).toBe('Saving…')
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    expect(statusText()).toBe('Not saved yet: Enter a team name')
+    expect(box.methods()).not.toContain('squads.update')
+
+    // Restoring the saved name after an error clears the error immediately.
+    type('Core team')
+    expect(statusText()).toBe('Saved automatically')
+
+    // Restoring the saved name before the debounce fires cancels the pending timer and resets status.
+    type('')
+    expect(statusText()).toBe('Saving…')
+    type('Core team')
+    expect(statusText()).toBe('Saved automatically')
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    expect(statusText()).toBe('Saved automatically')
+    expect(box.methods()).not.toContain('squads.update')
+  } finally {
+    vi.useRealTimers()
+  }
+})

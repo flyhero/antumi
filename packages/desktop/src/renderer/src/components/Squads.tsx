@@ -40,8 +40,12 @@ function saveIssueText(message: string, reason?: string): string {
 }
 
 // What the first problem of a team's fields says, in words.
-function problemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
-  if (problem?.code === 'too_small' && problem.path[0] === 'members') return t('Squads.needTwoMembers')
+export function squadProblemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
+  if (problem?.code === 'too_small') {
+    if (problem.path.length === 1 && problem.path[0] === 'name') return t('Squads.nameRequired')
+    if (problem.path.length === 1 && problem.path[0] === 'members') return t('Squads.needTwoMembers')
+    if (problem.path.length === 3 && problem.path[0] === 'members' && problem.path[2] === 'name') return t('Squads.memberNameRequired')
+  }
   const reason: unknown = problem?.code === 'custom' ? problem.params?.reason : undefined
   return saveIssueText(problem?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined)
 }
@@ -495,8 +499,12 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const lastSaved = useRef(kept?.saved ?? JSON.stringify(latest.current))
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const changed = () => JSON.stringify(latest.current) !== lastSaved.current
+  const settleSaved = () => setStatus((current) => current.state === 'saved' ? current : { state: 'saved' })
   const persist = async (): Promise<boolean> => {
-    if (!squad || !changed()) return true
+    if (!squad || !changed()) {
+      if (squad && !saving.current) settleSaved()
+      return true
+    }
     if (away) return false
     if (saving.current) return false
     const next = latest.current
@@ -504,7 +512,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     if (issue) { setStatus({ state: 'error', message: squadReadOnlyIssueText(issue) }); return false }
     const parsed = SquadFields.safeParse(next)
     if (!parsed.success) {
-      setStatus({ state: 'error', message: problemText(parsed.error.issues[0]) })
+      setStatus({ state: 'error', message: squadProblemText(parsed.error.issues[0]) })
       return false
     }
     saving.current = true
@@ -512,7 +520,11 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     const failure: { message: string | null } = { message: null }
     const saved = await saveSquad(host, parsed.data, squad.id, () => false, (message) => { failure.message = message })
     saving.current = false
-    if (!saved) { setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') }); return false }
+    if (!saved) {
+      if (!changed()) { settleSaved(); return true }
+      setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') })
+      return false
+    }
     lastSaved.current = JSON.stringify(next)
     if (changed()) return persistRef.current()
     setStatus({ state: 'saved' })
@@ -522,9 +534,13 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   persistRef.current = persist
   useEffect(() => {
     // What was typed while its computer was away is saved once it is back.
-    if (!autosave || away || !changed()) return
-    setStatus({ state: 'saving' })
+    if (!autosave || away) return
     clearTimeout(timer.current)
+    if (!changed()) {
+      if (!saving.current) settleSaved()
+      return
+    }
+    setStatus({ state: 'saving' })
     timer.current = setTimeout(() => void persistRef.current(), 600)
   }, [name, description, instructions, members, leaderId, away])
   // Leaving the page keeps what was typed last; with its computer out of reach that takes asking.
@@ -553,7 +569,10 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     }
     const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
     if (!parsed.success) {
-      showSaveError(problemText(parsed.error.issues[0]))
+      const first = parsed.error.issues[0]
+      const member = first?.path[0] === 'members' && typeof first.path[1] === 'number' ? members[first.path[1]] : undefined
+      if (member) setOpened(member.id)
+      showSaveError(squadProblemText(first))
       return
     }
     saving.current = true

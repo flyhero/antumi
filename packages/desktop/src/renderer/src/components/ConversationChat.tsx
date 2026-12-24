@@ -71,7 +71,7 @@ import { InvestigationReference } from './InvestigationReference'
 import { TranslateButton, useTranslated } from './TranslateButton'
 import { ChatFind, useChatFindState, type ChatHistoryResult } from './ChatFind'
 import { takeChatFindRequest, useChatFindRequest } from '../chat-find-requests'
-import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, EnterIcon, FileChangesIcon, AgentIcon, ForkIcon, PencilIcon } from './icons'
+import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, EnterIcon, FileChangesIcon, AgentIcon, ForkIcon, PencilIcon, QuoteIcon } from './icons'
 import { AgentAvatar, useSavedProfile } from './AgentAvatar'
 import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
@@ -511,6 +511,26 @@ function helperDuration(turn: TurnItem, workMs: number | null = null): string {
   return t('ConversationChat.workedForS', { value1: Math.max(1, Math.round((turn.durationMs ?? workMs ?? 0) / 1000)) })
 }
 
+// Quotes the whole of an agent's reply into the message being written.
+function QuoteReplyButton({ conversationId, source, text }: { conversationId: string; source: string; text: string }) {
+  if (!text.trim()) return null
+  const label = t('ConversationChat.quoteThisReply')
+  return (
+    <button
+      type="button"
+      className="copy-button"
+      aria-label={label}
+      data-tooltip={label}
+      onClick={() => {
+        addQuote(conversationId, source, text, '', undefined)
+        focusChatInput(conversationId)
+      }}
+    >
+      <QuoteIcon />
+    </button>
+  )
+}
+
 function AssistantReply({ conversationId, item, completedAt, ending, blockKey }: {
   conversationId: string
   item: Extract<ChatItem, { kind: 'assistant' }>
@@ -543,10 +563,11 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
       {failure && <div className="chat-notice" data-level="warning">{failure.detail}</div>}
       {(completedAt !== undefined || ((parentId || background) && !item.streaming)) && text && (
         <div className="chat-message-actions">
-          <CopyButton text={shown} label={shown !== text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />
           {completedAt !== undefined && <MessageTime at={completedAt} />}
           {ending && (!compact || ending.state !== 'completed' || !foldedTurns.has(itemKey(ending))) && <>{endingText && <span className="chat-turn chat-turn-inline" data-state={ending.state}>{endingText}</span>}{!compact && <TurnPerformance turn={ending} agent={byStage.get(ending.stageId)?.agent ?? current.agent} collapsible />}{compact && <HelperTurnCost turn={ending} />}</>}
           {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
+          <CopyButton text={shown} label={shown !== text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />
+          <QuoteReplyButton conversationId={conversationId} source={blockKey} text={shown} />
           {!background && <ForkButton item={item} />}
           {parentId && <button type="button" className="link-button helper-quote-button" onClick={() => { addQuote(parentId, null, shown); focusChatInput(parentId) }}>{t('ConversationChat.quoteInMainConversation')}</button>}
         </div>
@@ -756,12 +777,13 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
         </div>
       </div>
       <div className="chat-message-actions chat-turn-actions">
-        {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
         {reply && <MessageTime at={turn.at} />}
         {summary.text && <span className="chat-turn-summary-static" data-state={turn.state}>{summary.text}</span>}
         {summary.detail && <ProblemDetail summary={summary.text} detail={summary.detail} label={t('ConversationChat.errorDetails')} />}
         <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} collapsible />
         {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
+        {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
+        {reply && <QuoteReplyButton conversationId={conversationId} source={reply.key} text={translated.shown} />}
         <ForkButton item={turn} />
       </div>
     </div>
@@ -1158,16 +1180,36 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   }, [id, disclosuresOf])
 
   // Brings one of the user's messages into view, and marks it for a moment so the eye finds it.
-  const jumpTo = useCallback((key: string) => jump(key), [])
-  const jump = (key: string) => {
-    const element = list.current
-    const target = element?.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`)
-    if (!element || !target) return
-    pinned.current = false
-    element.scrollTo({ top: target.offsetTop - IN_VIEW_SLACK, behavior: 'smooth' })
-    target.dataset.flash = ''
-    setTimeout(() => delete target.dataset.flash, 1500)
-  }
+  // A key that is folded out of view opens its fold first, then retries once the DOM is back.
+  const foldsOfBlocks = useMemo(() => {
+    const map = new Map<string, string>()
+    const walk = (blocks: readonly ChatBlock[], under: string | null): void => {
+      for (const block of blocks) {
+        if (block.kind === 'fold') walk(block.blocks, block.key)
+        else if (under !== null) map.set(block.key, under)
+      }
+    }
+    walk(blocks, null)
+    return map
+  }, [blocks])
+
+  const jump = useCallback((key: string) => {
+    const show = (): boolean => {
+      const element = list.current
+      const target = element?.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`)
+      if (!element || !target) return false
+      pinned.current = false
+      element.scrollTo({ top: target.offsetTop - IN_VIEW_SLACK, behavior: 'smooth' })
+      target.dataset.flash = ''
+      setTimeout(() => delete target.dataset.flash, 1500)
+      return true
+    }
+    if (show()) return
+    const fold = foldsOfBlocks.get(key)
+    if (!fold) return
+    setOpened(id, fold, true)
+    requestAnimationFrame(() => requestAnimationFrame(() => { show() }))
+  }, [id, foldsOfBlocks])
 
   const loadOlder = useCallback((): Promise<ChatHistoryResult> => {
     if (olderRequest.current?.id === id) return olderRequest.current.promise
@@ -1315,7 +1357,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <ChatFindExpansion.Provider value={find.searching}>
     <Folds.Provider value={folds}>
     <TodoHistory.Provider value={todoHistory}>
-    <JumpToEntry.Provider value={jumpTo}>
+    <JumpToEntry.Provider value={jump}>
     <StageRules.Provider value={stageRules}>
     <div className="chat-view" data-variant={variant} data-conversation-id={id} ref={view} data-searching={find.searching || undefined} data-width={width} {...typeface}>
       {variant !== 'compact' && <ChatFind key={id} state={find} scope={view} container={list} onOpen={findOpened} hasOlder={Boolean(page?.before)} loadOlder={loadOlder} />}

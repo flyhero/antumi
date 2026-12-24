@@ -1586,6 +1586,7 @@
     "workedForS": "Worked for {value1}s",
     "copyReply": "Copy reply",
     "thisReply": "This reply",
+    "quoteThisReply": "Quote this reply",
     "quoteInMainConversation": "Quote in main conversation",
     "model": "Model: {model}",
     "reasoningEffort": "Reasoning effort: {value1}",

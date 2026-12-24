@@ -117,6 +117,74 @@ it('offers edit-to-input among a message\'s icons in both free and task chat', (
   }
 })
 
+describe('quoting a whole reply', () => {
+  const reply = (id: string, text: string, streaming = false): ChatItem => ({ kind: 'assistant', id, stageId: 'first', revision: 1, at: 2, text, streaming })
+  const turn = (id: string): ChatItem => ({ kind: 'turn', id, stageId: 'first', revision: 1, at: 3, state: 'completed', error: null, durationMs: 1000, usage: null })
+  const edit = (id: string, path: string): ChatItem => ({ kind: 'tool', id, stageId: 'first', revision: 1, at: 2, name: 'Edit', title: path, input: null, output: null, status: 'done', diffs: [{ path, change: 'update', patch: '@@ -1 +1 @@\n-a\n+b' }] })
+  const quoteButton = 'aria-label="引用这条回复"'
+  const actionsRow = (html: string, kind: string) => {
+    const at = html.indexOf(`<div class="chat-message-actions${kind}"`)
+    expect(at).toBeGreaterThan(-1)
+    return html.slice(at, html.indexOf('</div>', at))
+  }
+
+  it('offers the reply from its own actions, next to the entry a quote points back to', () => {
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    const html = render()
+    expect(html.match(new RegExp(quoteButton, 'g'))).toHaveLength(1)
+    expect(html).toContain('data-entry-key="item:first/r1"')
+  })
+
+  it('shows it once, in the turn actions, when file changes carry the reply\'s actions', () => {
+    useChat.setState({ [conversation.id]: { items: [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    const html = render()
+    expect(html.match(new RegExp(quoteButton, 'g'))).toHaveLength(1)
+    expect(html.match(/class="chat-message-actions/g)).toHaveLength(1)
+    expect(html).toContain('chat-message-actions chat-turn-actions')
+    expect(html).toContain('aria-label="复制回复"')
+    expect(html).toContain('data-entry-key="item:first/r1"')
+  })
+
+  it('keeps copy, quote and fork together at the end of the row, after the time and the turn', () => {
+    useCore.setState({
+      rpc: { ...createRpcClient(() => {}), features: ['conversation-fork'], close() {}, closed: Promise.resolve() },
+      conversations: { [conversation.id]: conversation }
+    })
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    const own = actionsRow(render(), '')
+    expect(own.indexOf('class="chat-message-time"')).toBeLessThan(own.indexOf('aria-label="复制回复"'))
+    expect(own.indexOf('class="chat-turn chat-turn-inline"')).toBeLessThan(own.indexOf('aria-label="复制回复"'))
+    expect(own.indexOf('aria-label="引用这条回复"')).toBeLessThan(own.indexOf('aria-label="fork"'))
+
+    useChat.setState({ [conversation.id]: { items: [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    const carried = actionsRow(render(), ' chat-turn-actions')
+    expect(carried.indexOf('class="chat-message-time"')).toBeLessThan(carried.indexOf('class="chat-turn-summary-static"'))
+    expect(carried.indexOf('class="chat-turn-summary-static"')).toBeLessThan(carried.indexOf('aria-label="复制回复"'))
+    expect(carried.indexOf('aria-label="引用这条回复"')).toBeLessThan(carried.indexOf('aria-label="fork"'))
+  })
+
+  it('offers no quote for a streaming reply or one with only whitespace', () => {
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'partial', true)], before: null } }, true)
+    expect(render()).not.toContain('引用这条回复')
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', '  '), turn('t1')], before: null } }, true)
+    const blank = render()
+    expect(blank).toContain('class="chat-message-actions"')
+    expect(blank).not.toContain('引用这条回复')
+  })
+
+  it('quotes a reply in a compact helper chat, and not while it streams', () => {
+    const helper: Conversation = { ...conversation, id: '44444444-4444-4444-8444-444444444444', helperOf: conversation.id, source: null }
+    useCore.setState({ conversations: { [helper.id]: helper } })
+    const renderHelper = () => renderToStaticMarkup(createElement(ConversationChat, { conversation: helper, variant: 'compact' }))
+    useChat.setState({ [helper.id]: { items: [first, reply('r1', 'helper answer'), turn('t1')], before: null } }, true)
+    const html = renderHelper()
+    expect(html.match(new RegExp(quoteButton, 'g'))).toHaveLength(1)
+    expect(html).toContain('引用到主会话')
+    useChat.setState({ [helper.id]: { items: [first, reply('r1', 'partial', true)], before: null } }, true)
+    expect(renderHelper()).not.toContain('引用这条回复')
+  })
+})
+
 describe('outgoing messages', () => {
   const ref = '22222222-2222-4222-8222-222222222222'
   const outgoing = { ref, text: '立即发送的内容', images: [], stageId: 'pending', at: 2 }

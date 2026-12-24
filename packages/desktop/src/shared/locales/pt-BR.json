@@ -1586,6 +1586,7 @@
     "workedForS": "Trabalhou por {value1}s",
     "copyReply": "Copiar resposta",
     "thisReply": "Esta resposta",
+    "quoteThisReply": "Citar esta resposta",
     "quoteInMainConversation": "Citação na conversa principal",
     "model": "Modelo: {model}",
     "reasoningEffort": "Esforço de raciocínio: {value1}",

@@ -96,6 +96,10 @@ export function PeerSettings() {
     await perform((rpc) => rpc.call('peers.setBridgePath', { id: peer.id, path }))
   }
 
+  const saveCallbackTarget = async (peer: Peer, target: string | null) => {
+    await perform((rpc) => rpc.call('peers.setCallbackTarget', { id: peer.id, target }))
+  }
+
   // A record that was paired before and is only offline (it has a node id and a contact time) is
   // still a pairing, not a request awaiting the owner's answer; refusing it would delete the pair.
   const isPairedRecord = (peer: Peer) => peer.status === 'paired' || (peer.status === 'disconnected' && peer.lastContactAt !== null)
@@ -145,6 +149,7 @@ export function PeerSettings() {
               onConnect={() => void connect(peer)}
               connecting={connecting === peer.id}
               onCancelRequest={() => void cancelRequest(peer)}
+              onCallbackTargetSave={(target) => void saveCallbackTarget(peer, target)}
             />
           ))}
         </SettingsGroup>
@@ -160,6 +165,7 @@ export function PeerSettings() {
               connecting={connecting === peer.id}
               onRevoke={() => void revoke(peer)}
               onBridgePathSave={(path) => void saveBridgePath(peer, path)}
+              onCallbackTargetSave={(target) => void saveCallbackTarget(peer, target)}
             />
           ))}
         </SettingsGroup>
@@ -265,7 +271,7 @@ function AddForm({ onAdd, onCancel }: { onAdd: (fields: { name: string; target: 
   )
 }
 
-function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onCancelRequest, onReadd, onBridgePathSave }: {
+function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, onCancelRequest, onReadd, onBridgePathSave, onCallbackTargetSave }: {
   peer: Peer
   onConfirm?: () => void
   onRefuse?: () => void
@@ -275,6 +281,7 @@ function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, o
   onCancelRequest?: () => void
   onReadd?: () => void
   onBridgePathSave?: (path: string | null) => void
+  onCallbackTargetSave?: (target: string | null) => void
 }) {
   const statusText = peer.status === 'paired'
     ? t('PeerSettings.statusPaired')
@@ -314,8 +321,24 @@ function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, o
               <button type="button" className="button small" onClick={onReadd}>{t('PeerSettings.readd')}</button>
             )}
           </div>
+          {onCallbackTargetSave && (
+            <PeerFieldInput
+              value={peer.callbackTarget ?? ''}
+              placeholder={t('PeerSettings.callbackTargetPlaceholder')}
+              label={t('PeerSettings.callbackTarget')}
+              hint={t('PeerSettings.callbackTargetDescription')}
+              invalid={trimmedInvalid(peer.callbackTarget ?? '')}
+              onSave={onCallbackTargetSave}
+            />
+          )}
           {peer.status === 'paired' && onBridgePathSave && (
-            <BridgePathInput peer={peer} onSave={onBridgePathSave} />
+            <PeerFieldInput
+              value={peer.bridgePath ?? ''}
+              placeholder={t('PeerSettings.bridgePathPlaceholder')}
+              label={t('PeerSettings.bridgePath')}
+              hint={t('PeerSettings.bridgePathHint')}
+              onSave={onBridgePathSave}
+            />
           )}
         </>
       )}
@@ -323,32 +346,49 @@ function PeerRow({ peer, onConfirm, onRefuse, onConnect, connecting, onRevoke, o
   )
 }
 
-function BridgePathInput({ peer, onSave }: { peer: Peer; onSave: (path: string | null) => void }) {
-  const [value, setValue] = useState(peer.bridgePath ?? '')
-  const trimmed = value.trim()
-  const dirty = trimmed !== (peer.bridgePath ?? '')
+// Whether a drafted field text is a bad value the save must refuse: empty means clearing, which
+// every editable field allows.
+function trimmedInvalid(text: string): boolean {
+  const trimmed = text.trim()
+  return trimmed.length > 0 && !PeerTarget.safeParse(trimmed).success
+}
 
+// One editable record field as a row under the peer: an input, a save button armed only when the
+// draft differs from the record, and the hint that explains what the field is for. Empty saves as
+// null, clearing the field; a bad target keeps the button off until the draft is legal again.
+function PeerFieldInput({ value, placeholder, label, hint, onSave, invalid = false }: {
+  value: string
+  placeholder: string
+  label: string
+  hint: string
+  onSave: (next: string | null) => void
+  invalid?: boolean
+}) {
+  const [text, setText] = useState(value)
+  const trimmed = text.trim()
+  const dirty = trimmed !== value
   return (
     <div style={{ marginTop: 4 }}>
       <div className="mobile-inline-form">
         <input
           className="input"
-          placeholder={t('PeerSettings.bridgePathPlaceholder')}
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          aria-label={t('PeerSettings.bridgePath')}
+          placeholder={placeholder}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          aria-label={label}
           style={{ flex: 1, minWidth: 0 }}
         />
         <button
           type="button"
           className="button small"
-          disabled={!dirty}
-          onClick={() => { onSave(trimmed.length > 0 ? trimmed : null); }}
+          disabled={!dirty || invalid}
+          onClick={() => { onSave(trimmed.length > 0 ? trimmed : null); setText(trimmed) }}
         >
-          {t('PeerSettings.bridgePathSave')}
+          {t('PeerSettings.save')}
         </button>
       </div>
-      <p className="settings-row-description" style={{ marginTop: 2 }}>{t('PeerSettings.bridgePathHint')}</p>
+      <p className="settings-row-description" style={{ marginTop: 2 }}>{hint}</p>
+      {invalid && <p className="settings-row-description mobile-field-error" role="alert">{t('PeerSettings.callbackTargetInvalid')}</p>}
     </div>
   )
 }

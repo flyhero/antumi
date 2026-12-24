@@ -632,6 +632,10 @@ export const rpcMethods = {
   // The operator's manual bridge path for a paired peer (design-T9b §5.2 fallback). Local-only:
   // never added to PEER_METHODS. Null path clears the manual override.
   'peers.setBridgePath': { params: z.object({ id: z.string().uuid(), path: z.string().trim().min(1).max(500).nullable() }), result: Peer },
+  // The operator's callback target for a peer — the address the far node dials back to (FR-01
+  // 双侧各自配置), carried by every handshake this node dials out. Local-only: never added to
+  // PEER_METHODS. Null target clears it, so only the far node's own record of us can answer.
+  'peers.setCallbackTarget': { params: z.object({ id: z.string().uuid(), target: PeerTarget.nullable() }), result: Peer },
   // This node's cross-host audit trail (FR-10): the node-activity page reads it by kind, peer or
   // time; the export hands over everything held. Local-only — never added to PEER_METHODS.
   'peers.audit': { params: z.object({ kind: z.enum(PEER_AUDIT_KINDS).optional(), peerId: z.string().uuid().optional(), since: z.number().optional() }), result: PeerAuditEvents },

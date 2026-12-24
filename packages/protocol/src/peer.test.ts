@@ -205,6 +205,17 @@ describe('the peers rpc (FR-01)', () => {
     expect(params.safeParse({ id: 'not-a-uuid', path: '/opt/x.mjs' }).success).toBe(false)
   })
 
+  it('sets the callback target for a peer, null clearing it', () => {
+    const params = rpcSchemas['peers.setCallbackTarget'].params
+    expect(params.parse({ id: '00000000-0000-4000-8000-000000000001', target: 'me@studio' })).toEqual({ id: '00000000-0000-4000-8000-000000000001', target: 'me@studio' })
+    expect(params.parse({ id: '00000000-0000-4000-8000-000000000001', target: null }).target).toBeNull()
+    // trims the target
+    expect(params.parse({ id: '00000000-0000-4000-8000-000000000001', target: '  me@studio  ' }).target).toBe('me@studio')
+    // refuses a bad target shape and a bad uuid
+    expect(params.safeParse({ id: '00000000-0000-4000-8000-000000000001', target: 'has space' }).success).toBe(false)
+    expect(params.safeParse({ id: 'not-a-uuid', target: 'me@studio' }).success).toBe(false)
+  })
+
   it('takes the bridge on this node\'s machine telling core about an inbound request (design-T9b §3.3)', () => {
     // Local-only: the bridge reaches peers.answer over loopback, never added to PEER_METHODS.
     const params = rpcSchemas['peers.answer'].params

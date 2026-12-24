@@ -3033,7 +3033,7 @@
     "bridgePath": "桥接路径",
     "bridgePathPlaceholder": "/path/to/peer-bridge.mjs",
     "bridgePathHint": "留空则自动探测；目标机器没有后端归档时手动填写。",
-    "bridgePathSave": "保存",
+    "save": "保存",
     "nodeActivity": "节点活动",
     "nodeActivityDescription": "这台电脑为其他电脑跑的工作、回传的结果，以及跨机往来的留痕。"
   },

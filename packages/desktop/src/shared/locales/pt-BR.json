@@ -3033,7 +3033,7 @@
     "bridgePath": "Caminho do bridge",
     "bridgePathPlaceholder": "/path/to/peer-bridge.mjs",
     "bridgePathHint": "Deixe em branco para detectar automaticamente; preencha quando o destino não tiver arquivo de backend.",
-    "bridgePathSave": "Salvar",
+    "save": "Salvar",
     "nodeActivity": "Atividade do nó",
     "nodeActivityDescription": "O trabalho que este nó executou para outros computadores, os resultados que voltaram e o registro do que cruzou."
   },

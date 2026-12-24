@@ -3033,7 +3033,7 @@
     "bridgePath": "Bridge path",
     "bridgePathPlaceholder": "/path/to/peer-bridge.mjs",
     "bridgePathHint": "Leave blank to probe automatically; fill in when the target has no backend archive.",
-    "bridgePathSave": "Save",
+    "save": "Save",
     "nodeActivity": "Node activity",
     "nodeActivityDescription": "The work this node ran for other computers, the results that came back, and the trail of what crossed."
   },

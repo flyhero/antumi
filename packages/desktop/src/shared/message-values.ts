@@ -2888,7 +2888,7 @@ export interface MessageValues {
   "PeerSettings.bridgePath": NoValues
   "PeerSettings.bridgePathPlaceholder": NoValues
   "PeerSettings.bridgePathHint": NoValues
-  "PeerSettings.bridgePathSave": NoValues
+  "PeerSettings.save": NoValues
   "PeerSettings.nodeActivity": NoValues
   "PeerSettings.nodeActivityDescription": NoValues
   "NodeActivityEntry.title": NoValues

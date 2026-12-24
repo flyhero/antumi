@@ -162,4 +162,19 @@ describe('the nodes settings page', () => {
     await new Promise((resolve) => setImmediate(resolve))
     expect(await renderSettled()).toContain('已配对节点')
   })
+
+  it('offers the callback target to edit on outbound and paired rows', async () => {
+    fake.peers = [
+      peer({ id: '66666666-6666-4666-8666-666666666666', name: '等对方', direction: 'outbound' }),
+      peer({ id: '77777777-7777-4777-8777-777777777777', name: '已配对', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now(), callbackTarget: 'me@studio' })
+    ]
+    const html = await renderSettled()
+    // Both rows carry the callback-target editor; the paired one shows its saved value.
+    expect(html).toContain('本机回拨 SSH 目标')
+    expect(html).toContain('user@host 或 SSH 配置别名（可选）')
+    expect(html).toContain('value="me@studio"')
+    // The bridge path editor stays a paired-row thing only.
+    expect(html).toContain('桥接路径')
+    expect(html).toContain('保存')
+  })
 })

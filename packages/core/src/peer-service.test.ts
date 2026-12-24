@@ -339,6 +339,28 @@ describe('PeerService', () => {
     expect(() => service.setBridgePath(peer.id, '/opt/x.mjs')).toThrow(/peer-revoked|撤销/)
   })
 
+  it('sets the callback target on an open request without redoing the pairing', () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    expect(peer.callbackTarget).toBeNull()
+    const updated = service.setCallbackTarget(peer.id, 'me@studio')
+    expect(updated.callbackTarget).toBe('me@studio')
+    expect(store.get(peer.id).callbackTarget).toBe('me@studio')
+  })
+
+  it('clears the callback target with null', () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false, callbackTarget: 'me@studio' })
+    const cleared = service.setCallbackTarget(peer.id, null)
+    expect(cleared.callbackTarget).toBeNull()
+    expect(store.get(peer.id).callbackTarget).toBeNull()
+  })
+
+  it('refuses to set a callback target on a revoked peer', () => {
+    const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
+    service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })
+    service.remove(peer.id)
+    expect(() => service.setCallbackTarget(peer.id, 'me@studio')).toThrow(/peer-revoked|撤销/)
+  })
+
   it('lists the trail filtered by kind, peer and time (FR-10, the node-activity page)', () => {
     const peer = service.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
     service.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })

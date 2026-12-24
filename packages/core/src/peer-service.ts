@@ -211,6 +211,16 @@ export class PeerService {
     return updated
   }
 
+  // The operator's callback target for a peer (the address the far node dials back to): edits what
+  // every handshake this node dials out will carry, without redoing the pairing from scratch.
+  setCallbackTarget(id: string, target: string | null): Peer {
+    const peer = this.peers.get(id)
+    if (peer.status === 'revoked') throw new Rejection('peer-revoked', '该节点已撤销互信')
+    const updated = this.peers.update(id, { callbackTarget: target ?? null })
+    this.onChanged()
+    return updated
+  }
+
   // The other node's connection dropped: paired goes to disconnected; a revoked record stays revoked.
   markDisconnected(id: string): Peer {
     const peer = this.peers.get(id)

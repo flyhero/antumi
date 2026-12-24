@@ -1173,9 +1173,9 @@ export class ChannelService {
       await conversations.send(conversationId, text, request.images, false, false, request.id)
     } catch (error) {
       if (this.requeued(request, conversationId, error)) return
-      // A model that takes no pictures still gets the words.
-      if (request.images.length === 0) throw error
-      if (request.wecom && !request.text) {
+      // Only fall back to text when the model rejects image input; other send errors must surface as-is.
+      if (request.images.length === 0 || !(error instanceof Rejection && error.reason === 'chat-images-unsupported')) throw error
+      if (!request.text) {
         this.fail(request, 'failed', '当前模型无法处理这张图片，请补充文字说明。', null, error)
         return
       }

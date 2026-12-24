@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ChatContextUse } from '@antumi/protocol'
-import { readOnlyCommand } from '../../command-rules'
+import { readOnlyRefusal } from '../../command-rules'
 import type { AcpDialect } from '../acp/acp-dialect'
 
 const AT_MCP = /^@([^/\s]+)\/(.+)$/
@@ -117,7 +117,7 @@ export function kiroUsageLimit(message: string): { resetsAt: number | null } | n
 // Kiro V3 permission requests can omit toolCall.kind/rawInput and carry host-resolved capability
 // metadata under _meta.kiro.consent. On read-only stages, automatically refuse file writes and any
 // shell command that cannot be proven read-only.
-export function kiroReadOnlyRefusal(params: unknown, context: { name: string; kind?: string; command: string | null }): { detail: string; title?: string } | null {
+export function kiroReadOnlyRefusal(params: unknown, context: { name: string; kind?: string; command: string | null; roots?: readonly string[] }): { detail: string; title?: string } | null {
   const consent = KiroConsent.safeParse(params).data?._meta?.kiro?.consent
   if (consent?.capability === 'fs_write') {
     const target = consent.triggeringResource?.trim() || consent.resource?.trim()
@@ -128,9 +128,10 @@ export function kiroReadOnlyRefusal(params: unknown, context: { name: string; ki
   }
   if (consent?.capability === 'shell' || context.kind === 'execute' || context.name === 'commandExecution') {
     const commandText = consent?.triggeringResource?.trim() || consent?.resource?.trim() || context.command?.trim() || null
-    if (!commandText || !readOnlyCommand(commandText)) {
+    const part = commandText ? readOnlyRefusal(commandText, { roots: context.roots }) : ''
+    if (part !== null) {
       return {
-        detail: '只读模式，Antumi 已拒绝执行非只读命令',
+        detail: `只读模式，Antumi 已拒绝执行非只读命令${part && `，没通过的是「${part}」`}`,
         ...(commandText ? { title: commandText } : {})
       }
     }

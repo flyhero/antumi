@@ -1913,7 +1913,7 @@ export class AcpDriver implements ChatDriver {
           const itemCommand = toolItem?.kind === 'tool' && toolItem.name === 'commandExecution' && toolItem.input
             ? (toolItem.input.startsWith('{') ? (() => { try { return z.looseObject({ command: z.string() }).safeParse(JSON.parse(toolItem.input)).data?.command ?? null } catch { return null } })() : toolItem.input)
             : null
-          const refused = this.dialect.readOnlyRefusal(frame.params, { name, kind: tool.kind, command: words?.command ?? itemCommand })
+          const refused = this.dialect.readOnlyRefusal(frame.params, { name, kind: tool.kind, command: words?.command ?? itemCommand, roots: [this.options.cwd, ...this.options.extraDirs] })
           if (refused) {
             const refusal = reject ?? request.data.options.find((option) => option.kind === 'reject_always')
             this.owed.set(id, result(frame.id, { outcome: refusal ? { outcome: 'selected', optionId: refusal.optionId } : { outcome: 'cancelled' } }))

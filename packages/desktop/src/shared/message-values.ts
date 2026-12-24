@@ -1306,6 +1306,10 @@ export interface MessageValues {
   "SourceAutomation.filterAny": NoValues
   "SourceAutomation.filterConfigure": NoValues
   "SourceAutomation.filterHint": NoValues
+  "SourceAutomation.filterChoices": { field: unknown }
+  "SourceAutomation.filterUnknown": { words: unknown }
+  "SourceAutomation.filterMatches": { count: number; total: unknown }
+  "SourceAutomation.filterNothingToCheck": NoValues
   "SourceAutomation.filterClear": NoValues
   "SourceAutomation.filterTypes": NoValues
   "SourceAutomation.filterTypesHint": NoValues
@@ -8015,6 +8019,7 @@ export interface MessageValues {
   "Native.appNotFound": NoValues
   "Native.cannotOpenWith": { app: unknown; file: unknown }
   "Native.openLinkInNewTab": NoValues
+  "Native.copyImage": NoValues
   "Native.copyLinkAddress": NoValues
   "Native.back": NoValues
   "Native.forward": NoValues

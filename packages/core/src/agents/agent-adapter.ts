@@ -214,6 +214,8 @@ export type TurnRequestContext = {
 export interface AgentAdapter {
   // Its CLI can start without the project's own configuration (AgentLaunch.skipProjectConfig).
   skipsProjectConfig?: true
+  // Its commands read /dev/null as their input, so one that reads it (rg with no path) never waits.
+  nullCommandInput?: true
   readonly maintenance?: {
     // The adapter detects its app-managed runtime and already knows its pinned version.
     managedRuntime?: boolean

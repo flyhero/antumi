@@ -6774,6 +6774,20 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .source-automation-number .input { width: 56px; min-width: 0; min-height: 32px; height: 32px; padding-inline: 8px; text-align: center; font-variant-numeric: tabular-nums; }
 .source-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; margin-top: 12px; }
 .source-filter-fields > .modal-field { min-width: 0; }
+.source-filter-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.source-filter-choice { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border: 1px solid var(--border-2); border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.source-filter-choice > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-filter-choice:hover { background: var(--fill); color: var(--text); }
+.source-filter-choice[aria-pressed='true'] { border-color: transparent; background: var(--accent-bg); color: var(--accent); }
+.source-filter-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.source-filter-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.source-filter-problem { margin: 0; color: var(--warning-text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.source-filter-problem:empty { display: none; }
+.source-filter-preview { margin-top: 16px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.source-filter-preview p { margin: 0; }
+.source-filter-preview [data-none] { color: var(--warning-text); }
+.source-filter-preview ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.source-filter-preview li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-filter-footer > :first-child { margin-right: auto; }
 .source-automation-prompt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .source-automation-settings > .settings-field + .settings-field { margin-top: 20px; }

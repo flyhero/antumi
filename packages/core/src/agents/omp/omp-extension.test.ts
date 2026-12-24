@@ -47,21 +47,26 @@ describe('Antumi extension for omp', () => {
 
   it('lets plan and readOnly read, search and run read-only commands, and refuses the rest', async () => {
     for (const mode of ['plan', 'readOnly'] as const) {
-      const { blocked } = await load({ mode })
+      const { blocked } = await load({ mode, workDirs: ['/tmp'] })
       for (const tool of ['read', 'grep', 'glob', 'ast_grep', 'ask', 'todo', 'mcp__antumi_show_preview']) expect(await blocked(tool, { path: 'a.txt' })).toBeNull()
       for (const command of [
         'git diff HEAD', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"',
         'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src',
+        'rg foo', 'cd ' + cwd + ' && git show HEAD^', 'git -C /tmp log -1', 'ls src/*.ts',
+        // Each part of a pipe or a list is held to the same whitelist.
+        'find . -name "a|b"', 'rg foo src | head', 'rg "a|b" src | head', 'rg "a|b" src; echo hello', 'rg "a|b" src' + '\n' + 'echo hello',
       ]) expect(await blocked('bash', { command })).toBeNull()
       const singleQuoted = await blocked('bash', { command: "rg -n 'alpha|beta' README.md" })
       if (process.platform === 'win32') expect(singleQuoted).toContain('只读命令')
       else expect(singleQuoted).toBeNull()
       for (const command of [
-        'rm a', 'git branch new', 'find . -delete', 'find . -name "a|b"', 'rg foo | head',
-        'rg "a|b" | head', 'rg "a|b" > out.txt', 'rg "a|b" < in.txt', 'rg "a|b"; echo hello',
+        'rm a', 'git branch new', 'find . -delete', 'rg foo | sh', 'rg "a|b" > out.txt', 'rg "a|b" < in.txt', 'rg "a|b"; rm x',
         'rg "a|$HOME"', 'rg "a|$(echo beta)"', 'rg "unterminated|pattern', 'rg "a|b" \\',
-        'rg "a|b"' + '\n' + 'echo hello', 'rg "a|b"' + '\r' + 'echo hello', 'rg "a|b" --help',
+        'rg "a|b"' + '\r' + 'echo hello', 'rg "a|b" --help',
       ]) expect(await blocked('bash', { command })).toContain('只读命令')
+      expect(await blocked('bash', { command: 'ls && npm test' })).toContain('「npm test」')
+      // A terminal of its own is an input that never ends.
+      expect(await blocked('bash', { command: 'rg foo', pty: true })).toContain('「rg foo」')
       for (const tool of ['write', 'edit', 'ast_edit', 'eval', 'task', 'mcp__antumi_terminal_run', 'mcp__echo_echo']) expect(await blocked(tool, { path: 'a.txt' })).toContain(mode === 'plan' ? '规划模式' : '只读模式')
       // A session's scratch file is no project's.
       expect(await blocked('write', { path: 'local://notes.md', content: '' })).toBeNull()

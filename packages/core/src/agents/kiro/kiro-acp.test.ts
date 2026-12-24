@@ -159,7 +159,7 @@ describe('Kiro CLI ACP v3', () => {
   })
 
   it('locks read-only stages to Supervised (autopilot=off) and automatically denies file writes', () => {
-    const driver = kiro.createDriver('stage', { ...OPTIONS, readOnly: true, preferred: { permissionMode: 'acceptEdits' } })
+    const driver = kiro.createDriver('stage', { ...OPTIONS, extraDirs: ['/other'], readOnly: true, preferred: { permissionMode: 'acceptEdits' } })
     const [init] = driver.due()
     driver.apply({ dir: 'out', at: 1000, frame: init })
     driver.apply(session[1]!)
@@ -222,7 +222,7 @@ describe('Kiro CLI ACP v3', () => {
     const [denyShell] = driver.due()
     expect(denyShell).toEqual({ jsonrpc: '2.0', id: 8, result: { outcome: { outcome: 'selected', optionId: 'reject' } } })
     driver.apply({ dir: 'out', at: 1850, frame: denyShell })
-    expect(items(driver, 'approval')[1]).toMatchObject({ resolution: 'denied', detail: '只读模式，Antumi 已拒绝执行非只读命令' })
+    expect(items(driver, 'approval')[1]).toMatchObject({ resolution: 'denied', detail: `只读模式，Antumi 已拒绝执行非只读命令，没通过的是「python -c "open('x','w').write('1')"」` })
 
     // Kiro V3 _meta.kiro.consent fs_write and shell requests are auto-denied even without toolCall.kind/rawInput.
     driver.apply({
@@ -269,7 +269,7 @@ describe('Kiro CLI ACP v3', () => {
     const [denyConsentShell] = driver.due()
     expect(denyConsentShell).toEqual({ jsonrpc: '2.0', id: 10, result: { outcome: { outcome: 'selected', optionId: 'reject' } } })
     driver.apply({ dir: 'out', at: 1960, frame: denyConsentShell })
-    expect(items(driver, 'approval')[3]).toMatchObject({ resolution: 'denied', title: 'npm run build', detail: '只读模式，Antumi 已拒绝执行非只读命令' })
+    expect(items(driver, 'approval')[3]).toMatchObject({ resolution: 'denied', title: 'npm run build', detail: '只读模式，Antumi 已拒绝执行非只读命令，没通过的是「npm run build」' })
 
     // Confirmed read-only commands remain available for normal approval.
     driver.apply({
@@ -292,6 +292,31 @@ describe('Kiro CLI ACP v3', () => {
     })
     expect(driver.due()).toEqual([])
     expect(items(driver, 'approval')[4]).toMatchObject({ resolution: null, title: 'git status' })
+
+    // So are ones in the stage's own project folders, but not in a folder below one.
+    const inFolder = (id: number, command: string) => {
+      driver.apply({
+        dir: 'in',
+        at: 2000 + id,
+        frame: {
+          jsonrpc: '2.0',
+          id,
+          method: 'session/request_permission',
+          params: {
+            sessionId: 'sess_00000000-0000-7000-8000-000000000001',
+            toolCall: { toolCallId: `folder-${id}`, title: command, kind: 'execute', rawInput: { command } },
+            options: [
+              { optionId: 'accept', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'reject', name: 'Deny', kind: 'reject_once' }
+            ]
+          }
+        }
+      })
+      return items(driver, 'approval').at(-1)
+    }
+    expect(inFolder(12, 'cd /work && git log -1')).toMatchObject({ resolution: null })
+    expect(inFolder(13, 'git -C /other log -1')).toMatchObject({ resolution: null })
+    expect(inFolder(14, 'git -C /other/evil log -1')).toMatchObject({ resolution: 'denied', detail: expect.stringContaining('「git -C /other/evil log -1」') })
   })
 
   it('normalizes Kiro MCP tool names (@server/tool, mcp__server__tool, mcp_server_tool) and parses dialect helpers', () => {

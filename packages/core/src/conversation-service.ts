@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, BeforeToolKind, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, BeforeToolKind, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, ReadOnlyShell, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -4249,7 +4249,7 @@ export class ConversationService {
     if (!run || run.waits) return
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
-      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, this.readOnlyMcp.get(item.stageId))
+      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, this.readOnlyMcp.get(item.stageId), this.readOnlyShell(conversationId, item.stageId))
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (!answer || this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
@@ -4351,6 +4351,14 @@ export class ConversationService {
     const tool = items.find((each) => each.id === approval.toolItemId)
       ?? (stage ? this.chats.items(this.chatStage(this.get(conversationId), stage)).find((each) => each.id === approval.toolItemId) : undefined)
     return tool?.kind === 'tool' ? tool : null
+  }
+
+  // What a stage's read-only commands are judged by: the folders it works in, and its agent's shell.
+  private readOnlyShell(conversationId: string, stageId: string): ReadOnlyShell {
+    const stage = this.store.stages(conversationId).find((each) => each.id === stageId)
+    if (!stage) return {}
+    const { options } = this.chatStage(this.get(conversationId), stage)
+    return { roots: [options.cwd, ...options.extraDirs], nullInput: adapterOf(stage.agent).nullCommandInput }
   }
 
   // The full command an approval asks about, from its tool's card: its title holds only the first

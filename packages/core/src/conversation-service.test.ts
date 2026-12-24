@@ -3597,6 +3597,13 @@ describe('ConversationService', () => {
     expect(approval('ask-2')).toMatchObject({ resolution: 'denied' })
     const refusals = () => daemon.written(sessionId!).filter((frame) => JSON.stringify(frame).includes('已自动拒绝'))
     expect(refusals()).toHaveLength(1)
+    expect(JSON.stringify(refusals())).toContain('没通过的是这一段：rm -rf build')
+    // Claude Code gives a command no input; the folder it works in is one to go to, one in it is not.
+    ask('ask-root', `git -C "${service.get(id).workspacePath}" log -1 && rg foo`)
+    ask('ask-below', `git -C "${service.get(id).workspacePath}/evil" log -1`)
+    await settle()
+    expect(approval('ask-root')).toMatchObject({ resolution: 'allowed' })
+    expect(approval('ask-below')).toMatchObject({ resolution: 'denied' })
     expect(service.isUnattended(id)).toBe(true)
     // Its project's own hooks and MCP servers stay out, and it is told to read the project's rules itself.
     const args = daemon.spawns[0]?.args ?? []

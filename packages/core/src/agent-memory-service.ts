@@ -361,6 +361,13 @@ export class AgentMemoryService {
     this.store.dropOutside(conversationId)
   }
 
+  // Whether the conversation has been told text from outside (a page, an issue, a history read):
+  // asked before a learned skill is saved, so the user checks what outside content may have put
+  // into it. A conversation core cannot find has none recorded here.
+  outsideConversation(conversationId: string): boolean {
+    try { return this.holdsOutside(this.deps.chats.get(conversationId)) } catch { return false }
+  }
+
   // ---- the note a conversation's agent was last given (see AgentMemoryNote)
 
   frozenNote(conversationId: string): AgentMemoryNote | null { return this.store.note(conversationId) }

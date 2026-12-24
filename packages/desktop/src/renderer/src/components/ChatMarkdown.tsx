@@ -18,6 +18,7 @@ import { CopyButton } from './CopyButton'
 import { ChatCodeRun, ChatRunnable } from './ChatCodeRun'
 import { ChatBoxDiagram } from './ChatBoxDiagram'
 import { ChatDiagram } from './ChatDiagram'
+import { ChatSkillCard } from './ChatSkillCard'
 import { blockCommand } from '../code-commands'
 import { FILE_MANAGER, showChatFile, useFilePreviewSupported } from '../file-actions'
 import { useChatFiles } from './ChatContextMenu'
@@ -167,6 +168,9 @@ const chatRemarkPlugins = [...remarkPlugins, remarkMathSyntax, remarkChatHtml, r
 // Whether the text is final: a reply still streaming draws no diagram, it would redraw at every delta.
 const ChatSettled = createContext(true)
 
+// The conversation a reply belongs to, so a block it wrote as a skill can be read back and saved.
+const ChatSkillConversation = createContext<string | null>(null)
+
 // Blocks show their own linked images; a paragraph or list item looks only at its inline content.
 const BLOCKS = new Set(['p', 'ul', 'ol', 'pre', 'blockquote', 'table', 'div'])
 
@@ -223,8 +227,17 @@ const components: Components = {
     return reference ? <FileLink reference={reference}>{children}</FileLink> : <code className={className} {...props}>{children}</code>
   },
   pre: ({ node, ...props }) => {
+    const settled = useContext(ChatSettled)
+    const conversationId = useContext(ChatSkillConversation)
+    const learned = useCore((state) => state.rpc?.features.includes('skills-learned') ?? false)
     const { language, source, diagram, boxDiagram } = codeBlockOf(node)
     const command = blockCommand(language, source)
+    // A block tagged skill is a SKILL.md waiting to be learned, and the card is the only way into the library.
+    // Only once the reply is final, and only where a conversation is named to save it to: a block still
+    // streaming would redraw at every delta, and one outside a conversation has nowhere to save it.
+    if (settled && conversationId !== null && learned && language?.toLowerCase() === 'skill') {
+      return <ChatSkillCard source={source} conversationId={conversationId} />
+    }
     if (diagram) return <SettledDiagram source={source} code={<pre className="code__pre" {...props} />} />
     if (boxDiagram) return <SettledBoxDiagram language={language} source={source} code={<pre className="code__pre" {...props} />} />
     return (
@@ -260,6 +273,8 @@ type ChatMarkdownProps = {
   highlight?: boolean
   runnable?: boolean
   visualization?: VisualizationScope
+  // The conversation the reply belongs to, where a block tagged skill can be saved as a skill.
+  conversationId?: string
 }
 
 function sameVisualization(a: VisualizationScope | undefined, b: VisualizationScope | undefined): boolean {
@@ -270,12 +285,13 @@ function sameChatMarkdownProps(prev: ChatMarkdownProps, next: ChatMarkdownProps)
   return prev.text === next.text
     && prev.highlight === next.highlight
     && prev.runnable === next.runnable
+    && prev.conversationId === next.conversationId
     && sameVisualization(prev.visualization, next.visualization)
 }
 
 // A reply still streaming is left uncoloured: it would be highlighted again at every delta.
 // runnable: its shell blocks may be run in the conversation's terminal (see ChatRunScope).
-export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true, runnable = false, visualization }: ChatMarkdownProps) {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true, runnable = false, visualization, conversationId }: ChatMarkdownProps) {
   useLocale((state) => state.language)
   const theme = usePreferences((state) => state.markdownTheme)
   const packs = useMarkdownThemePacks()
@@ -285,9 +301,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true,
     <MarkdownSurface theme={theme} packs={packs}>
       <ChatRunnable.Provider value={runnable}>
         <ChatSettled.Provider value={highlight}>
-          {(visualization ? codexVisualizations(text, !highlight) : [{ kind: 'markdown' as const, text }]).map((part, index) => part.kind === 'visualization' && visualization
-            ? <ChatVisualization key={`${index}:${part.reference.path}`} scope={visualization} reference={part.reference} />
-            : part.kind === 'markdown' ? <Markdown key={index} remarkPlugins={chatRemarkPlugins} rehypePlugins={highlight ? rehypePlugins : streamingRehypePlugins} components={components} urlTransform={transform}>{part.text}</Markdown> : null)}
+          <ChatSkillConversation.Provider value={conversationId ?? null}>
+            {(visualization ? codexVisualizations(text, !highlight) : [{ kind: 'markdown' as const, text }]).map((part, index) => part.kind === 'visualization' && visualization
+              ? <ChatVisualization key={`${index}:${part.reference.path}`} scope={visualization} reference={part.reference} />
+              : part.kind === 'markdown' ? <Markdown key={index} remarkPlugins={chatRemarkPlugins} rehypePlugins={highlight ? rehypePlugins : streamingRehypePlugins} components={components} urlTransform={transform}>{part.text}</Markdown> : null)}
+          </ChatSkillConversation.Provider>
         </ChatSettled.Provider>
       </ChatRunnable.Provider>
     </MarkdownSurface>

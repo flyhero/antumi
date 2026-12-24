@@ -34,6 +34,7 @@ import { panelWindowBounds, panelWindowHash, type PanelKind } from '../shared/pa
 import { PanelBrowserContext, PanelQuote, PanelReceipt } from '../shared/panel-window'
 import { startBrowserHost, type BrowserHost } from './browser/browser-host'
 import { BrowserPartitions } from './browser/browser-partitions'
+import type { AskedPermission, TabPermissionRequest } from './browser/tab-permissions'
 import { WindowSlot } from './browser/window-slot'
 import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPlaces } from './browser/bookmark-import'
 import { defaultBrowserHomepage } from './browser/browser-homepage'
@@ -752,6 +753,38 @@ function confirmLeavePage(): boolean {
   return (window && !window.isDestroyed() ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 0
 }
 
+const TAB_PERMISSION_QUESTIONS = {
+  media: 'Native.permissionMedia',
+  geolocation: 'Native.permissionLocation',
+  notifications: 'Native.permissionNotifications',
+  openExternal: 'Native.permissionOpenApp',
+  'clipboard-read': 'Native.permissionClipboard',
+  fileSystem: 'Native.permissionFiles',
+  'local-network': 'Native.permissionNetwork',
+  'local-network-access': 'Native.permissionNetwork',
+  'loopback-network': 'Native.permissionNetwork',
+  'storage-access': 'Native.permissionCookies',
+  'top-level-storage-access': 'Native.permissionCookies'
+} as const satisfies Record<AskedPermission, NativeKey>
+
+const MEDIA_QUESTIONS = { video: 'Native.permissionCamera', audio: 'Native.permissionMicrophone' } as const satisfies Record<string, NativeKey>
+
+// Chrome's question for a page in a tab the user opened, over the window it is in.
+async function askTabPermission(contents: WebContents, { origin, permission, detail }: TabPermissionRequest): Promise<boolean> {
+  const window = BrowserWindow.fromWebContents(contents) ?? mainWindow
+  const options = {
+    type: 'question' as const,
+    buttons: [uiText('Native.allow'), uiText('Native.block')],
+    defaultId: 1,
+    cancelId: 1,
+    message: uiText(permission === 'media' && (detail === 'video' || detail === 'audio') ? MEDIA_QUESTIONS[detail] : TAB_PERMISSION_QUESTIONS[permission], { site: origin }),
+    // What a page wants of the devices is in the question.
+    ...(detail && permission !== 'media' ? { detail } : {})
+  }
+  const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
+  return response === 0
+}
+
 // Whether to open here a file of another machine's: one that came down in a tab of its, at its asking, or
 // one the user opens from it that may run.
 async function confirmOpenFrom(host: HostKey, path: string, message: 'Native.openDownloadFrom' | 'Native.openCopyFrom', detail: 'Native.openDownloadRisk' | 'Native.openCopyRisk'): Promise<boolean> {
@@ -1192,7 +1225,7 @@ void app.whenReady().then(async () => {
   // Beside the backends: each core is let in as it comes up.
   void (async () => {
     const partitions = await BrowserPartitions.load(join(app.getPath('userData'), 'browser-partitions.json'), await backend.browserOwner())
-    browserHost = await startBrowserHost(slot, antumiPaths().browserHostFile, partitions, confirmLeavePage, (file, host) => confirmOpenFrom(host, file, 'Native.openDownloadFrom', 'Native.openDownloadRisk'), (key) => uiText(key))
+    browserHost = await startBrowserHost(slot, antumiPaths().browserHostFile, partitions, confirmLeavePage, (file, host) => confirmOpenFrom(host, file, 'Native.openDownloadFrom', 'Native.openDownloadRisk'), (key) => uiText(key), askTabPermission)
     backend.useBrowser(browserHost)
   })().catch((error: unknown) => console.error('[antumi] the browser host did not start', error))
   // Left by a version that watched the backend it had switched away from.

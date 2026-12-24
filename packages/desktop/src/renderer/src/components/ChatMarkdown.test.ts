@@ -280,3 +280,53 @@ describe('chat link presentation', () => {
     expect(parseSvgDimensions('<svg></svg>')).toEqual({ width: 800, height: 480 })
   })
 })
+
+describe('skill code blocks', () => {
+  const text = '```skill\n---\nname: notes\ndescription: Takes notes.\n---\nUse it.\n```'
+  const connect = (features: string[]) => {
+    const rpc: RpcConnection = {
+      ...createRpcClient(() => {}),
+      features,
+      close: () => {},
+      closed: new Promise(() => {})
+    }
+    testCore.setState({ rpc })
+  }
+
+  it('gives the card the whole SKILL.md when its own code block uses fewer backticks than the fence around it', () => {
+    // An outer fence longer than any run in the body, as the ask requires, so the ``` a skill writes is part of
+    // the body rather than the end of it.
+    const wrapped = ['````skill', '---', 'name: notes', 'description: Takes notes.', '---', '```bash', 'pnpm test', '```', '````'].join('\n')
+    try {
+      connect(['skills-learned'])
+      const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: wrapped, highlight: true, conversationId: '11111111-1111-4111-8111-111111111111' }))
+      expect(html).toContain('class="chat-skill-card"')
+      expect(html).toContain('>notes</span>')
+      expect(html).toContain('<p class="chat-skill-card-description">Takes notes.</p>')
+      // The body reaches the card whole, its own fence and all; only the outer fence is gone.
+      expect(html).toContain('```bash')
+      expect(html).toContain('pnpm test')
+      expect(html).not.toContain('````')
+    } finally {
+      testCore.setState({ rpc: null })
+    }
+  })
+
+  it('turns a settled skill block into a card in a conversation, and leaves it code elsewhere', () => {
+    try {
+      connect(['skills-learned'])
+      const card = renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: true, conversationId: '11111111-1111-4111-8111-111111111111' }))
+      expect(card).toContain('class="chat-skill-card"')
+      expect(card).toContain('>notes</span>')
+      expect(card).toContain('Use it.')
+      expect(card).not.toContain('class="chat-code"')
+
+      expect(renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: false, conversationId: '11111111-1111-4111-8111-111111111111' }))).not.toContain('chat-skill-card')
+      expect(renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: true }))).not.toContain('chat-skill-card')
+      connect([])
+      expect(renderToStaticMarkup(createElement(ChatMarkdown, { text, highlight: true, conversationId: '11111111-1111-4111-8111-111111111111' }))).not.toContain('chat-skill-card')
+    } finally {
+      testCore.setState({ rpc: null })
+    }
+  })
+})

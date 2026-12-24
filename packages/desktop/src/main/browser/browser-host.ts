@@ -12,6 +12,7 @@ import { HostGate, type TabReach } from './host-gate'
 import { isPageAddress, refusedFromElsewhere } from './own-network'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
+import { askingInUserTabs, guardTabPermissions, type TabPermissionAsk } from './tab-permissions'
 import { TabRegistry, type Tab } from './tabs'
 import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, nextSiteUserAgent, siteUserAgent, type SiteUserAgent, type SiteUserAgents } from './user-agent'
 import { applyViewport, applyViewportScale, deviceOf } from './viewport'
@@ -133,7 +134,8 @@ type MachineTabs = {
 // partitions: the session each machine's tabs live in.
 // confirmLeave: asks the user, there and then, whether to leave a page that asks before it is left.
 // confirmOpen: asks the user whether to open here a file another machine's tab downloaded.
-export async function startBrowserHost(slot: WindowSlot, hostFile: string, partitions: BrowserPartitions, confirmLeave: () => boolean, confirmOpen: (file: string, host: HostKey) => Promise<boolean>, label: BrowserContextMenuLabels): Promise<BrowserHost> {
+// askPermission: asks the user whether a page may use what it asks for (the camera, another app).
+export async function startBrowserHost(slot: WindowSlot, hostFile: string, partitions: BrowserPartitions, confirmLeave: () => boolean, confirmOpen: (file: string, host: HostKey) => Promise<boolean>, label: BrowserContextMenuLabels, askPermission: TabPermissionAsk): Promise<BrowserHost> {
   const machines = new Map<HostKey, MachineTabs>()
   const views = new Map<string, WebContentsView>()
   const captures = new Map<string, BrowserCapture>()
@@ -176,12 +178,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
     return null
   }
   const tabOf = (webContentsId: number) => allTabs().find((tab) => views.get(tab.id)?.webContents.id === webContentsId) ?? null
-  // A popup's download is the tab's that opened it.
-  const downloadTabOf = (webContentsId: number) => tabOf(webContentsId) ?? popups.get(webContentsId)?.tab ?? null
+  // A popup's download, and what it asks for, is the tab's that opened it.
+  const pageTabOf = (webContentsId: number) => tabOf(webContentsId) ?? popups.get(webContentsId)?.tab ?? null
   const onDownload = (_event: Event, item: DownloadItem, contents: WebContents) => {
-    const tab = downloadTabOf(contents.id)
+    const tab = pageTabOf(contents.id)
     if (tab) machineOf(tab.host).downloads.start(item, tab)
   }
+  const askInTab = askingInUserTabs(askPermission, (contents) => pageTabOf(contents.id))
 
   const applyProxy = async (machine: MachineTabs, partition: string) => {
     const { proxy } = machine.at
@@ -221,6 +224,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
     await applyProxy(machine, partition)
     const target = session.fromPartition(partition)
     siteUserAgents(target)
+    guardTabPermissions(target, askInTab)
     target.on('will-download', onDownload)
     return partition
   }
@@ -714,6 +718,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
       const partition = pluginPartition(key, await decide(machine))
       const current = session.fromPartition(partition)
       siteUserAgents(current)
+      guardTabPermissions(current, askInTab)
       const pluginTabs = () => machine.tabs.all().filter((tab) => partitionOfTab.get(tab.id) === partition)
       if (request.action === 'disconnect') {
         for (const controller of pluginRequests.get(partition) ?? []) controller.abort()

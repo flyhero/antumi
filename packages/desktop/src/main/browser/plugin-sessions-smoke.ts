@@ -89,7 +89,7 @@ async function run() {
   const proxyAddress = proxy.address()
   if (!proxyAddress || typeof proxyAddress === 'string') throw new Error('No proxy port')
   const hostFile = path.join(home, 'browser-host.json')
-  const host = await startBrowserHost(new WindowSlot(), hostFile, await BrowserPartitions.load(path.join(home, 'browser-partitions.json'), 'local'), () => true, async () => false, (en) => en)
+  const host = await startBrowserHost(new WindowSlot(), hostFile, await BrowserPartitions.load(path.join(home, 'browser-partitions.json'), 'local'), () => true, async () => false, (en) => en, async () => false)
   await host.connect({ host: 'local', hostId: async () => null, proxy: null, mirror: null })
   const endpoint = await readBrowserHostEndpoint(hostFile)
   if (!endpoint) throw new Error('No browser host endpoint')

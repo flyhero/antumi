@@ -1,0 +1,86 @@
+/* The messages the user sent, as ticks down the middle of the chat's left edge (ChatMessageList). */
+
+/* The list and what lies over it. */
+.chat-list-frame { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.chat-message-list {
+  /* A tick at rest, and how many times that long it gets; the text's own margin is all there is
+     room for until the chat is wider than its column. */
+  --tick: 6px;
+  --tick-peak: 1.6;
+  --tick-inset: 4px;
+  --tick-room: 15px;
+  /* How far it stands out of the chat, into the page's margin. */
+  --tick-outside: 0px;
+  position: absolute;
+  inset: 0 0 0 calc(-1 * var(--tick-outside));
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+/* A conversation's page keeps 20px beside the chat: the ticks stand there, clear of the text. */
+:where(.terminal-view > .terminal-body > .chat-view:first-child) .chat-message-list { --tick-outside: 12px; --tick-peak: 2.7; --tick-room: 24px; }
+@container chat-view (min-width: 900px) {
+  .chat-view:not([data-width]) .chat-message-list,
+  .chat-view[data-width='narrow'] .chat-message-list { --tick-peak: 4.33; --tick-room: 36px; }
+}
+@container chat-view (min-width: 1300px) {
+  .chat-view[data-width='medium'] .chat-message-list { --tick-peak: 4.33; --tick-room: 36px; }
+}
+
+.chat-message-ticks {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: var(--tick-room);
+  max-height: 70%;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+
+.chat-message-tick {
+  flex-shrink: 0;
+  height: 10px;
+  padding: 0 0 0 var(--tick-inset);
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+/* --tick-reach: out toward the pointer. --beat: out with the voice. */
+.chat-message-tick::before {
+  --out: max(var(--tick-reach, 0), var(--beat, 0));
+  --rest: color-mix(in srgb, var(--text-3) 60%, transparent);
+  content: '';
+  display: block;
+  width: var(--tick);
+  height: 2px;
+  background: color-mix(in srgb, var(--text) calc(var(--out) * 100%), var(--rest));
+  transform: scaleX(calc(1 + var(--out) * (var(--tick-peak) - 1)));
+  transform-origin: left;
+  transition: transform 0.14s ease-out, background-color 0.14s ease-out;
+}
+.chat-message-tick[aria-current]::before { --rest: var(--text); }
+.chat-message-tick:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-xs); }
+/* Drawn frame by frame already. */
+.chat-message-ticks[data-dancing] > .chat-message-tick::before { transition: none; }
+
+.chat-message-card {
+  position: absolute;
+  left: calc(var(--tick-room) + 8px);
+  width: min(320px, 100% - var(--tick-room) - 24px);
+  padding: 8px 12px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-float);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--chat-font-small);
+  line-height: 1.6;
+}
+.chat-message-card-title { overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.chat-message-card-reply { display: -webkit-box; overflow: hidden; color: var(--text-muted); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-message-tick::before { transition: none; }
+}

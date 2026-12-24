@@ -82,6 +82,7 @@ function classifyCaptureError(error: unknown): { code: NonNullable<VoiceSessionS
 export class VoiceSessionController {
   private state: VoiceSessionSnapshot = { ...INITIAL_SNAPSHOT }
   private meter: VoiceMeterSnapshot = IDLE_METER
+  private heard: Float32Array | null = null
   private readonly meterListeners = new Set<() => void>()
   private capture: AudioCaptureHandle | null = null
   private vad: VoiceVadSegmenter | null = null
@@ -111,6 +112,9 @@ export class VoiceSessionController {
   }
 
   meterSnapshot = (): VoiceMeterSnapshot => this.meter
+
+  // The sound that came in last, a new array each time; null while nothing is recorded.
+  latestFrame = (): Float32Array | null => this.capture ? this.heard : null
 
   subscribeMeter = (listener: () => void): (() => void) => {
     this.meterListeners.add(listener)
@@ -254,6 +258,7 @@ export class VoiceSessionController {
 
   private handleFrame(sid: number, frame: Float32Array): void {
     if (sid !== this.sessionId || !this.vad || this.stopping) return
+    this.heard = frame
     const step = this.vad.push(frame)
     if (step.segment) {
       if (this.state.interimText) {

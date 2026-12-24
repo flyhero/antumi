@@ -366,6 +366,30 @@ describe('send to a new conversation', () => {
     }
   })
 
+  it('offers to summarize a conversation into a skill only where core learns skills', () => {
+    function InlineMenu(props: ComponentProps<typeof ConversationContextMenu>) {
+      const tree = ConversationContextMenu(props)
+      return isValidElement<{ children?: ReactNode }>(tree) ? createElement('div', null, tree.props.children) : null
+    }
+    const renderMenu = (conversation: Conversation) =>
+      renderToStaticMarkup(createElement(InlineMenu, { conversation, at: { x: 0, y: 0 }, onClose: () => {}, onRename: () => {}, onHandoff: () => {} }))
+
+    connect(['skills-learned'])
+    expect(renderMenu(source)).toContain(t('ConversationActions.summarizeToSkill'))
+    // An archived conversation has no chat left to answer in, and a channel conversation takes its instructions
+    // from the platform rather than from a menu.
+    for (const patch of [{ archivedAt: 2 }, { channel: { channelId: '77777777-7777-4777-8777-777777777777', platform: 'slack' as const, asker: 'u', place: 'c' } }, { helperOf: '55555555-5555-4555-8555-555555555555' }]) {
+      expect(renderMenu({ ...source, ...patch })).not.toContain(t('ConversationActions.summarizeToSkill'))
+    }
+    // A member's words belong to the conversation that owns it, so its skill is asked of the owner and not here.
+    for (const member of [{ parentConversationId: '55555555-5555-4555-8555-555555555555' }, { squadRunId: '55555555-5555-4555-8555-555555555555' }]) {
+      expect(renderMenu({ ...source, ...member })).not.toContain(t('ConversationActions.summarizeToSkill'))
+    }
+    // A core without the feature has nowhere to learn a skill from, so the menu does not offer it.
+    connect([])
+    expect(renderMenu(source)).not.toContain(t('ConversationActions.summarizeToSkill'))
+  })
+
   it('dismisses only the failures captured before continueConversation started, keeping newer workFailures alive', async () => {
     const crashed: Conversation = { ...source, sessionId: null, chat: { turn: 'idle' }, lastExit: { code: 1, at: 55 } }
     const { rpc, sent } = connect(['chat-options'])

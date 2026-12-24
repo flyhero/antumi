@@ -17,6 +17,8 @@ export function SkillActivationDialog({ repo, repos, fallback, onClose, onManage
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const owner = useCore((state) => repo.pluginId === undefined ? null : pluginOwnerName(state.plugins, repo.pluginId))
+  // Words learned from a conversation are named by the skill they hold; a repository by the plugin behind it.
+  const title = repo.source === undefined ? repo.plugin?.name ?? repo.id : repo.skills[0]?.name ?? repo.id
   const [draft, setDraft] = useState<SkillActivation>(() => repo.activation ?? { mode: 'selected', skills: activatedSkillNames(repo, fallback), agents: null })
   const [saving, setSaving] = useState(false)
   const effective = repos.map((each) => each.id === repo.id ? { ...each, activation: draft } : each.activation ? each : { ...each, activation: { mode: 'selected' as const, skills: activatedSkillNames(each, fallback), agents: null } })
@@ -34,8 +36,8 @@ export function SkillActivationDialog({ repo, repos, fallback, onClose, onManage
   }
   return <dialog ref={dialog} className="modal skill-activation-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (!saving) onClose() }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void save() }}>
-      <header className="modal-header"><NamedTitle id={titleId}>{repo.plugin?.name ?? repo.id}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={saving} onClick={onClose}><CloseIcon /></button></header>
-      <p className="settings-note skill-repo-url">{owner === null ? repo.url : t('SkillsSettingsSection.fromPlugin', { name: owner })}</p>
+      <header className="modal-header"><NamedTitle id={titleId}>{title}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={saving} onClick={onClose}><CloseIcon /></button></header>
+      <p className="settings-note skill-repo-url">{repo.source === undefined ? (owner === null ? repo.url : t('SkillsSettingsSection.fromPlugin', { name: owner })) : t('SkillsSettingsSection.fromConversation')}</p>
       <fieldset className="skill-activation-fields" disabled={saving}>
         <SettingsRow label={t('SkillsSettingsSection.activationMode')} control={(labelId) => <Segmented labelId={labelId} value={draft.mode} options={[{ value: 'all', label: t('SkillsSettingsSection.enableAll') }, { value: 'selected', label: t('SkillsSettingsSection.selectSkills') }]} onChange={(mode) => setDraft((current) => ({ ...current, mode, skills: mode === 'selected' && current.mode === 'all' ? usable.map((skill) => skill.name) : current.skills }))} />}/>
         <SettingsRow label={t('SkillsSettingsSection.agentScope')} control={(labelId) => <Segmented labelId={labelId} value={draft.agents === null ? 'all' : 'selected'} options={[{ value: 'all', label: t('SkillsSettingsSection.allCompatibleAgents') }, { value: 'selected', label: t('SkillsSettingsSection.specificAgents') }]} onChange={(scope) => selectAgents(scope === 'all' ? null : [...takers])} />}/>

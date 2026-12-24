@@ -271,7 +271,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
               <BookmarkStar tab={tab} />
               {suggesting && <AddressSuggestions entries={suggestions} picked={picked} onPick={(entry) => navigate(entry.url)} />}
             </div>
-            <BookmarksButton tab={tab} />
+            <BookmarksButton tab={tab} scope={scope} />
             <BrowserDownloadsButton downloads={downloads} />
             <div className="browser-page-actions">
             <ViewportPicker tab={tab} />
@@ -302,7 +302,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
           {downloads.length > 0 && <div className="browser-empty-actions"><BrowserDownloadsButton downloads={downloads} /></div>}
           <p>{t(tabs.length > 0 ? 'BrowserPanel.noPagesInThisChat' : 'BrowserPanel.noTabsOpenYet')}</p>
           <button type="button" className="button" onClick={() => void openUserBrowserTab(scope)}>{t('BrowserPanel.newTab')}</button>
-          <FrequentPages />
+          <FrequentPages scope={scope} />
         </div>
       )}
     </div>

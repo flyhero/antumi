@@ -11,7 +11,6 @@ import type { RemoteBackend, SshBackendProblem } from '../../../desktop/src/shar
 class FakeSession implements RemoteSession {
   problem: SshBackendProblem | null = null
   answer: CoreEndpoint | null
-  version: string | null = null
   stopped = false
   readonly where: RemoteBackend
   constructor(readonly destination: string, readonly allowSharedStorage: boolean, port: number | null) {
@@ -23,9 +22,6 @@ class FakeSession implements RemoteSession {
   }
   async endpoint(): Promise<CoreEndpoint | null> {
     return this.answer
-  }
-  coreVersion(): string | null {
-    return this.version
   }
   files(): null {
     return null
@@ -73,6 +69,9 @@ function chooseServer(home: string, host: string, allowSharedStorage?: boolean):
   )
 }
 
+const on = async (backend: HostBackend) => (await backend.hosts()).filter((host) => host.on).map(({ key }) => key).join()
+const savedIn = (home: string): unknown => JSON.parse(readFileSync(path.join(home, 'servers.json'), 'utf8'))
+
 describe('host backend', () => {
   it('runs this machine\'s backend without a choice', async () => {
     const { backend, startLocal } = harness(tempHome())
@@ -82,16 +81,11 @@ describe('host backend', () => {
 
     expect(backend.remote()).toBeNull()
     expect(await backend.access()).toEqual({ where: null, filesHere: true })
-    expect(await backend.state()).toEqual({
-      wsl: false,
-      ssh: false,
-      chosen: { kind: 'local' },
-      running: 'local',
-      distros: null,
-      problem: null,
-      servers: [],
-      newerBackend: null
-    })
+    expect(await backend.hosts()).toEqual([
+      { key: 'local', location: { kind: 'local' }, name: null, on: true, state: 'up', problem: null, access: { where: null, filesHere: true }, version: null, newer: false, mismatch: 'backend', distro: null }
+    ])
+    // The archives a server takes are not beside this one.
+    expect(await backend.places()).toEqual({ ssh: false, wsl: 'no' })
   })
 
   it('runs the chosen server\'s backend', async () => {
@@ -106,7 +100,7 @@ describe('host backend', () => {
 
     expect(backend.remote()).toEqual({ kind: 'ssh', host: 'server.example' })
     expect(await backend.access()).toEqual({ where: { kind: 'ssh', host: 'server.example' }, filesHere: false })
-    expect((await backend.state()).running).toBe('ssh')
+    expect(await on(backend)).toBe('ssh:server.example')
   })
 
   it('falls back to this machine\'s when the chosen server does not start', async () => {
@@ -121,10 +115,10 @@ describe('host backend', () => {
     expect(session.stopped).toBe(true)
 
     expect(backend.remote()).toBeNull()
-    const state = await backend.state()
-    expect(state.running).toBe('local')
-    expect(state.problem).toEqual({ kind: 'ssh-auth', detail: 'no key' })
-    expect(state.chosen).toEqual({ kind: 'ssh', host: 'server.example' })
+    expect(await backend.hosts()).toMatchObject([
+      { key: 'local', on: true, state: 'up' },
+      { key: 'ssh:server.example', on: false, state: 'failed', problem: { kind: 'ssh-auth', detail: 'no key' } }
+    ])
   })
 
   it('falls back when the chosen server starts but core does not answer', async () => {
@@ -135,7 +129,7 @@ describe('host backend', () => {
 
     expect(await backend.endpoint()).toEqual(localEndpoint)
     expect(session.stopped).toBe(true)
-    expect((await backend.state()).problem).toEqual({ kind: 'start', detail: 'core did not answer' })
+    expect(await backend.hosts()).toMatchObject([{ key: 'local', on: true }, { state: 'failed', problem: { kind: 'start', detail: 'core did not answer' } }])
   })
 
   it('switches to a server live, keeping the choice for the next start', async () => {
@@ -148,7 +142,7 @@ describe('host backend', () => {
 
     expect(await backend.endpoint()).toEqual(endpoint(4100))
     expect(startLocal).toHaveBeenCalledTimes(1)
-    expect((await backend.state()).running).toBe('ssh')
+    expect(await on(backend)).toBe('ssh:server.example')
     expect(JSON.parse(readFileSync(path.join(home, 'backend.json'), 'utf8'))).toEqual({ kind: 'ssh', host: 'server.example' })
   })
 
@@ -164,7 +158,7 @@ describe('host backend', () => {
     expect(session.stopped).toBe(true)
     expect(await backend.endpoint()).toEqual(localEndpoint)
     expect(startLocal).toHaveBeenCalledTimes(1)
-    expect((await backend.state()).running).toBe('local')
+    expect(await on(backend)).toBe('local')
     expect(JSON.parse(readFileSync(path.join(home, 'backend.json'), 'utf8'))).toEqual({ kind: 'local' })
   })
 
@@ -182,10 +176,11 @@ describe('host backend', () => {
     expect(a.stopped).toBe(false)
     expect(b.stopped).toBe(true)
     expect(await backend.endpoint()).toEqual(endpoint(4100))
-    const state = await backend.state()
-    expect(state.running).toBe('ssh')
-    expect(state.chosen).toEqual({ kind: 'ssh', host: 'b.example' })
-    expect(state.problem).toEqual({ kind: 'ssh-unreachable', detail: 'no route' })
+    expect(await backend.hosts()).toMatchObject([
+      { key: 'local', on: false, state: 'off' },
+      { key: 'ssh:b.example', on: false, state: 'failed', problem: { kind: 'ssh-unreachable', detail: 'no route' } },
+      { key: 'ssh:a.example', on: true, state: 'up', problem: null }
+    ])
   })
 
   it('switches from one server to another', async () => {
@@ -202,7 +197,7 @@ describe('host backend', () => {
     expect(b.stopped).toBe(false)
     expect(await backend.endpoint()).toEqual(endpoint(4200))
     expect(backend.remote()).toEqual({ kind: 'ssh', host: 'b.example' })
-    expect((await backend.state()).problem).toBeNull()
+    expect((await backend.hosts()).map(({ problem }) => problem)).toEqual([null, null])
   })
 
   it('publishes the last endpoint while the tunnel is down, not this machine\'s', async () => {
@@ -258,76 +253,72 @@ describe('host backend', () => {
     unwatch()
   })
 
-  it('saves, names and forgets servers, keeping their consent', async () => {
+  it('moves to a server as it is added, and has one host on throughout', async () => {
     const home = tempHome()
-    const { backend } = harness(home)
-
-    expect(await backend.setServerSaved({ host: 'a.example', name: '  Box  ', saved: true })).toEqual([
-      { host: 'a.example', name: 'Box' }
-    ])
-    // A request that names no consent keeps the one it had.
-    expect(await backend.setServerSaved({ host: 'a.example', allowSharedStorage: true, saved: true })).toEqual([
-      { host: 'a.example', name: 'Box', allowSharedStorage: true }
-    ])
-    expect(await backend.setServerSaved({ host: 'b.example', saved: true })).toEqual([
-      { host: 'b.example' },
-      { host: 'a.example', name: 'Box', allowSharedStorage: true }
-    ])
-    expect(await backend.setServerSaved({ host: 'a.example', saved: false })).toEqual([{ host: 'b.example' }])
-    // A name asked again after the server was forgotten is not remembered.
-    expect(await backend.setServerSaved({ host: 'a.example', saved: true })).toEqual([
-      { host: 'a.example' },
-      { host: 'b.example' }
-    ])
-
-    expect((await backend.state()).servers).toEqual([{ host: 'a.example' }, { host: 'b.example' }])
-    expect(JSON.parse(readFileSync(path.join(home, 'servers.json'), 'utf8'))).toEqual([
-      { host: 'a.example' },
-      { host: 'b.example' }
-    ])
-  })
-
-  it('keeps at most twenty servers, newest first', async () => {
-    const { backend } = harness(tempHome())
-
-    for (let index = 0; index < 22; index++) await backend.setServerSaved({ host: `s${index}.example`, saved: true })
-    const servers = await backend.setServerSaved({ host: 's21.example', saved: true })
-
-    expect(servers).toHaveLength(20)
-    expect(servers[0]).toEqual({ host: 's21.example' })
-    expect(servers[19]).toEqual({ host: 's2.example' })
-  })
-
-  it('remembers the consent a chosen server was last given', async () => {
-    const home = tempHome()
-    const session = new FakeSession('a.example', true, 4100)
+    const session = new FakeSession('a.example', false, 4100)
     const { backend } = harness(home, () => session)
 
-    await backend.setServerSaved({ host: 'a.example', allowSharedStorage: true, saved: true })
-    await backend.choose({ kind: 'ssh', host: 'a.example', allowSharedStorage: true })
-    expect(JSON.parse(readFileSync(path.join(home, 'servers.json'), 'utf8'))).toEqual([
-      { host: 'a.example', allowSharedStorage: true }
-    ])
+    expect(await backend.addServer({ host: 'a.example', name: 'Box' })).toBe('done')
+    expect(await on(backend)).toBe('ssh:a.example')
+    expect(savedIn(home)).toEqual([{ host: 'a.example', name: 'Box' }])
+    expect(await backend.setOn('ssh:a.example', false)).toBe('last')
+    expect(await backend.removeServer('ssh:a.example')).toBe('last')
+    expect(await backend.setOn('ssh:never-added', true)).toBe('unavailable')
+    expect(session.stopped).toBe(false)
 
-    // A server the user never kept is not kept by being chosen either.
-    await backend.choose({ kind: 'ssh', host: 'b.example' })
-    expect((await backend.state()).servers).toEqual([{ host: 'a.example', allowSharedStorage: true }])
+    expect(await backend.setOn('local', true)).toBe('done')
+    expect(await on(backend)).toBe('local')
+    expect(session.stopped).toBe(true)
+    expect(await backend.removeServer('ssh:a.example')).toBe('done')
+    expect(savedIn(home)).toEqual([])
   })
 
-  it('names a newer backend on the server', async () => {
+  it('renames a server and keeps its consent, and accepting shared storage tries it again', async () => {
+    const home = tempHome()
+    const { backend } = harness(home, (destination, allowed) => {
+      const session = new FakeSession(destination, allowed, allowed ? 4100 : null)
+      session.problem = allowed ? null : { kind: 'ssh-shared-storage', filesystem: 'lustre' }
+      return session
+    })
+
+    await backend.addServer({ host: 'a.example' })
+    expect(await on(backend)).toBe('local')
+    expect(await backend.editServer({ key: 'ssh:a.example', allowSharedStorage: true })).toBe('done')
+    expect(await on(backend)).toBe('ssh:a.example')
+    await backend.editServer({ key: 'ssh:a.example', name: 'Box' })
+    expect(savedIn(home)).toEqual([{ host: 'a.example', name: 'Box', allowSharedStorage: true }])
+    await backend.editServer({ key: 'ssh:a.example', name: '' })
+    expect(savedIn(home)).toEqual([{ host: 'a.example', allowSharedStorage: true }])
+    expect(await backend.editServer({ key: 'local', name: 'x' })).toBe('unavailable')
+  })
+
+  it('no longer tries a server that did not start once it is removed', async () => {
+    const home = tempHome()
+    chooseServer(home, 'server.example')
+    const { backend } = harness(home)
+
+    expect(await backend.hosts()).toHaveLength(2)
+    expect(await backend.removeServer('ssh:server.example')).toBe('done')
+    expect((await backend.hosts()).map(({ key }) => key)).toEqual(['local'])
+    expect(JSON.parse(readFileSync(path.join(home, 'backend.json'), 'utf8'))).toEqual({ kind: 'local' })
+  })
+
+  it('refuses a twenty-first server rather than dropping one', async () => {
+    const home = tempHome()
+    writeFileSync(path.join(home, 'servers.json'), JSON.stringify(Array.from({ length: 20 }, (_, n) => ({ host: `s${n}.example` }))))
+    const { backend } = harness(home)
+
+    expect(await backend.addServer({ host: 'one-more.example' })).toBe('full')
+    expect(savedIn(home)).toHaveLength(20)
+  })
+
+  it.each([['2.0.0', true], ['1.2.3', false]])('says whether a server\'s backend, %s, is newer', async (version, newer) => {
     const home = tempHome()
     chooseServer(home, 'server.example')
     const session = new FakeSession('server.example', false, 4100)
-    session.version = '2.0.0'
+    session.answer = { ...endpoint(4100), version }
     const { backend } = harness(home, () => session)
-    expect((await backend.state()).newerBackend).toBe('2.0.0')
-
-    const sameHome = tempHome()
-    chooseServer(sameHome, 'server.example')
-    const same = new FakeSession('server.example', false, 4100)
-    same.version = '1.2.3'
-    const older = harness(sameHome, () => same)
-    expect((await older.backend.state()).newerBackend).toBeNull()
+    expect((await backend.hosts()).at(-1)).toMatchObject({ version, newer })
   })
 
   it('stops the session with the backend', async () => {

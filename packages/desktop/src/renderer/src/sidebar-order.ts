@@ -1,9 +1,11 @@
 import { useRef, useState, type DragEvent } from 'react'
 
+import type { HostKey } from '../../shared/backend-location'
 import type { ItemGroup } from './conversation-list-items'
-import type { Preferences } from './preferences'
+import type { HostPreferences } from './host-preferences'
+import type { ProjectPlace } from './merged-projects'
 
-type SidebarOrder = Preferences['conversationSidebarOrder']
+type SidebarOrder = HostPreferences['conversationSidebarOrder']
 type Unsaved = 'first' | 'last'
 type Edge = 'before' | 'after'
 
@@ -74,8 +76,10 @@ export function removeSidebarItem(order: SidebarOrder, id: string): SidebarOrder
   return changed ? { ...order, rows, children } : order
 }
 
-type RowLocation = { scope: string; id: string }
+// host: a project's path may be on two hosts, and nothing is dragged from one to the other.
+type RowLocation = { host: HostKey; scope: string; id: string }
 type DropLocation = RowLocation & { edge: Edge }
+export type OrderPlace = Pick<RowLocation, 'host' | 'scope'>
 
 function dropLocation(event: DragEvent<HTMLElement>, target: RowLocation): DropLocation {
   const { top, height } = event.currentTarget.getBoundingClientRect()
@@ -100,74 +104,99 @@ export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string |
 }
 
 // scope: the saved order the row sits in, when the list is ordered by hand (a child's is its family's).
-export type ProjectDragSource = { id: string; title: string; project: string | null; scope?: string }
+export type ProjectDragSource = { host: HostKey; id: string; title: string; project: string | null; scope?: string }
 
 // A row dropped on another project's group moves to that project; the source project's own manual
 // order keeps its place among its remaining rows (see useSidebarOrderDrag). A projectless row
 // (project null) may move into any project's group.
+// A project on several computers takes a row to where it is on the row's own, and one that is not
+// there refuses it.
 export function useSidebarProjectDrag(onMove: (source: ProjectDragSource, project: string) => void) {
   const source = useRef<ProjectDragSource | null>(null)
-  const [hover, setHover] = useState<string | null>(null)
+  const [hover, setHover] = useState<(ProjectPlace & { refused?: true }) | null>(null)
 
   const finish = () => {
     source.current = null
     setHover(null)
   }
 
-  const match = (project: string) => source.current !== null && source.current.project !== project
+  const match = (places: readonly ProjectPlace[]) => {
+    const dragging = source.current
+    return dragging ? places.find(({ host, project }) => host === dragging.host && project !== dragging.project) : undefined
+  }
+  const refusal = (places: readonly ProjectPlace[]) => {
+    const [first] = places
+    return source.current && first && !places.some(({ host }) => host === source.current?.host) ? { ...first, refused: true as const } : undefined
+  }
+  const over = (at: typeof hover, places: readonly ProjectPlace[]) => places.some(({ host, project }) => at?.host === host && at.project === project)
 
   return {
     start: (item: ProjectDragSource) => { source.current = item },
     finish,
-    target: (project: string) => ({
-      'data-project-drop': hover === project ? 'true' : undefined,
+    target: (places: readonly ProjectPlace[]) => ({
+      'data-project-drop': over(hover, places) && !hover?.refused ? 'true' : undefined,
+      'data-drop-refused': over(hover, places) && hover?.refused ? 'true' : undefined,
       onDragOver: (event: DragEvent<HTMLElement>) => {
-        if (!match(project)) return
-        event.preventDefault()
-        event.dataTransfer.dropEffect = 'move'
-        setHover((previous) => previous === project ? previous : project)
+        const place = match(places)
+        const next = place ?? refusal(places)
+        if (!next) return
+        // Not prevented, the drop is refused by the system too.
+        if (place) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+        }
+        setHover((previous) => over(previous, places) ? previous : next)
       },
       onDragLeave: (event: DragEvent<HTMLElement>) => {
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-        setHover((previous) => previous === project ? null : previous)
+        setHover((previous) => over(previous, places) ? null : previous)
       },
       onDrop: (event: DragEvent<HTMLElement>) => {
         const dragging = source.current
-        if (!dragging || !match(project)) return
+        const place = match(places)
+        if (!dragging || !place) return
         event.preventDefault()
-        onMove(dragging, project)
+        onMove(dragging, place.project)
         finish()
       },
     }),
   }
 }
 
+// `apart`: the same place's orders on other computers, a merged project's rows there or their projects.
+// Each computer keeps an order of its own, so a row of one of those is refused where it says so.
 export function useSidebarOrderDrag(onMove: (source: RowLocation, target: DropLocation) => void) {
   const source = useRef<RowLocation | null>(null)
-  const [hover, setHover] = useState<DropLocation | null>(null)
+  const [hover, setHover] = useState<(RowLocation & { edge: Edge | 'refused' }) | null>(null)
 
   const finish = () => {
     source.current = null
     setHover(null)
   }
 
-  const match = ({ scope, id }: RowLocation) => source.current?.scope === scope && source.current.id !== id
+  const at = ({ host, scope, id }: RowLocation) => hover?.host === host && hover.scope === scope && hover.id === id
+  const match = ({ host, scope, id }: RowLocation) => source.current?.host === host && source.current.scope === scope && source.current.id !== id
+  const refuses = (apart: OrderPlace[]) => apart.some(({ host, scope }) => source.current?.host === host && source.current.scope === scope)
 
   return {
     start: (item: RowLocation) => { source.current = item },
     finish,
-    target: (item: RowLocation) => ({
-      'data-sidebar-drop': hover?.scope === item.scope && hover.id === item.id ? hover.edge : undefined,
+    target: (item: RowLocation, apart: OrderPlace[] = []) => ({
+      'data-sidebar-drop': at(item) && hover?.edge !== 'refused' ? hover?.edge : undefined,
+      'data-drop-refused': at(item) && hover?.edge === 'refused' ? 'true' : undefined,
       onDragOver: (event: DragEvent<HTMLElement>) => {
-        if (!match(item)) return
-        event.preventDefault()
-        event.dataTransfer.dropEffect = 'move'
-        const next = dropLocation(event, item)
-        setHover((previous) => previous?.scope === next.scope && previous.id === next.id && previous.edge === next.edge ? previous : next)
+        const refused = refuses(apart)
+        if (!refused && !match(item)) return
+        if (!refused) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+        }
+        const next = refused ? { ...item, edge: 'refused' as const } : dropLocation(event, item)
+        setHover((previous) => previous?.host === next.host && previous.scope === next.scope && previous.id === next.id && previous.edge === next.edge ? previous : next)
       },
       onDragLeave: (event: DragEvent<HTMLElement>) => {
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-        setHover((previous) => previous?.scope === item.scope && previous.id === item.id ? null : previous)
+        setHover((previous) => previous?.host === item.host && previous.scope === item.scope && previous.id === item.id ? null : previous)
       },
       onDrop: (event: DragEvent<HTMLElement>) => {
         const dragging = source.current

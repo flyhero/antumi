@@ -1,21 +1,50 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import type { WebContents } from 'electron'
+import type { Debugger, WebContents } from 'electron'
 import { WebSocketServer, WebSocket } from 'ws'
 
 export type TabProxy = {
-  // Where Playwright connects (connectOverCDP); the token is in the path, known only to this process.
+  // The WebSocket address Playwright connects to (connectOverCDP). The token in its path is known
+  // only to this process: no HTTP route gives it out.
   endpoint: string
   close(): void
 }
 
+type TabContents = Pick<WebContents, 'id' | 'getTitle' | 'getURL' | 'getUserAgent'> & { debugger: Pick<Debugger, 'isAttached' | 'attach' | 'detach' | 'sendCommand' | 'on' | 'off'> }
 type Frame = { id?: number; method?: string; params?: unknown; sessionId?: string }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Chromium applies Emulation.setDeviceMetricsOverride's scale to CDP pointer coordinates too,
+// so Playwright's CSS-space coordinates need scaling down to match the shrunk view.
+export function scaleCdpInputParams(method: string, params: unknown, scale: number): unknown {
+  if (!(scale > 0 && scale < 1) || !isRecord(params)) return params
+  if (method === 'Input.dispatchMouseEvent' || method === 'Input.dispatchDragEvent') {
+    if (typeof params.x === 'number' && typeof params.y === 'number') {
+      return { ...params, x: params.x * scale, y: params.y * scale }
+    }
+    return params
+  }
+  if (method === 'Input.dispatchTouchEvent' && Array.isArray(params.touchPoints)) {
+    return {
+      ...params,
+      touchPoints: params.touchPoints.map((point) =>
+        isRecord(point) && typeof point.x === 'number' && typeof point.y === 'number'
+          ? { ...point, x: point.x * scale, y: point.y * scale }
+          : point
+      )
+    }
+  }
+  return params
+}
 
 // A CDP endpoint for one tab: Playwright sees a browser holding exactly that page, so it can
 // drive the tab with its own protocol while the app's windows and other tabs stay out of reach.
 // Browser-level methods are answered here; page-level ones go to the tab's debugger, child
 // sessions (a cross-site frame) included. The app itself opens no debugging port.
-export async function startTabProxy(webContents: WebContents): Promise<TabProxy> {
+export async function startTabProxy(webContents: TabContents, inputScale: () => number = () => 1): Promise<TabProxy> {
   const debug = webContents.debugger
   if (!debug.isAttached()) debug.attach('1.3')
   // Playwright takes a page's target to be its main frame, so the id must be Chromium's own.
@@ -69,19 +98,16 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     }
   }
 
-  const server: Server = createServer((request, response) => {
-    if (request.url === '/json/version' || request.url === '/json/version/') {
-      const { port } = addressOf(server)
-      response.setHeader('content-type', 'application/json')
-      response.end(JSON.stringify({ Browser: `Chrome/${process.versions.chrome}`, 'Protocol-Version': '1.3', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/${token}` }))
-      return
-    }
+  // No /json/version, which would hand the token to whoever asks: another user of this machine, or
+  // a page that points a name of its own at 127.0.0.1.
+  const server: Server = createServer((_request, response) => {
     response.statusCode = 404
     response.end()
   })
   const wss = new WebSocketServer({ noServer: true })
   server.on('upgrade', (request, socket, head) => {
-    if (request.url !== `/devtools/browser/${token}`) {
+    // Playwright sends no Origin; a page always does, and names its own site as the Host.
+    if (request.url !== `/devtools/browser/${token}` || request.headers.origin !== undefined || request.headers.host !== `127.0.0.1:${addressOf(server).port}`) {
       socket.destroy()
       return
     }
@@ -101,7 +127,8 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
           browserLevel(id, method)
           return
         }
-        debug.sendCommand(method, params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
+        const forwarded = sessionId === rootSession ? scaleCdpInputParams(method, params ?? {}, inputScale()) : (params ?? {})
+        debug.sendCommand(method, forwarded, sessionId === rootSession ? undefined : sessionId).then(
           (result) => send({ id, sessionId, result }),
           (error: unknown) => send({ id, sessionId, error: { code: -32000, message: error instanceof Error ? error.message : String(error) } })
         )
@@ -117,7 +144,7 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
   })
   let closed = false
   return {
-    endpoint: `http://127.0.0.1:${addressOf(server).port}`,
+    endpoint: `ws://127.0.0.1:${addressOf(server).port}/devtools/browser/${token}`,
     close: () => {
       if (closed) return
       closed = true

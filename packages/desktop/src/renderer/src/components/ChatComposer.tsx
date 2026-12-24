@@ -5,9 +5,10 @@ import { mergeComposerImages } from '../browser-context'
 import { getLanguage, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { hasReadOnlyFence, chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, channelPlatform, isLocked, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
-import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported, useProductHelpEnabled } from '../core-store'
+import { useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported, useProductHelpEnabled, useHostKey, usePerform } from '../core-store'
 import { useComposerFiles } from '../composer-files'
 import { useComposerHistory } from '../composer-history'
 import { agentEntries, antumiEntries, commandQuery, expandPrompt, isAgentCommand, takesArguments, typedProductHelp, typedRunCommand, supportsProductHelp, withProductHelp } from '../chat-commands'
@@ -34,6 +35,7 @@ import { ChatOptionsBar, switchesProvider, type RepairPermission } from './ChatO
 import { RouteBadge } from './RouteBadge'
 import { useComposerHandoff } from './ChatHandoff'
 import { ArrowUpIcon, ArrowDownIcon, ChevronDownIcon, ClockIcon, CloseIcon, EnterIcon, PencilIcon, StopIcon } from './icons'
+import { PluginAddMenuItems, PluginButtons } from './PluginButtons'
 import { SchedulePicker } from './SchedulePicker'
 import { createSchedule } from '../schedules'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft, useQueuedEdits, type ComposerDraft } from '../composer-drafts'
@@ -46,7 +48,10 @@ import { keepChatDelivery, NO_DELIVERIES, useChatDeliveries, withQueuedDeliverie
 import { sendChatDelivery } from '../chat-delivery-send'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
+import { usePromptEnhance } from '../prompt-enhance'
+import { PromptEnhanceButton, PromptEnhanceNotice } from './PromptEnhanceButton'
 import { parenthesized } from '../text-punctuation'
+import { coreOf } from '../hosts'
 
 export function sendsMessage(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('send-message', event.nativeEvent)
@@ -74,6 +79,10 @@ export function steerShortcutMode({ working, editing, canInterruptSend }: {
 
 function takesSuggestion(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('accept-suggestion', event.nativeEvent)
+}
+
+export function suggestionTransaction(state: EditorState, suggestion: string) {
+  return state.update(state.replaceSelection(suggestion), { userEvent: 'input.complete', scrollIntoView: true })
 }
 
 // Images from two sources in order, each once.
@@ -104,6 +113,7 @@ function ScheduleSendButton({ conversationId, text, references, quotes, images, 
   disabledReason: string | null
   onScheduled: () => void
 }) {
+  const host = useHostKey()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const planned = usePlans(conversationId).length > 0
@@ -135,7 +145,7 @@ function ScheduleSendButton({ conversationId, text, references, quotes, images, 
           empty={!planned && draft.trim() === '' && quotes.length === 0 && images.length === 0}
           onSchedule={async (notBefore) => {
             const message = composeMessage(quotes, draft)
-            const run = await createSchedule({ kind: 'conversation', conversationId, text: message.trim(), references: chatReferencesFor(draft, message.trim(), shiftMentions(references, text, draft, null)), ...(images.length ? { images: [...images] } : {}) }, notBefore)
+            const run = await createSchedule(host, { kind: 'conversation', conversationId, text: message.trim(), references: chatReferencesFor(draft, message.trim(), shiftMentions(references, text, draft, null)), ...(images.length ? { images: [...images] } : {}) }, notBefore)
             if (run) onScheduled()
             return run !== null
           }}
@@ -395,6 +405,8 @@ function HistoryComposer({ editing, ...props }: ComposerProps & { editing: Messa
 function ComposerBody({ conversation, state, onSendNow, repairPermission, compact = false, input, editing, hidden = false, dockHidden = false }: ComposerProps & {
   input: ComposerInput; editing?: MessageEdit; hidden?: boolean
 }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const shortcuts = usePreferences((state) => state.panelShortcuts)
   const suggestionKey = useShortcutLabel('accept-suggestion')
   const steerKey = currentShortcutLabel('steer-message', shortcuts)
@@ -466,6 +478,10 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   })
   const { value } = inputHistory
   const { text } = value
+  const enhance = usePromptEnhance({
+    value, setValue, input: editorRef, agent: compact ? null : conversation.agent, modelProvider: conversation.modelProvider ?? null,
+    conversationId: id, quotes, disabled: hidden || inputReadOnly || voice.active
+  })
   const mentionMenu = useChatMentionMenu({
     conversationId: conversation.id, value, setText, setValue, roots: conversation.projectPaths,
     cwd: conversation.workspacePath, agent: conversation.agent, input: editorRef, suppressed: inputHistory.browsing
@@ -545,7 +561,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
     // A plugin's slash command runs the plugin's command on this conversation and sends nothing.
     const plugged = !editing && !startsWithReference ? typedRunCommand(message, commandEntries) : null
     if (plugged) {
-      void runPluginCommand({ pluginId: plugged.pluginId, command: plugged.run, title: plugged.name }, commandArgs({ kind: 'conversation', id }, plugged.args))
+      void runPluginCommand(host, { pluginId: plugged.pluginId, command: plugged.run, title: plugged.name }, commandArgs({ kind: 'conversation', id }, plugged.args))
       if (message === written) {
         inputHistory.reset()
         setText('')
@@ -580,7 +596,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       let prepareSend = surface.prepareSend
       let latestState = state
       let entries = commandEntries
-      const stoppedForSend = !useCore.getState().conversations[id]?.sessionId
+      const stoppedForSend = !coreOf(host).getState().conversations[id]?.sessionId
       const maybeCommand = help === null && quotes.length > 0 && !startsWithReference && commandOf(message) !== null
       const refreshCommands = stoppedForSend && maybeCommand
       // Resuming can change which slash commands the agent offers before it accepts a message.
@@ -634,7 +650,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   // alone, unless the agent cannot take it now, when it waits in the input instead.
   const runPinned = async (command: SavedChatCommand) => {
     if (command.run && command.pluginId) {
-      void runPluginCommand({ pluginId: command.pluginId, command: command.run, title: command.name }, commandArgs({ kind: 'conversation', id }))
+      void runPluginCommand(host, { pluginId: command.pluginId, command: command.run, title: command.name }, commandArgs({ kind: 'conversation', id }))
       return
     }
     const prompt = expandPrompt(command.prompt, '')
@@ -710,7 +726,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   // turn has started again.
   const interruptThenSendQueued = async (ref: string) => {
     await perform((rpc) => rpc.call('conversations.interrupt', { id, settle: true }))
-    if (!useCore.getState().conversations[id]?.sessionId && !await surface.prepareSend(true)) return
+    if (!coreOf(host).getState().conversations[id]?.sessionId && !await surface.prepareSend(true)) return
     sendQueuedNow(ref)
   }
   const editQueued = async (entry: ChatQueued) => {
@@ -784,7 +800,8 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
             : workingPlaceholder({ awaiting: turn === 'awaiting', queueable, steerable, interruptSendable }, { send: currentShortcutLabel('send-message', shortcuts), steer: steerKey, interrupt: currentShortcutLabel('interrupt-turn', shortcuts) }))
         }
         setValue={(next) => {
-          if (suggestion && next.text) setDismissed(suggestion)
+          // Taking it reports here too: only other text puts it away.
+          if (suggestion && next.text && next.text !== suggestion.replace(/\r\n?/g, '\n')) setDismissed(suggestion)
           setValue(next)
         }}
         onPasteCapture={(event) => {
@@ -797,9 +814,9 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
           if (handingOff && (steersMessage(event) || sendsMessage(event))) {
             event.preventDefault()
             void handOff()
-          } else if (suggestion && takesSuggestion(event)) {
+          } else if (suggestion && takesSuggestion(event) && editorRef.current && !editorRef.current.state.readOnly) {
             event.preventDefault()
-            setText(suggestion)
+            editorRef.current.dispatch(suggestionTransaction(editorRef.current.state, suggestion))
           } else if (reusable && sendsToNewConversation(event)) {
             event.preventDefault()
             void sendNew()
@@ -827,9 +844,12 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       </div>}
       {!hidden && <VoicePreviewBar voice={voice} />}
       {!hidden && <VoiceErrorNotice voice={voice} />}
+      {!hidden && <PromptEnhanceNotice enhance={enhance} />}
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
       {!hidden && <div className="chat-options">
-        {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
+        {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined}
+          more={compact || editing ? undefined : (close) => <PluginAddMenuItems target={{ kind: 'conversation', id }} onClose={close} />} />}
+        {!compact && !editing && <PluginButtons place="composer" target={{ kind: 'conversation', id }} side="top" />}
         {!compact && !handoff.target && !optionsBar && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />}
         {/* One route menu for the agent at work and the one taking over, so picking an agent keeps
             it open. Only a handoff under way holds it: a send's busy moment would make it blink. */}
@@ -875,6 +895,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {canInterruptSend && (
           <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.interruptAndSendTooltip', { value1: agentLabel(conversation.agent), keys: steerKey ? parenthesized(steerKey) : '' })} onClick={() => void send(false, written, true)}>{t('ChatComposer.interruptAndSend')}</button>
         )}
+        <PromptEnhanceButton enhance={enhance} />
         <VoiceInputButton voice={voice} />
         {handingOff && !opening ? (
           <button

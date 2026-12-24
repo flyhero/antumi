@@ -1,15 +1,15 @@
 import { t } from '../i18n'
 import { useContext, useState } from 'react'
-import { isPreviewImage, previewLayout, previewRequest, type ChatImage, type ChatItem } from '@antumi/protocol'
+import { isPreviewImage, previewLayout, previewRefused, previewRequest, type ChatImage, type ChatItem } from '@antumi/protocol'
 import { openFileInBrowser } from '../browser-state'
-import { useBrowserSupported } from '../core-store'
+import { useBrowserSupported, useHostKey } from '../core-store'
 import { canRevealFile, revealFile } from '../desktop-bridge'
 import { LocalImageViewer } from './ChatMarkdown'
 import { ChatPaths } from './ChatToolCard'
 import { RefreshIcon } from './icons'
 import { ChatToolIcon } from './ChatToolIcon'
 import { ChatPreviewSet, PreviewPermission, StoredPicture } from './ChatPreviewSet'
-import { previewCanRetry, useAgentPreviews } from '../agent-preview'
+import { useAgentPreviews } from '../agent-preview'
 import { withStoredImages } from '../preview-images'
 import { toolRunStatus } from '../chat-tools'
 
@@ -59,13 +59,14 @@ export function ChatPreviewCard({ conversationId, item }: { conversationId: stri
 // protocol sets the policy), following the app's light or dark scheme; a picture is an image. It
 // reads the file as it stands now, so a later edit shows on refresh.
 function SinglePreview({ conversationId, item, path, title, stored }: { conversationId: string; item: ToolItem; path: string; title: string | null; stored: ChatImage | null }) {
+  const host = useHostKey()
   const browsable = useBrowserSupported() && !isPreviewImage(path)
   const shorten = useContext(ChatPaths)
   const [generation, setGeneration] = useState(0)
   // A page's script may focus a field as it loads, which pulls the chat to the card every time the
   // conversation opens. The frame takes no focus until the pointer first comes over the card.
   const [awake, setAwake] = useState(false)
-  const refused = item.status === 'denied' || (item.status === 'failed' && !previewCanRetry(item.output))
+  const refused = previewRefused(item)
   // The call arrives before it runs, and the file it names may still be on its way (written by a
   // call beside it); the tool checks it is there, so the page loads once the call is done.
   const pending = item.status === 'running'
@@ -80,10 +81,10 @@ function SinglePreview({ conversationId, item, path, title, stored }: { conversa
         <span className="chat-preview-actions">
           <button type="button" className="tool-button" aria-label={t('ChatPreviewCard.reload')} data-tooltip={t('ChatPreviewCard.reload')} data-tooltip-side="top-end" onClick={refresh}><RefreshIcon /></button>
           {browsable && !refused && !pending && access.status === 'ready' && !access.external && (
-            <button type="button" className="link-button" data-tooltip={t('ChatPreviewCard.openAtFullSizeInTheBuiltIn')} data-tooltip-side="top-end" onClick={() => void openFileInBrowser(path, conversationId)}>{t('ChatPreviewCard.openInBrowser')}</button>
+            <button type="button" className="link-button" data-tooltip={t('ChatPreviewCard.openAtFullSizeInTheBuiltIn')} data-tooltip-side="top-end" onClick={() => void openFileInBrowser(host, path, conversationId)}>{t('ChatPreviewCard.openInBrowser')}</button>
           )}
-          {canRevealFile() && (
-            <button type="button" className="link-button" onClick={() => void revealFile([path])}>{t('ChatPreviewCard.showFile')}</button>
+          {canRevealFile(host) && (
+            <button type="button" className="link-button" onClick={() => void revealFile(host, [path])}>{t('ChatPreviewCard.showFile')}</button>
           )}
         </span>
       </div>

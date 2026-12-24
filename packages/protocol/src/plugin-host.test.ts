@@ -44,6 +44,15 @@ describe('plugin manifest declarations', () => {
     expect(parse({ events: ['task.renamed'] }).success).toBe(false)
   })
 
+  it('takes commands as buttons with an icon, and an Antumi without a place drops it unread', () => {
+    const contributes = { commands: [{ id: 'run', title: 'Run', icon: { path: 'M4 4h12' } }], menus: { titlebar: ['run'], composer: ['run'] } }
+    expect(parse(contributes).data?.contributes).toMatchObject(contributes)
+    expect(parse({ ...contributes, menus: { composer: ['other'] } }).success).toBe(false)
+    expect(parse({ ...contributes, commands: [{ id: 'run', title: 'Run', icon: { path: 'url(#x)' } }] }).success).toBe(false)
+    // What this version does with a later place is what one before titlebar does with it.
+    expect(parse({ ...contributes, menus: { task: ['run'], later: ['run'] } }).data?.contributes.menus).toEqual({ task: ['run'] })
+  })
+
   it('refuses a menu naming a command that is not declared', () => {
     expect(parse({ commands: [{ id: 'run', title: 'Run' }], menus: { conversation: ['other'] } }).success).toBe(false)
     expect(parse({ pages: [page], menus: { file: ['run'] } }).success).toBe(false)
@@ -85,6 +94,8 @@ describe('plugin manifest declarations', () => {
     const info = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], pages: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
     expect(PluginInfo.parse(info)).toEqual(info)
     expect(PluginInfo.parse({ ...info, settings: [field({})], commands: [{ id: 'run', title: 'Run' }], menus: { task: ['run'] }, events: ['plugin.installed'], schedules: [{ id: 'a', every: 5 }], settingsMissing: true, hasData: false })).toMatchObject({ settingsMissing: true, hasData: false, menus: { task: ['run'] } })
+    // An icon a newer core takes and this version cannot read.
+    expect(PluginInfo.parse({ ...info, commands: [{ id: 'run', title: 'Run', icon: { shape: 'star' } }] }).commands).toEqual([{ id: 'run', title: 'Run', icon: undefined }])
   })
 })
 

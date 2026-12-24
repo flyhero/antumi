@@ -390,5 +390,10 @@ export async function hasAnyAntigravityCredential(home?: string, backend?: Antig
   return agy !== null && await findOAuthClientTemplate(home) !== null
 }
 export async function clearAntigravityCredentials(home?: string): Promise<void> {
-  await Promise.all([managedFile(home), agyCliTokenFile(home), antigravityMetaFile(home)].map(file => rm(file, { force: true })))
+  // Under the lock, so a sync or an identity read under way does not write one back.
+  await withAntigravityAccountLock(home, async () => {
+    const agy = await readAgyCliCredential(home)
+    if (agy) clearAgyAccessTokenCache(agy.token.refresh_token)
+    await Promise.all([managedFile(home), agyCliTokenFile(home), antigravityMetaFile(home)].map(file => rm(file, { force: true })))
+  })
 }

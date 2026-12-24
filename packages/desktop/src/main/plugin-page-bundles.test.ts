@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_PLUGIN_PAGE_BYTES, type PluginPageFiles } from '@antumi/protocol'
-import { MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_OWNER_BYTES, PluginPageBundles } from './plugin-page-bundles'
+import { MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_OWNER_BYTES, type PluginPageFiles } from '@antumi/protocol'
+import { PluginPageBundles } from './plugin-page-bundles'
 
 const file = (path: string, text: string) => ({ path, base64: Buffer.from(text).toString('base64') })
 const page = (files: PluginPageFiles['files'], entry = 'index.html'): PluginPageFiles => ({ version: '1.0.0', entry, files })
@@ -34,6 +34,19 @@ describe('plugin page bundles', () => {
     const policy = bundles.serve(new Request(url)).headers.get('content-security-policy') ?? ''
     const script = policy.split('; ').find((directive) => directive.startsWith('script-src'))
     expect(script).toBe('script-src antumi-plugin:')
+  })
+
+  it('serves a file viewer\'s files under a policy that reaches nothing', () => {
+    const bundles = new PluginPageBundles()
+    const url = bundles.create(1, { ...page([file('index.html', ''), file('sheet.worker.js', '')]), viewer: true })
+    for (const path of ['index.html', 'sheet.worker.js']) {
+      const response = bundles.serve(new Request(at(url, path)))
+      const policy = response.headers.get('content-security-policy') ?? ''
+      expect(policy).toContain('worker-src blob:')
+      expect(policy).toContain('img-src antumi-plugin: data: blob:;')
+      expect(policy).not.toContain('https:')
+      expect(response.headers.get('cache-control')).toBe('no-store')
+    }
   })
 
   it('answers GET alone, and 404 for unknown files, types and bundles', () => {

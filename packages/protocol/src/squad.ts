@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { ModelProviderId } from './model-provider-id'
-import { AgentProfile, AgentCallWorkspace, AgentCallWorktree, DelegationMode } from './agent-profile'
+import { AgentProfile, AgentCallWorkspace, AgentCallWorktree } from './agent-profile'
 import { AgentKind } from './agent'
-import { agentMode, heldMode } from './agent-permissions'
+import { agentMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
 import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
-import { handedOutMode } from './delegation-policy'
+import { handedOutMode, modeWithin, workingMode } from './delegation-policy'
 import { agentBypassMode, defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
 export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', steer: 'antumi_squad_steer', finish: 'antumi_squad_finish' } as const
@@ -92,6 +92,11 @@ export const SquadWork = z.object({
   changedFiles: z.array(z.string()).optional(),
   changedFilesTruncated: z.boolean().optional(),
   scope: z.array(z.string()).nullable().optional(),
+  // The user handed the failed work it retries to another agent in the same conversation (feature
+  // squad-member-handoff): its start hands the chat over from `from`, with the user's note. A saved
+  // agent's member keeps its skills and MCP servers, but for those the new agent cannot take
+  // (skippedSkills, skippedMcpServers, by name).
+  handoff: z.object({ from: AgentKind, note: z.string().max(10000), skippedSkills: z.array(z.string()).optional(), skippedMcpServers: z.array(z.string()).optional() }).optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -155,9 +160,17 @@ export function squadTeamModes(allowBypass = false): ChatPermissionMode[] {
   return COMMON_PERMISSION_MODES.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && (mode !== 'bypass' || allowBypass))
 }
 
+// Whether a developer may work in this mode, as its agent names it (DeepSeek Harness has its own
+// names): one that edits, and everything allowed only with leave.
+export function squadTakesMode(mode: string, allowBypass = false): boolean {
+  const common = workingMode(mode)
+  return common !== null && (common !== 'bypass' || allowBypass)
+}
+
 // The team's mode where none was named: its widest developer's.
 export function squadTeamMode(memberModes: readonly ChatPermissionMode[]): ChatPermissionMode {
-  return (['bypass', 'auto', 'acceptEdits', 'ask'] as const).find((mode) => memberModes.includes(mode)) ?? 'ask'
+  const common = memberModes.map(workingMode)
+  return (['bypass', 'auto', 'acceptEdits', 'ask'] as const).find((mode) => common.includes(mode)) ?? 'ask'
 }
 
 // A develop member's own mode: the one the user set on the saved agent it is, else the one picked
@@ -168,17 +181,16 @@ export function squadMemberOwnMode(member: Pick<SquadMember, 'permissionMode' | 
 
 // What a develop member works in, the first of: its own mode; the team's (named by a client from
 // before members had modes, or by the conversation that handed the team out); either one as far as
-// its agent goes, never wider. Else the one its agent asks least in, else asking.
+// its agent goes (modeWithin). With neither, the one its agent asks least in, else asking.
 // offered: the modes its agent starts in where it runs, bypass only with leave.
 export function squadMemberMode(member: Pick<SquadMember, 'agent' | 'permissionMode' | 'profile'>, offered: readonly ChatPermissionMode[], team?: ChatPermissionMode | null): ChatPermissionMode {
   for (const mode of [squadMemberOwnMode(member), team]) {
-    const named = DelegationMode.safeParse(mode)
-    if (named.success) {
-      const native = restorePermissionMode(member.agent, named.data)
-      if (offered.includes(native)) return native
-      const held = heldMode({ delegationMode: named.data }, offered)
-      if (held) return held
-    }
+    const common = mode ? workingMode(mode) : null
+    if (!mode || !common) continue
+    const native = restorePermissionMode(member.agent, mode)
+    if (offered.includes(native)) return native
+    const within = modeWithin(common, offered)
+    if (within) return within
   }
   return leastAskingMode(member.agent, offered) ?? (offered.includes('ask') ? 'ask' : defaultStartMode(member.agent, offered))
 }

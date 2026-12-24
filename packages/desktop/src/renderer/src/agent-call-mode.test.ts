@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentCall, AgentProfile, Conversation } from '@antumi/protocol'
 import { callModeText } from './agent-call-mode'
 
-vi.mock('./core-store', () => ({ perform: vi.fn(), useCore: () => undefined }))
+vi.mock('./core-store', () => ({ usePerform: () => vi.fn(), useCore: () => undefined }))
 
 const uuid = (n: number) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`
 const profile = AgentProfile.parse({ id: uuid(1), name: 'Dev', agent: 'claude', capability: 'develop', archivedAt: null, createdAt: 1, updatedAt: 1 })

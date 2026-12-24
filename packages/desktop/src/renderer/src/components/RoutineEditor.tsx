@@ -1,12 +1,20 @@
 import { agentDefaultModelChoice, useProviderCatalog } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
-import { usePreferences } from '../preferences'
+import { useHostPreferences } from '../host-preferences'
+import { hostName } from '../host-links'
+import { createdOn } from '../new-work-host'
+import { moveRoutine, PROFILE, routineDraft, SQUAD, type MovedRoutine, type RoutineDraft } from '../routine-draft'
+import type { HostKey } from '../../../shared/backend-location'
 import { SupportActions } from './ContactAuthor'
 import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { agentDescriptor, agentMode, AgentKind, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineHandoff, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
-import { dismissError, useChatOptionsSupported, useCore } from '../core-store'
+import { useChatOptionsSupported, useCore, useHostKey } from '../core-store'
+import { useHostsToChoose } from '../host-choice'
+import { inShort, useHostPlace } from '../host-place'
+import { useHosts } from '../host-scope'
+import { dismissError, showError, useWindow } from '../window-store'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { isShortcut, useShortcutLabel } from '../keyboard-shortcuts'
@@ -15,10 +23,13 @@ import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentQuotaHint } from './AgentQuota'
 import { ChatAddMenu, ChatImageStrip, useComposerImages } from './ChatImages'
-import { modeLabel } from './ChatOptionsBar'
+import { effortLabel, modeLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
-import { HandoffTargetPicker, handoffIsTeam, handoffValueOf, HANDOFF_START_OPTIONS, PROFILE, SQUAD } from './HandoffTargetPicker'
-import { ProjectPicker } from './ProjectPicker'
+import { ChangedHint, ProjectsHint } from './ChangedHint'
+import { HandoffTargetPicker, handoffIsTeam, HANDOFF_START_OPTIONS } from './HandoffTargetPicker'
+import { EditorAway, useHostAway, useLastReached } from './HostAway'
+import { HostPicker, NamedTitle } from './HostPicker'
+import { ProjectPicker, projectNames } from './ProjectPicker'
 import { useSettingsLink } from './SchedulePicker'
 import { Segmented } from './SettingsControls'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -59,81 +70,78 @@ function scheduleFrom(kind: Kind, time: string, days: readonly number[], every: 
 
 // Makes a routine, or changes one: what to do, which agent in which projects, and when. Runs go
 // unattended in the mode the settings give every scheduled run. A new one may start from a
-// template, or from another routine's fields when it is copied, all to change at will.
-export function RoutineEditor({ routine, seed = null, template = null, onClose }: { routine: Routine | null; seed?: RoutineFields | null; template?: RoutineTemplate | null; onClose: () => void }) {
+// template, or from another routine's fields when it is copied, all to change at will. Set to another
+// host, a new one opens again there with what was `moved`.
+export function RoutineEditor({ routine, seed = null, template = null, moved = null, onMove, onClose }: { routine: Routine | null; seed?: RoutineFields | null; template?: RoutineTemplate | null; moved?: MovedRoutine | null; onMove?: (host: HostKey, moved: MovedRoutine) => void; onClose: () => void }) {
+  const host = useHostKey()
   const submitKey = useShortcutLabel('submit-form')
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleInput = useRef<HTMLInputElement>(null)
   const ids = useId()
-  const error = useCore((s) => s.error)
+  const error = useWindow((s) => s.error)
   const connected = useCore((s) => s.connection === 'connected')
   const mode = useCore((s) => s.chatSettings?.unattendedMode ?? 'acceptEdits')
   const settingsLink = useSettingsLink()
   const rpc = useCore((s) => s.rpc)
-  const optionsSupported = useChatOptionsSupported()
-  const providersSupported = rpc?.features.includes('provider-selection-v2') ?? false
-  const cronSupported = rpc?.features.includes('routine-cron') ?? false
-  const conversationModeSupported = rpc?.features.includes('routine-conversation-mode') ?? false
-  const installed = useInstalledAgents().filter((agent) => agentDescriptor(agent).capabilities.unattended)
+  const away = useHostAway() !== null
+  const features = useLastReached(rpc?.features)
+  const optionsSupported = useLastReached(useChatOptionsSupported())
+  const providersSupported = features?.includes('provider-selection-v2') ?? false
+  const cronSupported = features?.includes('routine-cron') ?? false
+  const conversationModeSupported = features?.includes('routine-conversation-mode') ?? false
+  const installed = useLastReached(useInstalledAgents()).filter((agent) => agentDescriptor(agent).capabilities.unattended)
   // A copy starts from the fields of the routine it came from, without that routine's id or history.
-  const baseline = routine ?? seed
-  const [conversationMode, setConversationMode] = useState<RoutineConversationMode>(baseline?.conversationMode ?? 'new')
-  const [title, setTitle] = useState(baseline?.title ?? template?.title ?? '')
-  const [text, setText] = useState(baseline?.target.text ?? template?.text ?? '')
+  const [start] = useState(() => moved?.draft ?? routineDraft(host, routine ?? seed, template, installed[0] ?? 'auto'))
+  const [conversationMode, setConversationMode] = useState<RoutineConversationMode>(start.conversationMode)
+  const [title, setTitle] = useState(start.title)
+  const [text, setText] = useState(start.text)
   // A routine runs a bare agent, or one of the user's saved agents, which brings its own model.
-  const bare = baseline?.target.kind === 'new' ? baseline.target : null
   const profiles = useCore((s) => s.agentProfiles)
-  const profilesSupported = rpc?.features.includes('routine-profiles') ?? false
+  const profilesSupported = features?.includes('routine-profiles') ?? false
   const runnable = profilesSupported ? Object.values(profiles).filter((each) => checkRoutineProfile(each, { into: 'new' }) === null).sort((a, b) => a.name.localeCompare(b.name)) : []
-  const [profileId, setProfileId] = useState<string | null>(baseline?.target.kind === 'profile' ? baseline.target.profileId : null)
-  const [readOnly, setReadOnly] = useState(baseline?.target.kind === 'profile' && baseline.target.readOnly === true)
+  const [profileId, setProfileId] = useState<string | null>(start.profileId)
+  const [readOnly, setReadOnly] = useState(start.readOnly)
   const profile = runnable.find((each) => each.id === profileId) ?? null
   // Where a saved agent's runs go: a conversation of each run's own, or the agent's home, which
   // works in the agent's projects. Either may only look, which the run's message says.
-  const homes = useAgentHomeSupported()
-  const [into, setInto] = useState<'new' | 'home'>(baseline?.target.kind === 'profile' ? baseline.target.into : 'new')
+  const homes = useLastReached(useAgentHomeSupported())
+  const [into, setInto] = useState<'new' | 'home'>(start.into)
   const home = profile !== null && homes && into === 'home'
   const reads = readOnly
-  const [agent, setAgent] = useState<RoutineAgent>(bare?.agent ?? installed[0] ?? 'auto')
-  const [projectPaths, setProjectPaths] = useState<string[]>(baseline?.target.projectPaths ?? [])
-  const [model, setModel] = useState<string | null>(bare?.model ?? null)
-  const [effort, setEffort] = useState<string | null>(bare?.effort ?? null)
-  // A new routine starts on this device's default provider. A saved one, or a copy of it, keeps
-  // what it was saved with, where none means the agent's own configuration.
-  const [modelProvider, setModelProvider] = useState<string | null>(
-    baseline === null && agent !== 'auto' ? usePreferences.getState().defaultProviders[agent] ?? null : bare?.modelProvider ?? null
-  )
+  const [agent, setAgent] = useState<RoutineAgent>(start.agent)
+  const [projectPaths, setProjectPaths] = useState<string[]>(() => [...start.projectPaths])
+  const [model, setModel] = useState<string | null>(start.model)
+  const [effort, setEffort] = useState<string | null>(start.effort)
+  const [modelProvider, setModelProvider] = useState<string | null>(start.modelProvider)
   const catalog = useProviderCatalog(profileId || agent === 'auto' ? null : agent, modelProvider)
-  const given = baseline?.schedule ?? template?.schedule
-  const [kind, setKind] = useState<Kind>(given?.kind ?? 'daily')
-  const [time, setTime] = useState(given && 'time' in given ? given.time : '09:00')
-  const [days, setDays] = useState<number[]>(given?.kind === 'weekly' ? given.days : [1])
-  const [every, setEvery] = useState(given?.kind === 'hourly' ? given.every : 1)
-  const [minute, setMinute] = useState(given?.kind === 'hourly' ? given.minute ?? 0 : 0)
-  const [expression, setExpression] = useState(given?.kind === 'cron' ? given.expression : '')
+  const [kind, setKind] = useState<Kind>(start.kind)
+  const [time, setTime] = useState(start.time)
+  const [days, setDays] = useState<number[]>(() => [...start.days])
+  const [every, setEvery] = useState(start.every)
+  const [minute, setMinute] = useState(start.minute)
+  const [expression, setExpression] = useState(start.expression)
   const [preview, setPreview] = useState<{ expression: string; rpc: typeof rpc; result: CronPreview | null } | null>(null)
   // What becomes of a run that ends well (feature routine-handoff): its result goes on as a task
   // to a named agent, saved agent or team, started at once or kept for the user.
-  const handoffSupported = rpc?.features.includes('routine-handoff') ?? false
-  const [handoffOn, setHandoffOn] = useState(baseline?.handoff != null)
-  const [handoffTarget, setHandoffTarget] = useState<string | null>(handoffValueOf(baseline?.handoff))
-  const [handoffAutoStart, setHandoffAutoStart] = useState(baseline?.handoff?.kind !== 'squad' && baseline?.handoff?.autoStart !== false)
-  const [handoffInstruction, setHandoffInstruction] = useState(baseline?.handoff?.instruction ?? '')
+  const handoffSupported = features?.includes('routine-handoff') ?? false
+  const [handoffOn, setHandoffOn] = useState(start.handoffOn)
+  const [handoffTarget, setHandoffTarget] = useState<string | null>(start.handoffTarget)
+  const [handoffAutoStart, setHandoffAutoStart] = useState(start.handoffAutoStart)
+  const [handoffInstruction, setHandoffInstruction] = useState(start.handoffInstruction)
   const [busy, setBusy] = useState(false)
-  const attached = useComposerImages()
+  const at = useHostPlace()
+  const attached = useComposerImages(start.images)
   const submitting = useRef(false)
+  const shown = useRef(false)
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
 
   useEffect(() => {
-    // Sizes are not kept with the routine; the strip shows them by their ids alone.
-    if (baseline?.target.images?.length) attached.setImages(baseline.target.images.map((id) => ({ id, width: 0, height: 0 })))
     const element = dialog.current
     if (element && !element.open) element.showModal()
     titleInput.current?.focus()
     dismissError()
     return () => element?.close()
-    // Once, on opening.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const cronExpression = expression.trim()
@@ -175,12 +183,18 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
     : null
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const agentDefault = agent !== 'auto' ? agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog) : undefined
-  const modelId = model ?? agentDefault?.model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
+  // What the change of host is still told of, until each is touched.
+  const [told, setTold] = useState({ projects: true, runner: true, handoff: true })
+  const touch = (part: keyof typeof told) => setTold((current) => current[part] ? { ...current, [part]: false } : current)
+  // A model brought from another host goes once this one's models are in without it.
+  const gone = moved !== null && told.runner && model !== null && model === moved.draft.model && Boolean(catalog?.models.length) && !catalog?.models.some((each) => each.id === model)
+  const chosenModel = gone ? null : model
+  const modelId = chosenModel ?? agentDefault?.model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
   const efforts = catalog?.models.find((each) => each.id === modelId)?.efforts ?? []
   // A saved effort outlives a catalog still on its way, or one that could not be read: the picker
   // offers nothing then, and dropping it would silently change the rule. Once the catalog answers,
   // an effort the model no longer takes is left out.
-  const chosenEffort = effort !== null && (!catalog || efforts.includes(effort)) ? effort : null
+  const chosenEffort = effort !== null && !gone && (!catalog || efforts.includes(effort)) ? effort : null
   const hasPrompt = text.trim() !== '' || attached.images.length > 0
   const validSchedule = kind === 'cron' ? cronSupported && Boolean(cronPreview?.times.length) : kind === 'manual' || next !== null
   // The agent a routine named may have gone since, or become one no routine can run.
@@ -199,7 +213,9 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
     const agent = AgentKind.safeParse(handoffTarget)
     return agent.success ? { kind: 'agent', agent: agent.data, ...base, ...(handoffAutoStart ? {} : { autoStart: false }) } : null
   }
-  const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone && (!handoffOn || handoffTarget !== null)
+  // Whether the model is there is not known until the models are in.
+  const lookingUp = moved !== null && told.runner && model !== null && agent !== 'auto' && optionsSupported && catalog === undefined
+  const canSubmit = connected && !away && !busy && !lookingUp && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone && (!handoffOn || handoffTarget !== null)
 
   async function submit() {
     if (!canSubmit || submitting.current) return
@@ -226,15 +242,46 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
         text: text.trim(),
         ...(attached.images.length ? { images: attached.images.map((image) => image.id) } : {}),
         ...(providersSupported && agent !== 'auto' && modelProvider ? { modelProvider } : {}),
-        ...(agent !== 'auto' && model ? { model } : {}),
+        ...(agent !== 'auto' && chosenModel ? { model: chosenModel } : {}),
         ...(agent !== 'auto' && chosenEffort ? { effort: chosenEffort } : {})
       }
     }
-    const saved = routine ? await updateRoutine(routine.id, fields) : await createRoutine(fields)
+    const saved = routine ? await updateRoutine(host, routine.id, fields) : await createRoutine(host, fields)
     submitting.current = false
     setBusy(false)
-    if (saved) onClose()
+    if (!saved) return
+    if (!routine) createdOn(host)
+    onClose()
   }
+
+  // One saved stays where it is. Those that take routines, and those that cannot say now.
+  const lacking = useHosts((s) => s.rpc !== null && !s.rpc.features.includes('routines')).filter(({ value }) => value).map((each) => each.host)
+  const chooses = useHostsToChoose().filter(({ key }) => !lacking.includes(key)).length > 1 && !routine && onMove !== undefined
+  const providers = useCore((s) => s.modelProviders)
+  const modelLabel = (id: string | null) => id && (catalog?.models.find((each) => each.id === id)?.label ?? id)
+  const runnerWith = (own: string | null) => profile?.name ?? (agent === 'auto' ? AUTO_AGENT_LABEL() : [agentLabel(agent), providers.find(({ id }) => id === modelProvider)?.name ?? own, modelLabel(chosenModel), chosenEffort && effortLabel(chosenEffort)].filter(Boolean).join(' · '))
+  async function setHost(next: HostKey) {
+    if (busy || attached.uploading > 0 || !onMove) return
+    setBusy(true)
+    try {
+      const draft: RoutineDraft = {
+        title, text, images: attached.images, conversationMode, profileId, readOnly, into, agent, projectPaths, modelProvider, model: chosenModel, effort: chosenEffort,
+        kind, time, days, every, minute, expression, handoffOn, handoffTarget, handoffAutoStart, handoffInstruction
+      }
+      const there = await moveRoutine(host, next, draft, runnerWith(null), (missing) => projectNames(host, missing))
+      if (!shown.current) return
+      if (there) onMove(next, there)
+      else showError(t('HostChoice.imagesNotMoved', { host: hostName(next) }))
+    } catch (failure) {
+      if (shown.current) showError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const runnerNow = !moved || !told.runner ? null
+    : moved.runner.changed ? runnerWith(t('ProviderPicker.ownAccount', inShort(at)))
+      : gone ? t('AgentModelPicker.agentDefaultModel')
+        : effort !== null && effort === moved.draft.effort && catalog && chosenEffort === null ? t('HostChoice.defaultEffort') : null
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (!event.repeat && isShortcut('submit-form', event.nativeEvent)) {
@@ -261,9 +308,11 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
     >
       <div className="modal-body">
         <header className="modal-header">
-          <h2 id={`${ids}-heading`}>{routine ? t('RoutineEditor.editRoutine') : t('RoutineEditor.newRoutine')}</h2>
+          {chooses ? <h2 id={`${ids}-heading`}>{t('RoutineEditor.newRoutine')}</h2>
+            : <NamedTitle id={`${ids}-heading`}>{routine ? t('RoutineEditor.editRoutine') : t('RoutineEditor.newRoutine')}</NamedTitle>}
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}>×</button>
         </header>
+        <EditorAway />
 
         <label className="modal-field">
           <span className="modal-label">{tr('RoutineEditor.name', { value1: <span className="modal-optional">{t('RoutineEditor.useTheFirstInstructionLineIfEmpty')}</span> })}</span>
@@ -297,9 +346,10 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
                 ]}
                 disabled={busy}
                 onChange={(value) => {
+                  touch('runner')
                   if (value.startsWith(PROFILE)) { setProfileId(value.slice(PROFILE.length)); return }
                   const picked = RoutineAgent.safeParse(value)
-                  if (picked.success) { setProfileId(null); setAgent(picked.data); setModel(null); setEffort(null); setModelProvider(picked.data === 'auto' ? null : usePreferences.getState().defaultProviders[picked.data] ?? null) }
+                  if (picked.success) { setProfileId(null); setAgent(picked.data); setModel(null); setEffort(null); setModelProvider(picked.data === 'auto' ? null : useHostPreferences.of(host).getState().defaultProviders[picked.data] ?? null) }
                 }}
               />
               {profile?.capability === 'develop' && (
@@ -309,18 +359,21 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
                 <AgentRoutePicker
                   agent={agent}
                   catalog={optionsSupported ? catalog : null}
-                  choice={{ model: model ?? undefined, effort: chosenEffort ?? undefined }}
+                  choice={{ model: chosenModel ?? undefined, effort: chosenEffort ?? undefined }}
                   defaultSelection={agentDefault}
                   modelProvider={modelProvider}
-                  onProvider={providersSupported ? (value) => { setModelProvider(value); setModel(null); setEffort(null) } : undefined}
+                  onProvider={providersSupported ? (value) => { touch('runner'); setModelProvider(value); setModel(null); setEffort(null) } : undefined}
                   disabled={busy}
-                  onChange={(choice) => { setModel(choice.model ?? null); setEffort(choice.effort ?? null) }}
+                  onChange={(choice) => { touch('runner'); setModel(choice.model ?? null); setEffort(choice.effort ?? null) }}
                 />
               )}
               {profile ? !profile.modelProvider && <AgentQuotaHint agent={profile.agent} className="routine-editor-quota" />
                 : !profileId && agent !== 'auto' && !modelProvider && <AgentQuotaHint agent={agent} className="routine-editor-quota" />}
               <span className="chat-dock-spacer" />
-              {!home && <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />}
+              {runnerNow && moved && <ChangedHint now={runnerNow} was={moved.runner.was} />}
+              {chooses && <HostPicker value={host} among={(key) => !lacking.includes(key)} upOnly onChange={(next) => { if (next) void setHost(next) }} label={t('BackendLocation.title')} align="end" disabled={busy || attached.uploading > 0} />}
+              {!home && <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={(paths) => { touch('projects'); setProjectPaths(paths) }} locked={busy} />}
+              {!home && moved && moved.projects !== null && told.projects && <ProjectsHint was={moved.projects} all={projectPaths.length === 0} />}
             </div>
           </div>
           {!profileId && agent === 'auto' && <span className="muted routine-editor-note">{t(conversationMode === 'reuse' ? 'RoutineEditor.pickAgentOnFirstRun' : 'RoutineEditor.useWhicheverAgentHasAvailableQuotaWhenDue')}</span>}
@@ -423,7 +476,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
                   <HandoffTargetPicker
                     value={handoffTarget}
                     disabled={busy}
-                    onChange={(value) => { setHandoffTarget(value); if (handoffIsTeam(value)) setHandoffAutoStart(false) }}
+                    onChange={(value) => { touch('handoff'); setHandoffTarget(value); if (handoffIsTeam(value)) setHandoffAutoStart(false) }}
                   />
                   {!handoffTeam && (
                     <span className="routine-editor-handoff-start">
@@ -455,9 +508,11 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
           </div>
         )}
 
+        {moved && moved.handoff !== null && told.handoff && <ChangedHint now={handoffSupported ? t('HostChoice.later') : t('HostChoice.noHandoff')} was={moved.handoff} />}
+
         {profile && routineReads(profile, { readOnly: reads }) && <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>}
         {run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>
-          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], ...settingsLink })}</p>}
+          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], ...settingsLink })}{moved?.mode && moved.mode !== mode && <> <span className="host-changed" role="status">{t('HostChoice.modeThere', { host: hostName(host), was: UNATTENDED_LABEL[moved.mode] })}</span></>}</p>}
 
         {error && <p className="modal-error" role="alert">{error}<SupportActions error={error} /></p>}
 

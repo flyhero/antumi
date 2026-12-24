@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { Squad, SquadRun, Task, type Conversation } from '@antumi/protocol'
 import { groupActivity, taskItem } from './conversation-list-items'
 import { WorkingSummary } from './components/WorkingSummary'
 import { TaskActivity } from './components/TaskActivity'
 import { conversationActivity, squadStatusLabel, taskActivity, teamStatus } from './work-activity'
+import { renderToStaticMarkup } from './test-host'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const conversation = (n: number, chat: Conversation['chat']): Conversation => ({ id: id(n), title: '', titleLocked: true, agent: 'codex', workspacePath: '/w', projectPaths: ['/w'], managedWorkspace: false, sessionId: 's', createdAt: 0, updatedAt: 0, chat })

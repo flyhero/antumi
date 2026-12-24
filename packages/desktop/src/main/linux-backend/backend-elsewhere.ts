@@ -11,8 +11,8 @@ export type BackendFileRead = { kind: 'file'; real: string; bytes: Buffer } | { 
 export type BackendFilePut = { kind: 'ok'; path: string } | { kind: 'too-large' } | { kind: 'failed'; detail: string }
 
 // Where on the backend's machine what this one puts there goes: what was dropped into the
-// composer, what the built-in browser downloaded.
-export type PutArea = 'drops' | 'downloads'
+// composer, what the built-in browser downloaded, the interface files core there serves to browsers.
+export type PutArea = 'drops' | 'downloads' | 'web-files'
 
 // The backend's files where this machine has no path to them: read and written through the way it
 // reaches that machine.
@@ -42,12 +42,13 @@ export interface BackendElsewhere {
   // Null where this machine opens the backend's files by a path of its own.
   files(): BackendFiles | null
   // The proxy port here whose connections are made from there, for the built-in browser; null
-  // where this machine reaches the backend's network itself.
+  // where this machine reaches the backend's network itself. Rejects where there should be one and it
+  // is not there: taken for null, the browser would go out from this machine in its place.
   socksPort(): Promise<number | null>
-  coreVersion(): string | null
 }
 
 // What the renderer is told: where the backend runs, and whether this machine reaches its files.
-export function backendAccess(elsewhere: BackendElsewhere | null): BackendAccess {
-  return { where: elsewhere?.where ?? null, filesHere: !elsewhere || elsewhere.files() === null }
+// A null `where`, as no session at all, is this machine.
+export function backendAccess(session: { readonly where: RemoteBackend | null; files(): BackendFiles | null } | null): BackendAccess {
+  return { where: session?.where ?? null, filesHere: !session || session.files() === null }
 }

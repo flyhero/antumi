@@ -29,7 +29,7 @@ export function accessView(access: PluginAccess | PluginAccessAdded): AccessView
     ],
     brings: [
       ...(added.code ? [{ id: 'code', text: t('PluginAccess.addedCode') }] : []),
-      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) }))
+      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.tools ? t('PluginAccess.addedTools', { name: server.name }) : server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) }))
     ]
   }
 }
@@ -54,17 +54,19 @@ const KIND_TEXT = {
   mcpServer: 'PluginAccess.kindMcpServer',
   pet: 'PluginAccess.kindPet',
   markdownTheme: 'PluginAccess.kindMarkdownTheme',
-  palette: 'PluginAccess.kindPalette'
+  palette: 'PluginAccess.kindPalette',
+  tool: 'PluginAccess.kindTool'
 } as const satisfies Record<PluginContributionKind, MessageKey>
 
 export type ContributionRow = { id: string; kind: string; name: string; skipped?: string }
 
 // A skill, pet, theme or palette is declared by its package path, which is not what a person calls
-// it. A skill's name is its folder's; `known` supplies the name a pet, theme or palette has when it is there.
+// it; a tool by the name agents call it. A skill's name is its folder's; `known` supplies the name any
+// of them has when it is there.
 export function contributionRows(contributions: readonly PluginContribution[], skipped: readonly PluginSkipped[] = [], known?: (item: PluginContribution) => string | undefined): ContributionRow[] {
   return contributions.map((item) => {
     const why = skipped.find((entry) => entry.kind === item.kind && entry.name === item.name)?.reason
-    const name = item.kind === 'skill' || item.kind === 'pet' || item.kind === 'markdownTheme' || item.kind === 'palette' ? known?.(item) ?? item.name.split('/').filter(Boolean).pop() ?? item.name : item.name
+    const name = item.kind === 'skill' || item.kind === 'pet' || item.kind === 'markdownTheme' || item.kind === 'palette' ? known?.(item) ?? item.name.split('/').filter(Boolean).pop() ?? item.name : item.kind === 'tool' ? known?.(item) ?? item.name : item.name
     return { id: `${item.kind}:${item.name}`, kind: t(KIND_TEXT[item.kind]), name, ...(why !== undefined ? { skipped: why } : {}) }
   })
 }

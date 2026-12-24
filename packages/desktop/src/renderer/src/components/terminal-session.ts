@@ -147,13 +147,15 @@ function createOutputPipeline(term: Pick<Terminal, 'write' | 'reset'>, state: Te
   }
 }
 
-export function attachTerminalSession({ rpc, term, sessionId, sendSize, state = createTerminalSessionState(), scheduler = defaultScheduler }: {
+export function attachTerminalSession({ rpc, term, sessionId, sendSize, state = createTerminalSessionState(), scheduler = defaultScheduler, lost = () => false }: {
   rpc: RpcConnection
   term: Pick<Terminal, 'parser' | 'write' | 'reset'>
   sessionId: string
   sendSize: () => void
   state?: TerminalSessionState
   scheduler?: FrameScheduler
+  // Whether the connection itself is gone, which the window says by other means than a line in here.
+  lost?: () => boolean
 }) {
   let disposed = false
   const replay = quietReplay(term)
@@ -184,7 +186,7 @@ export function attachTerminalSession({ rpc, term, sessionId, sendSize, state = 
       sendSize()
     }
   }).catch((error: unknown) => {
-    if (disposed) return
+    if (disposed || lost()) return
     term.write(t('SessionTerminal.cannotConnectToSession', { value1: error instanceof Error ? error.message : String(error) }))
   })
   return () => {

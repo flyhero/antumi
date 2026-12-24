@@ -65,11 +65,42 @@ describe('startHostServer', () => {
     })
     expect(statusLine).toMatch(/^HTTP\/1\.1 401\b/)
 
-    const client = new WebSocket(browserHostUrl(host))
+    const client = new WebSocket(browserHostUrl({ port: host.port, token: host.admit('local') }))
     await new Promise<void>((resolve, reject) => {
       client.once('open', () => resolve())
       client.once('error', reject)
     })
     client.close()
+  })
+
+  it('ties a socket to the host whose token it came with, until that host is let go of', async () => {
+    const asked: string[] = []
+    const host = await startHostServer({ ...handlers, 'tabs.list': (_params, from) => { asked.push(from); return { tabs: [] } } })
+    server = host
+    const open = (token: string) => new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(browserHostUrl({ port: host.port, token }))
+      socket.once('open', () => resolve(socket))
+      socket.once('error', reject)
+    })
+    const here = host.admit('local')
+    const there = host.admit('ssh:a')
+    expect(host.admit('ssh:a')).toBe(there)
+    expect(there).not.toBe(here)
+    await expect(open('unknown')).rejects.toThrow('401')
+    const a = await open(there)
+    const heard = new Promise<string>((resolve) => a.once('message', (data) => resolve(data.toString())))
+    host.emit('local', { event: 'tabs', tabs: [] })
+    a.send(JSON.stringify({ id: 1, method: 'tabs.list', params: {} }))
+    // The answer is the first it hears: the other host's event did not come.
+    expect(JSON.parse(await heard)).toEqual({ id: 1, result: { tabs: [] } })
+    expect(asked).toEqual(['ssh:a'])
+
+    const closed = new Promise<void>((resolve) => a.once('close', () => resolve()))
+    host.dismiss('ssh:a')
+    await closed
+    await expect(open(there)).rejects.toThrow('401')
+    expect(host.admit('ssh:a')).not.toBe(there)
+    const own = await open(here)
+    own.close()
   })
 })

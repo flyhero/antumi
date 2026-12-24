@@ -2,7 +2,7 @@ import { t } from '../i18n'
 import { useEffect, useState } from 'react'
 import { helperAllowsMode, type AgentKind, type ChatCatalog, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
 import { agentDefaultModelChoice } from '../agent-models'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { helperProvider } from '../helper-conversations'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
 import { effortLabel, modeOptions, modeTone, startModes, useAgentBackend } from './ChatOptionsBar'
@@ -70,6 +70,7 @@ export function HelperModePicker({ agent, offered, mode, disabled = false, onMod
 }
 
 export function HelperStartOptions({ conversation }: { conversation: Conversation }) {
+  const perform = usePerform()
   const providerId = helperProvider(conversation)
   const catalog = useHelperCatalog(conversation.agent, providerId)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)

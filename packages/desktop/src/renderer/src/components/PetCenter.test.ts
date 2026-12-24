@@ -1,5 +1,4 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CodexPetManifest, PetCatalogEntry, PetCommunityEntry, PetMetadata } from '@antumi/protocol'
 import { setLocale } from '../i18n'
@@ -12,6 +11,7 @@ import { PetDetailModal } from './PetDetailModal'
 import { nextPreviewAfterRemove, PetSettings } from './PetSettings'
 import { petSkin } from './PetSprite'
 import { CommunityPetThumb } from './PetThumbnail'
+import { renderToStaticMarkup } from '../test-host'
 
 const codexManifest = CodexPetManifest.parse({
   id: 'rem--l1',

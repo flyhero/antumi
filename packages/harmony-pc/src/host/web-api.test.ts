@@ -1,5 +1,5 @@
 import type { BackendFileRead, BackendFiles } from '../../../desktop/src/main/linux-backend/backend-elsewhere'
-import type { BackendAccess, BackendLocationState, SaveBackendServer, SavedSshServer } from '../../../desktop/src/shared/backend-location'
+import type { BackendAccess, ConnectedHost, HostChange, HostPlaces } from '../../../desktop/src/shared/backend-location'
 import { describe, expect, it, vi } from 'vitest'
 import { createWebApi, type HostBackendApi } from './web-api'
 import type { WebApiRequest } from './static-server'
@@ -7,18 +7,11 @@ import type { WebApiRequest } from './static-server'
 // The backend the routes ask, standing in for the host's: answers preset, calls watched.
 class FakeBackend implements HostBackendApi {
   accessResult: BackendAccess = { where: null, filesHere: true }
-  stateResult: BackendLocationState = {
-    wsl: false,
-    ssh: true,
-    chosen: { kind: 'local' },
-    running: 'local',
-    distros: null,
-    problem: null,
-    servers: [],
-    newerBackend: null
-  }
-  choose = vi.fn(async (): Promise<void> => {})
-  setServerSaved = vi.fn(async (_request: SaveBackendServer): Promise<SavedSshServer[]> => [])
+  hostsResult: ConnectedHost[] = [{ key: 'local', location: { kind: 'local' }, name: null, on: true, state: 'up', problem: null, access: this.accessResult, version: null, newer: false, mismatch: null, distro: null }]
+  setOn = vi.fn(async (): Promise<HostChange> => 'done')
+  addServer = vi.fn(async (): Promise<HostChange> => 'done')
+  editServer = vi.fn(async (): Promise<HostChange> => 'done')
+  removeServer = vi.fn(async (): Promise<HostChange> => 'last')
   read: BackendFileRead = { kind: 'missing' }
   hasFiles = true
 
@@ -26,8 +19,12 @@ class FakeBackend implements HostBackendApi {
     return this.accessResult
   }
 
-  async state(): Promise<BackendLocationState> {
-    return this.stateResult
+  async hosts(): Promise<ConnectedHost[]> {
+    return this.hostsResult
+  }
+
+  async places(): Promise<HostPlaces> {
+    return { ssh: true, wsl: 'no' }
   }
 
   async files(): Promise<BackendFiles | null> {
@@ -55,55 +52,47 @@ describe('web api', () => {
     expect(JSON.parse(String(response?.body))).toEqual(backend.accessResult)
   })
 
-  it('answers the backend state', async () => {
-    const response = await createWebApi(new FakeBackend(), async () => {})(request('GET', '/antumi/backend-location'))
-    expect(response?.status).toBe(200)
-    expect(JSON.parse(String(response?.body))).toMatchObject({ chosen: { kind: 'local' }, running: 'local' })
+  it('answers which hosts there are and where else it can go', async () => {
+    const backend = new FakeBackend()
+    const api = createWebApi(backend, async () => {})
+    const hosts = await api(request('GET', '/antumi/hosts'))
+    expect(hosts?.status).toBe(200)
+    expect(JSON.parse(String(hosts?.body))).toEqual(backend.hostsResult)
+    expect(JSON.parse(String((await api(request('GET', '/antumi/host-places')))?.body))).toEqual({ ssh: true, wsl: 'no' })
   })
 
-  it('switches the backend and publishes the handshake again', async () => {
+  it('makes each change and publishes the handshake again', async () => {
     const backend = new FakeBackend()
     const publish = vi.fn(async (): Promise<unknown> => undefined)
-    const response = await createWebApi(backend, publish)(request('POST', '/antumi/backend-location', '', JSON.stringify({ kind: 'ssh', host: 'server.example' })))
-    expect(response?.status).toBe(200)
-    expect(JSON.parse(String(response?.body))).toBe(true)
-    expect(backend.choose).toHaveBeenCalledWith({ kind: 'ssh', host: 'server.example' })
-    expect(publish).toHaveBeenCalledTimes(1)
+    const api = createWebApi(backend, publish)
+    const post = async (path: string, body: unknown): Promise<unknown> => JSON.parse(String((await api(request('POST', path, '', JSON.stringify(body))))?.body))
+    expect(await post('/antumi/host-on', { host: 'ssh:server.example', on: true })).toBe('done')
+    expect(backend.setOn).toHaveBeenCalledWith('ssh:server.example', true)
+    expect(await post('/antumi/server-add', { host: 'server.example', name: 'Box' })).toBe('done')
+    expect(backend.addServer).toHaveBeenCalledWith({ host: 'server.example', name: 'Box' })
+    expect(await post('/antumi/server-edit', { key: 'ssh:server.example', name: '' })).toBe('done')
+    expect(backend.editServer).toHaveBeenCalledWith({ key: 'ssh:server.example', name: '' })
+    expect(await post('/antumi/server-remove', 'ssh:server.example')).toBe('last')
+    expect(backend.removeServer).toHaveBeenCalledWith('ssh:server.example')
+    expect(publish).toHaveBeenCalledTimes(4)
   })
 
-  it('rejects a switch the schema refuses, without touching the backend', async () => {
+  it('rejects a change the schema refuses, without touching the backend', async () => {
     const backend = new FakeBackend()
     const publish = vi.fn(async (): Promise<unknown> => undefined)
-    for (const body of ['not json', '{"kind":"ssh"}', '{"kind":"nope"}']) {
-      const response = await createWebApi(backend, publish)(request('POST', '/antumi/backend-location', '', body))
+    for (const [path, body] of [['/antumi/host-on', 'not json'], ['/antumi/host-on', '{"host":"ssh:-o","on":true}'], ['/antumi/server-add', '{"host":"two words"}'], ['/antumi/server-remove', '"nope"']] as const) {
+      const response = await createWebApi(backend, publish)(request('POST', path, '', body))
       expect(response?.status).toBe(400)
     }
-    expect(backend.choose).not.toHaveBeenCalled()
-    expect(publish).not.toHaveBeenCalled()
+    for (const call of [backend.setOn, backend.addServer, backend.removeServer, publish]) expect(call).not.toHaveBeenCalled()
   })
 
-  it('answers false when the switch fails, not an error', async () => {
+  it('answers that a change failed, not an error', async () => {
     const backend = new FakeBackend()
-    backend.choose = vi.fn(async (): Promise<void> => {
-      throw new Error('cannot')
-    })
-    const response = await createWebApi(backend, async () => {})(request('POST', '/antumi/backend-location', '', JSON.stringify({ kind: 'local' })))
+    backend.setOn = vi.fn(async (): Promise<HostChange> => { throw new Error('cannot') })
+    const response = await createWebApi(backend, async () => {})(request('POST', '/antumi/host-on', '', '{"host":"local","on":true}'))
     expect(response?.status).toBe(200)
-    expect(JSON.parse(String(response?.body))).toBe(false)
-  })
-
-  it('keeps and forgets servers without touching the running backend', async () => {
-    const backend = new FakeBackend()
-    backend.setServerSaved = vi.fn(async (): Promise<SavedSshServer[]> => [{ host: 'server.example' }])
-    const response = await createWebApi(backend, async () => {})(request('POST', '/antumi/backend-servers', '', JSON.stringify({ host: 'server.example', saved: true })))
-    expect(response?.status).toBe(200)
-    expect(JSON.parse(String(response?.body))).toEqual([{ host: 'server.example' }])
-    expect(backend.setServerSaved).toHaveBeenCalledWith({ host: 'server.example', saved: true })
-  })
-
-  it('rejects an unparsable server save', async () => {
-    const response = await createWebApi(new FakeBackend(), async () => {})(request('POST', '/antumi/backend-servers', '', 'not json'))
-    expect(response?.status).toBe(400)
+    expect(JSON.parse(String(response?.body))).toBe('failed')
   })
 
   it('serves a preview of the backend\'s machine with the preview\'s headers', async () => {

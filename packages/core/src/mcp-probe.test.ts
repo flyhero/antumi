@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { probeMcpServer } from './mcp-probe'
 
 // A server that answers as an MCP server does, and says on stderr which token it was given.
@@ -16,12 +16,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `
 
 let http: Server | null = null
-afterEach(() => { http?.close(); http = null })
+afterEach(() => { http?.close(); http = null; vi.unstubAllEnvs() })
 
 describe('probing an MCP server', () => {
   it('starts a command with its env and lists every page of its tools', async () => {
     const probe = await probeMcpServer({ name: 'docs', transport: { type: 'stdio', command: process.execPath, args: ['-e', SERVER], cwd: null, env: { TOKEN: 'abc' } } }, () => 1)
     expect(probe).toEqual({ ok: true, tools: [{ name: 'search', description: 'Searches the docs' }, { name: 'read', description: '' }], error: null, stderr: 'token abc', at: 1 })
+  })
+
+  it('starts a plugin\'s script without the environment of the app', async () => {
+    vi.stubEnv('TOKEN', 'user-secret')
+    const server = { name: 'docs', transport: { type: 'stdio' as const, command: process.execPath, args: ['-e', SERVER], cwd: null, env: {} } }
+    expect(await probeMcpServer({ ...server, pluginId: 'acme.docs' })).toMatchObject({ ok: true, stderr: 'token undefined' })
+    expect(await probeMcpServer(server)).toMatchObject({ ok: true, stderr: 'token user-secret' })
   })
 
   it('says why a command could not be reached, with what it printed', async () => {
@@ -48,7 +55,7 @@ describe('probing an MCP server', () => {
     await new Promise<void>((resolve) => http?.listen(0, '127.0.0.1', resolve))
     const address = http.address()
     const url = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/mcp`
-    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: { authorization: 'Bearer t' } } })).toMatchObject({ ok: true, tools: [{ name: 'fetch' }] })
-    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: {} } })).toMatchObject({ ok: false, error: '初始化失败：HTTP 401：no token' })
+    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: { authorization: 'Bearer t' }, auth: null } })).toMatchObject({ ok: true, tools: [{ name: 'fetch' }] })
+    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: {}, auth: null } })).toMatchObject({ ok: false, error: '初始化失败：HTTP 401：no token' })
   })
 })

@@ -1,26 +1,30 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentPreviewRef } from '@antumi/protocol'
+import type { HostKey } from '../shared/backend-location'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
+
+// host: whose conversation it is, and so whose core reads the page's files.
+type AgentPreview = AgentPreviewRef & { host: HostKey }
 
 // A distinct origin lets each sandbox load only assets checked against its own conversation.
 export class AgentPreviewPages {
-  private readonly pages = new Map<string, AgentPreviewRef & { owner: number }>()
+  private readonly pages = new Map<string, AgentPreview & { owner: number }>()
 
-  create(owner: number, reference: AgentPreviewRef): string {
-    const host = randomUUID()
-    this.pages.set(host, { ...reference, owner })
-    return host
+  create(owner: number, host: HostKey, reference: AgentPreviewRef): string {
+    const id = randomUUID()
+    this.pages.set(id, { ...reference, host, owner })
+    return id
   }
 
-  remove(owner: number, host?: string): void {
-    if (host !== undefined) {
-      if (this.pages.get(host)?.owner === owner) this.pages.delete(host)
+  remove(owner: number, id?: string): void {
+    if (id !== undefined) {
+      if (this.pages.get(id)?.owner === owner) this.pages.delete(id)
       return
     }
     for (const [key, page] of this.pages) if (page.owner === owner) this.pages.delete(key)
   }
 
-  async serve(request: Request, read: (reference: AgentPreviewRef, resource: string, origin: string) => Promise<Response>): Promise<Response> {
+  async serve(request: Request, read: (page: AgentPreview, resource: string, origin: string) => Promise<Response>): Promise<Response> {
     try {
       const url = new URL(request.url)
       const page = this.pages.get(url.hostname)

@@ -1,9 +1,13 @@
 import { localized, t } from './i18n'
+import { useEffect } from 'react'
 import { create } from 'zustand'
-import { checkDiscussionProfile, researchRound, reviewRound, type AgentKind, type AgentProfile, type Discussion, type DiscussionAction, type DiscussionAttachmentInput, type DiscussionCreate, type DiscussionFormat, type DiscussionMemberFields, type DiscussionMemberStatus, type DiscussionPost, type DiscussionPreset, type DiscussionPresetFields, type DiscussionState } from '@antumi/protocol'
+import { checkDiscussionProfile, MAX_DISCUSSION_MEMBER_NAME, mergePosts, researchRound, reviewRound, type AgentKind, type AgentProfile, type Discussion, type DiscussionAction, type DiscussionAttachmentInput, type DiscussionCreate, type DiscussionFormat, type DiscussionMemberFields, type DiscussionMemberStatus, type DiscussionPost, type DiscussionPreset, type DiscussionPresetFields, type DiscussionState, type RpcConnection } from '@antumi/protocol'
 import { perform, useCore } from './core-store'
+import { useOutOfReach } from './host-links'
 import type { FormatChoice } from './discussion-formats'
 import { agentLabel } from './labels'
+import { coreOf, hostOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 // Each open group chat's posts, by discussion id: fetched when its page opens, kept up by
 // discussions.posts after. A discussion not fetched yet has no entry, so a post or two arriving
@@ -18,37 +22,48 @@ export function receiveDiscussionPosts(discussionId: string, posts: readonly Dis
   })
 }
 
-// Newer revisions replace older ones by id; the list stays in sequence order.
-export function mergePosts(known: readonly DiscussionPost[], incoming: readonly DiscussionPost[]): DiscussionPost[] {
-  const byId = new Map(known.map((post) => [post.id, post]))
-  for (const post of incoming) {
-    const held = byId.get(post.id)
-    if (!held || held.updatedAt <= post.updatedAt) byId.set(post.id, post)
-  }
-  return [...byId.values()].sort((a, b) => a.sequence - b.sequence)
-}
-
 export function forgetDiscussionPosts(discussionId: string): void {
+  readOver.delete(discussionId)
   useDiscussionPosts.setState((all) => {
     const { [discussionId]: _gone, ...rest } = all
     return rest
   }, true)
 }
 
+// The connection each one's posts were read over. What was posted while there was none is only in what
+// the next one answers.
+const readOver = new Map<string, RpcConnection>()
+
 export async function loadDiscussionPosts(discussionId: string): Promise<void> {
-  const posts = await perform((rpc) => rpc.call('discussions.posts', { id: discussionId }))
+  const host = hostOf(discussionId)
+  const posts = await perform(host, async (rpc) => {
+    const read = await rpc.call('discussions.posts', { id: discussionId })
+    readOver.set(discussionId, rpc)
+    return read
+  })
   // What arrived while asking is newer than the answer, or the same.
   if (posts) useDiscussionPosts.setState((all) => ({ ...all, [discussionId]: mergePosts(posts, all[discussionId] ?? []) }))
 }
 
-export function createDiscussion(fields: DiscussionCreate): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.create', fields))
+// An open group chat's posts, read anew on each connection; out of reach there is nothing to ask.
+export function useOpenDiscussionPosts(discussionId: string): DiscussionPost[] | undefined {
+  const posts = useDiscussionPosts((all) => all[discussionId])
+  const rpc = useCore((s) => s.rpc)
+  const outOfReach = useOutOfReach() !== null
+  useEffect(() => {
+    if (rpc ? !posts || readOver.get(discussionId) !== rpc : !posts && !outOfReach) void loadDiscussionPosts(discussionId)
+  }, [discussionId, posts, rpc, outOfReach])
+  return posts
 }
 
-export async function saveDiscussionPreset(fields: DiscussionPresetFields, id?: string): Promise<DiscussionPreset | null> {
-  const preset = await perform((rpc) => rpc.call('discussionPresets.save', { ...fields, ...(id ? { id } : {}) }))
+export function createDiscussion(host: HostKey, fields: DiscussionCreate): Promise<Discussion | null> {
+  return perform(host, (rpc) => rpc.call('discussions.create', fields))
+}
+
+export async function saveDiscussionPreset(host: HostKey, fields: DiscussionPresetFields, id?: string): Promise<DiscussionPreset | null> {
+  const preset = await perform(host, (rpc) => rpc.call('discussionPresets.save', { ...fields, ...(id ? { id } : {}) }))
   if (preset) {
-    useCore.setState((state) => ({
+    coreOf(host).setState((state) => ({
       discussionPresets: [preset, ...state.discussionPresets.filter((item) => item.id !== preset.id)]
     }))
   }
@@ -56,19 +71,20 @@ export async function saveDiscussionPreset(fields: DiscussionPresetFields, id?: 
 }
 
 export async function saveDiscussionPresetFromDiscussion(discussionId: string, name: string, description = ''): Promise<DiscussionPreset | null> {
-  const preset = await perform((rpc) => rpc.call('discussionPresets.saveFromDiscussion', { discussionId, name, description }))
+  const host = hostOf(discussionId)
+  const preset = await perform(host, (rpc) => rpc.call('discussionPresets.saveFromDiscussion', { discussionId, name, description }))
   if (preset) {
-    useCore.setState((state) => ({
+    coreOf(host).setState((state) => ({
       discussionPresets: [preset, ...state.discussionPresets.filter((item) => item.id !== preset.id)]
     }))
   }
   return preset
 }
 
-export async function deleteDiscussionPreset(id: string): Promise<{ ok: true } | null> {
-  const result = await perform((rpc) => rpc.call('discussionPresets.delete', { id }))
+export async function deleteDiscussionPreset(host: HostKey, id: string): Promise<{ ok: true } | null> {
+  const result = await perform(host, (rpc) => rpc.call('discussionPresets.delete', { id }))
   if (result) {
-    useCore.setState((state) => ({
+    coreOf(host).setState((state) => ({
       discussionPresets: state.discussionPresets.filter((item) => item.id !== id)
     }))
   }
@@ -146,43 +162,53 @@ export function memberProfileUnavailable(member: DiscussionMemberDraft, profiles
 }
 
 export function addDiscussionMember(id: string, member: DiscussionMemberFields): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.addMember', { id, member }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.addMember', { id, member }))
 }
 
 export function removeDiscussionMember(id: string, memberId: string): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.removeMember', { id, memberId }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.removeMember', { id, memberId }))
 }
 
 export function setDiscussionProjects(id: string, projectPaths: readonly string[]): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.setProjects', { id, projectPaths: [...projectPaths] }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.setProjects', { id, projectPaths: [...projectPaths] }))
 }
 
 export function postToDiscussion(id: string, text: string, mentions: readonly string[], attachments: DiscussionAttachmentInput = {}): Promise<DiscussionPost | null> {
-  return perform((rpc) => rpc.call('discussions.post', { id, text, mentions: [...mentions], ...attachments }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.post', { id, text, mentions: [...mentions], ...attachments }))
 }
 
 export function newDiscussionTopic(id: string, text: string, attachments: DiscussionAttachmentInput = {}): Promise<DiscussionPost | null> {
-  return perform((rpc) => rpc.call('discussions.newTopic', { id, text, ...attachments }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.newTopic', { id, text, ...attachments }))
 }
 
 export function controlDiscussion(id: string, action: DiscussionAction): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.control', { id, action }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.control', { id, action }))
 }
 
 export function renameDiscussion(id: string, title: string): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.rename', { id, title }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.rename', { id, title }))
 }
 
 export function setDiscussionPinned(id: string, pinned: boolean): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.setPinned', { id, pinned }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.setPinned', { id, pinned }))
 }
 
 export function archiveDiscussion(id: string, archived: boolean): Promise<Discussion | null> {
-  return perform((rpc) => rpc.call('discussions.setArchived', { id, archived }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.setArchived', { id, archived }))
 }
 
 export function deleteDiscussion(id: string): Promise<{ ok: true } | null> {
-  return perform((rpc) => rpc.call('discussions.delete', { id }))
+  const host = hostOf(id)
+  return perform(host, (rpc) => rpc.call('discussions.delete', { id }))
 }
 
 export const DISCUSSION_STATE_LABEL: Record<DiscussionState, string> = localized(() => ({
@@ -232,41 +258,23 @@ function researchProgress(discussion: Pick<Discussion, 'state' | 'step' | 'round
 }
 
 // A member's name until the user gives it one: its agent, and the model where one is picked.
+// A model id too long for a name keeps its end, which tells models of one provider apart.
 export function defaultMemberName(agent: AgentKind, model: string | null): string {
-  return model ? `${agentLabel(agent)} · ${model}` : agentLabel(agent)
+  if (!model) return agentLabel(agent)
+  const lead = `${agentLabel(agent)} · `
+  const room = MAX_DISCUSSION_MEMBER_NAME - lead.length
+  return `${lead}${model.length > room ? `…${model.slice(1 - room)}` : model}`
 }
 
-// Names every member at once: each answers now, rather than all in the next round as an unnamed post does.
-export const EVERYONE = '所有人'
-
-// The names the composer's @ picks members by, longest first so a name that starts another wins.
-export function mentionedMembers(text: string, members: readonly Pick<Discussion['members'][number], 'id' | 'name'>[]): string[] {
-  if (text.includes(`@${EVERYONE}`) || /@everyone\b/i.test(text)) return members.map((member) => member.id)
-  const sorted = [...members].sort((a, b) => b.name.length - a.name.length)
-  const found = new Set<string>()
-  let rest = text
-  for (const member of sorted) {
-    const tag = `@${member.name}`
-    if (rest.includes(tag)) {
-      found.add(member.id)
-      rest = rest.split(tag).join(' ')
-    }
+// The name itself, or numbered where the group already has a member by it.
+export function freeMemberName(base: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((name) => name.toLowerCase()))
+  let name = base
+  for (let n = 2; used.has(name.toLowerCase()); n++) {
+    const number = ` ${n}`
+    name = `${base.slice(0, MAX_DISCUSSION_MEMBER_NAME - number.length)}${number}`
   }
-  return members.filter((member) => found.has(member.id)).map((member) => member.id)
+  return name
 }
 
-// The @ being typed at the caret: where it starts and what follows it, while that is one word.
-export function mentionQuery(text: string, caret: number): { start: number; query: string } | null {
-  const before = text.slice(0, caret)
-  const at = before.lastIndexOf('@')
-  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1] ?? ''))) return null
-  const query = before.slice(at + 1)
-  return /\s/.test(query) ? null : { start: at, query }
-}
-
-// What the @ list offers for a query: everyone first, then the members whose names hold it.
-export function mentionChoices<M extends Pick<Discussion['members'][number], 'name'>>(members: readonly M[], query: string): Array<M | typeof EVERYONE> {
-  const needle = query.toLowerCase()
-  const choices: Array<M | typeof EVERYONE> = (EVERYONE.includes(needle) || 'everyone'.includes(needle)) ? [EVERYONE] : []
-  return [...choices, ...members.filter((member) => member.name.toLowerCase().includes(needle))]
-}
+export { EVERYONE, mentionChoices, mentionedMembers, mentionQuery, mergePosts } from '@antumi/protocol'

@@ -391,13 +391,13 @@ describe('ZCode over its app-server', () => {
     expect(started({ mode: 'build', planEnabled: false }, { provider: 'antumi-glm', model: 'glm-5.3', mode: 'build', planEnabled: false }).ready()).toBe(true)
     const elsewhere = started({ provider: 'zai', model: 'glm-5.3', mode: 'build', planEnabled: false })
     expect(elsewhere.ready()).toBe(false)
-    expect(elsewhere.failure()).toMatch(/没有用上服务商的模型 antumi-glm\/glm-5.3（现在是 zai\/glm-5.3）/)
+    expect(elsewhere.failure()).toMatch(/没有用上模型服务商的模型 antumi-glm\/glm-5.3（现在是 zai\/glm-5.3）/)
     const none = started({ mode: 'build', planEnabled: false })
     expect(none.failure()).toMatch(/现在是 无/)
     // Another of the provider's models than the one chosen will not do either.
     const two = { ...onProvider, providerModels: [...providerModels, { ...providerModels[0]!, id: 'antumi-glm/glm-5.3-flash', isDefault: false }], preferred: { model: 'antumi-glm/glm-5.3-flash' } }
     const onDefault = { provider: 'antumi-glm', model: 'glm-5.3', mode: 'build', planEnabled: false }
-    expect(started(onDefault, onDefault, two).failure()).toMatch(/没有用上服务商的模型 antumi-glm\/glm-5.3-flash（现在是 antumi-glm\/glm-5.3）/)
+    expect(started(onDefault, onDefault, two).failure()).toMatch(/没有用上模型服务商的模型 antumi-glm\/glm-5.3-flash（现在是 antumi-glm\/glm-5.3）/)
     expect(started(onDefault, { ...onDefault, model: 'glm-5.3-flash' }, two).ready()).toBe(true)
   })
 

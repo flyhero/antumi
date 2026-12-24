@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultIslandMode, islandDisplay, notchSize, POPUP_WIDTH, popupArea, popupBounds } from './popup-placement'
+import { defaultIslandMode, islandDisplay, notchSize, POPUP_WIDTH, popupArea, popupBounds, popupMaxHeight } from './popup-placement'
 
 describe('popupBounds', () => {
   it('centres the card at the top of the usable area', () => {
@@ -20,6 +20,12 @@ describe('popupBounds', () => {
 
   it('sits flush with the top edge without a gap', () => {
     expect(popupBounds({ x: 0, y: 0, width: 1512, height: 982 }, 300, 0).y).toBe(0)
+  })
+
+  it('caps the card at the height the page is told to fit within', () => {
+    const area = { x: 0, y: 0, width: 1000, height: 600 }
+    expect(popupMaxHeight(area)).toBe(480)
+    expect(popupBounds(area, 2000).height).toBe(popupMaxHeight(area))
   })
 })
 

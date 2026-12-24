@@ -1,21 +1,27 @@
 import { t } from '../i18n'
-import { setInboxOpen, useCore } from '../core-store'
-import { hasFreshIssues, useInboxSeen } from '../inbox-news'
+import { setInboxOpen } from '../core-store'
+import { useEachHost, useHosts } from '../host-scope'
+import { useWindow } from '../window-store'
+import { useHostPreferences, type HostPreferences } from '../host-preferences'
+import { hasFreshIssues } from '../inbox-news'
 import { CountBadge } from './CountBadge'
 import { InboxIcon } from './icons'
 import { inboxLocked } from '../sidebar-entries'
+
+const inboxSeen = (state: HostPreferences) => state.inboxSeen
 
 // The way to the inbox, at the top of the sidebar beside the overview: an issue may become a task
 // or be looked into in a conversation, so it belongs to neither list. Always there once a plugin
 // brings a source (before it is signed in, the inbox says how). A failed sync shows in place of
 // the count; issues the user has not looked over yet fill it in.
 export function InboxEntry() {
-  const open = useCore((s) => s.inboxOpen)
-  const inboxes = useCore((s) => s.inboxes)
-  const sources = useCore((s) => s.sources)
-  const active = Object.values(inboxes).filter((inbox) => inbox.active)
-  const fresh = useInboxSeen((s) => hasFreshIssues(inboxes, s.seen))
-  if (!inboxLocked(sources)) return null
+  const open = useWindow((s) => s.inboxOpen)
+  const inboxes = useHosts((s) => s.inboxes)
+  const locked = useHosts((s) => s.sources).some(({ value }) => inboxLocked(value))
+  const active = inboxes.flatMap(({ value }) => Object.values(value)).filter((inbox) => inbox.active)
+  const seen = useEachHost(useHostPreferences.of, inboxSeen)
+  const fresh = inboxes.some(({ value }, i) => hasFreshIssues(value, seen[i]?.value ?? {}))
+  if (!locked) return null
   const waiting = active.reduce((sum, inbox) => sum + inbox.items.length, 0)
   const failed = active.some((inbox) => inbox.problem)
   return (

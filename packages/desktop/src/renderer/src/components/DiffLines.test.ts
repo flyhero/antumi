@@ -1,7 +1,7 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DiffLines } from './DiffLines'
+import { renderToStaticMarkup } from '../test-host'
 
 const patch = ['--- a/x.txt', '+++ b/x.txt', '@@ -4,2 +4,2 @@', ' same', '-before', '+after'].join('\n')
 

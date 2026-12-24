@@ -10,7 +10,7 @@ describe('BACKEND_ENTRIES', () => {
   const names = BACKEND_ENTRIES.map(([name]) => name)
 
   it('names the programs every app carries', () => {
-    expect(names).toEqual(expect.arrayContaining(['daemon', 'core', 'mcp']))
+    expect(names).toEqual(expect.arrayContaining(['daemon', 'core', 'mcp', 'web-gateway']))
   })
 
   // The backend for another Linux machine is packaged separately (--linux-backend).

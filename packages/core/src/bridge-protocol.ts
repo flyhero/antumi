@@ -31,7 +31,8 @@ export const BRIDGE_VERSION = 2
 
 export type BridgeMode = 'open' | 'token' | 'code'
 export type BridgeChallenge = { type: 'challenge'; nonce: string; mode: BridgeMode; accepts: string[] }
-// `token` is an invitation and `pass` a credential, both signed by an issuer (bridge-pass.ts).
+// `token` is an invitation signed by an issuer (bridge-invitation.ts); `pass`, what a home bridge
+// granted for a node, which the node checks.
 // `code` proves the bridge's shared code (bridgeCodeProof), never the code itself.
 export type BridgeHello = { type: 'hello'; key: string; signature: string; token?: string; secret?: string; pass?: string; code?: string }
 
@@ -125,6 +126,7 @@ export function bridgeChallenge(text: string): BridgeChallenge | null {
 // owner gave this computer; `draining`, that the bridge takes no new phones for now. `drain` says
 // so later on, or with `draining: false` that it is over; `closing`, that the bridge is shutting down, so reconnect soon.
 // `grant`, from the bridge a computer joined: a pass and the other bridges to use it at; no nodes withdraws it.
+// This repository's bridge sends none.
 export type BridgeControl =
   | { type: 'ready'; features?: string[]; outage?: OfflineReceipt[]; label?: string; draining?: boolean }
   | { type: 'incoming'; stream: string; from: string }
@@ -161,14 +163,8 @@ export function bridgeHelloSecret(text: string): string | null {
   return typeof secret === 'string' && secret.length >= 32 && secret.length <= 100 ? secret : null
 }
 
-// The pass a connected computer sends on its control socket to renew the one it came in with.
-export function bridgePassMessage(text: string): string | null {
-  const message = parsedBridgeMessage(text)
-  return message?.type === 'pass' && typeof message.pass === 'string' && message.pass.length <= BRIDGE_PASS_MAX ? message.pass : null
-}
-
 export const BRIDGE_PASS_MAX = 1024
-// An invitation (bridge-pass.ts), sent in the hello's `token`.
+// An invitation (bridge-invitation.ts), sent in the hello's `token`.
 export const BRIDGE_INVITATION_MAX = 600
 
 export function bridgeControl(text: string): BridgeControl | null {

@@ -1,7 +1,7 @@
 import icons from 'lucide/dist/umd/lucide.min.js?raw'
 import runtime from './visualization-runtime.js?raw'
 import styles from './visualization-runtime.css?raw'
-import { VISUALIZATION_POLICY as policy } from '../../shared/visualization-policy'
+import { VISUALIZATION_POLICY as policy } from '@antumi/protocol'
 
 function script(text: string): string {
   return `<script>${text.replace(/<\/script/gi, '<\\/script')}</script>`

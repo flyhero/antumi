@@ -3,7 +3,7 @@ import { http } from '@kit.NetworkKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { filePreviewPath, isPreviewUrl, PREVIEW_SCHEME, previewHeaders, previewMimeType } from './FilePreview';
 
-// The page names a file as antumi-preview://file/<escaped path>, the scheme desktop main serves.
+// The page names a file as antumi-preview://<host>/<escaped path>, the scheme desktop main serves.
 // A file of this machine is read here; one of the backend's is fetched from the host's own origin,
 // which knows the way there (docs/REMOTE.md). WebResourceHandler answers asynchronously, so the
 // remote fetch may take its time where the old onInterceptRequest answer could not.

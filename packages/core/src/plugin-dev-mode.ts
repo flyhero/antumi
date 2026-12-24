@@ -23,7 +23,7 @@ const watchDirectory: DevWatch = (directory, onChange, onError) => {
   return watcher
 }
 
-export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
+export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'requireOn' | 'isOn' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
 // info: the plugin as clients list it, once a change is done.
 export type PluginDevModeOptions = { antumiVersion: string; info: (id: string) => PluginInfo; watch?: DevWatch; debounceMs?: number }
 
@@ -61,6 +61,7 @@ export class PluginDevMode {
   async inspect(directory: string): Promise<PluginInspection> {
     this.requireOn()
     if (this.registry.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
+    this.registry.requireOn()
     try {
       const read = await readPluginPackage(await this.directory(directory), this.antumiVersion)
       return inspection(read, this.registry.find(read.manifest.id))
@@ -97,7 +98,7 @@ export class PluginDevMode {
   private async reloadInner(id: string): Promise<PluginInfo> {
     const record = this.registry.record(id)
     if (!record.dev) throw new Error('只有开发中的插件可以重新加载')
-    if (!record.enabled) return this.info(id)
+    if (!this.registry.isOn(record)) return this.info(id)
     try {
       const directory = this.registry.directoryOf(record)
       const manifest = await readManifest(directory, this.antumiVersion)
@@ -117,7 +118,7 @@ export class PluginDevMode {
 
   // A watcher exists for an enabled dev plugin while the switch is on, and for nothing else.
   syncWatchers(): void {
-    const wanted = new Map(this.registry.plugins.filter((record) => record.dev && record.enabled && this.on && !this.registry.closing).map((record) => [record.manifest.id, this.registry.directoryOf(record)]))
+    const wanted = new Map(this.registry.plugins.filter((record) => record.dev && this.registry.isOn(record) && this.on && !this.registry.closing).map((record) => [record.manifest.id, this.registry.directoryOf(record)]))
     for (const [id, watcher] of this.watchers) {
       if (wanted.has(id)) continue
       watcher.close()

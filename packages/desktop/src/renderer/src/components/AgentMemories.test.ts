@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { AgentMemory, AgentProfile, Conversation, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { AgentMemories } from './AgentMemories'
 import { AgentsView, openAgentProfile } from './AgentProfiles'
+import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -28,11 +28,12 @@ const memory = (id: string, fields: Partial<AgentMemory> = {}): AgentMemory =>
   AgentMemory.parse({ id, profileId: profile.id, project: null, text: `条目 ${id}`, origin: 'agent', status: 'active', source: null, createdAt: 1, updatedAt: 1, ...fields })
 const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['agent-memory'], close() {}, closed: new Promise(() => {}) }
 const render = () => renderToStaticMarkup(createElement(AgentMemories, { profile }))
-const show = (memories: AgentMemory[], enabled = true) => useCore.setState({ agentMemories: { [profile.id]: { memories, enabled } } })
+const show = (memories: AgentMemory[], enabled = true) => testCore.setState({ agentMemories: { [profile.id]: { memories, enabled } } })
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
-  useCore.setState({ rpc, conversations: { [source.id]: source } })
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
+  testCore.setState({ rpc, conversations: { [source.id]: source } })
 })
 
 it('waits for core before offering anything, then says how entries get here', () => {
@@ -49,7 +50,7 @@ it('waits for core before offering anything, then says how entries get here', ()
 })
 
 it('says why core could not list it and offers to ask again, rather than wait for good', () => {
-  useCore.setState({ agentMemoryProblems: { [profile.id]: '数据库被锁住了' } })
+  testCore.setState({ agentMemoryProblems: { [profile.id]: '数据库被锁住了' } })
   const failed = render()
   expect(failed).toContain('没能读取记忆：数据库被锁住了')
   expect(failed).toMatch(/<button[^>]*>重试<\/button>/)
@@ -148,32 +149,32 @@ it('keeps the entries of a memory that is off, and says they are not in use', ()
 })
 
 it('shows nothing of it on a core that keeps no memory', () => {
-  useCore.setState({ rpc: { ...rpc, features: [] } })
+  testCore.setState({ rpc: { ...rpc, features: [] } })
   show([memory('a')])
   expect(render()).not.toContain('条目 a')
 })
 
 it('opens an agent\'s page on its memory for whatever leads there about it, and on its configuration otherwise', () => {
-  useCore.setState({ rpc: { ...rpc, features: ['agent-profiles', 'agent-memory'] }, agentProfiles: { [profile.id]: profile } })
+  testCore.setState({ rpc: { ...rpc, features: ['agent-profiles', 'agent-memory'] }, agentProfiles: { [profile.id]: profile } })
   show([memory('a')])
   const current = () => /<button type="button" aria-current="page">.*?<strong>([^<]+)<\/strong>/.exec(renderToStaticMarkup(createElement(AgentsView)))?.[1]
-  openAgentProfile(profile.id, 'memory')
+  openAgentProfile(TEST_HOST, profile.id, 'memory')
   expect(current()).toBe('记忆')
-  openAgentProfile(profile.id)
+  openAgentProfile(TEST_HOST, profile.id)
   expect(current()).toBe('配置')
   // An agent that only answers on chat platforms has no memory to open on.
-  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, audience: 'channels' } } })
-  openAgentProfile(profile.id, 'memory')
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, audience: 'channels' } } })
+  openAgentProfile(TEST_HOST, profile.id, 'memory')
   expect(current()).toBe('配置')
 })
 
 it('offers the review\'s switch only where core runs one and the memory is on, and says what a proposal stood on', () => {
   show([memory('a')])
   expect(render()).not.toContain('自动整理')
-  useCore.setState({ agentMemories: { [profile.id]: { memories: [memory('a')], enabled: false, review: true } } })
+  testCore.setState({ agentMemories: { [profile.id]: { memories: [memory('a')], enabled: false, review: true } } })
   expect(render()).not.toContain('自动整理')
   const proposal = memory('b', { origin: 'review', status: 'pending', quote: '以后都要连真库跑', text: '测试连真实数据库' })
-  useCore.setState({ agentMemories: { [profile.id]: { memories: [proposal], enabled: true, review: false } } })
+  testCore.setState({ agentMemories: { [profile.id]: { memories: [proposal], enabled: true, review: false } } })
   const shown = render()
   expect(shown).toContain('<h4 id="')
   expect(shown).toMatch(/自动整理<span class="agent-profile-info[^"]*"[^>]*><svg[\s\S]*?<\/span><\/h4>/)

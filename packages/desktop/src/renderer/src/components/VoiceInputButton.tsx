@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore } from 'react'
-import { setSettingsOpen } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { t } from '../i18n'
 import { currentShortcutLabel } from '../keyboard-shortcuts'
 import { usePreferences } from '../preferences'

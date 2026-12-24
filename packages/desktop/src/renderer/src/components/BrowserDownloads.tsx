@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { BrowserDownload } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { Popover } from './Popover'
 import { DownloadIcon } from './icons'
@@ -28,6 +28,7 @@ export function downloadSize(bytes: number): string {
 }
 
 function DownloadRow({ download }: { download: BrowserDownload }) {
+  const perform = usePerform()
   const [busy, setBusy] = useState(false)
   const active = download.finishedAt === null
   const percentage = download.totalBytes > 0 ? Math.min(100, Math.floor(download.receivedBytes / download.totalBytes * 100)) : null

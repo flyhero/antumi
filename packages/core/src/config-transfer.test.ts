@@ -8,6 +8,7 @@ import {
   ConfigTransferBundle,
   DiscussionPreset,
   DiscussionPresetFields,
+  PLUGIN_TOOLS_TRANSPORT,
   SquadFields,
   type AgentProfile as Profile,
   type ModelProvider,
@@ -184,6 +185,15 @@ describe('portable config transfer', () => {
     expect(content).not.toContain(MCP_TOKEN)
     expect(content).not.toContain(HEADER_VALUE)
     expect(content).not.toContain('user:pass@')
+  })
+
+  it("leaves out the record of a plugin's tools, which means nothing without the plugin", async () => {
+    const source = harness()
+    await seedSource(source)
+    await source.mcp.applyPlugin('acme.tracker', [{ name: 'acme_tracker', transport: PLUGIN_TOOLS_TRANSPORT }])
+
+    expect(source.mcp.list().map((server) => server.name)).toContain('acme_tracker')
+    expect(source.service.export(['mcpServers']).mcpServers.map((server) => server.name)).toEqual(['github', 'remote'])
   })
 
   it('imports under the same ids, keeps every reference, and updates on a second import', async () => {
@@ -456,6 +466,18 @@ describe('portable config transfer', () => {
     }, { id: first.id })
     target.registry.set('modelProviders', second.id, first.id, 'First here')
     expect(() => target.service.preview(content)).toThrow(expect.objectContaining({ reason: 'config-transfer-target-collision' }))
+  })
+
+  it('says what each MCP server runs or connects to before importing it', async () => {
+    const source = harness()
+    await source.mcp.save({ name: 'local', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: null, env: [] } })
+    await source.mcp.save({ name: 'long', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: 'sh', args: ['x'.repeat(600)], cwd: null, env: [] } })
+    await source.mcp.save({ name: 'remote', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'http', url: 'https://mcp.example.com/mcp', headers: [] } })
+    const { items } = harness().service.preview(JSON.stringify(source.service.export(['mcpServers'])))
+    const detail = (name: string) => items.find((item) => item.name === name)?.notes.find((note) => note.code === 'detail')?.message
+    expect(detail('local')).toBe('智能体会运行：npx -y server-github')
+    expect(detail('remote')).toBe('智能体会把工具调用发到：https://mcp.example.com/mcp')
+    expect(detail('long')).toContain('共 603 字')
   })
 
   it('asks before an unmapped MCP folder replaces a local server, and clears its secrets only when overwritten', async () => {

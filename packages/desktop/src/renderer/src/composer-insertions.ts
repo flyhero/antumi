@@ -4,7 +4,7 @@ import { MAX_CHAT_IMAGES, chatReferencesIn, parseQuotes, type ChatImage, type Ch
 import { saidText } from './chat-state'
 import { identifyQuotes, readQuotes } from './chat-quotes'
 import { composerDraft, saveComposerEdit, type ComposerDraft } from './composer-drafts'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { t } from './i18n'
 import type { MentionedText } from './chat-mentions'
 
@@ -30,7 +30,7 @@ function editImages(id: string, incoming: readonly ChatImage[]): ChatImage[] {
 
 export function canEditInComposer(id: string, message: ComposerInsertion): boolean {
   if (editImages(id, message.images).length <= MAX_CHAT_IMAGES) return true
-  useCore.setState({ error: t('ChatDelivery.editImagesFull') })
+  useWindow.setState({ error: t('ChatDelivery.editImagesFull') })
   return false
 }
 
@@ -45,7 +45,7 @@ export function editInComposer(id: string, message: ComposerInsertion, queuedRef
     quotes: [...(current.quotes ?? readQuotes(id)), ...identifyQuotes(quotes)]
   }
   if (!saveComposerEdit(id, draft, queuedRef)) {
-    useCore.setState({ error: t('ChatDelivery.editStorageUnavailable') })
+    useWindow.setState({ error: t('ChatDelivery.editStorageUnavailable') })
     return false
   }
   insertIntoComposer(id, { text: '', images: [], draft })

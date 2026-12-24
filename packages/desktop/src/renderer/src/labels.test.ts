@@ -42,6 +42,11 @@ it('keeps the source plugin explanation when settings are refused', () => {
   expect(reasonText('source-auth-failed', 'token secret detail')).not.toContain('secret')
 })
 
+it('says in the interface\'s language why another computer\'s tab opened no file', () => {
+  const forAgent = 'a tab of another computer opens only web pages (http, https), not files or pages of this computer'
+  expect(reasonText('browser-web-pages-only', forAgent)).toBe('其他电脑的标签页只能打开网页（http、https），不能打开这台电脑上的文件')
+})
+
 it('says a refused memory entry in the user\'s words, with core\'s limits', () => {
   const forAgent = '已有 20 条记忆在等用户确认，先不要再记，等用户处理后再保存'
   expect(reasonText('memory-too-long', forAgent)).toBe('一条记忆最多 400 字。写成一句话，或拆成几条。')
@@ -120,10 +125,10 @@ it('translates group chat config rejection reasons in Chinese and English', () =
 
 it('says in the user\'s language that a switch waits for the previous gateway', () => {
   setLocale('zh-CN')
-  expect(reasonText('provider-route-busy', '上一个网关还在跑')).toBe('上一个服务商的网关还没退出，请稍后再试')
+  expect(reasonText('provider-route-busy', '上一个网关还在跑')).toBe('上一个模型服务商的网关还没退出，请稍后再试')
   setLocale('en')
   // core's own words are Chinese, so an English interface must not fall back to them.
-  const english = reasonText('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+  const english = reasonText('provider-route-busy', '上一个模型服务商的网关还没退出，请稍后再试')
   expect(english).toBe('The previous provider’s gateway is still shutting down. Try again in a moment.')
   expect(english).not.toMatch(/[一-龥]/u)
   setLocale('zh-CN')

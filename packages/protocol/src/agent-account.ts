@@ -31,6 +31,9 @@ export const AgentAccount = z.object({
   signedIn: z.boolean(),
   // Optional for compatibility with older cores, which report only `signedIn`.
   authState: AccountAuthState.optional(),
+  // Its sign-in file is there but cannot be read (a company's file encryption, say), so whether it is
+  // signed in is unknown. Older cores leave it out.
+  signInUnreadable: z.boolean().optional(),
   createdAt: z.number(),
   edition: z.string().max(40).nullable().optional(),
   // For an agent whose sign-in has more than one site (its descriptor's accountSites): the one this
@@ -110,6 +113,19 @@ export const AgentAccounts = z.object({
   checkinAgents: z.array(AgentKind).optional()
 })
 export type AgentAccounts = z.infer<typeof AgentAccounts>
+
+// What a phone is given to pick a conversation's account by: its name (the user's own for it, else
+// who signed in; null where neither is known) and whether it is signed in. Nothing of its credits,
+// check-in or keys.
+export const MobileAccounts = z.object({
+  accounts: z.array(z.object({ agent: AgentKind, id: AgentAccountId, name: z.string().nullable(), signedIn: z.boolean() })),
+  active: AgentAccounts.shape.active
+})
+export type MobileAccounts = z.infer<typeof MobileAccounts>
+
+export function mobileAccounts({ accounts, active }: Pick<AgentAccounts, 'accounts' | 'active'>): MobileAccounts {
+  return { accounts: accounts.map(({ agent, id, label, email, signedIn }) => ({ agent, id, name: label || email || null, signedIn })), active }
+}
 
 export function accountsSupported(agent: AgentKind): boolean {
   return agentDescriptor(agent).capabilities.accounts

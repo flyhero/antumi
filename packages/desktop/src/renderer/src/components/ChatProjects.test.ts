@@ -41,12 +41,14 @@ vi.mock('react', async (load) => {
   }
 })
 vi.mock('../core-store', () => ({
+  useHostKey: () => 'local',
   useCore: (selector: (state: typeof hooks.state) => unknown) => selector(hooks.state),
-  perform: async (action: (rpc: RpcConnection) => Promise<unknown>) => {
+  usePerform: () => async (action: (rpc: RpcConnection) => Promise<unknown>) => {
     if (!hooks.state.rpc) throw new Error('missing connection')
     return action(hooks.state.rpc)
   }
 }))
+vi.mock('../host-scope', () => ({ useHostKey: () => 'local' }))
 vi.mock('../desktop-bridge', () => ({ canPickFolder: () => true, pickFolder: vi.fn() }))
 vi.mock('../project-choices', async (load) => {
   const actual = await load<typeof import('../project-choices')>()

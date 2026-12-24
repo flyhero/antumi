@@ -1,30 +1,32 @@
 import { SupportActions } from './ContactAuthor'
 import { useState } from 'react'
-import { AGENT_KINDS, type PluginInfo } from '@antumi/protocol'
-import { receivePlugins, setSettingsOpen, upgradeAgentCli, useCore } from '../core-store'
+import { AGENT_KINDS, type AgentKind, type PluginInfo } from '@antumi/protocol'
+import { receivePlugins, upgradeAgentCli, useCore, useHostKey } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { cliErrorText, cliStatusText } from '../agent-cli-text'
 import { agentLabel } from '../labels'
 import { t } from '../i18n'
-import { agentUpdateOffered, agentUpdateScope, checkMaintenanceUpdates, ignoreAgentUpdate, useMaintenanceUpdates } from '../maintenance-updates'
-import { usePreferences } from '../preferences'
+import { agentUpdateOffered, checkMaintenanceUpdates, ignoreAgentUpdate, useMaintenanceUpdates } from '../maintenance-updates'
+import { useHostPreferences } from '../host-preferences'
 import { checkForUpdate, skipUpdate, useUpdate, updateOffered } from '../update-state'
 import { pluginName } from '../plugin-name'
-import { useBackendLocation } from '../backend-location-state'
+import { hostLabel, useHostOf } from '../backend-location-labels'
 import { Popover } from './Popover'
 import { UpdateActions } from './UpdateNotice'
 import { ChatMarkdown } from './ChatMarkdown'
 import { ArrowUpIcon } from './icons'
 import { updateAfterReview } from './PluginAccessConfirm'
+import { coreOf } from '../hosts'
 
 export function UpdatesButton() {
+  const host = useHostKey()
   const state = useUpdate((s) => s.state)
   const rpc = useCore((s) => s.rpc)
   const plugins = useCore((s) => s.plugins)
   const statuses = useCore((s) => s.agentCli)
   const conversations = useCore((s) => s.conversations)
-  const backend = useBackendLocation((s) => s.state)
-  const scope = agentUpdateScope(backend)
-  const ignored = usePreferences((s) => s.ignoredAgentUpdates[scope])
+  const place = useHostOf(host)
+  const ignored = useHostPreferences((s) => s.ignoredAgentUpdates)
   const checking = useMaintenanceUpdates((s) => s.checking)
   const checkError = useMaintenanceUpdates((s) => s.error)
   const [open, setOpen] = useState(false)
@@ -37,13 +39,12 @@ export function UpdatesButton() {
   })
   const appUpdate = updateOffered(state)
   const count = Number(appUpdate) + pluginUpdates.length + agentUpdates.length
-  const details = (section: string) => { setOpen(false); setSettingsOpen(true, section) }
-  const backendLabel = backend?.running === 'ssh' && backend.chosen.kind === 'ssh' ? t('BackendLocation.ssh', { host: backend.chosen.host })
-    : backend?.running === 'wsl' && backend.chosen.kind === 'wsl' ? t('BackendLocation.wsl', { distro: backend.chosen.distro }) : t('BackendLocation.local')
-  const updateAgent = async (agent: Parameters<typeof upgradeAgentCli>[0]) => {
+  const details = (section: string) => { setOpen(false); openHostSettings(host, section) }
+  const backendLabel = place ? hostLabel(place) : t('BackendLocation.local')
+  const updateAgent = async (agent: AgentKind) => {
     if (pending) return
     setPending(`agent:${agent}`)
-    try { await upgradeAgentCli(agent) } finally { setPending(null) }
+    try { await upgradeAgentCli(host, agent) } finally { setPending(null) }
   }
   const updatePlugin = async (plugin: PluginInfo) => {
     if (!rpc || pending) return
@@ -53,7 +54,7 @@ export function UpdatesButton() {
       // As the settings row does: what it adds is shown and approved, and nothing else installed.
       if (!await updateAfterReview(rpc, plugin)) return
       const next = await rpc.call('plugins.list', {})
-      if (useCore.getState().rpc === rpc) receivePlugins(next)
+      if (coreOf(host).getState().rpc === rpc) receivePlugins(host, next)
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setPending(null) }
   }
@@ -66,7 +67,7 @@ export function UpdatesButton() {
     </button>
     {open && <Popover label={t('Updates.title')} onClose={() => setOpen(false)}>
       <div className="update-card maintenance-card">
-        <div className="maintenance-heading"><span className="update-title">{t('Updates.title')}</span><button className="button ghost" disabled={checking || state?.status === 'checking'} onClick={() => { checkForUpdate(); void checkMaintenanceUpdates(true) }}>{checking || state?.status === 'checking' ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button></div>
+        <div className="maintenance-heading"><span className="update-title">{t('Updates.title')}</span><button className="button ghost" disabled={checking || state?.status === 'checking'} onClick={() => { checkForUpdate(); void checkMaintenanceUpdates(host, true) }}>{checking || state?.status === 'checking' ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button></div>
         {checkError && <p className="update-error" role="status">{t('Updates.checkFailed')} · {checkError}</p>}
         {error && <p className="update-error" role="alert">{error}<SupportActions error={error} /></p>}
         {count === 0 && <p className="muted">{t('Updates.none')}</p>}
@@ -95,7 +96,7 @@ export function UpdatesButton() {
                 {status.error && <p className="update-error">{cliErrorText(status.error)}</p>}
               </div>
               <div className="update-actions">
-                {!running && version && <button type="button" className="button ghost" onClick={() => ignoreAgentUpdate(scope, status.agent, version)}>{t('Updates.ignoreAgentVersion')}</button>}
+                {!running && version && <button type="button" className="button ghost" onClick={() => ignoreAgentUpdate(host, status.agent, version)}>{t('Updates.ignoreAgentVersion')}</button>}
                 {status.canUpgrade ? <button className="button" disabled={pending !== null || running || inUse || status.phase === 'checking' || !rpc} onClick={() => void updateAgent(status.agent)}>{t('agentCli.upgrade')}</button> : <button className="button" onClick={() => details('agents')}>{t('Updates.upgradeInstructions')}</button>}
               </div>
             </div>

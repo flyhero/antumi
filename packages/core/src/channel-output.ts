@@ -1,4 +1,4 @@
-import { MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform } from '@antumi/protocol'
+import { MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChatContextUse, type ChatItem, type ModelMetering } from '@antumi/protocol'
 
 // What an agent answered, made fit to post where a stranger reads it: nothing that looks like a
 // secret, no path that tells of the machine, nothing the platform would read as a mention or a
@@ -189,14 +189,212 @@ export function inPieces(text: string, limit: number, bytes = false): string[] {
 
 export const TOO_LONG = '\n\n（回答过长，已截断）'
 
-// An agent's answer as the messages to post for it.
-export function channelMessages(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { messages: string[]; redacted: boolean } {
+// An agent's answer formatted for a platform, before splitting into messages.
+export function formatChannelAnswer(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { text: string; redacted: boolean } {
   const cut = answer.length > MAX_CHANNEL_ANSWER_CHARS ? answer.slice(0, MAX_CHANNEL_ANSWER_CHARS).replace(/[\uD800-\uDBFF]$/, '') + TOO_LONG : answer
   const safe = redact(withoutMachinePaths(cut, context.home, context.roots), context.hide)
-  return { messages: inPieces(FORMATTERS[platform](safe.text), channelPlatform(platform).textLimit, channelPlatform(platform).textBytes), redacted: safe.redacted }
+  return { text: FORMATTERS[platform](safe.text), redacted: safe.redacted }
+}
+
+// An agent's answer as the messages to post for it.
+export function channelMessages(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { messages: string[]; redacted: boolean } {
+  const { text, redacted } = formatChannelAnswer(platform, answer, context)
+  return { messages: inPieces(text, channelPlatform(platform).textLimit, channelPlatform(platform).textBytes), redacted }
 }
 
 // A sentence of core's own (a refusal, a failure), which needs no more than escaping.
 export function channelNotice(platform: ChannelPlatform, text: string): string {
   return FORMATTERS[platform](text)
+}
+
+export type ChannelStatsFooterInput = {
+  durationMs: number | null
+  usage: Extract<ChatItem, { kind: 'turn' }>['usage']
+  metering: ModelMetering | null | undefined
+  totalTokens: number | null
+  toolCalls: number
+}
+
+// Past these a turn's stats line suggests it be looked at.
+const STATS_WARN = { durationSec: 60, totalTokens: 150_000, toolCalls: 20 } as const
+
+function summarizeTurnTokens(input: Pick<ChannelStatsFooterInput, 'usage' | 'metering' | 'totalTokens'>): {
+  inputTokens: number | null
+  output: number | null
+  total: number | null
+  cacheHitRate: number | null
+} {
+  if (input.metering?.models.length) {
+    let totalInput = 0
+    let totalOutput = 0
+    let cacheRead = 0
+    let hasCacheRead = false
+    for (const model of input.metering.models) {
+      totalInput += model.input
+      totalOutput += model.output
+      if (model.cacheRead !== null) {
+        hasCacheRead = true
+        cacheRead += model.cacheRead
+      }
+    }
+    return {
+      inputTokens: totalInput,
+      output: totalOutput,
+      total: totalInput + totalOutput,
+      cacheHitRate: hasCacheRead && totalInput > 0 ? (cacheRead / totalInput) * 100 : null
+    }
+  }
+  if (input.usage && 'input' in input.usage) {
+    return { inputTokens: input.usage.input, output: input.usage.output, total: input.usage.input + input.usage.output, cacheHitRate: null }
+  }
+  if (input.usage && 'total' in input.usage) {
+    return { inputTokens: null, output: null, total: input.usage.total, cacheHitRate: null }
+  }
+  return { inputTokens: null, output: null, total: input.totalTokens, cacheHitRate: null }
+}
+
+function evaluateChannelStats(input: ChannelStatsFooterInput): {
+  durationSecText: string | null
+  metricParts: string[]
+  exceeded: string[]
+} {
+  const { inputTokens, output, total, cacheHitRate } = summarizeTurnTokens(input)
+  const durationSecText = input.durationMs !== null ? `${(Math.max(0, input.durationMs) / 1000).toFixed(1)}s` : null
+  const metricParts: string[] = []
+  if (inputTokens !== null && output !== null && total !== null) {
+    metricParts.push(`Token 输入 ${inputTokens.toLocaleString('en-US')} / 输出 ${output.toLocaleString('en-US')} / 合计 ${total.toLocaleString('en-US')}`)
+  } else if (total !== null) {
+    metricParts.push(`Token 合计 ${total.toLocaleString('en-US')}`)
+  }
+  if (cacheHitRate !== null) metricParts.push(`缓存命中 ${cacheHitRate.toFixed(1)}%`)
+  metricParts.push(`工具调用 ${input.toolCalls} 次`)
+  const durationLimitMs = STATS_WARN.durationSec * 1000
+  const tokensLimit = STATS_WARN.totalTokens
+  const toolsLimit = STATS_WARN.toolCalls
+  const exceeded: string[] = []
+  if (input.durationMs !== null && input.durationMs > durationLimitMs) exceeded.push(`耗时超过 ${durationLimitMs / 1000} 秒`)
+  if (total !== null && total > tokensLimit) exceeded.push(`Token 超过 ${tokensLimit.toLocaleString('en-US')}`)
+  if (input.toolCalls > toolsLimit) exceeded.push(`工具调用超过 ${toolsLimit} 次`)
+  return { durationSecText, metricParts, exceeded }
+}
+
+export type FeishuReplyToolStep = {
+  name: string
+  title: string
+  status: 'done' | 'failed' | 'interrupted' | 'running'
+}
+
+export type FeishuReplyCardInput = ChannelStatsFooterInput & {
+  body: string
+  toolSteps?: readonly FeishuReplyToolStep[]
+  context?: ChatContextUse | null
+  cumulativeUsage?: { input: number; output: number } | null
+  // Duration, tool steps and usage. Absent or false: status and the reply body only.
+  showExecutionStats?: boolean
+}
+
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000
+    return `${millions.toFixed(millions % 1 === 0 ? 0 : 1)}M`
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+  }
+  return String(Math.max(0, Math.round(value)))
+}
+
+// Feishu/Lark interactive cards cap their JSON content at 30 KB; stay below it with margin.
+export const FEISHU_CARD_MAX_BYTES = 28_000
+
+const MAX_CARD_TOOL_STEPS = 25
+const MAX_CARD_TOOL_TITLE_CHARS = 120
+
+function formatToolStepsMarkdown(steps: readonly FeishuReplyToolStep[]): string {
+  const shown = steps.slice(0, MAX_CARD_TOOL_STEPS).map((step, index) => {
+    const mark = step.status === 'failed' ? '✗' : step.status === 'interrupted' ? '⊘' : '✓'
+    const cleanName = toFeishu(step.name.replaceAll('`', "'").trim() || 'tool')
+    const rawTitle = step.title.replace(/\s+/g, ' ').trim()
+    const clipped = rawTitle.length > MAX_CARD_TOOL_TITLE_CHARS ? `${rawTitle.slice(0, MAX_CARD_TOOL_TITLE_CHARS)}…` : rawTitle
+    const titlePart = clipped ? ` \`${toFeishu(clipped.replaceAll('`', "'"))}\`` : ''
+    return `${index + 1}. **${cleanName}**${titlePart} ${mark}`
+  })
+  if (steps.length > MAX_CARD_TOOL_STEPS) {
+    shown.push(`… 其余 ${steps.length - MAX_CARD_TOOL_STEPS} 次工具调用已省略`)
+  }
+  return shown.join('\n')
+}
+
+// Single-card Feishu/Lark Schema 2.0 reply: status + duration, markdown body, collapsible tool
+// process panel, and compact context / cumulative token / cache hit footer.
+export function buildFeishuReplyCard(input: FeishuReplyCardInput): Record<string, unknown> {
+  const stats = input.showExecutionStats === true
+  const { durationSecText, exceeded } = evaluateChannelStats(input)
+  const { inputTokens, output, total, cacheHitRate } = summarizeTurnTokens(input)
+  const warning = stats && exceeded.length > 0
+  const statusIcon = warning ? '⚠️' : '✅'
+  const statusLine = durationSecText ? `${statusIcon} **已完成 · ${durationSecText}**` : `${statusIcon} **已完成**`
+
+  // With stats off the card is the answer alone: a bare "done" tells the asker nothing.
+  const elements: Record<string, unknown>[] = [
+    ...(stats ? [{ tag: 'markdown', content: statusLine }] : []),
+    { tag: 'markdown', content: input.body }
+  ]
+
+  const steps = input.toolSteps ?? []
+  const toolCount = Math.max(input.toolCalls, steps.length)
+  if (stats && toolCount > 0) {
+    const panelBody = steps.length > 0 ? formatToolStepsMarkdown(steps) : `本轮共执行 ${toolCount} 次工具调用。`
+    elements.push({
+      tag: 'collapsible_panel',
+      expanded: false,
+      padding: '8px 12px 8px 12px',
+      vertical_spacing: '8px',
+      border: { color: 'grey', corner_radius: '8px' },
+      header: {
+        title: { tag: 'plain_text', content: `📋 执行过程（${toolCount} 次工具调用）` },
+        vertical_align: 'center',
+        icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
+        icon_position: 'right',
+        icon_expanded_angle: -180
+      },
+      elements: [{ tag: 'markdown', content: panelBody }]
+    })
+  }
+
+  const footerParts: string[] = []
+  if (input.context && input.context.used > 0) {
+    if (input.context.window && input.context.window > 0) {
+      const pct = Math.round((input.context.used / input.context.window) * 100)
+      footerParts.push(`上下文 ${formatCompactTokens(input.context.used)}/${formatCompactTokens(input.context.window)} (${pct}%)`)
+    } else {
+      footerParts.push(`上下文 ${formatCompactTokens(input.context.used)}`)
+    }
+  }
+  const cumIn = input.cumulativeUsage?.input ?? inputTokens
+  const cumOut = input.cumulativeUsage?.output ?? output
+  if (cumIn !== null && cumOut !== null) {
+    footerParts.push(`累计 ↑${formatCompactTokens(cumIn)} ↓${formatCompactTokens(cumOut)}`)
+  } else if (total !== null) {
+    footerParts.push(`Token 合计 ${formatCompactTokens(total)}`)
+  }
+  if (cacheHitRate !== null) {
+    footerParts.push(`缓存命中 ${cacheHitRate.toFixed(1).replace(/\.0$/, '')}%`)
+  }
+  if (stats && (footerParts.length > 0 || warning)) {
+    const lines: string[] = []
+    if (footerParts.length > 0) lines.push(footerParts.join(' · '))
+    if (warning) lines.push(`⚠️ 建议优化：${exceeded.join('、')}`)
+    elements.push({ tag: 'markdown', content: lines.join('\n'), text_size: 'notation' })
+  }
+
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true },
+    body: {
+      direction: 'vertical',
+      vertical_spacing: '12px',
+      elements
+    }
+  }
 }

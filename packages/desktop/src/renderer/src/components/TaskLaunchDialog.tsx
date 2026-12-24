@@ -1,10 +1,11 @@
-import { usePreferences } from '../preferences'
+import { useHostPreferences } from '../host-preferences'
 import { SupportActions } from './ContactAuthor'
 import { t } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { agentDescriptor, ChatPermissionMode, checkStart, checkStartMode, heldMode, isAuthoritativeCatalog, type AgentKind, type Task } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog, type ModelChoice } from '../agent-models'
-import { dismissError, openChatWhileStarting, updateTask, useCore } from '../core-store'
+import { openChatWhileStarting, updateTask, useCore, useHostKey } from '../core-store'
+import { dismissError, useWindow } from '../window-store'
 import { performStart } from '../start-report'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
@@ -19,23 +20,26 @@ import { useEditsInPlace } from './TaskLaunch'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { providerFor } from '../model-provider-choice'
 import { taskProfile } from '../task-profile'
+import { NamedTitle } from './HostPicker'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
+import { coreOf } from '../hosts'
 
 
 function closeTaskLaunch() {
   dismissError()
-  useCore.setState({ taskLaunchId: null, squadLaunch: false, squadPlan: null })
+  useWindow.setState({ taskLaunchId: null, squadLaunch: false, squadPlan: null })
 }
 
 export function TaskLaunchDialog({ taskId }: { taskId: string }) {
   const task = useCore((s) => s.tasks[taskId])
-  const plan = useCore((state) => state.squadPlan)
-  const [squad, setSquad] = useState(Boolean(task?.squadId || plan || useCore.getState().squadLaunch))
+  const plan = useWindow((state) => state.squadPlan)
+  const [squad, setSquad] = useState(Boolean(task?.squadId || plan || useWindow.getState().squadLaunch))
   useEffect(() => { if (!task) closeTaskLaunch() }, [task])
   return task ? squad ? <SquadLaunchDialog task={task} onSingle={() => setSquad(false)} /> : <LaunchForm task={task} onSquad={() => setSquad(true)} /> : null
 }
 
 function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
+  const host = useHostKey()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const installed = useInstalledAgents()
@@ -52,7 +56,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
   const rpc = useCore((s) => s.rpc)
   const squadsSupported = rpc?.features.includes('squads') ?? false
   const supported = rpc?.features.includes('task-launch-options') ?? false
-  const error = useCore((s) => s.error)
+  const error = useWindow((s) => s.error)
   const tasks = useCore((s) => s.tasks)
   const dependencies = task.dependsOn.flatMap((id) => tasks[id] ? [tasks[id]] : [])
   const [busy, setBusy] = useState(false)
@@ -62,7 +66,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
   const providers = useCore((s) => s.modelProviders)
   const providersSupported = rpc?.features.includes('model-providers') ?? false
   const providerFixed = Boolean(task.conversationId)
-  const [pickedProvider, setProviderId] = useState<string | null>(() => conversation ? conversation.modelProvider ?? null : task.launch.modelProvider !== undefined ? task.launch.modelProvider : (agent ? usePreferences.getState().defaultProviders[agent] : null) ?? null)
+  const [pickedProvider, setProviderId] = useState<string | null>(() => conversation ? conversation.modelProvider ?? null : task.launch.modelProvider !== undefined ? task.launch.modelProvider : (agent ? useHostPreferences.of(host).getState().defaultProviders[agent] : null) ?? null)
   const providerId = profile && !providerFixed ? profile.modelProvider : pickedProvider
   const provider = providerFor(providers, providerId, agent)
   const catalog = useAgentCatalog(agent, supported, provider, providerId)
@@ -124,7 +128,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
   // from then on is the app's, not the closed dialog's.
   const submit = async () => {
     // On a provider it spends the provider's plan, not the agent's own quota.
-    if (!agent || busy || blocker || (!providerId && !await confirmQuota(agent, modelText(model)))) return
+    if (!agent || busy || blocker || (!providerId && !await confirmQuota(host, agent, modelText(model)))) return
     setBusy(true)
     dismissError()
     const moved = profileId ? profileId !== task.profileId : agent !== task.agent || Boolean(task.profileId)
@@ -140,7 +144,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
       ...(providersSupported && !providerFixed && !profileId ? { modelProvider: providerId } : {})
     }
     closeTaskLaunch()
-    await openChatWhileStarting(task.id, () => performStart(() => useCore.getState().tasks[task.id]?.conversationId, (connection) => connection.call('tasks.start', params)))
+    await openChatWhileStarting(task.id, () => performStart(host, () => coreOf(host).getState().tasks[task.id]?.conversationId, (connection) => connection.call('tasks.start', params)))
   }
 
   return (
@@ -149,7 +153,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
       onClick={(event) => { if (event.target === event.currentTarget && !busy) closeTaskLaunch() }}>
       <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <header className="modal-header">
-          <h2 id="task-launch-title">{t('TaskLaunchDialog.startTask')}</h2>
+          <NamedTitle id="task-launch-title">{t('TaskLaunchDialog.startTask')}</NamedTitle>
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={busy} onClick={closeTaskLaunch}><CloseIcon /></button>
         </header>
         <p className="task-launch-name">{task.title}</p>
@@ -170,7 +174,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
                 const chosen = pickedExecutor(value)
                 if (chosen.kind === 'profile') { setProfileId(chosen.id); setChoices({}) }
                 const next = chosen.kind === 'agent' ? agents.find((each) => each === chosen.agent) : undefined
-                if (next) { setProfileId(null); setKind(next); if (!providerFixed) setProviderId(usePreferences.getState().defaultProviders[next] ?? null); setChoices({}) }
+                if (next) { setProfileId(null); setKind(next); if (!providerFixed) setProviderId(useHostPreferences.of(host).getState().defaultProviders[next] ?? null); setChoices({}) }
               }}
             />
           </div>

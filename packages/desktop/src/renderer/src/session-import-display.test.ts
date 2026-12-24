@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ExternalSession } from '@antumi/protocol'
 import { sessionImportGroups, SessionImportGroup } from './components/SessionImportSettings'
 import { ResumableSessionList } from './components/ResumableSessions'
 import { setLocale } from './i18n'
 import { resumableSessions } from './resumable-sessions'
+import { renderToStaticMarkup } from './test-host'
 
 const session: ExternalSession = { agent: 'cursor', sessionId: 'desktop:composer', cwd: '/project/app', title: 'Fix the app', firstPrompt: 'Investigate', startedAt: 100, updatedAt: 200, status: 'new', conversationId: null, problem: null, source: 'desktop', continuation: 'handoff' }
 const renderGroup = (members: ExternalSession[]) => renderToStaticMarkup(createElement(SessionImportGroup, { project: session.cwd, members, chosen: new Set<string>(), busy: false, expanded: true, toggle: () => {}, onExpand: () => {} }))

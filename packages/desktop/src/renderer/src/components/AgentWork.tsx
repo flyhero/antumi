@@ -2,7 +2,8 @@ import { useId, useState, type ReactNode } from 'react'
 import { channelPlatform, type AgentWork as Work } from '@antumi/protocol'
 import { workCallText, workHandedOutText, workRunText } from '../agent-work'
 import { timeAgo } from '../conversation-state'
-import { selectConversation, selectTask, setRoutinesOpen, useCore } from '../core-store'
+import { selectConversation, selectTask, useCore, useHostKey } from '../core-store'
+import { setRoutinesOpen } from '../window-store'
 import { t } from '../i18n'
 import { STATUS_LABEL } from '../labels'
 import { useNow } from '../usage-format'
@@ -51,9 +52,10 @@ function CallRow({ call, now }: { call: Work['calls'][number]; now: number }) {
 }
 
 export function RunRow({ run, now }: { run: Work['runs'][number]; now: number }) {
+  const host = useHostKey()
   const conversation = useCore((s) => (run.conversationId && s.conversations[run.conversationId] ? run.conversationId : null))
   // A run that left no conversation is read on the routines page.
-  return <li><button type="button" className="agent-work-row" onClick={() => (conversation ? selectConversation(conversation) : setRoutinesOpen(true, 'routines'))}>
+  return <li><button type="button" className="agent-work-row" onClick={() => (conversation ? selectConversation(conversation) : setRoutinesOpen(true, 'routines', host))}>
     <span className="agent-work-title">{run.title}</span>
     <span className="agent-work-state" data-waiting={(run.status === 'started' && run.outcome === 'awaiting') || undefined}>{workRunText(run)}</span>
     <span className="agent-work-time">{timeAgo(run.at, now)}</span>

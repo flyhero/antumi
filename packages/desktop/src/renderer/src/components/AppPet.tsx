@@ -4,12 +4,12 @@ import type { ActionableTarget } from '../attention'
 import {
   openConversationDraft,
   openConversationTarget,
-  openOverview,
   selectTask,
-  setSettingsOpen,
-  useCore,
   visibleConversationIds
 } from '../core-store'
+import { openOverview, setSettingsOpen, useWindow } from '../window-store'
+import { hostForNew } from '../front-host'
+import { useLatestWorkFailure, useMerged } from '../merged-hosts'
 import { pickFolder } from '../desktop-bridge'
 import { useLocale } from '../i18n'
 import { computeInAppOverlayBounds, deriveCompanionState, selectDesktopPetPendingRequests, shouldClearFailedNotice } from '../pet-companion-state'
@@ -20,6 +20,7 @@ import { playPetSound } from '../pet-sound'
 import { setPreference, usePreferences } from '../preferences'
 import { useReducedMotion } from '../reduced-motion'
 import { popupKey, type PopupEntry } from '../request-popup'
+import { NewScope } from './HostScopes'
 import { PetContextMenu } from './PetContextMenu'
 import { PetEventToast } from './PetEventToast'
 import { PetHud } from './PetHud'
@@ -66,24 +67,24 @@ export function AppPet() {
   const dnd = usePreferences((s) => s.petDnd)
   const splitPanes = usePreferences((s) => s.splitPanes)
 
-  const settingsOpen = useCore((s) => s.settingsOpen)
-  const worktreesOpen = useCore((s) => s.worktreesOpen)
-  const routinesOpen = useCore((s) => s.routinesOpen)
-  const overviewOpen = useCore((s) => s.overviewOpen)
-  const inboxOpen = useCore((s) => s.inboxOpen)
-  const conversationDraft = useCore((s) => s.conversationDraft)
-  const section = useCore((s) => s.section)
-  const selectedConversationId = useCore((s) => s.selectedConversationId)
-  const selectedId = useCore((s) => s.selectedId)
-  const view = useCore((s) => s.view)
-  const taskMemberConversationId = useCore((s) => s.taskMemberConversationId)
+  const settingsOpen = useWindow((s) => s.settingsOpen)
+  const worktreesOpen = useWindow((s) => s.worktreesOpen)
+  const routinesOpen = useWindow((s) => s.routinesOpen)
+  const overviewOpen = useWindow((s) => s.overviewOpen)
+  const inboxOpen = useWindow((s) => s.inboxOpen)
+  const conversationDraft = useWindow((s) => s.conversationDraft)
+  const section = useWindow((s) => s.section)
+  const selectedConversationId = useWindow((s) => s.selectedConversationId)
+  const selectedId = useWindow((s) => s.selectedId)
+  const view = useWindow((s) => s.view)
+  const taskMemberConversationId = useWindow((s) => s.taskMemberConversationId)
   const guiding = usePreferences((s) => s.setup.status === 'active')
-  const tasks = useCore((s) => s.tasks)
-  const conversations = useCore((s) => s.conversations)
-  const unseen = useCore((s) => s.unseen)
-  const squadRuns = useCore((s) => s.squadRuns)
-  const agentProfiles = useCore((s) => s.agentProfiles)
-  const workFailure = useCore((s) => s.workFailure)
+  const tasks = useMerged((s) => s.tasks)
+  const conversations = useMerged((s) => s.conversations)
+  const unseen = useMerged((s) => s.unseen)
+  const squadRuns = useMerged((s) => s.squadRuns)
+  const agentProfiles = useMerged((s) => s.agentProfiles)
+  const workFailure = useLatestWorkFailure()
   const dismissedFailures = useDismissedPetFailures((s) => s.keys)
   const language = useLocale((s) => s.language)
   const reduced = useReducedMotion()
@@ -147,15 +148,13 @@ export function AppPet() {
         selectedId,
         view,
         taskMemberConversationId,
-        tasks,
-        conversations,
         settingsOpen,
         worktreesOpen,
         routinesOpen,
         overviewOpen,
         inboxOpen,
         conversationDraft
-      }, splitPanes),
+      }, { tasks, conversations }, splitPanes),
     [
       section,
       selectedConversationId,
@@ -415,16 +414,17 @@ export function AppPet() {
           }}
         >
           {overlayKind === 'menu' && (
-            <PetContextMenu
+            <NewScope><PetContextMenu
               mode="in-app"
               pendingCount={allPendingSummary.pendingQueue.length}
               hudOpen={hudMode !== 'closed'}
               dnd={dnd}
               miniEdge={null}
               onOpenMain={() => openOverview()}
-              onNewConversation={(projectPath) => openConversationDraft(projectPath ? [projectPath] : undefined)}
+              onNewConversation={(projectPath) => openConversationDraft(hostForNew(), projectPath ? [projectPath] : undefined)}
               onPickProject={() => {
-                void pickFolder().then((picked) => { if (picked) openConversationDraft([picked]) }).catch(() => {})
+                const host = hostForNew()
+                void pickFolder(host).then((picked) => { if (picked) openConversationDraft(host, [picked]) }).catch(() => {})
               }}
               onViewPending={openPendingRequests}
               onToggleHud={() => setHudMode((mode) => (mode === 'closed' ? 'pinned' : 'closed'))}
@@ -432,7 +432,7 @@ export function AppPet() {
               onSwitchMode={switchMode}
               onOpenSettings={() => setSettingsOpen(true, 'pet')}
               onClose={() => setMenuAt(null)}
-            />
+            /></NewScope>
           )}
           {overlayKind === 'permission' && (
             <PetPermissionBubble
@@ -453,7 +453,7 @@ export function AppPet() {
               onDismissFailure={dismissFailureEntry}
               onOpenPermission={openPendingRequests}
               onOpenMain={() => openOverview()}
-              onNewConversation={() => openConversationDraft()}
+              onNewConversation={() => openConversationDraft(hostForNew())}
               onToggleDnd={() => setPreference('petDnd', !usePreferences.getState().petDnd)}
               onOpenSettings={() => setSettingsOpen(true, 'pet')}
               onClose={() => setHudMode('closed')}

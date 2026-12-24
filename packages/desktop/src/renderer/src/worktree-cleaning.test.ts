@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanOneByOne, type CleanProgress } from './worktree-cleaning'
+import { cleanOneByOne, cleaningOf, type CleanProgress } from './worktree-cleaning'
 
 describe('cleaning worktrees one by one', () => {
   it('cleans each path alone, saying which one is going and how each went', async () => {
@@ -18,6 +18,20 @@ describe('cleaning worktrees one by one', () => {
     expect([...done.removed]).toEqual(['/a'])
     expect([...done.failed]).toEqual([['/b', 'worktree-dirty'], ['/c', 'worktree-failed']])
     expect(done.total).toBe(3)
+  })
+
+  it('marks only picked rows as waiting while leaving unpicked rows untouched', async () => {
+    const seen: CleanProgress[] = []
+    const done = await cleanOneByOne(['/a', '/b', '/c'], async (path) => {
+      if (path === '/b') return [{ path, removed: false, reason: 'worktree-dirty' }]
+      return [{ path, removed: true, reason: null }]
+    }, (progress) => seen.push(progress))
+
+    expect(cleaningOf(undefined, '/a')).toBeUndefined()
+    expect(['/a', '/b', '/c', '/unpicked'].map((path) => cleaningOf(seen[0], path))).toEqual(['current', 'waiting', 'waiting', undefined])
+    expect(['/a', '/b', '/c', '/unpicked'].map((path) => cleaningOf(seen[1], path))).toEqual(['removed', 'current', 'waiting', undefined])
+    expect(['/a', '/b', '/c', '/unpicked'].map((path) => cleaningOf(seen[2], path))).toEqual(['removed', undefined, 'current', undefined])
+    expect(['/a', '/b', '/c', '/unpicked'].map((path) => cleaningOf(done, path))).toEqual(['removed', undefined, 'removed', undefined])
   })
 
   it('keeps a branch outcome distinct from successful folder removal', async () => {

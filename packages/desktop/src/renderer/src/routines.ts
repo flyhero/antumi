@@ -4,6 +4,7 @@ import type { Notice } from './attention'
 import { perform } from './core-store'
 import { agentLabel, reasonText } from './labels'
 import { scheduleState, scheduleTime } from './schedules'
+import type { HostKey } from '../../shared/backend-location'
 
 export const AUTO_AGENT_LABEL = () => t('SettingsPage.automatic_1569')
 
@@ -21,28 +22,28 @@ export const WEEKDAY_LABEL = localized(() => ([t('ActivityHeatmap.sun'), t('Acti
 // A run that started this long after the time it stands for was made up for, not run on time.
 export const LATE_MS = 10 * 60_000
 
-export function createRoutine(fields: RoutineFields): Promise<Routine | null> {
-  return perform((rpc) => rpc.call('routines.create', fields))
+export function createRoutine(host: HostKey, fields: RoutineFields): Promise<Routine | null> {
+  return perform(host, (rpc) => rpc.call('routines.create', fields))
 }
 
-export function updateRoutine(id: string, patch: Partial<RoutineFields>): Promise<Routine | null> {
-  return perform((rpc) => rpc.call('routines.update', { id, ...patch }))
+export function updateRoutine(host: HostKey, id: string, patch: Partial<RoutineFields>): Promise<Routine | null> {
+  return perform(host, (rpc) => rpc.call('routines.update', { id, ...patch }))
 }
 
-export function deleteRoutine(id: string): Promise<{ ok: true } | null> {
-  return perform((rpc) => rpc.call('routines.delete', { id }))
+export function deleteRoutine(host: HostKey, id: string): Promise<{ ok: true } | null> {
+  return perform(host, (rpc) => rpc.call('routines.delete', { id }))
 }
 
-export function runRoutineNow(id: string): Promise<ScheduledRun | null> {
-  return perform((rpc) => rpc.call('routines.runNow', { id }))
+export function runRoutineNow(host: HostKey, id: string): Promise<ScheduledRun | null> {
+  return perform(host, (rpc) => rpc.call('routines.runNow', { id }))
 }
 
-export function fetchRoutineRuns(routineId: string, before: number | null): Promise<ScheduledRun[] | null> {
-  return perform((rpc) => rpc.call('routines.runs', { routineId, before, limit: 50 }))
+export function fetchRoutineRuns(host: HostKey, routineId: string, before: number | null): Promise<ScheduledRun[] | null> {
+  return perform(host, (rpc) => rpc.call('routines.runs', { routineId, before, limit: 50 }))
 }
 
-export function markRoutineAllSeen(routineId: string): void {
-  void perform((rpc) => rpc.call('routines.markAllSeen', { routineId }))
+export function markRoutineAllSeen(host: HostKey, routineId: string): void {
+  void perform(host, (rpc) => rpc.call('routines.markAllSeen', { routineId }))
 }
 
 // 每天 09:00 · 工作日 09:00 · 每周一、三 09:00 · 每 3 小时 · 手动

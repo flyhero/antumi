@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { AGENT_KINDS, agentDescriptor, parseQuotes as protocolParseQuotes, squadTeamModes } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, parseQuotes as protocolParseQuotes, CHAT_PERMISSION_MODES, squadTakesMode } from '@antumi/protocol'
 import { BODY_ROOM, dockFolded, windowCrowded } from '../entry/src/main/ets/model/dock-fold'
 import type { DockRoom } from '../entry/src/main/ets/model/dock-fold'
 import { composerAction, composerShape, optionsEntry } from '../entry/src/main/ets/model/composer-state'
@@ -160,8 +160,8 @@ describe('what a conversation\'s options sheet lets the user change', () => {
   })
 
   it('offers a team the modes protocol says a team runs in', () => {
-    const all = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass']
-    expect(offeredPermissionModes(conversation({ squadRunId: 'run' }), all, true)).toEqual(squadTeamModes(true))
+    const all = [...CHAT_PERMISSION_MODES]
+    expect(offeredPermissionModes(conversation({ squadRunId: 'run' }), all, true)).toEqual(all.filter((mode) => squadTakesMode(mode, true)))
   })
 
   it('offers a helper any mode but planning', () => {

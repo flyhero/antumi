@@ -1,11 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { Session } from '../session/session';
 import { Computer } from '../session/computers';
-import { waitingCount } from '../model/listed-conversations';
 import { tasksToReview } from '../model/task-board';
 import { backGoesHome, needsYouShown } from '../model/home-tabs';
 import { say } from '../model/words';
-import { sessionFor } from '../common/SessionPage';
+import { openConversation, sessionFor } from '../common/SessionPage';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
 import { BackdropView } from '../common/BackdropView';
@@ -90,7 +89,7 @@ struct Index {
     const id = this.live().takeOpening();
     if (id === null) return;
     this.pathStack.clear(false);
-    this.pathStack.pushPathByName('chat', id, false);
+    openConversation(this.pathStack, this.live(), id, false);
   }
 
   private pick(tab: string): void {
@@ -108,7 +107,7 @@ struct Index {
   }
 
   private waiting(): number {
-    return waitingCount(this.live().conversations.values(), this.live().tasks);
+    return this.live().waiting().length;
   }
 
   private review(): number {

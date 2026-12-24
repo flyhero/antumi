@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { callMemories, callMemoriesText, callNotePlace, memoryAfter, memoryGroups, memoryNearlyFull, memoryProjectName, memoryProjectNames, memoryReplaced, memoryScopes, repeatedClick, saveAgentMemory, withAccepted, workedInProject, writingNext } from './agent-memories'
-import { changeAgentMemories, loadAgentMemories, useCore, watchAgentMemories } from './core-store'
+import { changeAgentMemories, loadAgentMemories, watchAgentMemories } from './core-store'
+import { useWindow } from './window-store'
+import { TEST_HOST, testCore } from './test-host'
 
 const PROFILE = '44444444-4444-4444-8444-444444444444'
 const memory = (id: string, fields: Partial<AgentMemory> = {}): AgentMemory =>
@@ -19,7 +21,7 @@ function connection() {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+beforeEach(() => { testCore.setState(testCore.getInitialState(), true); useWindow.setState(useWindow.getInitialState(), true) })
 
 describe('an agent\'s memory, grouped', () => {
   const all = [
@@ -150,76 +152,76 @@ describe('a delegation\'s part of its agent\'s memory', () => {
 describe('an agent\'s memory, in the store', () => {
   it('lists once per connection however many show it, and again on demand', async () => {
     const { rpc, sent, reply } = connection()
-    watchAgentMemories(rpc, PROFILE)
-    watchAgentMemories(rpc, PROFILE)
+    watchAgentMemories(TEST_HOST, rpc, PROFILE)
+    watchAgentMemories(TEST_HOST, rpc, PROFILE)
     expect(sent.map((each) => [each.method, each.params])).toEqual([['agentMemories.list', { profileId: PROFILE }]])
     reply(0, { memories: [memory('a')], enabled: true })
     await settle()
-    expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: true, memories: [{ id: 'a' }] })
-    watchAgentMemories(rpc, PROFILE)
+    expect(testCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: true, memories: [{ id: 'a' }] })
+    watchAgentMemories(TEST_HOST, rpc, PROFILE)
     expect(sent).toHaveLength(1)
     // Another connection has listed nothing yet.
     const next = connection()
-    watchAgentMemories(next.rpc, PROFILE)
+    watchAgentMemories(TEST_HOST, next.rpc, PROFILE)
     expect(next.sent).toHaveLength(1)
   })
 
   it('drops the reply to an earlier listing that arrives after a later one', async () => {
     const { rpc, reply } = connection()
-    void loadAgentMemories(rpc, PROFILE)
-    void loadAgentMemories(rpc, PROFILE)
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
     reply(1, { memories: [memory('new')], enabled: false })
     reply(0, { memories: [memory('old')], enabled: true })
     await settle()
-    expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'new' }] })
+    expect(testCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'new' }] })
   })
 
   it('asks again after a listing failed', async () => {
     const { rpc, sent, refuse } = connection()
-    watchAgentMemories(rpc, PROFILE)
+    watchAgentMemories(TEST_HOST, rpc, PROFILE)
     refuse(0, 'profile-not-found', '智能体不存在')
     await settle()
-    expect(useCore.getState().agentMemories[PROFILE]).toBeUndefined()
-    watchAgentMemories(rpc, PROFILE)
+    expect(testCore.getState().agentMemories[PROFILE]).toBeUndefined()
+    watchAgentMemories(TEST_HOST, rpc, PROFILE)
     expect(sent).toHaveLength(2)
   })
 
   it('says why a listing failed until it is asked for again, and nothing of one that came back', async () => {
     const { rpc, reply, refuse } = connection()
-    void loadAgentMemories(rpc, PROFILE)
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
     refuse(0, 'internal', '数据库被锁住了')
     await settle()
-    expect(useCore.getState().agentMemoryProblems).toEqual({ [PROFILE]: '数据库被锁住了' })
+    expect(testCore.getState().agentMemoryProblems).toEqual({ [PROFILE]: '数据库被锁住了' })
     // Asked again, it is being read once more: the reason goes, and comes back only if that fails too.
-    void loadAgentMemories(rpc, PROFILE)
-    expect(useCore.getState().agentMemoryProblems).toEqual({})
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
+    expect(testCore.getState().agentMemoryProblems).toEqual({})
     refuse(1, 'internal', '还是被锁着')
     await settle()
-    expect(useCore.getState().agentMemoryProblems).toEqual({ [PROFILE]: '还是被锁着' })
-    void loadAgentMemories(rpc, PROFILE)
+    expect(testCore.getState().agentMemoryProblems).toEqual({ [PROFILE]: '还是被锁着' })
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
     reply(2, { memories: [memory('a')], enabled: true })
     await settle()
-    expect(useCore.getState().agentMemoryProblems).toEqual({})
-    expect(useCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
+    expect(testCore.getState().agentMemoryProblems).toEqual({})
+    expect(testCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
   })
 
   it('does not say an earlier listing failed once a later one was asked for', async () => {
     const { rpc, reply, refuse } = connection()
-    void loadAgentMemories(rpc, PROFILE)
-    void loadAgentMemories(rpc, PROFILE)
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
+    void loadAgentMemories(TEST_HOST, rpc, PROFILE)
     refuse(0, 'internal', '第一次没读到')
     reply(1, { memories: [memory('a')], enabled: true })
     await settle()
-    expect(useCore.getState().agentMemoryProblems).toEqual({})
-    expect(useCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
+    expect(testCore.getState().agentMemoryProblems).toEqual({})
+    expect(testCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
   })
 
   it('changes only a memory that has been listed', () => {
-    changeAgentMemories(PROFILE, (list) => ({ ...list, enabled: false }))
-    expect(useCore.getState().agentMemories).toEqual({})
-    useCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } })
-    changeAgentMemories(PROFILE, (list) => ({ ...list, enabled: false }))
-    expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'a' }] })
+    changeAgentMemories(TEST_HOST, PROFILE, (list) => ({ ...list, enabled: false }))
+    expect(testCore.getState().agentMemories).toEqual({})
+    testCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } })
+    changeAgentMemories(TEST_HOST, PROFILE, (list) => ({ ...list, enabled: false }))
+    expect(testCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'a' }] })
   })
 })
 
@@ -250,35 +252,35 @@ describe('the memory page under a slip of the hand', () => {
 })
 
 describe('saving the user\'s own entry', () => {
-  beforeEach(() => useCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } }))
+  beforeEach(() => testCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } }))
 
   it('shows a new entry, or the rewritten one, as soon as core has kept it', async () => {
     const { rpc, sent, reply } = connection()
-    const adding = saveAgentMemory(rpc, { profileId: PROFILE, text: '新的', project: '/work/shop-web' })
+    const adding = saveAgentMemory(TEST_HOST, rpc, { profileId: PROFILE, text: '新的', project: '/work/shop-web' })
     expect(sent[0]).toMatchObject({ method: 'agentMemories.save', params: { profileId: PROFILE, text: '新的', project: '/work/shop-web' } })
     reply(0, memory('b', { text: '新的', origin: 'user', project: '/work/shop-web' }))
     expect(await adding).toEqual({ problem: null })
-    const editing = saveAgentMemory(rpc, { profileId: PROFILE, id: 'a', text: '改过', project: null })
+    const editing = saveAgentMemory(TEST_HOST, rpc, { profileId: PROFILE, id: 'a', text: '改过', project: null })
     reply(1, memory('a', { text: '改过', origin: 'user' }))
     expect(await editing).toEqual({ problem: null })
-    expect(useCore.getState().agentMemories[PROFILE]?.memories.map((each) => [each.id, each.text])).toEqual([['a', '改过'], ['b', '新的']])
+    expect(testCore.getState().agentMemories[PROFILE]?.memories.map((each) => [each.id, each.text])).toEqual([['a', '改过'], ['b', '新的']])
   })
 
   it.each([
     ['memory-full', '满了'], ['memory-too-long', '400'], ['memory-secret', '密钥'], ['memory-off', '关闭'], ['memory-pending-full', '20'], ['memory-not-found', '不在了']
   ])('says in the user\'s words why core refused with %s', async (reason, said) => {
     const { rpc, refuse } = connection()
-    const saving = saveAgentMemory(rpc, { profileId: PROFILE, text: 'x', project: null })
+    const saving = saveAgentMemory(TEST_HOST, rpc, { profileId: PROFILE, text: 'x', project: null })
     refuse(0, reason, '写给 Agent 的原因：先把相近的几条合并成一条')
     const { problem } = await saving
     expect(problem).toContain(said)
     expect(problem).not.toContain('Agent')
-    expect(useCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
+    expect(testCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
     // Said by the form, not as a toast over the page.
-    expect(useCore.getState().error).toBeNull()
+    expect(useWindow.getState().error).toBeNull()
   })
 
   it('says so without a connection', async () => {
-    expect((await saveAgentMemory(null, { profileId: PROFILE, text: 'x', project: null })).problem).toBe('尚未连接到 Antumi core')
+    expect((await saveAgentMemory(TEST_HOST, null, { profileId: PROFILE, text: 'x', project: null })).problem).toBe('尚未连接到 Antumi core')
   })
 })

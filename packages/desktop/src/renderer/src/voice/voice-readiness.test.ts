@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VOICE_PREFERENCES, type VoicePreferences } from './voice-preferences'
 import { publishVoiceInstallState, publishVoiceSecretState, resetVoiceReadinessForTest, useVoiceReadiness } from './voice-readiness'
+import { renderToStaticMarkup } from '../test-host'
 
 const installSpy = vi.fn(async () => null)
 const secretSpy = vi.fn(async () => null)

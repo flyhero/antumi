@@ -22,8 +22,8 @@ describe('server folder dialog', () => {
   })
 
   it('answers with the path chosen, and declines a question asked over', async () => {
-    const first = askServerFolder({ title: 'a' })
-    const second = askServerFolder({ files: ['zip'] })
+    const first = askServerFolder({ host: 'ssh:dev@box', title: 'a' })
+    const second = askServerFolder({ host: 'ssh:dev@box', files: ['zip'] })
     expect(await first).toBeNull()
     expect(useServerFolderDialog.getState().asking?.files).toEqual(['zip'])
     useServerFolderDialog.getState().asking?.answer('/home/dev/plugin.zip')

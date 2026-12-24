@@ -5,8 +5,9 @@ import { agentDescriptor, type AgentKind, type AgentProfile, type ChatItem, type
 import { showAgentCalls, useAgentCalls } from '../agent-calls'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useDisclosure } from '../chat-disclosure'
-import { DECLINED, useCore, withProjectTrust } from '../core-store'
+import { DECLINED, useCore, withProjectTrust, useHostKey } from '../core-store'
 import { agentQuestionCallIds, agentResultCallIds, deliveredQuestions, deliveredResults } from '../delegation-delivery'
+import { useHostPreferences } from '../host-preferences'
 import { usePreferences } from '../preferences'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
@@ -20,6 +21,7 @@ import { AgentRoutePicker } from './AgentRoutePicker'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog, type ModelChoice } from '../agent-models'
 import { useConversationPane } from './conversation-pane'
 import { AgentAvatar, ProfileAvatar } from './AgentAvatar'
+import { NamedTitle } from './HostPicker'
 import { AgentIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
 import { withGroupSections } from '../agent-groups'
 import { useGitShortfall, worktreeBlockerText } from '../git-requirement'
@@ -35,6 +37,7 @@ function CallAvatar({ profile, profileId, agent }: { profile?: AgentProfile | nu
 // initial: what a call delegated before asked, to start the dialog from (`agent:<kind>` for an agent
 // called as it is), as when a call that stopped short is sent again rather than taken up.
 export function DelegationDialog({ conversation, onClose, onHistory, initial }: { conversation: Conversation; onClose(): void; onHistory(): void; initial?: { target: string; goal: string } }) {
+  const host = useHostKey()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -45,7 +48,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
   const [targets, setTargets] = useState<DelegationTarget[]>([])
-  const disabledAgents = usePreferences((state) => state.disabledAgents)
+  const disabledAgents = useHostPreferences((state) => state.disabledAgents)
   const display = usePreferences((state) => state.usageDisplay)
   const now = useNow(60_000)
   const [develop, setDevelop] = useState(false)
@@ -111,7 +114,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
       const target = selected.profileId ? { profileId: selected.profileId } : { agent: selected.agent, modelProvider, ...modelChoice, capability: edits ? 'develop' as const : 'readOnly' as const }
       const workspace = worktreeOffered && inWorktree ? { workspace: 'worktree' as const } : {}
       // The project's setup, asked about and tried again, as a start in a worktree is.
-      await withProjectTrust(rpc, (connection) => connection.call('agentCalls.dispatch', { id: conversation.id, ...target, ...workspace, ...(serviceTiers && serviceTier ? { serviceTier } : {}), instruction: [goal.trim(), context.trim()].filter(Boolean).join('\n\n'), ref: requestRef.current }))
+      await withProjectTrust(host, rpc, (connection) => connection.call('agentCalls.dispatch', { id: conversation.id, ...target, ...workspace, ...(serviceTiers && serviceTier ? { serviceTier } : {}), instruction: [goal.trim(), context.trim()].filter(Boolean).join('\n\n'), ref: requestRef.current }))
       onHistory()
       onClose()
     } catch (reason) {
@@ -121,7 +124,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   }
   return <dialog ref={dialog} className="modal delegation-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void dispatch() }}>
-      <header className="modal-header"><h2 id={titleId}>{t('AgentProfiles.delegate')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={busy} onClick={onClose}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id={titleId}>{t('AgentProfiles.delegate')}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={busy} onClick={onClose}><CloseIcon /></button></header>
       <p className="delegation-hint muted">{t('AgentProfiles.dispatchHint')}</p>
       <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={listed.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: item.profileId ? <ProfileAvatar profile={{ id: item.profileId, agent: item.agent }} /> : <AgentIcon agent={item.agent} />, section: item.section,
         description: [item.profileId ? item.description || agentLabel(item.agent) : t('AgentProfiles.engine'), direct && valueOf(item) === valueOf(direct) && modelProvider ? t('ProviderPicker.provider') : delegationQuotaText(item.quota, display, now)].filter(Boolean).join(' · ') }))}

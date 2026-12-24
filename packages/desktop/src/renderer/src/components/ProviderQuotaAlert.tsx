@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { quotaAlertText, type QuotaAlert } from '@antumi/protocol'
-import { clearProviderQuotaAlerts, dismissProviderQuotaAlert, setSettingsOpen, useCore } from '../core-store'
+import { clearProviderQuotaAlerts, dismissProviderQuotaAlert, useCore, useHostKey } from '../core-store'
+import { useWindow } from '../window-store'
+import { openHostSettings } from '../front-host'
 import { getLocale, t } from '../i18n'
 import { usePreferences } from '../preferences'
 import { scheduleErrorToastDismiss } from './ErrorToast'
+import { HostMark } from './HostMark'
 import { CheckIcon, CloseIcon, WarningIcon } from './icons'
 
 export const QUOTA_RESTORED_DURATION_MS = 6_000
@@ -12,20 +15,21 @@ export const QUOTA_RESTORED_DURATION_MS = 6_000
 // or inspected, so New API alerts stay visible in-app even while the built-in browser is open.
 // Dismissing one shows the next still waiting.
 function ProviderQuotaAlertPill({ alert, onView }: { alert: QuotaAlert; onView: () => void }) {
+  const host = useHostKey()
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const countdown = useRef<ReturnType<typeof scheduleErrorToastDismiss> | null>(null)
   const restored = alert.level === 'restored'
-  const onDismiss = () => dismissProviderQuotaAlert(alert.id)
+  const onDismiss = () => dismissProviderQuotaAlert(host, alert.id)
   useEffect(() => {
     if (!restored) return
-    const next = scheduleErrorToastDismiss(() => dismissProviderQuotaAlert(alert.id), QUOTA_RESTORED_DURATION_MS)
+    const next = scheduleErrorToastDismiss(() => dismissProviderQuotaAlert(host, alert.id), QUOTA_RESTORED_DURATION_MS)
     countdown.current = next
     return () => {
       next.cancel()
       countdown.current = null
     }
-  }, [alert.id, restored])
+  }, [alert.id, restored, host])
   useEffect(() => {
     if (!restored) return
     if (hovered || focused) countdown.current?.pause()
@@ -60,6 +64,7 @@ function ProviderQuotaAlertPill({ alert, onView }: { alert: QuotaAlert; onView: 
           {' · '}
           {body}
         </span>
+        <HostMark />
       </button>
       <button
         type="button"
@@ -75,16 +80,17 @@ function ProviderQuotaAlertPill({ alert, onView }: { alert: QuotaAlert; onView: 
 }
 
 export function ProviderQuotaAlert() {
+  const host = useHostKey()
   const alerts = useCore((s) => s.providerQuotaAlerts)
   const alert = alerts.at(-1)
-  const settingsOpen = useCore((s) => s.settingsOpen)
-  const settingsSection = useCore((s) => s.settingsSection)
+  const settingsOpen = useWindow((s) => s.settingsOpen)
+  const settingsSection = useWindow((s) => s.settingsSection)
   const quotaAdvice = usePreferences((s) => s.quotaAdvice)
   const viewingProviders = settingsOpen && settingsSection === 'model-providers'
 
   useEffect(() => {
-    if (alerts.length > 0 && (viewingProviders || !quotaAdvice)) clearProviderQuotaAlerts()
-  }, [alerts, viewingProviders, quotaAdvice])
+    if (alerts.length > 0 && (viewingProviders || !quotaAdvice)) clearProviderQuotaAlerts(host)
+  }, [alerts, viewingProviders, quotaAdvice, host])
 
   if (alert?.target.kind !== 'provider' || !quotaAdvice || viewingProviders) return null
 
@@ -93,8 +99,8 @@ export function ProviderQuotaAlert() {
       key={alert.id}
       alert={alert}
       onView={() => {
-        clearProviderQuotaAlerts()
-        setSettingsOpen(true, 'model-providers')
+        clearProviderQuotaAlerts(host)
+        openHostSettings(host, 'model-providers')
       }}
     />
   )

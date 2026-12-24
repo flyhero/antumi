@@ -8,6 +8,7 @@ import {
   type ChannelTaskReport,
   type Task
 } from '@antumi/protocol'
+import { cardOwners, mayAsk } from './channel-askers'
 import { cardMention, cardText, platformCard, type CardButton, type ChannelCard } from './channel-cards'
 import type { CardAction, CardKind, ChannelStore, StoredCard, StoredChannel } from './channel-store'
 import { Rejection } from './rejection'
@@ -70,7 +71,7 @@ export class ChannelTaskCards {
 
   // Whether a channel's tasks go on cards: it says so, names its owner, and its platform has cards.
   active(channel: StoredChannel): boolean {
-    return !!channel.taskCards && (channel.ownerUsers?.length ?? 0) > 0 && channelPlatform(channel.platform).features.cards
+    return !!channel.taskCards && cardOwners(channel).length > 0 && channelPlatform(channel.platform).features.cards
   }
 
   feedback(taskId: string): ChannelTaskFeedback[] {
@@ -112,8 +113,8 @@ export class ChannelTaskCards {
     const task = this.hooks.task(action.taskId)
     const source = task?.channelSource
     if (!task || !source) return toast('error', '任务已经不在了。')
-    const owner = (channel.ownerUsers ?? []).includes(event.user)
-    const asker = event.user === source.asker && channel.allowedUsers.includes(event.user) && ((source.direct ?? false) ? channel.allowDirect : channel.allowedPlaces.includes(source.place))
+    const owner = cardOwners(channel).includes(event.user)
+    const asker = event.user === source.asker && mayAsk(channel, event.user, source.direct ?? false, source.place)
     const reviewer = owner || (channel.taskCards?.review === 'ownerOrAsker' && asker)
     const card = this.store.card(action.cardId)
     switch (action.action) {
@@ -187,7 +188,7 @@ export class ChannelTaskCards {
     const channel = source ? this.store.channel(source.channelId) : null
     if (!source || !channel) return []
     if (!(source.direct ?? false)) return [{ place: source.place, thread: source.thread !== undefined ? source.thread : source.messageId, recipient: null }]
-    return (channel.ownerUsers ?? []).map((owner) => ({ place: `user:${owner}`, thread: null, recipient: owner }))
+    return cardOwners(channel).map((owner) => ({ place: `user:${owner}`, thread: null, recipient: owner }))
   }
 
   // A review card goes where the asker is, unless only the owner may answer it and the asker is alone there.
@@ -300,7 +301,7 @@ export class ChannelTaskCards {
   // A card as the task now stands.
   private async draw(card: StoredCard, task: Task, channel: StoredChannel): Promise<ChannelCard> {
     const source = task.channelSource
-    const owners = channel.ownerUsers ?? []
+    const owners = cardOwners(channel)
     const head = `**Antumi 任务 #${shortTaskId(task.id)} ${cardText(await this.hooks.clean(channel, task, task.title), 200)}**`
     const by = (kind: CardAction) => this.store.usedAction(task.id, kind)?.usedBy ?? null
     if (card.kind === 'task') {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { activatedSkillNames, type SkillRef, type SkillRepo, type SkillUpdateCheck } from '@antumi/protocol'
-import { perform, selectConversation, useCore } from '../core-store'
+import { selectConversation, useCore, usePerform } from '../core-store'
 import { t, tr } from '../i18n'
 import { Toggle } from './SettingsControls'
 import { agentLabel } from '../labels'
@@ -20,6 +20,7 @@ function ConversationSource({ conversationId }: { conversationId: string }) {
 // A repository pinned from somewhere, or words learned from one conversation and kept in the library. Both
 // are listed the same way; only a repository can be updated.
 export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { repo: SkillRepo; managed: boolean; fallback: readonly SkillRef[]; onConfigure: () => void }) {
+  const perform = usePerform()
   const [busy, setBusy] = useState(false)
   const [readme, setReadme] = useState<string | null>(null)
   const [check, setCheck] = useState<SkillUpdateCheck | null>(null)

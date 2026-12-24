@@ -5,6 +5,7 @@ import { useReducedMotion } from '../reduced-motion'
 import type { DanmakuPatch } from './DanmakuSettings'
 import { SparkIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow } from './SettingsControls'
+import { RowMark } from './ThisComputersRows'
 
 const SWATCH_TEXT: Record<DanmakuItemSkin, string> = {
   glass: 'Glass',
@@ -63,6 +64,7 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
         <h3 id={skinLabelId} className="settings-subsection-title">
           <SparkIcon />
           {t('Danmaku.skinTitle')}
+          <RowMark />
         </h3>
         <div className="danmaku-skin-grid" role="radiogroup" aria-labelledby={skinLabelId}>
           {skinCards.map((card) => (

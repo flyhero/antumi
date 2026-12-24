@@ -4,7 +4,7 @@ import { openQuestion, type CallerQuestion, type QuestionedWork } from '@antumi/
 // What was handed out that may ask its caller: a delegation, or a task (feature task-calls), whose
 // questions the same answer goes to.
 type Questioned = Pick<QuestionedWork, 'state' | 'attempt' | 'questions'> & { id: string; parentId: string }
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t } from '../i18n'
 import './agent-call-questions.css'
 
@@ -36,6 +36,7 @@ export function AgentCallQuestions({ call, name, all = false }: { call: Question
 }
 
 function OpenQuestion({ call, name, question }: { call: Questioned; name: string; question: CallerQuestion }) {
+  const perform = usePerform()
   const [answer, setAnswer] = useState('')
   const [busy, setBusy] = useState(false)
   const field = useId()

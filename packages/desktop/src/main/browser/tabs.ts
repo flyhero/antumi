@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Page } from 'playwright-core'
 import type { HostTab } from '@antumi/protocol/node'
 import type { BrowserConsole, BrowserViewport } from '@antumi/protocol'
+import type { HostKey } from '../../shared/backend-location'
 import { HostError } from './host-error'
 import { BrowserNetwork } from './browser-network'
 
@@ -20,6 +21,8 @@ export type TabAttachment = {
 
 export type Tab = {
   id: string
+  // The machine whose core opened it.
+  host: HostKey
   conversationId: string | null
   userOwned: boolean
   debugging: boolean
@@ -38,17 +41,25 @@ export type Tab = {
   navigationMark: { messages: number; errors: number; failedRequests: number }
 }
 
-// The pages open, by id, tagged with the conversation each belongs to. Whatever the page does on
-// its own (a redirect, a title change, a console line) is noted here as it happens.
+// The pages one machine's core has open, by id, tagged with the conversation each belongs to: another
+// machine's are unknown here. Whatever the page does on its own (a redirect, a title change, a
+// console line) is noted here as it happens.
 export class TabRegistry {
   private readonly tabs = new Map<string, Tab>()
   private readonly activeByConversation = new Map<string, string>()
 
-  constructor(private readonly changed: () => void) {}
+  constructor(private host: HostKey, private readonly changed: () => void) {}
+
+  // The same machine under another name, with its tabs as they are.
+  rename(host: HostKey): void {
+    this.host = host
+    for (const tab of this.tabs.values()) tab.host = host
+  }
 
   add(conversationId: string | null, page: Page, attachment: TabAttachment, viewport: BrowserViewport | null = null, userOwned = conversationId === null): Tab {
     const tab: Tab = {
       id: randomUUID(),
+      host: this.host,
       conversationId,
       userOwned,
       debugging: false,
@@ -139,9 +150,14 @@ export class TabRegistry {
     this.changed()
   }
 
-  get(tabId: string): Tab {
+  find(tabId: string): Tab | null {
     const tab = this.tabs.get(tabId)
-    if (!tab || (tab.page.isClosed() && !tab.debugging)) throw new HostError('browser-tab-not-found', '标签页不存在')
+    return !tab || (tab.page.isClosed() && !tab.debugging) ? null : tab
+  }
+
+  get(tabId: string): Tab {
+    const tab = this.find(tabId)
+    if (!tab) throw new HostError('browser-tab-not-found', '标签页不存在')
     return tab
   }
 

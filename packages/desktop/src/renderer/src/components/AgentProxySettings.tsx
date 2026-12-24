@@ -15,13 +15,14 @@ import {
   type GlobalProxyMode,
   type ManualProxyConfig
 } from '@antumi/protocol'
-import { fetchAgentProxyStatus, setChatSettings, testAgentProxy, useCore } from '../core-store'
+import { fetchAgentProxyStatus, setChatSettings, testAgentProxy, useCore, useHostKey } from '../core-store'
 import { filesHere } from '../desktop-bridge'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
 import { AgentIcon, ProxyIcon, RefreshIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
+import { coreOf } from '../hosts'
 
 function sameManual(a: ManualProxyConfig, b: ManualProxyConfig): boolean {
   return a.url === b.url
@@ -152,6 +153,7 @@ function CliPolicyRow({
 }
 
 export function AgentProxySettings() {
+  const host = useHostKey()
   const connected = useCore((s) => s.connection === 'connected')
   const chatSettings = useCore((s) => s.chatSettings)
   const environment = useCore((s) => s.environment)
@@ -190,7 +192,7 @@ export function AgentProxySettings() {
     if (!connected) return
     setCheckingStatus(true)
     try {
-      const next = await fetchAgentProxyStatus(refresh)
+      const next = await fetchAgentProxyStatus(host, refresh)
       if (next) setStatus(next)
     } finally {
       setCheckingStatus(false)
@@ -201,13 +203,13 @@ export function AgentProxySettings() {
     if (!connected) return
     let active = true
     setCheckingStatus(true)
-    void fetchAgentProxyStatus(false).then((next) => {
+    void fetchAgentProxyStatus(host, false).then((next) => {
       if (active && next) setStatus(next)
     }).finally(() => {
       if (active) setCheckingStatus(false)
     })
     return () => { active = false }
-  }, [connected])
+  }, [connected, host])
 
   const validation = useMemo(() => validateAgentProxySettings({ mode, manual }), [mode, manual])
   // Per-CLI warnings reflect persisted global settings so unsaved manual drafts cannot mask missing proxies.
@@ -221,10 +223,10 @@ export function AgentProxySettings() {
     setSaving(true)
     setSavedNotice(false)
     try {
-      const ok = await setChatSettings({ agentProxy: { ...saved, mode: nextMode, manual: nextManual } })
+      const ok = await setChatSettings(host, { agentProxy: { ...saved, mode: nextMode, manual: nextManual } })
       if (!ok) {
         if (revertOnError) {
-          const latest = useCore.getState().chatSettings?.agentProxy ?? DEFAULT_AGENT_PROXY_SETTINGS
+          const latest = coreOf(host).getState().chatSettings?.agentProxy ?? DEFAULT_AGENT_PROXY_SETTINGS
           setMode(latest.mode)
           setManual(latest.manual)
         }
@@ -291,7 +293,7 @@ export function AgentProxySettings() {
     const runId = ++testRun.current
     setTesting(true)
     try {
-      const result = await testAgentProxy({ settings: { mode, manual } })
+      const result = await testAgentProxy(host, { settings: { mode, manual } })
       if (testRun.current === runId && result) setTestResult(result)
     } finally {
       if (testRun.current === runId) setTesting(false)
@@ -304,7 +306,7 @@ export function AgentProxySettings() {
       const nextAgents = { ...saved.agents }
       if (policy === defaultAgentProxyPolicy(agent)) delete nextAgents[agent]
       else nextAgents[agent] = policy
-      await setChatSettings({ agentProxy: { ...saved, agents: nextAgents } })
+      await setChatSettings(host, { agentProxy: { ...saved, agents: nextAgents } })
     } finally {
       setSaving(false)
     }
@@ -326,7 +328,7 @@ export function AgentProxySettings() {
 
   return (
     <div className="proxy-settings">
-      {!filesHere() && <p className="settings-note">{t('AgentProxy.onServer')}</p>}
+      {!filesHere(host) && <p className="settings-note">{t('AgentProxy.onServer')}</p>}
 
       <SettingsGroup title={t('AgentProxy.globalTitle')} icon={<ProxyIcon />}>
         <SettingsRow

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_DANMAKU_HOURLY_REQUESTS } from '@antumi/protocol'
 import type { DanmakuActivity, DanmakuEvent } from './danmaku-events'
-import { DEFAULT_DANMAKU_PREFERENCES, type DanmakuPreferences } from './danmaku-preferences'
+import { DEFAULT_DANMAKU_MODEL, DEFAULT_DANMAKU_PREFERENCES } from './danmaku-preferences'
+import type { DanmakuSettings } from './danmaku-settings'
 import { DanmakuScheduler, nextClockHour, pickDanmakuPresentation, type DanmakuContext } from './danmaku-scheduler'
 
 const ACTIVITY: DanmakuActivity = {
@@ -29,8 +30,8 @@ function makeEvent(kind: DanmakuEvent['kind'], at: number, overrides: Partial<Da
   }
 }
 
-function ctx(overrides: Partial<DanmakuPreferences> = {}, reduced = false): DanmakuContext {
-  return { prefs: { ...DEFAULT_DANMAKU_PREFERENCES, enabled: true, ...overrides }, locale: 'zh-CN', reduced }
+function ctx(overrides: Partial<DanmakuSettings> = {}, reduced = false): DanmakuContext {
+  return { prefs: { ...DEFAULT_DANMAKU_PREFERENCES, ...DEFAULT_DANMAKU_MODEL, enabled: true, ...overrides }, locale: 'zh-CN', reduced }
 }
 
 const noDone = () => []

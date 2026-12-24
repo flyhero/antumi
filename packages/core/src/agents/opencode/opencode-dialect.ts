@@ -21,9 +21,16 @@ export const opencodeDialect: AcpDialect = {
   name: 'OpenCode',
   idPrefix: 'opencode',
   modes: { ask: 'build', acceptEdits: OPENCODE_AUTO_AGENT, plan: 'plan', readOnly: OPENCODE_READ_ONLY_AGENT, bypass: OPENCODE_BYPASS_AGENT },
+  // It answers session/new after 5 seconds with the agents it has, while a slow network or plugin
+  // still holds up the ones from its config, Antumi's among them.
+  lateModes: true,
   authMethod: 'opencode-login',
   ownMcpOnCommand: true,
   backgroundUpdates: true,
+  formQuestions: true,
+  formFieldDescriptions: true,
+  formOtherSuffix: '_custom',
+  formDeclineEndsTurn: true,
   childSession(update) {
     const marker = ChildUpdate.safeParse(update).data?._meta?.['opencode/child-session']
     if (marker === undefined) return undefined
@@ -37,6 +44,7 @@ export const opencodeDialect: AcpDialect = {
   // which says more than the kind `other`.
   toolName: (_rawInput, name) => {
     if (name === 'subagent') return 'Task'
+    if (name === 'question') return 'AskUserQuestion'
     if (!name || BUILT_IN_BY_KIND.has(name)) return null
     return name.startsWith(MCP_PREFIX) ? `${RESERVED_MCP_SERVER_NAME}.${name.slice(MCP_PREFIX.length)}` : name
   }

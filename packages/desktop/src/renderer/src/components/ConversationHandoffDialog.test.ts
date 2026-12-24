@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { type RpcConnection } from '@antumi/protocol'
 import { useChat } from '../chat-state'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { ConversationHandoffDialog, handoffFromConversation, lastReplyText, type ConversationHandoff } from './ConversationHandoffDialog'
+import { renderToStaticMarkup } from '../test-host'
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001'
 const SQUAD_ID = '00000000-0000-4000-8000-000000000004'
@@ -29,7 +29,7 @@ const handoff = (patch: Partial<ConversationHandoff> = {}): ConversationHandoff 
 beforeEach(() => {
   sent = []
   useChat.setState({}, true)
-  useCore.setState({ error: null })
+  useWindow.setState({ error: null })
 })
 
 it('hands a team the run as a pending task, and never starts it', async () => {
@@ -81,7 +81,7 @@ it('keeps the made task and says why it did not start, instead of risking a seco
   const id = await handoffFromConversation(rpc, handoff())
   expect(id).toBe('task-1')
   expect(sent.map((entry) => entry.method)).toEqual(['tasks.create', 'tasks.start'])
-  expect(useCore.getState().error).toBe('全部放行需要先在设置中开启')
+  expect(useWindow.getState().error).toBe('全部放行需要先在设置中开启')
 })
 
 it('carries the conversation’s latest reply', () => {

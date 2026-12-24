@@ -1,10 +1,10 @@
 import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatCatalog } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, type ModelChoice } from '../agent-models'
 import { setLocale } from '../i18n'
+import { insideTestHost, renderToStaticMarkup } from '../test-host'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { ModelRoutePicker } from './ModelRoutePicker'
 
@@ -23,7 +23,7 @@ vi.mock('zustand', async (load) => {
 })
 
 function AgentModelPicker(props: Omit<ComponentProps<typeof AgentRoutePicker>, 'agent'>) {
-  return AgentRoutePicker({ agent: 'antigravity', ...props })
+  return insideTestHost(() => AgentRoutePicker({ agent: 'antigravity', ...props }))
 }
 
 const catalog: ChatCatalog = { models: [
@@ -230,7 +230,7 @@ describe('AgentRoutePicker speed', () => {
     { id: 'gpt', label: 'GPT', description: null, efforts: [], isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }
   ] }
   const element = (props: Partial<ComponentProps<typeof AgentRoutePicker>>) => {
-    const picked = AgentRoutePicker({ agent: 'codex', catalog: tiered, choice: {}, onChange: () => {}, ...props })
+    const picked = insideTestHost(() => AgentRoutePicker({ agent: 'codex', catalog: tiered, choice: {}, onChange: () => {}, ...props }))
     return routeOf(picked)
   }
 
@@ -258,7 +258,7 @@ describe('AgentRoutePicker speed', () => {
 describe('AgentRoutePicker agents', () => {
   beforeEach(() => { setLocale('zh-CN') })
   const element = (props: Partial<ComponentProps<typeof AgentRoutePicker>>) => {
-    const picked = AgentRoutePicker({ agent: 'claude', catalog, choice: {}, onChange: () => {}, ...props })
+    const picked = insideTestHost(() => AgentRoutePicker({ agent: 'claude', catalog, choice: {}, onChange: () => {}, ...props }))
     return routeOf(picked)
   }
 

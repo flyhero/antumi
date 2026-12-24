@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { askConfirm } from '../confirm-dialog'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { formatBytes } from '../worktree-groups'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
@@ -15,6 +15,7 @@ export function useAttachmentSweepSupported(): boolean {
 }
 
 export function StorageSettings() {
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const [usage, setUsage] = useState<Usage | null>(null)
   const [sweeping, setSweeping] = useState(false)
@@ -24,7 +25,7 @@ export function StorageSettings() {
     let live = true
     void perform((connection) => connection.call('attachments.usage', {})).then((found) => { if (live && found) setUsage(found) })
     return () => { live = false }
-  }, [rpc])
+  }, [rpc, perform])
   const sweep = async () => {
     if (!usage || sweeping) return
     const confirmed = await askConfirm({

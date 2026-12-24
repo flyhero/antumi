@@ -1,3 +1,4 @@
+import { useHostKey } from '../host-scope'
 import { t, tr } from '../i18n'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { ProjectHead } from '@antumi/protocol'
@@ -79,11 +80,12 @@ export function BranchChip({ branch, detached = false }: { branch: string | null
 
 // A project's name row: its folder, the accent's when it is the primary, and its branch.
 export function ProjectRow({ path, branch, detached, children }: { path: string; branch: string | null; detached?: boolean; children?: ReactNode }) {
+  const host = useHostKey()
   return (
     <div className="branch-status-row">
       <span className="branch-status-name" title={path}>
         <FolderIcon />
-        <span>{projectName(path)}</span>
+        <span>{projectName(host, path)}</span>
       </span>
       <BranchChip branch={branch} detached={detached} />
       {children}
@@ -133,8 +135,9 @@ function StatusLine({ head }: { head: ProjectHead }) {
 }
 
 function Project({ head, primary, actions }: { head: ProjectHead; primary: boolean; actions?: (head: ProjectHead) => ReactNode }) {
+  const host = useHostKey()
   return (
-    <section className="branch-status-project" data-primary={primary || undefined} aria-label={projectName(head.path)}>
+    <section className="branch-status-project" data-primary={primary || undefined} aria-label={projectName(host, head.path)}>
       <ProjectRow path={head.path} branch={head.branch} detached={head.detached}>
         {head.branch && <CopyButton text={head.branch} />}
       </ProjectRow>
@@ -160,6 +163,7 @@ export function BranchStatusDetails({ heads, actions }: { heads: readonly Projec
 
 // Even a primary folder without Git must leave the other repos' status accessible.
 export function BranchStatus({ target, updatedAt }: { target: BranchTarget; updatedAt: number }) {
+  const host = useHostKey()
   const [opened, setOpened] = useState(0)
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
@@ -174,7 +178,7 @@ export function BranchStatus({ target, updatedAt }: { target: BranchTarget; upda
         className="project-branch branch-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t('BranchStatus.primaryProjectViewGitStatus', { value1: projectName(head.path), value2: headLabel(head), dirty: dirty ? 'yes' : 'no' })}
+        aria-label={t('BranchStatus.primaryProjectViewGitStatus', { value1: projectName(host, head.path), value2: headLabel(head), dirty: dirty ? 'yes' : 'no' })}
         data-dirty={dirty || undefined}
         onClick={() => {
           if (!open) setOpened((count) => count + 1)

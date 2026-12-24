@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
 import { ChatWorking } from './ChatWorking'
 import { StopBackground } from '../background-work'
+import { renderToStaticMarkup } from '../test-host'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const command = (id: string, changes: Partial<ToolItem> = {}): ToolItem => ({

@@ -1,7 +1,7 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ContextUsage } from './ContextUsage'
+import { renderToStaticMarkup } from '../test-host'
 
 describe('ContextUsage', () => {
   it('uses the same thresholds and token details in the composer and list', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AgentCall, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { agentCallsFeed, isAgentCallDelivery, isAgentCallQuestion, isAgentCallResult } from './agent-calls'
+import { agentCallsFeed, callDoingText, isAgentCallDelivery, isAgentCallQuestion, isAgentCallResult } from './agent-calls'
+import { pathShortener } from './chat-state'
 
 const call = AgentCall.parse({ result: null, error: null, delivered: false,
   id: '11111111-1111-4111-8111-111111111111', parentId: '22222222-2222-4222-8222-222222222222', conversationId: '33333333-3333-4333-8333-333333333333',
@@ -65,5 +66,17 @@ describe('what core hands the caller of its members', () => {
     expect([isAgentCallQuestion(asked), isAgentCallResult(asked), isAgentCallDelivery(asked)]).toEqual([true, false, true])
     expect([isAgentCallQuestion(returned), isAgentCallResult(returned), isAgentCallDelivery(returned)]).toEqual([false, true, true])
     expect(isAgentCallDelivery({ kind: 'user', id: 'u:my-message' })).toBe(false)
+  })
+})
+
+describe('callDoingText', () => {
+  it('formats tool and step summaries, shortening worktree and project paths and folding newlines', () => {
+    const shorten = pathShortener(['/repo/app'])
+    expect(callDoingText({ tool: 'Read', title: '/repo/app/src/index.ts' }, shorten)).toBe('读取 src/index.ts')
+    expect(callDoingText({ tool: 'Edit', title: '/wt/call-1/src/card.tsx' }, shorten, '/wt/call-1')).toBe('编辑 src/card.tsx')
+    expect(callDoingText({ tool: 'Bash', title: 'pnpm test\n  --run' }, shorten)).toBe('命令 pnpm test --run')
+    expect(callDoingText({ tool: null, title: '  核对状态同步逻辑  ' }, shorten)).toBe('核对状态同步逻辑')
+    expect(callDoingText({ tool: null, title: '   ' }, shorten)).toBeNull()
+    expect(callDoingText(null, shorten)).toBeNull()
   })
 })

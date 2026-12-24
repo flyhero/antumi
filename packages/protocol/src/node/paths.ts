@@ -14,6 +14,8 @@ export type AntumiPaths = {
   home: string
   database: string
   coreEndpoint: string
+  // Which machine this home is, told to clients (system.hello); deleting it gives a copied image its own.
+  hostId: string
   worktrees: string
   // Every folder worktrees were laid out under, the user's picks among them, so none is lost track of.
   worktreeRoots: string
@@ -55,6 +57,7 @@ export function antumiPaths(home: string = antumiHome()): AntumiPaths {
     home,
     database: path.join(home, 'antumi.db'),
     coreEndpoint: path.join(home, 'core.json'),
+    hostId: path.join(home, 'host-id'),
     worktrees: path.join(home, 'worktrees'),
     worktreeRoots: path.join(home, 'worktree-roots.json'),
     daemonSocket: daemonSocketPath(home),

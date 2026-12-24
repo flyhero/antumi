@@ -5,6 +5,7 @@ import { AcpDriver } from '../acp/acp-driver'
 import { raccoonBridgeCommand } from '../../raccoon-bridge-command'
 import { prepareRaccoonHome, raccoonCatalogModels, raccoonHome, raccoonSignedIn } from './raccoon-home'
 import { RACCOON_MODES, raccoonChatCatalog } from './raccoon-models'
+import { raccoonUsage } from './raccoon-points'
 import { detectRaccoon, requireRaccoon } from './raccoon-runtime'
 
 // box-agent as Antumi's bridge presents it (raccoon-bridge.ts): its modes, models and thinking levels
@@ -67,6 +68,7 @@ export const raccoon: AgentAdapter = {
       ...(fresh ? { observedAt: Date.now() } : {})
     }
   },
+  usage: raccoonUsage,
   detect: detectRaccoon,
   detectChecksDefaultSignIn: true,
   signedIn: () => raccoonSignedIn(),

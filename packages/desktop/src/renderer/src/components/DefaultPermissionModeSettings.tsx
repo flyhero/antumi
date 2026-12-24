@@ -1,25 +1,27 @@
 import { COMMON_PERMISSION_MODES, ChatSettings, resolveDefaultPermissionMode, startModes, type ChatModel } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { setChatSettings, useCore } from '../core-store'
+import { setChatSettings, useCore, useHostKey } from '../core-store'
 import { getLanguage, t } from '../i18n'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { globalPermissionModeDescription, globalPermissionModeLabel, modeLabel, modeTone } from './ChatOptionsBar'
 import { ChatPicker, type PickerOption } from './ChatPicker'
 import { SettingsRow } from './SettingsControls'
+import type { HostKey } from '../../../shared/backend-location'
 
 // Placeholder model with autoMode enabled so capability-based support checks do not misclassify
 // agents whose auto mode depends on the picked model (such as Claude Code).
 const AUTO_CAPABLE_MODEL: ChatModel = { id: '', label: '', description: null, efforts: [], isDefault: true, autoMode: true }
 
-async function chooseDefaultPermissionMode(next: NonNullable<ChatSettings['defaultPermissionMode']> | null): Promise<void> {
+async function chooseDefaultPermissionMode(host: HostKey, next: NonNullable<ChatSettings['defaultPermissionMode']> | null): Promise<void> {
   if (next === 'bypass' && !await askConfirm({ message: t('SettingsPage.confirmDefaultPermissionBypass'), confirm: t('ChatPlan.allowEverything') })) return
-  await setChatSettings({ defaultPermissionMode: next })
+  await setChatSettings(host, { defaultPermissionMode: next })
 }
 
 // Machine-level default permission mode for ordinary new conversations across desktop and mobile.
 // Hidden against older cores that do not report the field.
 export function DefaultPermissionModeSettings() {
+  const host = useHostKey()
   const chatSettings = useCore((s) => s.chatSettings)
   const environment = useCore((s) => s.environment)
   const installed = useInstalledAgents()
@@ -61,11 +63,11 @@ export function DefaultPermissionModeSettings() {
           align="end"
           onChange={(value) => {
             if (value === '') {
-              void chooseDefaultPermissionMode(null)
+              void chooseDefaultPermissionMode(host, null)
               return
             }
             const parsed = ChatSettings.shape.defaultPermissionMode.unwrap().unwrap().safeParse(value)
-            if (parsed.success) void chooseDefaultPermissionMode(parsed.data)
+            if (parsed.success) void chooseDefaultPermissionMode(host, parsed.data)
           }}
         />
       )}

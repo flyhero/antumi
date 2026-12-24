@@ -55,6 +55,9 @@ export type PluginTaskDeps = {
   create(fields: RpcParsedParams<'tasks.create'>, plugin: string): Task | Promise<Task>
   start(id: string): Promise<Task>
   complete(id: string): Promise<Task>
+  // The user's own edit. started: its work is under way or being set up, whatever its status says.
+  update(id: string, fields: { title?: string; details?: string }): Promise<Task>
+  started(task: Task): boolean
   limits: Pick<PluginRateLimits, 'take'>
 }
 
@@ -101,6 +104,14 @@ export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
       })
     },
     'tasks.start': async ({ id }, { manifest }) => write(id, manifest, deps.start, '启动'),
-    'tasks.complete': async ({ id }, { manifest }) => write(id, manifest, deps.complete, '验收')
+    'tasks.complete': async ({ id }, { manifest }) => write(id, manifest, deps.complete, '验收'),
+    'tasks.update': async ({ id, title, details }, { manifest }) => {
+      deps.limits.take(manifest.id, 'taskEdit')
+      return write(id, manifest, async (known) => {
+        const task = deps.find(known)
+        if (!task || task.status !== 'pending' || deps.started(task)) throw new Rejection('not-pending', '任务已经开始，不能再修改')
+        return deps.update(known, { ...(title !== undefined ? { title } : {}), ...(details !== undefined ? { details } : {}) })
+      }, '修改')
+    }
   }
 }

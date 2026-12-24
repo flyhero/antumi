@@ -1,14 +1,14 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { describeBrowserPage, type ChatItem } from '@antumi/protocol'
 import { ChatBrowserCard, ChatBrowserRun } from './ChatBrowserCard'
+import { renderToStaticMarkup } from '../test-host'
 
 const opened = vi.hoisted(() => new Set<string>())
 vi.mock('../appearance', () => ({ isDarkTheme: () => false, onThemeChange: () => () => {} }))
 vi.mock('../chat-disclosure', async (original) => ({ ...await original<typeof import('../chat-disclosure')>(), useDisclosure: (key: string) => [opened.has(key), () => {}] }))
 vi.mock('../core-store', () => ({
-  useCore: () => false, useAgentMemorySupported: () => false, showBrowserTab: vi.fn(), showTerminal: vi.fn()
+  useCore: () => false, useAgentMemorySupported: () => false, showBrowserTab: vi.fn(), showTerminal: vi.fn(), useHostKey: () => 'local'
 }))
 vi.mock('../attachment-images', () => ({ useImageUrl: () => 'data:image/png;base64,test' }))
 vi.mock('./ChatMarkdown', () => ({ LocalImageViewer: () => null }))

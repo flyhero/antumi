@@ -47,22 +47,26 @@ const Permission = z.looseObject({ toolCall: Update.omit({ sessionUpdate: true }
 const Questions = z.looseObject({ title: z.string().optional(), toolCallId: z.string(), questions: z.array(z.looseObject({ id: z.string(), prompt: z.string(), allowMultiple: z.boolean().optional(), options: z.array(z.looseObject({ id: z.string(), label: z.string() })).catch([]) })).min(1) })
 const Plan = z.looseObject({ toolCallId: z.string(), plan: z.string(), name: z.string().optional(), overview: z.string().optional() })
 // A question asked as a form (ACP's elicitation/create, form mode).
-const FormChoice = z.looseObject({ const: z.string(), title: z.string().optional() })
+const FormChoice = z.looseObject({ const: z.string(), title: z.string().optional(), description: z.string().optional() })
 const FormField = z.looseObject({ type: z.string().optional(), title: z.string().optional(), description: z.string().optional(), oneOf: z.array(FormChoice).optional(), enum: z.array(z.string()).optional(), items: z.looseObject({ anyOf: z.array(FormChoice).optional(), oneOf: z.array(FormChoice).optional() }).optional() })
-const FormQuestion = z.looseObject({ mode: z.literal('form'), message: z.string(), requestedSchema: z.looseObject({ properties: z.record(z.string(), FormField) }) })
+const FormQuestion = z.looseObject({ mode: z.literal('form'), message: z.string(), requestedSchema: z.looseObject({ properties: z.record(z.string(), FormField), required: z.array(z.string()).nullish() }) })
+// Marks an accepted form as skipped (AcpDialect.formDeclineEndsTurn), so its card says so, from the log too.
+const FORM_SKIPPED = 'antumi/skipped'
+const SkippedForm = z.looseObject({ _meta: z.looseObject({ [FORM_SKIPPED]: z.literal(true) }) })
 
 function formFields(properties: z.infer<typeof FormQuestion>['requestedSchema']['properties'], otherSuffix: string | undefined) {
   const entries = Object.entries(properties)
   return entries.flatMap(([field, schema]) => {
     const many = schema.items?.anyOf ?? schema.items?.oneOf
-    const choices = schema.oneOf ?? many ?? schema.enum?.map((value) => ({ const: value, title: value }))
+    const choices: z.infer<typeof FormChoice>[] | undefined = schema.oneOf ?? many ?? schema.enum?.map((value) => ({ const: value, title: value }))
     if (choices?.length) {
       const prefix = otherSuffix ? field + otherSuffix : null
       // OMP's HTML forms append underscores when a field already uses the usual name.
       const other = prefix ? entries.find(([key, candidate]) => {
         if (!key.startsWith(prefix) || !/^_*$/.test(key.slice(prefix.length))) return false
         if (candidate.type !== 'string' || candidate.enum || candidate.oneOf || candidate.items) return false
-        if (key === prefix && candidate.title === 'Other (type your own)') return true
+        if (key === prefix && (candidate.title === 'Other' || candidate.title === 'Other (type your own)')) return true
+        if (key === prefix && candidate.title === `${schema.title ?? field} (other)` && (candidate.description === 'Type your own answer' || candidate.description === 'Add your own answer')) return true
         return Boolean(schema.title && candidate.title?.startsWith(schema.title + ' — ')
           && (candidate.description === 'Your own answer instead' || candidate.description === 'Another answer, added to those checked'))
       }) : undefined
@@ -149,7 +153,7 @@ const MAX_PENDING_CHILDREN = 32
 const MAX_CHILD_FRAMES = 128
 const PermissionOutcome = z.looseObject({ outcome: z.looseObject({ outcome: z.string(), optionId: z.string().optional() }) })
 type FormApproval = NonNullable<ReturnType<NonNullable<AcpDialect['formApproval']>>>
-type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'formApproval' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; form?: FormApproval }
+type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'formApproval' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; form?: FormApproval; skippable?: boolean }
 const FORM = 'elicitation/create'
 type Request = { method: string; params: unknown }
 // A user message as the agent's session holds it: its text, and the agent's own messages just before
@@ -182,6 +186,8 @@ export class AcpDriver implements ChatDriver {
   private readonly initial = new Map<string, unknown>()
   private initialChoices: Array<{ option: ChatOption; value: string }> = []
   private deferredChoices: Array<{ option: ChatOption; value: string }> = []
+  // The start's mode, not listed yet (AcpDialect.lateModes): first of initialChoices until it is.
+  private awaitedMode: string | null = null
   private readonly kept = new Map<string, unknown>()
   // Kept whole for plan reviews; the displayed unified diff may have been clipped.
   private readonly fileContents = new Map<string, string>()
@@ -227,6 +233,7 @@ export class AcpDriver implements ChatDriver {
   private session: string | null = null
   private exited = false
   private startError: string | null = null
+  private startPermanent = false
   // The session to resume is not there to load: Cursor keeps one only once a turn has got somewhere.
   private lost = false
   private config: AcpConfig[] = []
@@ -417,8 +424,8 @@ export class AcpDriver implements ChatDriver {
     if (!this.sessionSent) {
       // A fork takes the session over whole: core asks for one only where that is the fork point.
       const forking = Boolean(this.options.resume && this.options.fork)
-      if (forking && !this.forks) { this.startError = `此 ${this.name} CLI 不支持分叉会话，请升级`; return frames }
-      if (this.options.resume && !forking && !this.load) { this.startError = `此 ${this.name} CLI 不支持恢复会话，请升级`; return frames }
+      if (forking && !this.forks) { this.failStart(`此 ${this.name} CLI 不支持分叉会话，请升级`, true); return frames }
+      if (this.options.resume && !forking && !this.load) { this.failStart(`此 ${this.name} CLI 不支持恢复会话，请升级`, true); return frames }
       const mcp = this.options.mcp
       const userMcp = this.options.userMcp ?? []
       const own = this.catalogOnly || !this.dialect.ownMcpServers ? [] : this.dialect.ownMcpServers(this.options.cwd).filter((server) => server.name !== RESERVED_MCP_SERVER_NAME && !userMcp.some((picked) => picked.name === server.name))
@@ -460,11 +467,17 @@ export class AcpDriver implements ChatDriver {
     return method === 'session/update' || (method !== undefined && id !== undefined) || (id !== undefined && (String(id).startsWith(this.id('prompt-')) || String(id).startsWith(this.id('steer-')))) ? 'turn' : null
   }
 
-  ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && !this.startError && !this.exited }
+  ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && this.awaitedMode === null && !this.startError && !this.exited }
   catalogComplete(): boolean {
     return this.catalogOnly && (this.dialect.models ? this.modelsRead : this.ready() && this.probeModels.length === 0)
   }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
+  permanentFailure(): boolean { return this.startPermanent && this.startError !== null }
+  startWaitsFor(): string | null { return this.awaitedMode === null ? null : `${this.name} 没有提供 permissionMode: ${this.awaitedMode}` }
+  private failStart(message: string, permanent = false): void {
+    this.startError = message
+    if (permanent) this.startPermanent = true
+  }
   explainFailure(stderr: string): string | null { return this.dialect.signIn?.signedOut?.test(stderr) ? this.signedOut() : null }
   private signedOut(): string { return `${this.name} 未登录，请先${this.dialect.signIn?.hint ?? '在终端里登录'}后重试` }
   sessionLost(): boolean { return this.lost }
@@ -663,9 +676,13 @@ export class AcpDriver implements ChatDriver {
       return [result(pending.rawId, { outcome: answer.decision === 'deny' ? { outcome: 'cancelled' } : { outcome: 'answered', answers } })]
     }
     if (pending.kind === 'formQuestion') {
-      if (answer.decision === 'deny') return [result(pending.rawId, { action: 'decline' })]
       const item = this.items.get(pending.itemId)
       const asked = item?.kind === 'question' ? item.questions : []
+      if (answer.decision === 'deny') {
+        if (!pending.skippable) return [result(pending.rawId, { action: 'decline' })]
+        const field = asked.find((question) => question.freeTextField)?.freeTextField
+        return [result(pending.rawId, { action: 'accept', content: field && answer.message ? { [field]: answer.message } : {}, _meta: { [FORM_SKIPPED]: true } })]
+      }
       const fields: Array<[string, string | string[]]> = []
       for (const question of asked) {
         const other = question.freeTextField
@@ -918,7 +935,7 @@ export class AcpDriver implements ChatDriver {
       if (pending.kind === 'plan' && plan && outcome?.outcome === 'accepted') this.execution = { text: plan.prompt, images: [], ref: `${this.id('plan')}:${this.stageId}:${id}` }
     } else if (item?.kind === 'question') {
       if (pending.kind === 'formQuestion') {
-        const accepted = z.looseObject({ action: z.literal('accept'), content: z.record(z.string(), z.union([z.string(), z.array(z.string())])) }).safeParse(frame.result).data
+        const accepted = SkippedForm.safeParse(frame.result).success ? undefined : z.looseObject({ action: z.literal('accept'), content: z.record(z.string(), z.union([z.string(), z.array(z.string())])) }).safeParse(frame.result).data
         this.items.put({ ...item, answers: accepted ? Object.fromEntries(Object.entries(accepted.content).map(([field, value]) => [field, Array.isArray(value) ? value : [value]])) : null, resolution: accepted ? 'answered' : 'cancelled' }, at)
         this.finishPending(id)
         return
@@ -999,6 +1016,7 @@ export class AcpDriver implements ChatDriver {
       return
     }
     if (frame.method && frame.id !== undefined) { this.reverse(frame, at); return }
+    if (frame.method === '$/cancel_request') { this.withdrawForm(frame.params, at); return }
     if (frame.method === 'session/update') {
       const update = z.looseObject({ sessionId: z.string(), update: Update }).safeParse(frame.params)
       if (!update.success) return
@@ -1103,7 +1121,8 @@ export class AcpDriver implements ChatDriver {
         }
         this.lost = RESTORING.has(request.method) && (/not found|not resumable|unknown sessionid/i.test(errorText) || Boolean(this.dialect.isSessionLostError?.(errorText)))
         // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
-        this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? this.signedOut() :`${request.method}: ${errorText}`
+        if (!this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method)) this.failStart(this.signedOut(), true)
+        else this.failStart((request.method === 'authenticate' && this.dialect.authError?.(errorText)) || `${request.method}: ${errorText}`)
       }
       else if (String(frame.id).startsWith(this.id('context-window-'))) this.items.notice('warning', `${this.name} 没有采用更大的上下文窗口：${frame.error.message}`, at)
       else this.items.notice('error', frame.error.message, at)
@@ -1111,7 +1130,7 @@ export class AcpDriver implements ChatDriver {
     }
     if (request.method === 'initialize') {
       const init = Initialized.safeParse(frame.result)
-      if (!init.success) { this.startError = `${this.name} ACP 协议版本不兼容，请升级 CLI`; return }
+      if (!init.success) { this.failStart(`${this.name} ACP 协议版本不兼容，请升级 CLI`, true); return }
       const extensionError = this.dialect.initializeError?.(frame.result)
       if (extensionError) { this.startError = extensionError; return }
       this.initialized = true
@@ -1130,7 +1149,7 @@ export class AcpDriver implements ChatDriver {
       const auth = init.data.authMethods ?? []
       const wanted = this.dialect.authMethod
       this.auth = wanted !== undefined && auth.some((method) => method.id === wanted)
-      if (wanted && auth.length && !this.auth) this.startError = `${this.name} 没有提供 ${wanted} 认证方式，请在终端登录后重试`
+      if (wanted && auth.length && !this.auth) this.failStart(`${this.name} 没有提供 ${wanted} 认证方式，请在终端登录后重试`, true)
     } else if (request.method === 'authenticate') this.authenticated = true
     else if (OPENING.has(request.method)) {
       const opened = Opened.safeParse(frame.result ?? {})
@@ -1249,6 +1268,13 @@ export class AcpDriver implements ChatDriver {
   // an older log where a prompt or manual config change was already sent before model setup).
   // Only asyncLoadModels dialects defer them; the rest keep their initial choices as before.
   private clearDeferredInitial(): void {
+    // Nothing is sent while a start waits for its mode: this is a log the conversation had gone on
+    // from in another mode, the one now chosen having been picked later in it.
+    if (this.awaitedMode !== null) {
+      this.awaitedMode = null
+      this.initialChoices = []
+      this.publishConfig()
+    }
     if (!this.dialect.asyncLoadModels) return
     this.deferredChoices = []
     this.initialChoices = this.initialChoices.filter((choice) => choice.option !== 'model' && choice.option !== 'effort')
@@ -1258,7 +1284,13 @@ export class AcpDriver implements ChatDriver {
     }
   }
 
+  private modeListed(value: string): boolean {
+    const mode = this.config.find((entry) => entry.category === 'mode')
+    return Boolean(mode && valuesOf(mode).some((entry) => entry.value === this.nativeMode(value)))
+  }
+
   private nextInitial(at: number): void {
+    this.awaitedMode = null
     if (this.deferredChoices.length && this.config.some((entry) => entry.category === 'model')) {
       this.initialChoices.push(...this.deferredChoices.splice(0))
     }
@@ -1274,6 +1306,13 @@ export class AcpDriver implements ChatDriver {
         if (current !== 'plan' && current !== this.readOnlyPermissionMode()) continue
         value = 'ask'
       }
+      if (option === 'permissionMode' && this.dialect.lateModes && this.hasMode(value) && !this.modeListed(value)) {
+        this.initialChoices.unshift(choice)
+        this.awaitedMode = value
+        // The mode it is in meanwhile is not the conversation's: reported, it would be remembered.
+        this.state.set({ permissionMode: null })
+        return
+      }
       // Dialects with asyncLoadModels publish their model catalog in a follow-up config_option_update
       // right after session/load; wait for it instead of dropping saved model/effort choices.
       if (this.dialect.asyncLoadModels && this.options.resume && (option === 'model' || option === 'effort') && !this.options.providerModels && !this.config.some((entry) => entry.category === 'model')) {
@@ -1288,7 +1327,7 @@ export class AcpDriver implements ChatDriver {
         return
       } catch (error) {
         // On a provider, any other model would be the agent's own account's.
-        if (option === 'permissionMode' || (option === 'model' && this.options.providerModels)) this.startError = error instanceof Error ? error.message : `${this.name} 不支持所选${option === 'model' ? '模型' : '模式'}`
+        if (option === 'permissionMode' || (option === 'model' && this.options.providerModels)) this.failStart(error instanceof Error ? error.message : `${this.name} 不支持所选${option === 'model' ? '模型' : '模式'}`, true)
         else this.items.notice('warning', `${this.name} 未采用保存的 ${option}: ${value}`, at)
       }
     }
@@ -1393,7 +1432,7 @@ export class AcpDriver implements ChatDriver {
     this.publishConfig()
     if (this.setup && this.deferredChoices.length && !this.turn && !this.changing() && this.config.some((entry) => entry.category === 'model')) {
       this.nextInitial(at)
-    }
+    } else if (this.awaitedMode !== null) this.nextInitial(at)
     this.maybeEnsureContextWindow()
   }
 
@@ -1434,7 +1473,7 @@ export class AcpDriver implements ChatDriver {
     const commanded = Boolean(this.dialect.modeCommand)
     const currentMode = mode ? this.antumiMode(mode.currentValue) : null
     this.state.set({
-      permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto'
+      permissionMode: this.awaitedMode !== null ? null : commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto'
         : currentMode === 'fullAccess' && !this.fullAccessSelected ? null : currentMode,
       permissionModes: commanded ? this.commandModes() : permissionModes,
       model: model?.currentValue ?? null,
@@ -1935,12 +1974,12 @@ export class AcpDriver implements ChatDriver {
           question: choices.length === 0 && fields.length === 1 ? message : titled
             ? schema.title ?? schema.description ?? message
             : described || fields.length > 1 ? schema.description ?? schema.title ?? message : message,
-          options: choices.map((choice) => ({ id: choice.const, label: choice.title ?? choice.const, description: null })),
+          options: choices.map((choice) => ({ id: choice.const, label: choice.title ?? choice.const, description: choice.description || null })),
           multiSelect: many,
           freeTextField
         }))
         const itemId = `q:${id}`
-        this.pending.set(id, { rawId: frame.id, itemId, kind: 'formQuestion' })
+        this.pending.set(id, { rawId: frame.id, itemId, kind: 'formQuestion', skippable: this.dialect.formDeclineEndsTurn === true && !requestedSchema.required?.length })
         this.items.put({ id: itemId, kind: 'question', requestId: id, questions, answers: null, resolution: null }, at)
         return
       }
@@ -1956,6 +1995,18 @@ export class AcpDriver implements ChatDriver {
       }
     }
     this.owed.set(id, { jsonrpc: '2.0', id: frame.id, error: { code: this.asked(frame.method) ? -32602 : -32601, message: 'Antumi does not handle this request or its parameters' } })
+  }
+
+  // The agent no longer waits for a form's answer (OpenCode gives up on one of its own after a minute).
+  private withdrawForm(params: unknown, at: number): void {
+    const rawId = z.looseObject({ requestId: Id }).safeParse(params).data?.requestId
+    const id = rawId === undefined ? undefined : keyOf(rawId)
+    const pending = id === undefined ? undefined : this.pending.get(id)
+    if (id === undefined || pending?.kind !== 'formQuestion') return
+    const item = this.items.get(pending.itemId)
+    if (item?.kind === 'question') this.items.put({ ...item, resolution: 'cancelled' }, at)
+    this.finishPending(id)
+    this.owed.set(id, result(pending.rawId, { action: 'cancel' }))
   }
 
   private cancelPending(at: number): void {

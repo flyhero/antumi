@@ -1,16 +1,18 @@
 import { useState, type ClipboardEvent, type DragEvent } from 'react'
 import type { Task } from '@antumi/protocol'
 import { imageFilesOf, uploadImageFiles } from '../attachment-images'
-import { perform } from '../core-store'
+import { useHostKey, usePerform } from '../core-store'
 import { ImageStrip } from './ImageStrip'
 import { ImageViewer } from './ImageViewer'
 
 // Adding images to a task from anywhere on its page: the picker, a paste, a drop.
 export function useImageAdder(taskId: string) {
+  const host = useHostKey()
+  const perform = usePerform()
   const [uploading, setUploading] = useState(0)
   const add = async (files: File[]) => {
     setUploading((count) => count + files.length)
-    const images = await uploadImageFiles(files)
+    const images = await uploadImageFiles(host, files)
     setUploading((count) => count - files.length)
     if (images.length > 0) {
       await perform((rpc) => rpc.call('tasks.addImages', { id: taskId, images: images.map(({ id, name }) => ({ id, name })) }))
@@ -42,6 +44,7 @@ export function useImageAdder(taskId: string) {
 }
 
 export function TaskImages({ task, uploading, onAddFiles }: { task: Task; uploading: number; onAddFiles: (files: File[]) => void }) {
+  const perform = usePerform()
   const [viewing, setViewing] = useState<number | null>(null)
   return (
     <>

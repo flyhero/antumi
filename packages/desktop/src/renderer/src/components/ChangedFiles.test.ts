@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChangedFile, FolderChanges, RepoChanges } from '@antumi/protocol'
 import { ChangedFiles, fetchFolderChanges, fetchTaskChanges, FileDiffView } from './Inspector'
+import { renderToStaticMarkup } from '../test-host'
 
 const preference = vi.hoisted(() => ({ view: 'list' as 'list' | 'tree' }))
 vi.mock('../preferences', () => ({ usePreferences: (select: (state: { changedFilesView: 'list' | 'tree'; diffLayout: 'auto' | 'unified' | 'split'; panelShortcuts: { version: 1 } }) => unknown) => select({ changedFilesView: preference.view, diffLayout: 'auto', panelShortcuts: { version: 1 } }), setPreference: () => {} }))

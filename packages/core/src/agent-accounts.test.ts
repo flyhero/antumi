@@ -104,12 +104,13 @@ describe('AgentAccountStore', () => {
     const accounts = store()
     await accounts.load()
     expect(accounts.list()).toMatchObject({
-      accounts: [{ id: 'default', agent: 'claude', signedIn: false }, { id: 'default', agent: 'codex', signedIn: false }, { id: 'default', agent: 'antigravity', signedIn: false }, { id: 'default', agent: 'codebuddy' }, { id: 'default', agent: 'trae' }, { id: 'default', agent: 'workbuddy', signedIn: false }, { id: 'default', agent: 'qoder', signedIn: false }, { id: 'default', agent: 'qodercn', signedIn: false }],
+      accounts: [{ id: 'default', agent: 'claude', signedIn: false }, { id: 'default', agent: 'codex', signedIn: false }, { id: 'default', agent: 'antigravity', signedIn: false }, { id: 'default', agent: 'codebuddy' }, { id: 'default', agent: 'trae' }, { id: 'default', agent: 'workbuddy', signedIn: false }, { id: 'default', agent: 'qoder', signedIn: false }, { id: 'default', agent: 'qodercn', signedIn: false }, { id: 'default', agent: 'doubao', signedIn: false }],
       active: { claude: 'default', codex: 'default', antigravity: 'default', codebuddy: 'default', trae: 'default', workbuddy: 'default', qoder: 'default', qodercn: 'default' },
       autoSwitch: true
     })
     expect(await accounts.launch('claude')).toEqual({ id: 'default', env: null })
     expect(await accounts.launch('cursor')).toBeNull()
+    expect(await accounts.launch('doubao')).toBeNull()
   })
 
   it('starts Cursor’s own sign-in through the verified CLI and refreshes after it exits', async () => {
@@ -357,6 +358,18 @@ describe('AgentAccountStore', () => {
       expect(renew).toHaveBeenCalledTimes(1)
     })
 
+    it('ends a sign-in when a chat of it is refused and the renewal is refused too', async () => {
+      const gone = Object.assign(new Error('WorkBuddy：refresh token revoked（401）'), { refused: true })
+      const renew = vi.fn(async (_edition: string, _session: Session, _now: number): Promise<Session> => { throw gone })
+      const { accounts } = await make({ renew })
+      const id = (await accounts.add('workbuddy', null, undefined, undefined, 'china')).account.id
+      await accounts.beginBrowserSignIn('workbuddy', id)
+      await done(accounts, id)
+      await accounts.chatRefused('workbuddy', id)
+      expect(renew).toHaveBeenCalledTimes(1)
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+    })
+
     it('renews a sign-in whose access token the service refuses, and keeps it signed in on the new one', async () => {
       const { accounts, browserSignIn, cn } = await make()
       await accounts.beginBrowserSignIn('workbuddy', cn)
@@ -365,9 +378,22 @@ describe('AgentAccountStore', () => {
       expect(browserSignIn.renew).toHaveBeenCalledTimes(1)
       expect(accounts.creditsAuth('workbuddy', cn)).toMatchObject({ token: 'acc-2' })
       expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: true })
-      // The token that renewal gave refused as well: the refusal is not the sign-in's, so it is not renewed on every read.
+      // The token that renewal gave refused as well: the sign-in is revoked, so it ends and is not renewed again.
       await accounts.accessRefused('workbuddy', cn, 'acc-2')
       expect(browserSignIn.renew).toHaveBeenCalledTimes(1)
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+    })
+
+    it('signs a revoked sign-in in again after it ended on a refused renewed token', async () => {
+      const { accounts, cn } = await make()
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+      await accounts.accessRefused('workbuddy', cn, 'acc-1')
+      await accounts.accessRefused('workbuddy', cn, 'acc-2')
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: false })
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: true })
     })
 
     it('backs off a transient forced renewal failure and tries again on a later 401', async () => {
@@ -1208,6 +1234,25 @@ describe('AgentAccountStore', () => {
     await vi.waitFor(() => expect(touched).toHaveLength(5))
     expect(ids()).toContain(nameless.id)
     expect(duplicates).toHaveLength(1)
+    await settled(accounts)
+  })
+
+  it('keeps a Codex account whose sign-in file cannot be read, and says so until it can', async () => {
+    const accounts = store()
+    await accounts.load()
+    const { account } = await accounts.add('codex', null)
+    const file = path.join(root, 'agent-accounts', 'codex', account.id, 'auth.json')
+    writeFileSync(file, Buffer.from([0x62, 0x14, 0x23, 0x65, 0xff, 0x00, 0x9c]))
+    exits.shift()?.()
+    await vi.waitFor(() => expect(touched).toEqual([['codex', account.id, false]]))
+    const listed = () => accounts.list().accounts.find((each) => each.agent === 'codex' && each.id === account.id)
+    expect(listed()).toMatchObject({ signedIn: false, authState: 'failed', signInUnreadable: true })
+    expect(existsSync(file)).toBe(true)
+    // Let through by the encryption software, it reads as signed in.
+    writeFileSync(file, JSON.stringify({ tokens: { access_token: 'a', account_id: 'one' } }))
+    await accounts.refresh('codex')
+    expect(listed()).toMatchObject({ signedIn: true, authState: 'signed-in' })
+    expect(listed()).not.toHaveProperty('signInUnreadable')
     await settled(accounts)
   })
 

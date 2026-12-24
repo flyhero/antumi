@@ -2,10 +2,11 @@ import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { CoreEndpoint } from '@antumi/protocol'
 import type { LinuxBackendProblem } from '../../shared/backend-location'
-import type { LinuxArch } from './bundled-archive'
+import type { RemotePlatform } from './bundled-archive'
 import type { LinuxResult, LinuxTarget } from './linux-target'
 import { findLinuxExecutable, loginEnvironment } from './login-environment'
 import { ensureManagedNode, MANAGED_NODE, type FetchNode } from './managed-node'
+import { throwIfStopped } from './stoppable-target'
 
 // Daemon and core running on another Linux machine, for this app to be their client
 // (docs/WSL.md 安装和启动, docs/REMOTE.md): the Node it must have, the backend's files put there,
@@ -50,7 +51,9 @@ const INSTALL_SCRIPT = [
   // What an install that was cut short left behind.
   'rm -rf "$root/.$1".*',
   'cat > "$tmp.tar.gz"',
-  'echo "$2  $tmp.tar.gz" | sha256sum -c - > /dev/null',
+  // An older macOS has no sha256sum.
+  'if command -v sha256sum > /dev/null 2>&1; then sum="sha256sum"; else sum="shasum -a 256"; fi',
+  'echo "$2  $tmp.tar.gz" | $sum -c - > /dev/null',
   'mkdir "$tmp"',
   // As root, tar keeps the archive's owner: CI's uid, some other account here, which could then
   // rewrite what root runs.
@@ -64,14 +67,22 @@ const INSTALL_SCRIPT = [
 // Removes the folders of other builds, but for one a process still runs from: a daemon kept for
 // the sessions it runs, or an MCP server an agent started from it. Likewise the Node versions
 // Antumi installed for other builds. $1 is this build's folder, $2 the Node version it installs.
+// Linux shows each process's arguments in /proc; macOS has none, and asks ps once: a ps that fails
+// removes nothing.
 const TIDY_SCRIPT = [
+  'if [ -d /proc/self ]; then',
+  '  running() { grep -q -a -F -- "$1/" /proc/[0-9]*/cmdline 2>/dev/null; }',
+  'else',
+  '  processes=$(ps -axww -o command=) || exit 0',
+  '  running() { printf "%s\\n" "$processes" | grep -q -F -- "$1/"; }',
+  'fi',
   'tidy() {',
   '  root=$1',
   '  for dir in "$root"/*/; do',
   '    dir=${dir%/}',
   '    [ -d "$dir" ] || continue',
   '    [ "$dir" = "$root/$2" ] && continue',
-  '    grep -q -a -F -- "$dir/" /proc/[0-9]*/cmdline 2>/dev/null && continue',
+  '    running "$dir" && continue',
   '    rm -rf "$dir"',
   '  done',
   '}',
@@ -100,11 +111,13 @@ async function control<T>(target: LinuxTarget, place: LinuxBackendPlace, schema:
 export type FindNodeOptions = {
   // The login PATH as the search should see it: WSL leaves out the Windows one under /mnt.
   searchPath?: (path: string) => string
-  // The machine's architecture, for the Node installed where it has none new enough; without it
-  // such a machine is a problem to report.
-  arch?: LinuxArch
+  // The machine's system and architecture, for the Node installed where it has none new enough;
+  // without it such a machine is a problem to report.
+  platform?: RemotePlatform
   // This app's way to that Node when the machine cannot download it.
   fetchNode?: FetchNode | null
+  // Aborted once the machine is let go of; the target itself begins nothing more then.
+  stop?: AbortSignal
   report?: (stage: 'managed-node' | 'local-node' | 'send-node') => void
 }
 
@@ -119,8 +132,13 @@ export async function findLinuxBackendPlace(target: LinuxTarget, folder: string,
   const version = node.status === 'found' ? (await target.run([node.path, '--version'])).stdout.trim() : null
   const place = (found: string) => ({ ok: true as const, place: { node: found, dir: `${login.home}/.antumi/backend/${folder}`, home: login.home, path: login.path } })
   if (node.status === 'found' && version !== null && nodeIsNewEnough(version)) return place(node.path)
-  if (options.arch) {
-    const managed = await ensureManagedNode(target, login.home, options.arch, options.fetchNode ?? null, options.report)
+  if (options.platform) {
+    const { fetchNode } = options
+    const fetch: FetchNode | null = fetchNode ? async (platform) => {
+      throwIfStopped(options.stop)
+      return fetchNode(platform)
+    } : null
+    const managed = await ensureManagedNode(target, login.home, options.platform, fetch, options.report)
     return managed.ok ? place(managed.node) : problem({ kind: 'node-download', detail: managed.detail })
   }
   return problem(node.status === 'found' ? { kind: 'node-old', version: version ?? '', path: node.path } : { kind: 'node-missing' })

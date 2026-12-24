@@ -33,10 +33,10 @@ export const hermes: AgentDescriptor = {
   unattendedModes: ['auto'],
   capabilities: { isolatedHistory: 'agent', keepsOwnMemory: true, readOnly: false, unattended: true, bypass: false, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: ['openai-chat', 'anthropic'], accounts: false, turnMetrics: { tps: true } },
   environment: {
-    role: '聊天界面以 `hermes acp` 运行它；默认使用 Hermes 已配置的模型服务商凭证，在 Antumi 里选了服务商时改用那个。',
+    role: '聊天界面以 `hermes acp` 运行它；默认使用 Hermes 已配置的模型服务商凭证，在 Antumi 里选了模型服务商时改用那个。',
     install: '安装 Hermes Agent：见 github.com/NousResearch/hermes-agent 顶部安装脚本',
-    signIn: '在终端里运行 hermes model 配置服务商与模型',
+    signIn: '在终端里运行 hermes model 配置模型服务商与模型',
     outdated: { status: '需要 Hermes Agent ≥0.23', hint: '，并使用 0.23 以上版本' }
   },
-  usageWhere: '在 Hermes 运行的服务商控制台查看'
+  usageWhere: '在 Hermes 运行的模型服务商控制台查看'
 }

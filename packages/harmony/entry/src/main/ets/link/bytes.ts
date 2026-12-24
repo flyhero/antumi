@@ -85,6 +85,18 @@ export function utf8Decode(bytes: Uint8Array): string {
   return out
 }
 
+// How much of the start of `bytes` holds whole characters, for text that arrives in pieces: the rest
+// is the beginning of one the next piece ends.
+export function utf8Whole(bytes: Uint8Array): number {
+  for (let back = 1; back <= 3 && back <= bytes.length; back++) {
+    const byte = bytes[bytes.length - back]
+    if ((byte & 0xc0) === 0x80) continue
+    const size = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1
+    return size > back ? bytes.length - back : bytes.length
+  }
+  return bytes.length
+}
+
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
 export function base64UrlEncode(bytes: Uint8Array): string {

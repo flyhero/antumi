@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { Conversation, type ChatItem } from '@antumi/protocol'
 import { ChatApprovalCard, ChatQuestionCard, ChatRequestLine } from './ChatRequestCards'
+import { renderToStaticMarkup } from '../test-host'
 
 const saved = vi.hoisted(() => ({ agentProfiles: {} as Record<string, { id: string; name: string }> }))
-vi.mock('../core-store', () => ({ perform: vi.fn(), useCore: (select: (state: typeof saved) => unknown) => select(saved) }))
+vi.mock('../core-store', () => ({ usePerform: () => vi.fn(), useCore: (select: (state: typeof saved) => unknown) => select(saved) }))
 vi.mock('../appearance', () => ({ isDarkTheme: () => false, onThemeChange: () => () => {} }))
 
 type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
@@ -23,6 +23,13 @@ describe('approval card', () => {
     const html = render()
     expect(html).toContain('子 Agent 的请求：Not in allowlist: rg')
     expect(html).toContain(`<pre>${command.replace('&&', '&amp;&amp;')}</pre>`)
+  })
+  it('shows plugins\' notes on the card, and a plugin\'s refusal apart from the user\'s own', () => {
+    const said = { plugin: 'acme.guard', name: '守门', text: '会改写远端历史' }
+    expect(renderToStaticMarkup(createElement(ChatApprovalCard, { conversationId: 'conversation', item: { ...approval, notes: [said] }, tool: undefined }))).toContain('插件「守门」提示：会改写远端历史')
+    const line = (item: ApprovalItem) => renderToStaticMarkup(createElement(ChatRequestLine, { item }))
+    expect(line({ ...approval, resolution: 'denied', refusedBy: said })).toContain('插件「守门」拒绝了：会改写远端历史')
+    expect(line({ ...approval, resolution: 'denied' })).toContain('已拒绝')
   })
   it('names a call to Antumi\'s tools as the timeline does, not by the agent\'s title for it', () => {
     const input = JSON.stringify({ agent: 'claude', instruction: '计算 1+2', ref: 'calc-1-plus-2' })

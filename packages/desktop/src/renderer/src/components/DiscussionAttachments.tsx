@@ -2,11 +2,17 @@ import { useState, type ClipboardEvent, type Dispatch, type DragEvent, type SetS
 import { ATTACHMENT_CHUNK_BYTES, DISCUSSION_TEXT_EXTENSIONS, DiscussionTextName, IMAGE_MIME_TYPES, MAX_ATTACHMENT_BYTES, MAX_DISCUSSION_FILES, type ChatImage, type DiscussionTextFile } from '@antumi/protocol'
 import { uploadAttachment } from '../attachment-images'
 import { base64ToBytes } from '../base64'
-import { perform, useCore } from '../core-store'
+import { perform, useCore, usePerform } from '../core-store'
+import { moveChatImages, type MovedDiscussion } from '../host-change'
+import type { HostKey } from '../../../shared/backend-location'
+import { useWindow } from '../window-store'
 import { t } from '../i18n'
 import { ChatAddMenu, ChatImageStrip, useImageUploads } from './ChatImages'
 import { CloseIcon, DocumentIcon } from './icons'
+import { hostOf } from '../hosts'
 
+// Of a host by name, where the hook's own is this page's.
+const performOn = perform
 const ACCEPT = [...IMAGE_MIME_TYPES, ...DISCUSSION_TEXT_EXTENSIONS].join(',')
 const image = (file: File) => IMAGE_MIME_TYPES.some((mime) => file.type === mime)
 
@@ -19,10 +25,14 @@ type DraftAttachments = {
   upload: (run: () => Promise<void>) => Promise<void>
 }
 
-export function useDiscussionAttachments(busy: boolean, draft?: DraftAttachments) {
+// initial: those of a draft that was set up on another host, already put here, with the text files as
+// they were picked, to be put on the next.
+export function useDiscussionAttachments(busy: boolean, draft?: DraftAttachments, initial?: MovedDiscussion['attachments']) {
+  const perform = usePerform()
   const enabled = useCore((state) => state.rpc?.features.includes('discussion-attachments') ?? false)
-  const [localImages, setLocalImages] = useState<ChatImage[]>([])
-  const [localFiles, setLocalFiles] = useState<DiscussionTextFile[]>([])
+  const [localImages, setLocalImages] = useState<ChatImage[]>(() => [...(initial?.images ?? [])])
+  const [localFiles, setLocalFiles] = useState<DiscussionTextFile[]>(() => [...(initial?.files ?? [])])
+  const [held] = useState(() => new Map(initial?.held))
   const [uploading, setUploading] = useState(false)
   const files = draft?.files ?? localFiles
   const setFiles = draft?.setFiles ?? setLocalFiles
@@ -36,15 +46,15 @@ export function useDiscussionAttachments(busy: boolean, draft?: DraftAttachments
       const added = [...files]
       for (const file of texts) {
         if (added.length >= MAX_DISCUSSION_FILES) {
-          useCore.setState({ error: t('DiscussionAttachments.limit', { count: MAX_DISCUSSION_FILES }) })
+          useWindow.setState({ error: t('DiscussionAttachments.limit', { count: MAX_DISCUSSION_FILES }) })
           break
         }
         if (!DiscussionTextName.safeParse(file.name).success) {
-          useCore.setState({ error: t('DiscussionAttachments.unsupported', { name: file.name }) })
+          useWindow.setState({ error: t('DiscussionAttachments.unsupported', { name: file.name }) })
           continue
         }
         if (file.size > MAX_ATTACHMENT_BYTES) {
-          useCore.setState({ error: t('attachmentImages.exceeds10mbAndWasNotAdded', { value1: file.name }) })
+          useWindow.setState({ error: t('attachmentImages.exceeds10mbAndWasNotAdded', { value1: file.name }) })
           continue
         }
         const uploaded = await perform(async (rpc) => {
@@ -52,6 +62,7 @@ export function useDiscussionAttachments(busy: boolean, draft?: DraftAttachments
           return rpc.call('attachments.commitDiscussionText', { uploadId, name: file.name })
         })
         if (!uploaded) continue
+        held.set(uploaded.id, file)
         if (!added.some((each) => each.id === uploaded.id && each.name === uploaded.name)) {
           added.push(uploaded)
           setFiles([...added])
@@ -72,13 +83,29 @@ export function useDiscussionAttachments(busy: boolean, draft?: DraftAttachments
     await (draft ? draft.upload(upload) : upload())
   }
 
+  // All of them put on another host; null where any did not get there.
+  const moveTo = async (from: HostKey, to: HostKey): Promise<MovedDiscussion['attachments'] | null> => {
+    const images = await moveChatImages(from, to, pictures.images)
+    if (!images) return null
+    const there: DiscussionTextFile[] = []
+    const heldThere = new Map<string, File>()
+    for (const { id, name } of files) {
+      const file = held.get(id)
+      const uploaded = file && await performOn(to, async (rpc) => rpc.call('attachments.commitDiscussionText', { uploadId: await uploadAttachment(rpc, new Uint8Array(await file.arrayBuffer())), name }))
+      if (!file || !uploaded) return null
+      there.push(uploaded)
+      heldThere.set(uploaded.id, file)
+    }
+    return { images, files: there, held: heldThere }
+  }
+
   const take = (event: ClipboardEvent | DragEvent, data: DataTransfer) => {
     if (!enabled || !data.files.length) return
     event.preventDefault()
     void add([...data.files])
   }
   return {
-    enabled, waiting,
+    enabled, waiting, moveTo,
     addText: (file: File, onUploaded: () => void) => add([file], onUploaded),
     hasAttachments: pictures.images.length > 0 || files.length > 0,
     value: { ...(pictures.images.length ? { images: pictures.images.map(({ id }) => id) } : {}), ...(files.length ? { files } : {}) },
@@ -102,7 +129,8 @@ export function useDiscussionAttachments(busy: boolean, draft?: DraftAttachments
 type Attachments = { postId: string; images?: readonly ChatImage[]; files?: readonly DiscussionTextFile[] }
 
 async function downloadText(id: string, postId: string, file: DiscussionTextFile) {
-  const parts = await perform(async (rpc) => {
+  const host = hostOf(id)
+  const parts = await perform(host, async (rpc) => {
     const parts: Uint8Array<ArrayBuffer>[] = []
     for (let offset = 0; offset <= MAX_ATTACHMENT_BYTES; offset += ATTACHMENT_CHUNK_BYTES) {
       const { data } = await rpc.call('discussions.readText', { id, postId, fileId: file.id, offset, length: ATTACHMENT_CHUNK_BYTES })

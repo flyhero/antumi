@@ -2,12 +2,13 @@ import { useShortcutHint } from '../keyboard-shortcuts'
 import { t } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform, useHostKey } from '../core-store'
 import { ensureHelper, helperDraftKey, helperModel, helperProvider, useHelper } from '../helper-conversations'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { useChat } from '../chat-state'
 import { composeMessage, readQuotes, removeQuote, replaceQuotes, setQuoteNote, setQuotes, useQuotes } from '../chat-quotes'
 import { QuoteCards } from './ChatQuoteCards'
+import { useHostPreferences } from '../host-preferences'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { confirmQuota } from './AgentQuota'
@@ -23,6 +24,7 @@ import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 
 function HelperDraft({ parent }: { parent: Conversation }) {
+  const host = useHostKey()
   const sendLabel = useShortcutHint('send-message', t('ChatComposer.send'))
   const draftKey = helperDraftKey(parent.id)
   const [text, setText] = useState(() => composerDraft(draftKey).text)
@@ -44,7 +46,7 @@ function HelperDraft({ parent }: { parent: Conversation }) {
   const rpc = useCore((state) => state.rpc)
   const catalog = useHelperCatalog(parent.agent, helperProvider(parent))
   // The small model picked for the agent's own jobs means nothing on a provider.
-  const preference = usePreferences((state) => state.quickModels[parent.agent])
+  const preference = useHostPreferences((state) => state.quickModels[parent.agent])
   const fallbackModel = (helperProvider(parent) ? null : preference) || helperModel(parent, catalog ?? null)
   const model = choice?.model ?? fallbackModel
   const effort = choice?.effort ?? null
@@ -52,7 +54,7 @@ function HelperDraft({ parent }: { parent: Conversation }) {
   const permissionMode = helperMode(offered, picked)
   const empty = !text.trim() && quotes.length === 0
   const send = async () => {
-    if (busy || voice.active || empty || !rpc || catalog === undefined || !await confirmQuota(parent.agent, model)) return
+    if (busy || voice.active || empty || !rpc || catalog === undefined || !await confirmQuota(host, parent.agent, model)) return
     setBusy(true)
     // Taken out first: once the helper exists, what the draft still quotes moves to its input.
     const sent = quotes
@@ -61,7 +63,7 @@ function HelperDraft({ parent }: { parent: Conversation }) {
     if (helper) {
       keepInitialMessage(helper.id, sent.length ? composeMessage(sent, text) : text.trim(), [])
       saveComposerDraft(draftKey, EMPTY_DRAFT)
-      void sendInitialMessage(helper.id, rpc)
+      void sendInitialMessage(host, helper.id, rpc)
     } else replaceQuotes(draftKey, sent)
     setBusy(false)
   }
@@ -94,6 +96,7 @@ function HelperDraft({ parent }: { parent: Conversation }) {
 }
 
 export function HelperPanel({ parent }: { parent: Conversation }) {
+  const perform = usePerform()
   const helper = useHelper(parent.id)
   const [busy, setBusy] = useState(false)
   const quotes = useQuotes(helper?.id ?? helperDraftKey(parent.id))

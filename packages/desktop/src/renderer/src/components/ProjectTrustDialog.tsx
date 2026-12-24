@@ -2,6 +2,7 @@ import { t } from '../i18n'
 import { useEffect, useRef } from 'react'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useProjectTrust } from '../project-trust'
+import { NamedTitle } from './HostPicker'
 import { CloseIcon } from './icons'
 
 // Asks before Antumi first runs a project's own commands, and again whenever they change: they
@@ -21,7 +22,7 @@ function TrustForm() {
   const commands = [['setup', t('ProjectTrustDialog.runAfterCreatingAWorktree'), info.config.setup], ['check', t('ProjectTrustDialog.runBeforeSubmittingForReview'), info.config.check]] as const
   return <dialog ref={dialog} className="modal project-trust-dialog" aria-labelledby="project-trust-title" onCancel={(event) => { event.preventDefault(); answer(false) }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); answer(true) }}>
-      <header className="modal-header"><h2 id="project-trust-title">{t('ProjectTrustDialog.runCommandsFromProjectConfiguration')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={() => answer(false)}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id="project-trust-title">{t('ProjectTrustDialog.runCommandsFromProjectConfiguration')}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={() => answer(false)}><CloseIcon /></button></header>
       <p className="project-trust-path">{info.path}/.antumi/project.json</p>
       {commands.map(([name, when, command]) => command && (
         <div key={name} className="project-trust-command">

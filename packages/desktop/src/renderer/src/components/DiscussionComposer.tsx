@@ -1,6 +1,6 @@
 import { useCallback, useImperativeHandle, useRef, type Ref, type SetStateAction } from 'react'
 import { checkDiscussionMention, checkNewDiscussionTopic, stepwise, type Discussion, type DiscussionMember } from '@antumi/protocol'
-import { useCore, useDiscussionTopicsSupported } from '../core-store'
+import { useDiscussionTopicsSupported, useHostKey } from '../core-store'
 import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft, sendDiscussionDraft, uploadDiscussionDraft, useDiscussionComposer, type DiscussionComposerDraft } from '../discussion-composer-drafts'
 import { mentionedMembers, newDiscussionTopic, postToDiscussion } from '../discussions'
 import { localized, t, tr } from '../i18n'
@@ -11,6 +11,7 @@ import { useDiscussionAttachments } from './DiscussionAttachments'
 import { useDiscussionMentionMenu } from './DiscussionMentions'
 import { EnterIcon } from './icons'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
+import { coreOf } from '../hosts'
 
 // What the composer's next send is: more on the topic now discussed, or a new one.
 const SEND_MODES = localized(() => ([
@@ -33,6 +34,7 @@ export function DiscussionComposer({ id, discussion, archived, busy, onBeforeSen
   onBeforeSend: () => void
   ref?: Ref<DiscussionComposerHandle>
 }) {
+  const host = useHostKey()
   const sendLabel = useShortcutHint('send-message', t('ChatComposer.send'))
   const draft = useDiscussionComposer((state) => state.drafts.get(id) ?? EMPTY_DISCUSSION_DRAFT)
   const uploading = useDiscussionComposer((state) => state.uploading.has(id))
@@ -41,10 +43,10 @@ export function DiscussionComposer({ id, discussion, archived, busy, onBeforeSen
     field: Field,
     change: SetStateAction<DiscussionComposerDraft[Field]>
   ) => {
-    if (!useCore.getState().discussions[id]) return
+    if (!coreOf(host).getState().discussions[id]) return
     const current = discussionComposerDraft(id)
     saveDiscussionComposerDraft(id, { ...current, [field]: typeof change === 'function' ? change(current[field]) : change })
-  }, [id])
+  }, [id, host])
   const setText = useCallback((change: SetStateAction<string>) => updateDraft('text', change), [updateDraft])
   const setImages = useCallback((change: SetStateAction<DiscussionComposerDraft['images']>) => updateDraft('images', change), [updateDraft])
   const setFiles = useCallback((change: SetStateAction<DiscussionComposerDraft['files']>) => updateDraft('files', change), [updateDraft])

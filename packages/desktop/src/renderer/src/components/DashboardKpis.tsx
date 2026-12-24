@@ -48,9 +48,11 @@ export function DashboardKpis({ stats, days, range, usage, usageSupported = usag
   const rate = acceptance(current.accepted, current.decided)
   const hit = usage ? cacheHit(usage.totals) : null
   const spend: Kpi[] = usage ? [
-    { label: t('DashboardKpis.totalTokens'), title: t('DashboardKpis.tokensTheAgentsReadAndWrote'), value: compact(usageTokens(usage.totals)), note: t('UsageRings.requests', { count: usage.totals.requests }), trend: usage.days.map(usageTokens) },
+    { label: t('DashboardKpis.totalTokens'), title: `${t('DashboardKpis.tokensTheAgentsReadAndWrote')} · ${t('UsageRings.requests', { count: usage.totals.requests })}`, value: compact(usageTokens(usage.totals)),
+      change: usage.previous ? change(usageTokens(usage.totals), usageTokens(usage.previous)) : null, note: t('UsageRings.requests', { count: usage.totals.requests }), trend: usage.days.map(usageTokens) },
     {
       label: t('UsageRings.cost'), title: t('UsageAnalytics.costNote', { priced: usage.totals.priced, total: usage.totals.requests }), value: headlineDollars(usage.totals.costUsd),
+      change: usage.totals.costUsd !== null && usage.previous?.costUsd != null ? change(usage.totals.costUsd, usage.previous.costUsd) : null,
       note: usage.totals.requests > 0 ? t('DashboardKpis.pricedRequests', { share: finePercent(usage.totals.priced / usage.totals.requests) }) : undefined, trend: usage.days.map((day) => day.costUsd ?? 0)
     },
     { label: t('DashboardKpis.cacheHit'), title: t('DashboardKpis.shareOfInputReadFromTheCache'), value: hit === null ? '—' : finePercent(hit), note: t('DashboardKpis.cacheRead', { tokens: compact(usage.totals.cacheRead) }) }

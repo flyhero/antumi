@@ -12,6 +12,7 @@ import { setPreference } from '../preferences'
 import { formatBadgeLabel } from './PetDetailModal'
 import { CommunityPetThumb } from './PetThumbnail'
 import { RefreshIcon, SearchIcon } from './icons'
+import { useHostKey } from '../core-store'
 
 const KINDS: Array<{ value: string; label: () => string }> = [
   { value: '', label: () => t('Pet.communityKindAll') },
@@ -53,6 +54,7 @@ export function PetCommunityBrowser({
   ecosystemSupported: boolean
   onPreview: (entry: PetCommunityEntry) => void
 }) {
+  const host = useHostKey()
   const [queryInput, setQueryInput] = useState('')
   const [query, setQuery] = useState('')
   const [composing, setComposing] = useState(false)
@@ -83,7 +85,7 @@ export function PetCommunityBrowser({
     else setLoading(true)
     setError(null)
     try {
-      const result = await searchCommunityPets({
+      const result = await searchCommunityPets(host, {
         ...(query ? { query } : {}),
         ...(kind ? { kind } : {}),
         ...(vibe ? { vibe } : {}),
@@ -112,7 +114,7 @@ export function PetCommunityBrowser({
         setLoadingMore(false)
       }
     }
-  }, [ecosystemSupported, query, kind, vibe, sort])
+  }, [ecosystemSupported, query, kind, vibe, sort, host])
 
   useEffect(() => {
     if (ecosystemSupported) void loadPage(0, false, false)
@@ -127,7 +129,7 @@ export function PetCommunityBrowser({
       return
     }
     try {
-      const result = await installCommunityPet(entry.slug, entry, 'rename')
+      const result = await installCommunityPet(host, entry.slug, entry, 'rename')
       if (isLatestPetSelectionIntent(token)) setPreference('petStyle', result.pet.id)
     } catch (caught) {
       if (caught instanceof RpcError && caught.reason === 'pet-cancelled') return
@@ -302,7 +304,7 @@ export function PetCommunityBrowser({
                       <button
                         type="button"
                         className="button ghost"
-                        onClick={() => { nextPetSelectionIntent(); void cancelPet(download.id).catch(() => {}) }}
+                        onClick={() => { nextPetSelectionIntent(); void cancelPet(host, download.id).catch(() => {}) }}
                       >
                         {t('Pet.cancelDownload')}
                       </button>

@@ -1,16 +1,18 @@
 import { TeamCalls } from './TeamCalls'
 import { TaskCalls } from './TaskCalls'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentCallOpen, openQuestion, type AgentCall, type Conversation } from '@antumi/protocol'
-import { openGit, perform, showError, useCore } from '../core-store'
+import { pathShortener } from '../chat-state'
+import { useCore, usePerform, useHostKey } from '../core-store'
+import { openGit, showError, useWindow } from '../window-store'
 import { callModelText, worktreeStatusText } from '../delegation-worktree'
 import { callModeText } from '../agent-call-mode'
 import { scopeDirs } from '../delegation-scope'
 import { t } from '../i18n'
-import { chatDayAndTime } from '../labels'
+import { chatDayAndTime, timeOfDay } from '../labels'
 import { ProfileAvatar } from './AgentAvatar'
 import { ChevronRightIcon } from './icons'
-import { openAgentCall, useAgentCalls } from '../agent-calls'
+import { callDoingText, openAgentCall, useAgentCalls } from '../agent-calls'
 import { AgentCallMemoryCount, AgentCallMemoryNote } from './AgentCallMemory'
 import { AgentCallQuestions, useCallQuestions } from './AgentCallQuestions'
 import { DelegationDelivery } from './DelegationDelivery'
@@ -35,7 +37,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
   const storageKey = `antumi.hidden-agent-calls.${conversation.id}`
   const [hidden, setHidden] = useState(() => readHidden(storageKey))
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const focus = useCore((state) => state.agentCallFocus)
+  const focus = useWindow((state) => state.agentCallFocus)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const list = useRef<HTMLOListElement>(null)
   const more = useRef<HTMLButtonElement>(null)
@@ -78,14 +80,18 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
     } catch { /* Keep the in-memory selection. */ }
   }
   const hideEnded = () => {
-    if (focused && hideable.some((call) => call.id === focused)) useCore.setState({ agentCallFocus: null })
+    if (focused && hideable.some((call) => call.id === focused)) useWindow.setState({ agentCallFocus: null })
     if (expandedId && hideable.some((call) => call.id === expandedId)) setExpandedId(null)
     updateHidden(new Set(hideable.map(attemptKey)))
   }
   const toggle = (id: string) => {
     setExpandedId(opened === id ? null : id)
-    if (focused) useCore.setState({ agentCallFocus: null })
+    if (focused) useWindow.setState({ agentCallFocus: null })
   }
+  const shorten = useMemo(
+    () => pathShortener(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]),
+    [conversation.projectPaths, conversation.workspacePath]
+  )
 
   return <><TaskCalls conversationId={conversation.id} /><TeamCalls conversationId={conversation.id} /><section aria-label={t('AgentProfiles.calls')}>
     <header className="delegation-panel-header">
@@ -101,7 +107,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
     {calls && visible.length === 0 && <p className="inspector-empty muted">{t(ordered.length ? 'AgentProfiles.finishedCallsHidden' : 'AgentProfiles.noCalls')}</p>}
     {visible.length > 0 && <ol ref={list} className="delegation-list agent-call-history" aria-label={t('AgentProfiles.history')}>
       {visible.slice(0, pageEnd).map((call) => <li className="delegation-item" key={call.id} data-call-id={call.id} data-focused={call.id === focused || undefined}>
-        <AgentCallRecord call={call} conversation={conversation} expanded={call.id === opened} deliveryPending={pendingDelivery.has(call.id)} focused={call.id === focused} onToggle={() => toggle(call.id)} />
+        <AgentCallRecord call={call} conversation={conversation} shorten={shorten} expanded={call.id === opened} deliveryPending={pendingDelivery.has(call.id)} focused={call.id === focused} onToggle={() => toggle(call.id)} />
       </li>)}
     </ol>}
     {hasMore && <button ref={more} type="button" className="link-button agent-call-more" onClick={() => setLimit(pageEnd + PAGE_SIZE)}>
@@ -110,9 +116,11 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
   </section></>
 }
 
-function AgentCallRecord({ call, conversation, expanded, deliveryPending, focused, onToggle }: {
-  call: AgentCall; conversation: Conversation; expanded: boolean; deliveryPending: boolean; focused: boolean; onToggle: () => void
+function AgentCallRecord({ call, conversation, shorten, expanded, deliveryPending, focused, onToggle }: {
+  call: AgentCall; conversation: Conversation; shorten: (text: string) => string; expanded: boolean; deliveryPending: boolean; focused: boolean; onToggle: () => void
 }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const { id, profile, instruction } = call
   const pendingQuestion = useCallQuestions() && Boolean(openQuestion(call))
   const [cancelling, setCancelling] = useState(false)
@@ -129,6 +137,10 @@ function AgentCallRecord({ call, conversation, expanded, deliveryPending, focuse
   const model = expanded ? callModelText(call) : ''
   const member = useCore((state) => state.conversations[call.conversationId])
   const mode = expanded ? callModeText(call, conversation, member) : null
+  const silentSince = call.state === 'running' ? member?.chat?.silentSince : undefined
+  const activity = expanded && call.state === 'running' && !pendingQuestion && silentSince === undefined
+    ? callDoingText(member?.chat?.doing, shorten, call.worktree?.dir)
+    : null
   const worktree = expanded ? worktreeStatusText(call) : null
   const scope = expanded ? scopeDirs(call, conversation.projectPaths) : null
   const preview = instruction.split('\n').find((line) => line.trim())?.trim()
@@ -144,6 +156,9 @@ function AgentCallRecord({ call, conversation, expanded, deliveryPending, focuse
       {expanded && <>
         {model && <p className="agent-call-model muted">{model}</p>}
         {mode && <p className="agent-call-mode" data-narrower={mode.narrower || undefined} title={mode.narrower ? t('AgentProfiles.callModeNarrower') : undefined}>{mode.text}</p>}
+        {!pendingQuestion && silentSince !== undefined
+          ? <p className="agent-call-waiting-note">{t('AgentProfiles.silenceHint', { time: timeOfDay(silentSince) })}</p>
+          : activity && <p className="agent-call-doing" title={activity}>{activity}</p>}
         <details className="delegation-result"><summary>{t('AgentProfiles.instructions')}</summary><p>{instruction}</p></details>
         {worktree && <p className="delegation-worktree" data-warn={worktree.warn || undefined}><span className="delegation-badge">{t('AgentProfiles.worktreeBadge')}</span>{branch && <span className="mono" title={call.worktree?.dir}>{branch}</span>}{worktree.text && <span>{worktree.text}</span>}</p>}
         {scope && <p className="delegation-worktree"><span className="delegation-badge">{t('AgentProfiles.scopeBadge')}</span><span className="mono" title={call.scope?.join('\n')}>{scope.join(' · ')}</span></p>}
@@ -156,7 +171,7 @@ function AgentCallRecord({ call, conversation, expanded, deliveryPending, focuse
         <footer className="delegation-record-actions">
           {call.state !== 'queued' && call.state !== 'starting' && <button type="button" className="link-button" onClick={() => void openAgentCall(call)}>{t('AgentProfiles.openConversation')}</button>}
           {branch && <button type="button" className="link-button" onClick={() => void copyBranch(branch)}>{copied ? t('AgentProfiles.branchCopied') : t('AgentProfiles.copyBranch')}</button>}
-          {call.worktree && gitProjects && <button type="button" className="link-button" onClick={() => openGit(call.worktree?.source)}>{t('GitPage.openInGit')}</button>}
+          {call.worktree && gitProjects && <button type="button" className="link-button" onClick={() => openGit(host, call.worktree?.source)}>{t('GitPage.openInGit')}</button>}
           {agentCallOpen(call) && <button type="button" className="link-button" disabled={cancelling} onClick={() => void cancel()}>{t('AgentProfiles.cancelCall')}</button>}
           <AgentCallMemoryCount call={call} />
           <AgentCallMemoryNote call={call} />

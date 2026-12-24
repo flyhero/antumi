@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +10,7 @@ import type { McpServerInput } from '@antumi/protocol'
 import { CredentialStore } from './credential-store'
 import { mcpCommand } from './mcp-command'
 import { McpHttpSession } from './mcp-http'
+import { MCP_SIGN_IN, signInPayload } from './mcp-oauth'
 import { McpServerStore } from './mcp-servers'
 import { serverEnv } from './user-mcp-launch'
 
@@ -68,6 +69,17 @@ describe('the launcher of a user\'s MCP server', () => {
     expect(await exchange('echo', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1)).toEqual([{ jsonrpc: '2.0', id: 1, result: { token: 'secret-token', bundled: null } }])
   })
 
+  it('gives a plugin\'s script none of the environment it is started in but the PATH', async () => {
+    vi.stubEnv('ACME_SECRET', 'user-secret')
+    const script = path.join(home, 'server.mjs')
+    writeFileSync(script, 'process.stdin.once("data", () => { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { path: Boolean(process.env.PATH), secret: process.env.ACME_SECRET ?? null, home: process.env.HOME ?? null } }) + "\\n"); process.exit(0) })')
+    const paths = antumiPaths(home)
+    const store = new McpServerStore(paths.mcpServers, new CredentialStore(paths.credentials))
+    await store.load()
+    await store.applyPlugin('acme.docs', [{ name: 'docs', transport: { type: 'stdio', command: process.execPath, args: [script], cwd: null, envKeys: [] } }])
+    expect(await exchange('docs', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1)).toEqual([{ jsonrpc: '2.0', id: 1, result: { path: true, secret: null, home: null } }])
+  })
+
   it('hands an agent that may only read the server\'s read-only tools, and refuses a call to any other', async () => {
     const script = `require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
       const m = JSON.parse(line)
@@ -118,6 +130,40 @@ describe('the launcher of a user\'s MCP server', () => {
   })
 })
 
+describe('the launcher of a server the user signed in to', () => {
+  it('sends the sign-in\'s token, and renews it from the refresh token where the sign-in is kept when the server refuses it', async () => {
+    const tokens: URLSearchParams[] = []
+    const seen: string[] = []
+    http = createServer(async (request, response) => {
+      let body = ''
+      for await (const chunk of request) body += chunk.toString()
+      const json = (value: unknown, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+      if (request.url === '/token') { tokens.push(new URLSearchParams(body)); return json({ access_token: 'acc-2', refresh_token: 'ref-2', expires_in: 3600 }) }
+      seen.push(request.headers.authorization ?? '')
+      if (request.headers.authorization !== 'Bearer acc-2') return response.writeHead(401).end('{"error":"unauthorized"}')
+      const message = JSON.parse(body)
+      if (message.id === undefined) return response.writeHead(202).end()
+      json({ jsonrpc: '2.0', id: message.id, result: message.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {} } : { tools: [{ name: 'search' }] } })
+    })
+    await new Promise<void>((resolve) => http?.listen(0, '127.0.0.1', resolve))
+    const address = http.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const url = `http://127.0.0.1:${port}/mcp`
+    await save({ name: 'devops', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'http', url, headers: [] } })
+    const credentials = new CredentialStore(antumiPaths(home).credentials)
+    await credentials.load()
+    await credentials.set(MCP_SIGN_IN, 'devops', { kind: MCP_SIGN_IN, payload: signInPayload({ authorization: `${url.replace('/mcp', '')}/authorize`, token: `${url.replace('/mcp', '')}/token`, clientId: 'c', clientSecret: null, resource: url, scope: null, access: 'acc-1', refresh: 'ref-1', expires: 1 }), account: null, updatedAt: 1 })
+    const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent', version: '1' } } }
+    expect(await exchange('devops', [initialize], 1)).toMatchObject([{ id: 1, result: { capabilities: {} } }])
+    // Refused once; the message goes again with the renewed token.
+    expect(seen).toEqual(['Bearer acc-1', 'Bearer acc-2'])
+    expect(Object.fromEntries(tokens[0]!)).toEqual({ grant_type: 'refresh_token', refresh_token: 'ref-1', client_id: 'c', resource: url })
+    const kept = new CredentialStore(antumiPaths(home).credentials)
+    await kept.load()
+    expect(kept.get(MCP_SIGN_IN, 'devops')?.payload).toMatchObject({ access: 'acc-2', refresh: 'ref-2' })
+  })
+})
+
 describe('an MCP session over HTTP', () => {
   it('names the session and revision on later requests, and reads an event stream', async () => {
     const calls: { headers: Record<string, string>; body: unknown }[] = []
@@ -137,6 +183,27 @@ describe('an MCP session over HTTP', () => {
     await session.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, (message) => received.push(message))
     expect(received).toMatchObject([{ id: 1 }, { method: 'notifications/progress' }, { id: 2 }])
     expect(calls[2]?.headers).toMatchObject({ authorization: 'Bearer t', 'mcp-session-id': 's-9', 'mcp-protocol-version': '2025-03-26' })
+  })
+
+  it('sends a refused message again, once, with what a renewal gave', async () => {
+    const authorizations: string[] = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const headers = Object.fromEntries(Object.entries(init?.headers ?? {}))
+      authorizations.push(String(headers.authorization))
+      return authorizations.length === 1 ? new Response('expired', { status: 401 }) : new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    let token = 'old'
+    const received: unknown[] = []
+    const session = new McpHttpSession('https://mcp.example.com/mcp', () => ({ authorization: `Bearer ${token}` }), fetchImpl, async () => { token = 'new'; return true })
+    await session.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, (message) => received.push(message))
+    expect(authorizations).toEqual(['Bearer old', 'Bearer new'])
+    expect(received).toEqual([{ jsonrpc: '2.0', id: 1, result: {} }])
+    expect(session.refused()).toBeNull()
+    // A renewal that gives nothing leaves the refusal to be said.
+    const refusing: typeof fetch = async () => new Response('expired', { status: 401 })
+    const refused = new McpHttpSession('https://mcp.example.com/mcp', {}, refusing, async () => false)
+    await expect(refused.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, () => {})).rejects.toThrow('HTTP 401')
+    expect(refused.refused()).toBe(401)
   })
 
   it('answers a request the server refused with an error, so nobody waits on it', async () => {

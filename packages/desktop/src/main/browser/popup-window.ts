@@ -12,6 +12,14 @@ export function opensAsPopup(details: Pick<HandlerDetails, 'disposition' | 'feat
   return /(?:^|,)\s*(?:width|height)\s*=/i.test(details.features)
 }
 
+// Whether a page's window.open gets a window of its own rather than a tab: one the user just
+// clicked for, or one an agent action asked for in the tab the user is looking at, so a sign-in
+// the agent started can still finish in the popup its page needs. A page opening one on its own,
+// or an agent working in a tab off screen, keeps the tab path.
+export function opensAsWindow(details: Pick<HandlerDetails, 'disposition' | 'features'>, input: { byUser: boolean; agentActing: boolean; shown: boolean }): boolean {
+  return opensAsPopup(details) && (input.byUser || (input.agentActing && input.shown))
+}
+
 // A popup smaller than this is no window at all.
 const MIN_POPUP = 320
 // What a page asking for no size gets, about what Chrome draws for a sign-in.
@@ -49,8 +57,18 @@ export function popupBounds(features: string, parent: Rectangle | null, workArea
   }
 }
 
+// What a popup's title bar says: the site whose page is in it, never what the page calls itself.
+// A blank page has the origin of the page that opened it; one its server sandboxes has none, and
+// goes by its address.
+export function popupTitle(origin: string, url: string): string {
+  const site = [origin, url].find((each) => /^https?:\/\//i.test(each) && URL.canParse(each))
+  return site ? new URL(site).origin : 'about:blank'
+}
+
 // A window of its own on the session of the tab that opened it, so a login there is a login on the
-// site. It comes up once it has something to paint.
+// site. It comes up once it has something to paint. inherited holds what Electron read from the
+// page's own features string (frame, alwaysOnTop, title and the rest): only what ties the window to
+// its opener is taken, so a page cannot dress its popup as something else.
 export function popupWindowOptions(input: {
   inherited: BrowserWindowConstructorOptions
   features: string
@@ -59,8 +77,10 @@ export function popupWindowOptions(input: {
   partition: string
 }): BrowserWindowConstructorOptions {
   return {
-    ...input.inherited,
+    ...('webContents' in input.inherited ? { webContents: input.inherited.webContents } : {}),
     ...popupBounds(input.features, input.parent, input.workArea),
+    minWidth: MIN_POPUP,
+    minHeight: MIN_POPUP,
     show: false,
     autoHideMenuBar: true,
     webPreferences: {

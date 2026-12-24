@@ -14,6 +14,7 @@ import { isSettledDanmakuKind, toDanmakuSnapshot, type DanmakuActivity, type Dan
 import { pickDanmakuSkin } from './danmaku-lanes'
 import { fillDanmakuLine, LocalDanmakuBank, type DanmakuVoice } from './danmaku-local'
 import type { DanmakuDensity, DanmakuItemSkin, DanmakuPreferences, DanmakuPresentation } from './danmaku-preferences'
+import type { DanmakuSettings } from './danmaku-settings'
 import { t } from './i18n'
 
 export type DanmakuItemPresentation = 'scroll' | 'popup'
@@ -46,7 +47,7 @@ export type AwaitingStageEffect = {
 
 // What the scheduler reads on every call.
 export type DanmakuContext = {
-  prefs: DanmakuPreferences
+  prefs: DanmakuSettings
   locale: UiLocale
   reduced: boolean
 }

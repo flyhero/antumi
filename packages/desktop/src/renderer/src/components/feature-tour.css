@@ -1,0 +1,172 @@
+/* Over the page and the pet. A menu or dialog opened meanwhile is in the top layer, above it. */
+.feature-tour {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+}
+
+/* Nothing is dimmed: the page stays as it is and can still be used. The ring stands a little off
+   what it names, a gap and then a line, the same around an orange button as around bare page.
+   It calls twice as each step shows, then rests. */
+.feature-tour-spot {
+  position: fixed;
+  border: 2px solid var(--accent);
+  border-radius: calc(var(--radius) + 2px);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent);
+  animation: feature-tour-call 0.8s ease-out 2;
+}
+
+@keyframes feature-tour-call {
+  from {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+
+/* Ringed by the tour, a target wears no accent of its own: a primary button shows as a plain one,
+   and the ring alone says where to look. */
+.button.primary[data-tour-ring],
+.button.primary[data-tour-ring]:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--border-2);
+  color: var(--text);
+}
+
+.feature-tour-card {
+  position: fixed;
+  width: min(300px, calc(100vw - 16px));
+  padding: 12px 16px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  outline: none;
+  pointer-events: auto;
+}
+
+/* Out of sight until its place is measured, so it never flashes in a corner. */
+.feature-tour-card:not([data-side]) {
+  visibility: hidden;
+}
+
+/* Its target gone from the page: the card waits in a corner, pointing at nothing, until the user
+   goes back to it or moves on. */
+.feature-tour-card[data-side='none'] {
+  right: 16px;
+  bottom: 48px;
+}
+
+.feature-tour-card[data-side='none']::before {
+  display: none;
+}
+
+/* The corner of the card on the side that faces the target, --tour-arrow along that side. */
+.feature-tour-card::before {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  transform: rotate(45deg);
+}
+
+.feature-tour-card[data-side='right']::before {
+  left: -6px;
+  top: calc(var(--tour-arrow) - 5px);
+  border-top-color: transparent;
+  border-right-color: transparent;
+}
+
+.feature-tour-card[data-side='left']::before {
+  right: -6px;
+  top: calc(var(--tour-arrow) - 5px);
+  border-bottom-color: transparent;
+  border-left-color: transparent;
+}
+
+.feature-tour-card[data-side='bottom']::before {
+  top: -6px;
+  left: calc(var(--tour-arrow) - 5px);
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+}
+
+.feature-tour-card[data-side='top']::before {
+  bottom: -6px;
+  left: calc(var(--tour-arrow) - 5px);
+  border-top-color: transparent;
+  border-left-color: transparent;
+}
+
+.feature-tour-step {
+  animation: feature-tour-in 0.12s ease-out;
+}
+
+@keyframes feature-tour-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.feature-tour-card h2 {
+  margin: 0 24px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.feature-tour-card p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.feature-tour-hint {
+  color: var(--text-3);
+}
+
+.feature-tour-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  height: 24px;
+}
+
+.feature-tour-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.feature-tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.feature-tour-progress {
+  margin-right: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.feature-tour-actions .button {
+  height: 28px;
+}
+
+.feature-tour-actions .button svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feature-tour-spot,
+  .feature-tour-step {
+    animation: none;
+  }
+}

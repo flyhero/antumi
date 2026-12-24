@@ -1,13 +1,15 @@
 import { t, tr } from '../i18n'
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { IMAGE_MIME_TYPES, MAX_CHAT_IMAGES, type ChatImage } from '@antumi/protocol'
 import { copyImageToClipboard, imageFilesOf, uploadImageFiles, useImageUrl } from '../attachment-images'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { fitChatImage } from '../image-fit'
 import { useNearView } from '../near-view'
 import { CheckIcon, CloseIcon, CopyIcon, DocumentIcon, ImageIcon, PlusIcon, SearchIcon } from './icons'
 import { ImageViewer } from './ImageViewer'
 import { Popover } from './Popover'
+import type { HostKey } from '../../../shared/backend-location'
+import { useHostKey } from '../core-store'
 
 // Images the composer holds for its next message, uploaded as they come from a paste, a drop or
 // the picker, so that sending only names them. `initial`: those of a draft kept from before.
@@ -17,11 +19,12 @@ export function useComposerImages(initial: readonly ChatImage[] = []) {
 }
 
 export function useImageUploads(images: ChatImage[], setImages: Dispatch<SetStateAction<ChatImage[]>>) {
+  const host = useHostKey()
   const [uploading, setUploading] = useState(0)
-  return { images, uploading, ...composerImageInput(images, setImages, uploading, setUploading) }
+  return { images, uploading, ...composerImageInput(host, images, setImages, uploading, setUploading) }
 }
 
-export function composerImageInput(
+export function composerImageInput(host: HostKey, 
   images: readonly ChatImage[],
   setImages: (update: (current: readonly ChatImage[]) => ChatImage[]) => void,
   uploading: number,
@@ -29,21 +32,21 @@ export function composerImageInput(
 ) {
   const add = async (files: File[]) => {
     if (images.length + uploading >= MAX_CHAT_IMAGES) {
-      useCore.setState({ error: t('ChatImages.upToImagesPerMessage', { MAX_CHAT_IMAGES: MAX_CHAT_IMAGES }) })
+      useWindow.setState({ error: t('ChatImages.upToImagesPerMessage', { MAX_CHAT_IMAGES: MAX_CHAT_IMAGES }) })
       return
     }
     setUploading((count) => count + files.length)
     try {
-      const uploaded = await uploadImageFiles(await Promise.all(files.map(fitChatImage)))
+      const uploaded = await uploadImageFiles(host, await Promise.all(files.map(fitChatImage)))
       setImages((current) => {
         const known = new Set(current.map((image) => image.id))
         const fresh = uploaded.filter((image) => !known.has(image.id)).map(({ id, width, height }) => ({ id, width, height }))
         const next = [...current, ...fresh].slice(0, MAX_CHAT_IMAGES)
-        if (next.length < current.length + fresh.length) useCore.setState({ error: t('ChatImages.upToImagesPerMessage', { MAX_CHAT_IMAGES: MAX_CHAT_IMAGES }) })
+        if (next.length < current.length + fresh.length) useWindow.setState({ error: t('ChatImages.upToImagesPerMessage', { MAX_CHAT_IMAGES: MAX_CHAT_IMAGES }) })
         return next
       })
     } catch (error) {
-      useCore.setState({ error: error instanceof Error ? error.message : String(error) })
+      useWindow.setState({ error: error instanceof Error ? error.message : String(error) })
     } finally {
       setUploading((count) => count - files.length)
     }
@@ -75,7 +78,8 @@ export function composerImageInput(
 // The ＋ at the start of the row under the input: a menu of what can go into the message; the
 // picker it opens takes several at once. With `onFiles` it takes any file, images included, as a
 // drop would (useComposerFiles); without, images only.
-export function ChatAddMenu({ disabled, onAdd, onFiles, accept, fileLabel }: { disabled?: boolean; onAdd: (files: File[]) => void; onFiles?: (files: File[]) => void; accept?: string; fileLabel?: string }) {
+// more: what else the menu offers, given what closes it.
+export function ChatAddMenu({ disabled, onAdd, onFiles, accept, fileLabel, more }: { disabled?: boolean; onAdd: (files: File[]) => void; onFiles?: (files: File[]) => void; accept?: string; fileLabel?: string; more?: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const input = useRef<HTMLInputElement>(null)
@@ -109,6 +113,7 @@ export function ChatAddMenu({ disabled, onAdd, onFiles, accept, fileLabel }: { d
             <span className="menu-item-title">{label}</span>
           </button>
           <div className="menu-label">{t('ChatImages.youCanAlsoPasteOrDragThemInto')}</div>
+          {more?.(close)}
         </Popover>
       )}
       <input
@@ -159,7 +164,7 @@ function Thumb({ image, onOpen, onRemove }: { image: ChatImage; onOpen: () => vo
             if (!url) return
             void copyImageToClipboard(url).then(
               () => setCopied(true),
-              () => useCore.setState({ error: t('ChatImages.failedToCopyImage') })
+              () => useWindow.setState({ error: t('ChatImages.failedToCopyImage') })
             )
           }}
         >

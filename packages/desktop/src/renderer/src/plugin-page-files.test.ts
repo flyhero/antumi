@@ -20,7 +20,6 @@ function core(script: string, failures = 0) {
 const script = (bundle: PluginPageFiles) => atob(bundle.files[0]?.base64 ?? '')
 
 it('asks core once for a page it is shown again', async () => {
-  forgetPluginPageFiles()
   const { rpc, sent } = core('OLD')
   await pluginPageFiles(rpc, ref, '1.0.0')
   await pluginPageFiles(rpc, ref, '1.0.0')
@@ -28,11 +27,10 @@ it('asks core once for a page it is shown again', async () => {
 })
 
 it('asks again once the plugins changed, and on another connection', async () => {
-  forgetPluginPageFiles()
   const first = core('OLD')
   await pluginPageFiles(first.rpc, ref, '1.0.0')
   // Removed and installed again at the same version: the files may differ.
-  forgetPluginPageFiles()
+  forgetPluginPageFiles(first.rpc)
   await pluginPageFiles(first.rpc, ref, '1.0.0')
   expect(first.sent).toHaveLength(2)
   const second = core('NEW')
@@ -41,7 +39,6 @@ it('asks again once the plugins changed, and on another connection', async () =>
 })
 
 it('does not keep a failed load', async () => {
-  forgetPluginPageFiles()
   const { rpc, sent } = core('OK', 1)
   await expect(pluginPageFiles(rpc, ref, '1.0.0')).rejects.toThrow('gone')
   expect(script(await pluginPageFiles(rpc, ref, '1.0.0'))).toBe('OK')

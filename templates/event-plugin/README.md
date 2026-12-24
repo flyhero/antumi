@@ -19,9 +19,9 @@ npm install
 npm run check
 ```
 
-首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。
+首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
 
-`npm run check` 依次做类型检查、测试（用假的宿主和假的 `fetch`，不联网）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 包的更多说明见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。在「设置 → 插件 → 从其他位置安装」选 `dist/plugin/` 或 ZIP 安装，到插件的设置里填 webhook 地址，再在搜索面板运行「发送测试消息」。
+`npm run check` 依次做类型检查、测试（用假的宿主和假的 `fetch`，不联网）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 包的更多说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。在「设置 → 插件 → 从其他位置安装」选 `dist/plugin/` 或 ZIP 安装，到插件的设置里填 webhook 地址，再在搜索面板运行「发送测试消息」。
 
 webhook 地址要用 https；只有本机（`127.0.0.1`、`::1`、`localhost`）可以用 http，方便本地试。
 
@@ -46,3 +46,5 @@ createServer((request, response) => {
 - 消息格式是 `{"text": "…"}`，Slack 的 incoming webhook 直接可用；其他平台改 `src/notify.ts` 里的请求体。
 - 改 `manifest.json` 的插件 ID、名称和版本（`package.json` 的版本要相同），`engines.antumi` 写成你验证过、带这些功能的 Antumi 版本范围。
 - 事件是尽力投递的：Antumi 重启时排队中的事件会丢，所以需要一条不漏的提醒，应该再声明一个 `schedules` 定时触发，去查任务列表对账。
+
+从开发到上架插件市场的完整步骤见[插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)。

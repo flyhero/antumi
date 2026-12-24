@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_KINDS, Conversation, Task } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { defaultAgent } from './default-agent'
-import { usePreferences } from './preferences'
+import { TEST_HOST, testCore } from './test-host'
+import { useHostPreferences } from './host-preferences'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const chat = (n: number, agent: 'claude' | 'codex' | 'cursor', createdAt: number, patch: object = {}) => Conversation.parse({
@@ -14,14 +15,15 @@ const task = (key: string, agent: 'claude' | 'codex' | 'cursor' | null, createdA
 })
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
-  usePreferences.setState({ disabledAgents: [] })
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
+  useHostPreferences.of(TEST_HOST).setState({ disabledAgents: [] })
 })
 
 describe('defaultAgent', () => {
   it('takes the agent of the latest task or conversation the user started', () => {
-    expect(defaultAgent({ a: task('a', 'claude', 1) }, { [id(1)]: chat(1, 'codex', 2) })).toBe('codex')
-    expect(defaultAgent({ a: task('a', 'claude', 3), b: task('b', null, 4) }, { [id(1)]: chat(1, 'codex', 2) })).toBe('claude')
+    expect(defaultAgent(TEST_HOST, { a: task('a', 'claude', 1) }, { [id(1)]: chat(1, 'codex', 2) })).toBe('codex')
+    expect(defaultAgent(TEST_HOST, { a: task('a', 'claude', 3), b: task('b', null, 4) }, { [id(1)]: chat(1, 'codex', 2) })).toBe('claude')
   })
 
   it('leaves out conversations that are part of other work or a routine\'s run', () => {
@@ -30,13 +32,13 @@ describe('defaultAgent', () => {
       [id(3)]: chat(3, 'cursor', 4, { discussionId: id(8) }), [id(4)]: chat(4, 'cursor', 5, { squadRunId: id(7) }),
       [id(5)]: chat(5, 'cursor', 6, { routineId: id(6) })
     }
-    expect(defaultAgent({ a: task('a', 'claude', 1) }, conversations)).toBe('claude')
+    expect(defaultAgent(TEST_HOST, { a: task('a', 'claude', 1) }, conversations)).toBe('claude')
   })
 
   it('never picks an agent turned off here, and leaves the choice open when more than one is on', () => {
-    usePreferences.setState({ disabledAgents: ['codex'] })
-    expect(defaultAgent({}, { [id(1)]: chat(1, 'codex', 1) })).toBeNull()
-    usePreferences.setState({ disabledAgents: AGENT_KINDS.filter((kind) => kind !== 'claude') })
-    expect(defaultAgent({}, { [id(1)]: chat(1, 'codex', 1) })).toBe('claude')
+    useHostPreferences.of(TEST_HOST).setState({ disabledAgents: ['codex'] })
+    expect(defaultAgent(TEST_HOST, {}, { [id(1)]: chat(1, 'codex', 1) })).toBeNull()
+    useHostPreferences.of(TEST_HOST).setState({ disabledAgents: AGENT_KINDS.filter((kind) => kind !== 'claude') })
+    expect(defaultAgent(TEST_HOST, {}, { [id(1)]: chat(1, 'codex', 1) })).toBe('claude')
   })
 })

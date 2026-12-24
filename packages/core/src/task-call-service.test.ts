@@ -402,7 +402,7 @@ describe('a conversation handing a task out', () => {
     profiles.setOpenElsewhere(() => 10)
     await expect(profiles.dispatch(parentId, { agent: 'claude' }, '看一下')).rejects.toMatchObject({ reason: 'agent-call-limit' })
     profiles.setOpenElsewhere(() => 0)
-    await expect(dispatch({ ref: 'e', projects: [root] })).rejects.toMatchObject({ reason: 'task-call-project' })
+    await expect(dispatch({ ref: 'e', projects: [root] })).rejects.toMatchObject({ reason: 'task-call-project', message: expect.stringContaining(`可选：${repo}`) })
     const plain = path.join(root, 'notes'); mkdirSync(plain)
     const notes = (await chats.create('claude', [plain], false, { permissionMode: 'acceptEdits' })).id
     await expect(calls.dispatch(notes, { title: 't', brief: 'b', ref: 'f', agent: 'claude' })).rejects.toMatchObject({ reason: 'worktree-not-git' })

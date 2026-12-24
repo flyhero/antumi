@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent } from './user-agent'
+import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, nextSiteUserAgent, siteUserAgent } from './user-agent'
 
 describe('chromeUserAgent', () => {
   it('drops the app and Electron, keeping the platform and Chrome major', () => {
@@ -32,6 +32,20 @@ describe('siteUserAgent', () => {
   it('is Chrome on the rest of Google and its own everywhere else', () => {
     for (const url of ['https://www.google.com/', 'https://google.com/', 'https://docs.google.com/document/d/1']) expect(siteUserAgent(url)).toBe('chrome')
     for (const url of ['https://www.v2ex.com/signin', 'https://linux.do/login', 'https://accounts.google.com.evil.test/', 'https://notgoogle.com/', 'about:blank', 'file:///google.com', 'nonsense']) expect(siteUserAgent(url)).toBe('own')
+  })
+})
+
+describe('nextSiteUserAgent', () => {
+  const agents = { own: 'own', chrome: 'chrome', android: 'android' }
+  it('follows each site on an ordinary tab', () => {
+    expect(nextSiteUserAgent(agents, 'own', 'https://accounts.google.com/v3/signin')).toBe('android')
+    expect(nextSiteUserAgent(agents, 'android', 'https://api.deepsider.ai/api/user/google-callback-v2')).toBe('own')
+  })
+
+  it('keeps Android in a popup that already took it, so leaving Google is an ordinary redirect', () => {
+    expect(nextSiteUserAgent(agents, 'own', 'https://accounts.google.com/v3/signin', true)).toBe('android')
+    expect(nextSiteUserAgent(agents, 'android', 'https://api.deepsider.ai/api/user/google-callback-v2', true)).toBe('android')
+    expect(nextSiteUserAgent(agents, 'own', 'https://example.com/', true)).toBe('own')
   })
 })
 

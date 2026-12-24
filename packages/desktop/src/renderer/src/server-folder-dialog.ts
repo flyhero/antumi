@@ -1,10 +1,13 @@
 import { create } from 'zustand'
+import type { HostKey } from '../../shared/backend-location'
 
 // Choosing a folder or file on the machine core runs on when that is not this one (a server over
 // SSH, docs/REMOTE.md): the system's dialog only sees this computer, so the app lists the server's
 // folders through core instead.
 
 export type ServerFolderRequest = {
+  // Whose folders are listed.
+  host: HostKey
   title?: string
   // Where to begin, as core names it; the server's home when missing or gone.
   start?: string

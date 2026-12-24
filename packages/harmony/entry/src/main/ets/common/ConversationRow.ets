@@ -1,28 +1,14 @@
 import { Conversation, ago } from '../model/conversation';
 import { conversationStatus, elapsed, opensToAnswer, quickAnswer, requestIsCommand, requestText, stateWord, turnStart } from '../model/conversation-rows';
 import { say } from '../model/words';
-import { PALETTE_KEY, Radius, Space, Type, currentColors } from './Theme';
-import { MOTION_KEY } from './Motion';
-import { PaletteColors } from '../model/palettes';
-import { RowDivider } from './ListGroup';
-import { StatusGlyph, conversationStatusColor } from './StatusGlyph';
-import { SmallButton } from './Ui';
+import { InboxRow } from './InboxRow';
 import { FaceTile } from './AgentFace';
 import { plainSnippet } from '../model/search-snippet';
-import { tap } from '../platform/Haptics';
 
-// One conversation in the list, read in three lines as the Android app's conversation-row.tsx: the
-// status mark, the title and its time (or the running turn's timer); the state word and a preview;
-// the agent and project. A plain approval adds what it runs and deny / allow under them.
-
-// Where a row's text starts: its padding and the status column.
-export const ROW_STATUS_INSET = 12 + 24 + 4;
-
+// One conversation in the list: its state, what its agent is at or asks, and where it works.
 @Component
 export struct ConversationRow {
-  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
-  @StorageProp(MOTION_KEY) @Watch('breathe') motion: boolean = true;
-  @Prop @Watch('breathe') conversation: Conversation | null = null;
+  @Prop conversation: Conversation | null = null;
   @Prop first: boolean = false;
   // The timer and the turning ring move only while the list is shown.
   @Prop ticking: boolean = true;
@@ -45,24 +31,9 @@ export struct ConversationRow {
   onOpen: () => void = () => {};
   onHold: () => void = () => {};
   onAnswer: (decision: string) => void = () => {};
-  // What waits on the user breathes in the list (DESIGN.md): a slow tint, still with motion off.
-  @State private breath: number = 0;
 
   private status(): string {
     return this.conversation !== null ? conversationStatus(this.conversation) : 'idle';
-  }
-
-  breathe(): void {
-    if (this.status() !== 'waiting' || !this.motion) {
-      this.getUIContext().animateTo({ duration: 0 }, () => {
-        this.breath = 0;
-      });
-      return;
-    }
-    this.breath = 0;
-    this.getUIContext().animateTo({ duration: 2400, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-      this.breath = 1;
-    });
   }
 
   private title(): string {
@@ -108,126 +79,27 @@ export struct ConversationRow {
   }
 
   build() {
-    Column() {
-      RowDivider(this.first, ROW_STATUS_INSET, this.colors.border)
-      Row({ space: 4 }) {
-        Column() {
-          StatusGlyph({ status: this.status(), animate: this.ticking })
-        }
-        .width(24)
-        .height(20)
-        .justifyContent(FlexAlign.Center)
-        Column({ space: 2 }) {
-          Row({ space: Space.sm }) {
-            Text(this.title())
-              .fontSize(Type.rowTitle.size)
-              .lineHeight(Type.rowTitle.line)
-              .fontWeight(this.status() === 'waiting' ? 600 : Type.rowTitle.weight)
-              .fontColor(this.colors.text)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(this.started() !== null ? elapsed(this.now - this.started()!) : ago(this.conversation !== null ? this.conversation.updatedAt : 0, this.now))
-              .fontSize(Type.meta.size)
-              .lineHeight(Type.meta.line)
-              .fontColor(this.started() !== null ? this.colors.running : this.colors.text3)
-          }
-          .width('100%')
-          if (this.word().length > 0 || this.preview().length > 0) {
-            Text() {
-              if (this.word().length > 0) {
-                Span(this.word())
-                  .fontWeight(600)
-                  .fontColor(conversationStatusColor(this.colors, this.status()))
-              }
-              if (this.word().length > 0 && this.preview().length > 0) {
-                Span(' · ')
-              }
-              Span(this.preview())
-            }
-            .fontSize(Type.rowSub.size)
-            .lineHeight(Type.rowSub.line)
-            .fontColor(this.colors.textMuted)
-            .maxLines(this.snippet.length > 0 && this.status() !== 'waiting' ? 2 : 1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          }
-          Row({ space: 6 }) {
-            FaceTile({ agent: this.conversation !== null ? this.conversation.agent : '', faceId: this.faceId, mascot: this.mascot, color: this.faceColor })
-            Text(this.context)
-              .fontSize(Type.meta.size)
-              .lineHeight(Type.meta.line)
-              .fontColor(this.colors.text3)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            if (this.openWord().length > 0) {
-              Text(this.openWord())
-                .fontSize(Type.rowSub.size)
-                .fontWeight(600)
-                .fontColor(this.colors.accent)
-                .padding({ left: Space.sm })
-                .onClick(() => {
-                  tap();
-                  this.onOpen();
-                })
-            }
-          }
-          .width('100%')
-          if (this.quick()) {
-            Row({ space: 6 }) {
-              Text(this.conversation !== null ? requestText(this.conversation) : '')
-                .fontSize(this.conversation !== null && requestIsCommand(this.conversation) ? 12 : Type.rowSub.size)
-                .fontFamily(this.conversation !== null && requestIsCommand(this.conversation) ? 'monospace' : undefined)
-                .fontColor(this.colors.text)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .height(32)
-                .padding({ left: 10, right: 10 })
-                .borderRadius(Radius.tile)
-                .backgroundColor(this.colors.raised)
-                .layoutWeight(1)
-              SmallButton({ label: say('deny'), busy: this.busy === 'deny', disabled: this.busy.length > 0, onTap: () => this.onAnswer('deny') })
-              SmallButton({ label: say('allow'), primary: true, busy: this.busy === 'allow', disabled: this.busy.length > 0, onTap: () => this.onAnswer('allow') })
-            }
-            .width('100%')
-            .margin({ top: 6, bottom: 1 })
-          }
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Top)
-      .constraintSize({ minHeight: 52 })
-      .padding({ left: 12, right: 14, top: 7, bottom: 7 })
+    InboxRow({
+      status: this.status(),
+      first: this.first,
+      ticking: this.ticking,
+      title: this.title(),
+      time: this.started() !== null ? elapsed(this.now - this.started()!) : ago(this.conversation !== null ? this.conversation.updatedAt : 0, this.now),
+      timing: this.started() !== null,
+      word: this.word(),
+      preview: this.preview(),
+      previewLines: this.snippet.length > 0 && this.status() !== 'waiting' ? 2 : 1,
+      context: this.context,
+      openWord: this.openWord(),
+      asks: this.quick() ? requestText(this.conversation!) : '',
+      asksCommand: this.conversation !== null && requestIsCommand(this.conversation),
+      busy: this.busy,
+      holdable: this.holdable,
+      onOpen: () => this.onOpen(),
+      onHold: () => this.onHold(),
+      onAnswer: (decision: string) => this.onAnswer(decision)
+    }) {
+      FaceTile({ agent: this.conversation !== null ? this.conversation.agent : '', faceId: this.faceId, mascot: this.mascot, color: this.faceColor })
     }
-    .width('100%')
-    // The waiting tint deepens and fades behind the row, its strength the breath's.
-    .background(this.Breath(), { align: Alignment.Center })
-    .stateStyles({ pressed: { .backgroundColor(this.colors.press) }, normal: { .backgroundColor(Color.Transparent) } })
-    .accessibilityGroup(true)
-    .accessibilityText([this.title(), this.word(), this.preview()].filter((part: string) => part.length > 0).join(' · '))
-    .onClick(() => {
-      tap();
-      this.onOpen();
-    })
-    // Bound always, acting only where the row has actions: a long press opens nothing otherwise.
-    .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-      if (!this.holdable) return;
-      tap();
-      this.onHold();
-    }))
-    .onAppear(() => this.breathe())
-  }
-
-  @Builder
-  Breath() {
-    Column()
-      .width('100%')
-      .height('100%')
-      .backgroundColor(this.colors.waitingSoft)
-      .opacity(this.status() === 'waiting' && this.motion ? this.breath : 0)
-      .hitTestBehavior(HitTestMode.Transparent)
   }
 }

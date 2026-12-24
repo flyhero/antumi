@@ -58,8 +58,9 @@ export async function stageFromDmg(dmg: string, bundle: string, version: string)
     if ((await plistValue(plist, 'CFBundleIdentifier')) !== BUNDLE_ID) throw new Error('wrong-app')
     if ((await plistValue(plist, 'CFBundleShortVersionString')) !== version) throw new Error('wrong-version')
     const staged = stagedPath(bundle)
-    // Only ever this process's own leftover from an update that did not finish.
-    await rm(staged, { recursive: true, force: true })
+    // Only ever this process's own leftover from an update that did not finish. Not fs.rm: Electron's
+    // fs takes Contents/Resources/app.asar for a folder, leaves it, and fails with ENOTEMPTY.
+    await run('/bin/rm', ['-rf', staged])
     await run('/usr/bin/ditto', [source, staged])
     await run('/usr/bin/xattr', ['-dr', 'com.apple.quarantine', staged]).catch(() => {})
     await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', staged])

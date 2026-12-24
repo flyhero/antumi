@@ -1,7 +1,7 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { PluginIconMark } from './components/PluginIconMark'
+import { renderToStaticMarkup } from './test-host'
 
 const render = (icon: Parameters<typeof PluginIconMark>[0]['icon']) => renderToStaticMarkup(createElement(PluginIconMark, { icon }))
 

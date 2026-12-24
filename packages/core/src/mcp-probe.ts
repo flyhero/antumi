@@ -5,6 +5,7 @@ import type { McpProbe } from '@antumi/protocol'
 import { planLaunch } from '@antumi/protocol/node'
 import { McpHttpSession } from './mcp-http'
 import type { ResolvedMcpServer } from './mcp-servers'
+import { pluginEnvironment } from './plugin-process'
 
 const PROTOCOL_VERSION = '2025-06-18'
 // npx and uvx fetch a package on first use, which can take most of a minute.
@@ -20,7 +21,7 @@ type Exchange = (message: Message) => Promise<Message | null>
 export async function probeMcpServer(server: ResolvedMcpServer, now: () => number = Date.now, timeoutMs = TIMEOUT_MS): Promise<McpProbe> {
   let connection: Connection
   try {
-    connection = server.transport.type === 'stdio' ? openCommand(server.transport) : openHttp(server.transport)
+    connection = server.transport.type === 'stdio' ? openCommand(server.transport, server.pluginId !== undefined) : openHttp(server.transport)
   } catch (error) {
     return { ok: false, tools: [], error: error instanceof Error ? error.message : String(error), stderr: null, at: now() }
   }
@@ -29,7 +30,9 @@ export async function probeMcpServer(server: ResolvedMcpServer, now: () => numbe
     const tools = await Promise.race([listTools(connection.exchange, connection.notify), timer])
     return { ok: true, tools, error: null, stderr: connection.stderr(), at: now() }
   } catch (error) {
-    return { ok: false, tools: [], error: error instanceof Error ? error.message : String(error), stderr: connection.stderr(), at: now() }
+    const message = error instanceof Error ? error.message : String(error)
+    // A remote server that refuses for want of a sign-in says so, for the settings page to offer one.
+    return { ok: false, tools: [], error: message, stderr: connection.stderr(), at: now(), ...(connection.refused() === 401 ? { signInRequired: true } : {}) }
   } finally {
     await connection.close()
   }
@@ -67,15 +70,15 @@ function failed(reply: Message | null, step: string): void {
   }
 }
 
-type Connection = { exchange: Exchange; notify: (message: Message) => Promise<void>; stderr: () => string | null; close: () => Promise<void> }
+type Connection = { exchange: Exchange; notify: (message: Message) => Promise<void>; stderr: () => string | null; refused: () => number | null; close: () => Promise<void> }
 
-function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>): Connection {
+function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, fromPlugin: boolean): Connection {
   // Its own process group, so what npx started goes with it.
   // npx and the like are .cmd shims on Windows, read for what they run.
   const cwd = transport.cwd ?? os.homedir()
   let launch
   try {
-    launch = planLaunch(transport.command, transport.args, cwd, { ...process.env, ...transport.env })
+    launch = planLaunch(transport.command, transport.args, cwd, { ...(fromPlugin ? pluginEnvironment([], process.env) : process.env), ...transport.env })
   } catch (error) {
     throw new Error(`启动不了 ${transport.command}：${error instanceof Error ? error.message : String(error)}`)
   }
@@ -113,6 +116,7 @@ function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 
     },
     notify: write,
     stderr: () => stderr.trim() || null,
+    refused: () => null,
     close: async () => {
       if (child.exitCode !== null || child.signalCode !== null) return
       try {
@@ -126,7 +130,8 @@ function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 
 }
 
 function openHttp(transport: Extract<ResolvedMcpServer['transport'], { type: 'http' }>): Connection {
-  const session = new McpHttpSession(transport.url, transport.headers)
+  // The sign-in's token goes as the bearer token; a request header the user set is kept beside it.
+  const session = new McpHttpSession(transport.url, transport.auth ? { ...transport.headers, Authorization: `Bearer ${transport.auth.access}` } : transport.headers)
   return {
     exchange: async (message) => {
       let reply: Message | null = null
@@ -137,6 +142,7 @@ function openHttp(transport: Extract<ResolvedMcpServer['transport'], { type: 'ht
     },
     notify: (message) => session.send(message, () => {}),
     stderr: () => null,
+    refused: () => session.refused(),
     close: () => session.close()
   }
 }

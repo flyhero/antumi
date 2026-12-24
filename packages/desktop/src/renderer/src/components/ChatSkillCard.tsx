@@ -1,6 +1,7 @@
 import { SkillName } from '@antumi/protocol'
 import { useEffect, useState } from 'react'
-import { perform, setSettingsOpen } from '../core-store'
+import { usePerform } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { t } from '../i18n'
 import { parseSkillPreview, unifiedSkillDiff } from '../skill-markdown'
 import { DiffLines } from './DiffLines'
@@ -20,6 +21,7 @@ export function saveStep(outside: boolean, text: string, held: string | null, fo
 // A SKILL.md an agent wrote out of this conversation: what it is called, how it differs from the skill
 // already learned under that name, and the one way its text reaches the library, a press of 保存.
 export function ChatSkillCard({ source, conversationId }: { source: string; conversationId: string }) {
+  const perform = usePerform()
   const [text, setText] = useState(source)
   const [editing, setEditing] = useState(false)
   const [before, setBefore] = useState<string | null>(null)

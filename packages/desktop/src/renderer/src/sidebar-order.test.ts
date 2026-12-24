@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { Conversation, type LineageNode } from '@antumi/protocol'
 import { conversationItem, type ItemGroup, type ListItem } from './conversation-list-items'
 import { applySidebarOrder, moveSidebarItem, moveSidebarRowToProject, orderSidebarGroups, removeSidebarItem, sidebarChildScope, sidebarKeyboardMove } from './sidebar-order'
-import { DEFAULT_PREFERENCES } from './preferences'
+import { DEFAULT_HOST_PREFERENCES } from './host-preferences'
 
 const ids = (id: string) => id
-const defaults = DEFAULT_PREFERENCES.conversationSidebarOrder
+const defaults = DEFAULT_HOST_PREFERENCES.conversationSidebarOrder
 const node = (n: number, children: LineageNode<ListItem>[] = []): LineageNode<ListItem> => ({
   item: conversationItem(Conversation.parse({
     id: `0000000${n}-0000-4000-8000-000000000000`, title: String(n), titleLocked: false,

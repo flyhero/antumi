@@ -1,5 +1,6 @@
 import { t } from '../i18n'
-import { showTerminal, useCore } from '../core-store'
+import { useCore } from '../core-store'
+import { showTerminal } from '../window-store'
 
 // A project's setup or check that Antumi is running for this conversation: the agent waits on
 // setup, and a task is not handed in until its check ends.

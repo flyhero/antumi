@@ -1,16 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, type AgentKind, type SkillActivation, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
 import { pluginOwnerName } from '../plugin-owner-name'
 import { CloseIcon } from './icons'
+import { NamedTitle } from './HostPicker'
 import { Segmented, SettingsRow } from './SettingsControls'
 
 const takers = AGENT_KINDS.filter((kind) => agentDescriptor(kind).capabilities.skills)
 
 export function SkillActivationDialog({ repo, repos, fallback, onClose, onManage }: { repo: SkillRepo; repos: readonly SkillRepo[]; fallback: readonly SkillRef[]; onClose: () => void; onManage: (id: string) => void }) {
+  const perform = usePerform()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -34,7 +36,7 @@ export function SkillActivationDialog({ repo, repos, fallback, onClose, onManage
   }
   return <dialog ref={dialog} className="modal skill-activation-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (!saving) onClose() }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void save() }}>
-      <header className="modal-header"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={saving} onClick={onClose}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id={titleId}>{title}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={saving} onClick={onClose}><CloseIcon /></button></header>
       <p className="settings-note skill-repo-url">{repo.source === undefined ? (owner === null ? repo.url : t('SkillsSettingsSection.fromPlugin', { name: owner })) : t('SkillsSettingsSection.fromConversation')}</p>
       <fieldset className="skill-activation-fields" disabled={saving}>
         <SettingsRow label={t('SkillsSettingsSection.activationMode')} control={(labelId) => <Segmented labelId={labelId} value={draft.mode} options={[{ value: 'all', label: t('SkillsSettingsSection.enableAll') }, { value: 'selected', label: t('SkillsSettingsSection.selectSkills') }]} onChange={(mode) => setDraft((current) => ({ ...current, mode, skills: mode === 'selected' && current.mode === 'all' ? usable.map((skill) => skill.name) : current.skills }))} />}/>

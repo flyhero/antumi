@@ -62,7 +62,7 @@ export function estimateSmallModel(job: Pick<SmallModelJob, 'kind' | 'baseline' 
   const difference = baselineCost !== null && costUsd !== null ? baselineCost - costUsd : null
   const calls = usage ? usage.calls ?? 1 : null
   const context = job.baseline.context
-  const contextSaved = job.kind === 'translation' || job.kind === 'danmaku' ? 0 : main && context !== null && calls !== null
+  const contextSaved = job.kind === 'translation' || job.kind === 'danmaku' || job.kind === 'promptEnhance' ? 0 : main && context !== null && calls !== null
     ? context * calls * ratesAt(main, context).cacheRead / 1_000_000 : null
   const completed = job.state === 'completed'
   return {

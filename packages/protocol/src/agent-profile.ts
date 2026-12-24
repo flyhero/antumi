@@ -33,6 +33,8 @@ export type AgentPermissions = z.infer<typeof AgentPermissions>
 export const AgentProfileAvatar = z.object({ mascot: z.string().min(1).max(40), color: z.string().min(1).max(40) })
 export type AgentProfileAvatar = z.infer<typeof AgentProfileAvatar>
 
+// How many agents, and as many teams, one agent may be allowed to call.
+export const MAX_CALLABLE_TARGETS = 100
 export const AgentProfileFields = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(2000).default(''),
@@ -47,8 +49,8 @@ export const AgentProfileFields = z.object({
   delegationMode: DelegationMode.nullable().default(null),
   skills: z.array(SkillRef).max(100).nullable().default(null),
   mcpServers: z.array(z.string().min(1).max(200)).max(100).nullable().default(null),
-  callableProfiles: z.array(z.string().uuid()).max(100).default([]),
-  callableSquads: z.array(z.string().uuid()).max(100).default([]),
+  callableProfiles: z.array(z.string().uuid()).max(MAX_CALLABLE_TARGETS).default([]),
+  callableSquads: z.array(z.string().uuid()).max(MAX_CALLABLE_TARGETS).default([]),
   // Entry points share a role; channel runs always have their own restricted capabilities.
   audience: z.enum(['user', 'channels', 'both']).default('user'),
   // Left out by a writer that does not know them (a client from before, an import), which keeps

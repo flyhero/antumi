@@ -12,11 +12,12 @@ import { Rejection } from '../../rejection'
 import { prepareCodebuddyHistory } from '../codebuddy/codebuddy-history'
 import { prepareWorkbuddyHome } from './workbuddy-account-home'
 import { workbuddyHomes, workbuddyTranscripts } from './workbuddy-transcripts'
-import { workbuddyDialect } from './workbuddy-dialect'
+import { workbuddyDialect, workbuddyLoginRefused } from './workbuddy-dialect'
 import { checkinStatus, claimCheckin, workbuddyOrigin } from './workbuddy-credits'
 import { workbuddyBrowserSignIn } from './workbuddy-signin'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from '../../provider-launch'
 import { prepareWorkbuddyProvider, workbuddyProviderModels } from './workbuddy-provider'
+import { withOpenHarmonyUserInfoEnv } from '../openharmony-user-info'
 
 const PROVIDER_HISTORY = 'model-provider'
 
@@ -57,6 +58,7 @@ export const workbuddyAccounts: AccountSupport = {
   own: false,
   credits: { origin: workbuddyOrigin },
   browserSignIn: workbuddyBrowserSignIn,
+  loginRefused: workbuddyLoginRefused,
   // Its day's check-in, read and claimed with the same token: the service counts its day in Shanghai.
   checkin: { timezone: 'Asia/Shanghai', status: checkinStatus, claim: claimCheckin },
   // Its sessions are the WorkBuddy app's for its site (workbuddy-account-home.ts); the user's own account has no folder of its own.
@@ -121,6 +123,8 @@ export const workbuddy: AgentAdapter = {
         const history = launch.isolatedHistory ? await prepareCodebuddyHistory(stage.sessionsRoot, 'workbuddy', codebuddyHome(), PROVIDER_HISTORY) : {}
         base = { ...base, env: { ...base.env, ...history, ...provider.env }, unsetEnv: [...base.unsetEnv ?? [], ...provider.unsetEnv] }
       } else if (launch.isolatedHistory) base = { ...base, env: await workbuddyHistoryEnv(stage.sessionsRoot, launch.account) }
+      const env = withOpenHarmonyUserInfoEnv(base.env ?? {})
+      if (Object.keys(env).length > 0) base = { ...base, env }
       const dirs = launch.lockdown || !plugins ? [] : await plugins.dirs().catch(() => [])
       return dirs.length ? { ...base, args: [...(base.args ?? []), ...dirs.flatMap((dir) => ['--plugin-dir', dir])] } : base
     }

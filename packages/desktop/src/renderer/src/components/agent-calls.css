@@ -29,6 +29,7 @@
 .delegation-status[data-state='completed'] { color: var(--status-done); }
 .delegation-status[data-state='running'], .delegation-status[data-state='starting'] { color: var(--status-running); }
 .delegation-status[data-state='awaiting'] { color: var(--warning); }
+.delegation-status[data-state='review'] { color: var(--status-review); }
 .delegation-status[data-state='failed'] { color: var(--danger); }
 .delegation-record p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .delegation-instruction { margin: 12px 0; }
@@ -63,6 +64,8 @@
 .agent-call-mode { margin: 0; color: var(--text-muted); }
 /* Working in less than its caller now: it asks the user more than the caller would. */
 .agent-call-mode[data-narrower] { color: var(--warning-text); }
+.agent-call-doing { margin: 4px 0 0; color: var(--text-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.agent-call-waiting-note { margin: 4px 0 0; color: var(--warning-text); }
 .agent-call-detail .delegation-result { margin: 8px 0; }
 .agent-call-detail .delegation-record-actions { margin-top: 8px; gap: 8px 12px; }
 

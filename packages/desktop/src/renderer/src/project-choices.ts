@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectChoice, RpcConnection } from '@antumi/protocol'
-import { perform, useCore } from './core-store'
+import { useCore, usePerform } from './core-store'
 
 export function plainProject(path: string): ProjectChoice {
   return { path, worktree: false, source: null, branch: null }
@@ -73,6 +73,7 @@ export async function recentProjectChoices(rpc: RpcConnection, onRecent?: (choic
 
 // Warm the list while its picker is mounted, then refresh on opening. Closing cancels UI updates.
 export function useRecentProjectChoices(open: boolean): readonly ProjectChoice[] {
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const [choices, setChoices] = useState<readonly ProjectChoice[]>(() => rpc ? recentChoices.get(rpc) ?? [] : [])
   const warmed = useRef<RpcConnection | null>(null)
@@ -84,11 +85,12 @@ export function useRecentProjectChoices(open: boolean): readonly ProjectChoice[]
     const publish = (choices: readonly ProjectChoice[]) => { if (active) setChoices(choices) }
     void perform(() => recentProjectChoices(rpc, publish)).then((found) => { if (found) publish(found) })
     return () => { active = false }
-  }, [rpc, open])
+  }, [rpc, open, perform])
   return choices
 }
 
 export function useProjectDescriptions(paths: readonly string[]): readonly ProjectChoice[] {
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const key = JSON.stringify(paths)
   const [choices, setChoices] = useState<readonly ProjectChoice[]>([])
@@ -102,6 +104,6 @@ export function useProjectDescriptions(paths: readonly string[]): readonly Proje
       })
     }
     return () => { active = false }
-  }, [key, rpc])
+  }, [key, rpc, perform])
   return paths.map((path) => choices.find((choice) => choice.path === path) ?? plainProject(path))
 }

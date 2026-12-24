@@ -1,5 +1,6 @@
 import { conversationAsking, isHelper, isLocked, plainTeamMentions, type AgentKind, type AgentProfile, type Conversation, type WorkFailureNotice } from '@antumi/protocol'
 import type { DesktopPetGeometry, PetEdge } from '../../shared/desktop-pet'
+import { hostOf } from './hosts'
 import { actionableItems, named, waiting, working, type ActionableItem, type ActionableTarget, type Snapshot } from './attention'
 import { popupQueue, type PopupEntry } from './request-popup'
 import { crashFailureKey, workFailureKey } from './pet-dismissed-failures'
@@ -202,7 +203,7 @@ export function deriveCompanionState(
     const entry: CompanionSessionEntry = {
       conversationId: c.id, title: plainTeamMentions(rawTitle), target, agent: c.agent,
       agentName: (c.profile ? snapshot.agentProfiles?.[c.profile.id]?.name ?? c.profile.name : null) ?? agentLabel(c.agent), profileId: c.profile?.id ?? null,
-      projectPath: path, projectName: path ? projectName(path) : null, isTask: Boolean(task), isSquad: Boolean(run || task?.squadId),
+      projectPath: path, projectName: path ? projectName(hostOf(c.id), path) : null, isTask: Boolean(task), isSquad: Boolean(run || task?.squadId),
       squadName: run?.squad.name ?? null, state, activityText, toolName,
       pendingCount: request && (isWaiting || isAsking) ? request.open : 0,
       updatedAt: c.updatedAt, unread,

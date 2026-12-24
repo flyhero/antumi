@@ -18,7 +18,7 @@ import {
   type VoiceSecretState
 } from '../../../shared/voice'
 import { askConfirm } from '../confirm-dialog'
-import { setSettingsOpen } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { t } from '../i18n'
 import { currentShortcutLabel } from '../keyboard-shortcuts'
 import { setPreference, usePreferences } from '../preferences'

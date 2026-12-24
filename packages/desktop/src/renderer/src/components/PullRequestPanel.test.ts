@@ -1,12 +1,12 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { PullRequestLink, Task } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { pullRequestBlockerText, pullRequestProblemText } from '../labels'
 import { PullRequestPanel } from './PullRequestPanel'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.mock('zustand', async (original) => {
   const actual = await original<typeof import('zustand')>()
@@ -24,12 +24,13 @@ const link = PullRequestLink.parse({
 })
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   setLocale('zh-CN')
 })
 
 it('offers a CNB browser action instead of an unsupported merge method', () => {
-  useCore.setState({ pullRequests: { [task.id]: [link] } })
+  testCore.setState({ pullRequests: { [task.id]: [link] } })
   const html = renderToStaticMarkup(createElement(PullRequestPanel, { task }))
   expect(html).toContain('在 CNB 合并')
   expect(html).not.toContain('pr-merge-method')
@@ -37,7 +38,7 @@ it('offers a CNB browser action instead of an unsupported merge method', () => {
 })
 
 it('keeps the in-app merge choices for existing GitHub repositories', () => {
-  useCore.setState({ pullRequests: { [task.id]: [{ ...link, repo: { ...link.repo, host: 'github' } }] } })
+  testCore.setState({ pullRequests: { [task.id]: [{ ...link, repo: { ...link.repo, host: 'github' } }] } })
   const html = renderToStaticMarkup(createElement(PullRequestPanel, { task }))
   expect(html).toContain('pr-merge-method')
   expect(html).toContain('value="rebase"')

@@ -9,6 +9,7 @@ import type { ResolvedFile } from '@antumi/protocol'
 import { rehypeMath, remarkFileGenerics, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
 import { codeBlockOf } from '../markdown-code-block'
 import { findMarkdownAnchor, rehypeHeadingAnchors } from '../markdown-anchors'
+import { useHostKey } from '../core-store'
 import { extractFrontmatter, type FrontmatterEntry } from '../markdown-frontmatter'
 import { showChatFile } from '../file-actions'
 import type { FileScope } from '../file-tabs'
@@ -193,6 +194,7 @@ const components: Components = {
   pre,
   a: ({ node, href, id, children, title, 'aria-label': ariaLabel, 'aria-describedby': ariaDescribedBy }) => {
     const context = useContext(FileMarkdownContext)
+    const host = useHostKey()
     const fileHref = typeof node?.properties.dataFileHref === 'string' ? node.properties.dataFileHref : undefined
     const legacyName = typeof node?.properties.name === 'string' ? node.properties.name : undefined
     const footnoteRef = node?.properties.dataFootnoteRef !== undefined ? '' : undefined
@@ -201,7 +203,7 @@ const components: Components = {
     const rawHref = href || fileHref
     const reference = context && rawHref ? markdownFileReference(rawHref, context.file.path) : null
     if (context && reference) {
-      return <button type="button" id={anchorId} className="chat-link" title={reference.path} onClick={() => void showChatFile(context.scope, reference)}>{restricted(children)}</button>
+      return <button type="button" id={anchorId} className="chat-link" title={reference.path} onClick={() => void showChatFile(host, context.scope, reference)}>{restricted(children)}</button>
     }
     if (href?.startsWith('#')) {
       return <a
@@ -224,13 +226,14 @@ const components: Components = {
   summary: ({ node: _node, children, ...props }) => <summary {...props}>{restricted(children)}</summary>,
   picture: ({ node: _node, children, ...props }) => <picture {...props}>{restricted(children)}</picture>,
   img: ({ node, src, alt, width, height }) => {
+    const host = useHostKey()
     const context = useContext(FileMarkdownContext)
     const inside = useContext(InsideRestrictedImageParent)
     const fileSrc = typeof node?.properties.dataFileSrc === 'string' ? node.properties.dataFileSrc : undefined
     const rawSrc = (typeof src === 'string' && src) || fileSrc
     const reference = context && rawSrc ? markdownFileReference(rawSrc, context.file.path) : null
     if (reference && isSafePreviewImagePath(reference.path)) {
-      const url = previewUrl(reference.path)
+      const url = previewUrl(host, reference.path)
       return inside
         ? <img src={url} alt={alt ?? ''} width={width} height={height} loading="lazy" draggable={false} />
         : <FileMarkdownImage path={reference.path} src={url} alt={alt} width={width} height={height} />

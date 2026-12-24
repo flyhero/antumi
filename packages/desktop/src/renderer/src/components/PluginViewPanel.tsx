@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
 import type { PluginViewTarget } from '@antumi/protocol'
-import { setPluginPanelMaximized, togglePluginPanel, useCore } from '../core-store'
+import { useCore, useWindowAndCore, useHostKey } from '../core-store'
+import { setPluginPanelMaximized, togglePluginPanel, useWindow } from '../window-store'
 import { t, useLocale } from '../i18n'
 import { pluginOwnerName } from '../plugin-owner-name'
 import { findPanelEntry, panelTarget } from '../plugin-view-surfaces'
 import { parsePluginPanelKind, type PluginPanelKind } from '../utility-panel-order'
+import { RowHostMark } from './HostMark'
 import { CloseIcon, MaximizeIcon, PuzzleIcon, RestoreIcon } from './icons'
 import { PluginPageView } from './PluginPageView'
 import { PluginViewSurface } from './PluginViewSurface'
@@ -13,7 +15,7 @@ import './plugin-view.css'
 // What the panel follows: the task or conversation on screen. A string so that a store change
 // that leaves it where it was does not draw the panel again.
 function useFollowed(): PluginViewTarget | null {
-  const followed = useCore((s) => { const target = panelTarget(s); return target ? `${target.kind}:${target.id}` : '' })
+  const followed = useWindowAndCore(({ section, selectedId, selectedConversationId }, { tasks, conversations }) => { const target = panelTarget({ section, selectedId, selectedConversationId, tasks, conversations }); return target ? `${target.kind}:${target.id}` : '' })
   return useMemo(() => {
     const [kind, ...rest] = followed.split(':')
     return kind === 'task' || kind === 'conversation' ? { kind, id: rest.join(':') } : null
@@ -22,12 +24,13 @@ function useFollowed(): PluginViewTarget | null {
 
 // A plugin's view in the dock beside a task or conversation: declared, or the plugin's own frame.
 export function PluginViewPanel({ kind }: { kind: PluginPanelKind }) {
+  const host = useHostKey()
   const language = useLocale((s) => s.language)
   const plugins = useCore((s) => s.plugins)
   // Worked out here, not in the selector: it makes a new object each time, which the store would take for a change.
   const entry = useMemo(() => findPanelEntry(plugins, kind, language), [plugins, kind, language])
   const name = entry ? pluginOwnerName(plugins, entry.plugin) : ''
-  const maximized = useCore((s) => s.pluginPanelMaximized === kind)
+  const maximized = useWindow((s) => s.pluginPanelMaximized === kind)
   const target = useFollowed()
   const ref = parsePluginPanelKind(kind)
   if (!entry || !ref) return null
@@ -35,9 +38,9 @@ export function PluginViewPanel({ kind }: { kind: PluginPanelKind }) {
   return (
     <aside className="side-panel plugin-view-panel" aria-label={entry.title} data-maximized={maximized || undefined}>
       <header className="terminal-panel-header plugin-view-panel-header">
-        <h2 className="plugin-view-panel-title"><PuzzleIcon /><span className="plugin-view-panel-name">{entry.title}</span><span className="plugin-view-panel-plugin" title={name}>{name}</span></h2>
+        <h2 className="plugin-view-panel-title"><PuzzleIcon /><span className="plugin-view-panel-name">{entry.title}</span><span className="plugin-view-panel-plugin" title={name}>{name}</span><RowHostMark /></h2>
         <button type="button" className="tool-button" aria-label={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} data-tooltip={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} onClick={() => setPluginPanelMaximized(kind, !maximized)}>{maximized ? <RestoreIcon /> : <MaximizeIcon />}</button>
-        <button type="button" className="tool-button" aria-label={close} data-tooltip={close} onClick={() => togglePluginPanel(ref.plugin, ref.view)}><CloseIcon /></button>
+        <button type="button" className="tool-button" aria-label={close} data-tooltip={close} onClick={() => togglePluginPanel(host, ref.plugin, ref.view)}><CloseIcon /></button>
       </header>
       {target === null
         ? <div className="plugin-view-panel-body"><p className="pv-empty plugin-view-panel-empty">{t('PluginView.noTarget')}</p></div>

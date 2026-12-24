@@ -127,7 +127,7 @@
 @media (prefers-reduced-motion: reduce) {
   .agent-template-dialog .agent-profile-templates, .agent-template-card { transition: none; }
 }
-.agent-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 4%); }
+.agent-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
 .agent-card-head { display: flex; align-items: flex-start; gap: 12px; }
 .agent-card-head > div { flex: 1; min-width: 0; }
 .agent-card-head h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }
@@ -184,3 +184,8 @@
 .agent-profile-group svg { width: 12px; height: 12px; flex-shrink: 0; }
 .profile-editor-group-heading { margin: 12px 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .profile-editor-group-heading:first-child { margin-top: 0; }
+.profile-editor-group-heading { display: flex; align-items: center; gap: 8px; }
+.profile-editor-group-heading .link-button { margin-left: auto; font-size: 12px; }
+.profile-editor-bulk .link-button { margin-left: 0; }
+.profile-editor-bulk .link-button:disabled { color: var(--text-muted); opacity: 0.5; cursor: default; text-decoration: none; }
+.profile-editor-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: 12px; }

@@ -1,11 +1,12 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { AgentProfile, Conversation, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { usePreferences } from '../preferences'
 import { ConversationList } from './ConversationList'
+import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
+import { useHostPreferences } from '../host-preferences'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
 vi.mock('zustand', async (importOriginal) => {
@@ -23,10 +24,11 @@ const chat = (n: number, title: string, patch: Partial<Conversation> = {}) => Co
 })
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features: ['conversation-archive'], close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({
+  testCore.setState({
     connection: 'connected', rpc,
     conversations: {
       [id(1)]: chat(1, '主会话'),
@@ -35,7 +37,8 @@ beforeEach(() => {
       [id(4)]: chat(4, '等你的委派', { parentConversationId: id(1), sessionId: 's', chat: { turn: 'awaiting' } })
     }
   })
-  usePreferences.setState({ conversationKinds: 'all', conversationGroup: 'project', conversationSort: 'created', foldedConversationGroups: [], expandedConversationFamilies: [] })
+  usePreferences.setState({ conversationKinds: 'all', conversationGroup: 'project', conversationSort: 'created' })
+  useHostPreferences.of(TEST_HOST).setState({ foldedConversationGroups: [], expandedConversationFamilies: [] })
 })
 
 describe('families in the conversation list', () => {
@@ -54,7 +57,7 @@ describe('families in the conversation list', () => {
   })
 
   it('opens a family to show every child, each tagged by how it came from the root', () => {
-    usePreferences.setState({ expandedConversationFamilies: [id(1)] })
+    useHostPreferences.of(TEST_HOST).setState({ expandedConversationFamilies: [id(1)] })
     const html = renderToStaticMarkup(createElement(ConversationList))
     expect(html).toContain('委派的会话')
     expect(html).toContain('分叉的会话')
@@ -76,16 +79,16 @@ describe('families in the conversation list', () => {
     const profile = AgentProfile.parse({ id: id(9), name: '代码审查', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
     const client = createRpcClient(() => {})
     const rpc: RpcConnection = { ...client, features: ['conversation-archive', 'agent-profiles'], close: () => {}, closed: new Promise(() => {}) }
-    useCore.setState({
+    testCore.setState({
       rpc, agentProfiles: { [profile.id]: profile },
       conversations: {
-        ...useCore.getState().conversations,
+        ...testCore.getState().conversations,
         [id(5)]: chat(5, '审查会话', { profile }),
         [id(6)]: chat(6, '审查的分叉', { profile, forkedFromId: id(5) }),
         [id(7)]: chat(7, '审查的委派', { profile, parentConversationId: id(1) })
       }
     })
-    usePreferences.setState({ pinnedAgentIds: [profile.id] })
+    useHostPreferences.of(TEST_HOST).setState({ pinnedAgentIds: [profile.id] })
     let html = renderToStaticMarkup(createElement(ConversationList))
     const section = html.slice(html.indexOf('pinned-agent-section'), html.indexOf('</section>', html.indexOf('pinned-agent-section')))
     expect(section).toContain('审查会话')
@@ -96,7 +99,7 @@ describe('families in the conversation list', () => {
     // The project's family is left as it was.
     expect(html).toContain('2 委派 · 1 分叉')
 
-    usePreferences.setState({ expandedConversationFamilies: [id(5)] })
+    useHostPreferences.of(TEST_HOST).setState({ expandedConversationFamilies: [id(5)] })
     html = renderToStaticMarkup(createElement(ConversationList))
     expect(html).toContain('审查的分叉')
     expect(html).toContain('分叉自此')

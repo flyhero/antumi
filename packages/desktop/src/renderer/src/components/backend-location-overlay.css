@@ -1,8 +1,7 @@
-/* The page under a switch of the running backend: the old one still answers, but what it shows
-   is about to be another place's, so the page steps aside until the new one takes over. The
-   scene is the wait — 软陶 on a swing strung from a bar between two trees, and of all of it
-   only the swing moves. Wood and rope read in the accent's terracotta, the trees in the
-   palette's green; both hold in dark mode. */
+/* No host is there to show anything of yet, or the one shown is giving way to another: the page steps
+   aside until there is. The scene is the wait — 软陶 on a swing strung from a bar between two trees,
+   and of all of it only the swing moves. Wood and rope read in the accent's terracotta, the trees in
+   the palette's green; both hold in dark mode. */
 
 .backend-location-overlay {
   position: fixed;
@@ -25,6 +24,12 @@
 .backend-location-overlay-title {
   font-size: 15px;
   font-weight: 600;
+}
+.backend-location-overlay-host {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
 }
 
 /* The scene: two tall trees, a bar between their trunks, the swing hung from its middle. */

@@ -1,5 +1,8 @@
+import type { ReactNode } from 'react'
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown'
-import { openOverview, setSettingsOpen } from '../core-store'
+import { openOverview } from '../window-store'
+import { openHostSettings } from '../front-host'
+import { useHostKey } from '../core-store'
 import { guideFor, guideImage, guideSettingsSection } from '../guide-page'
 import { t, useLocale } from '../i18n'
 import { remarkPlugins } from '../markdown-syntax'
@@ -11,11 +14,14 @@ const components: Components = {
     // Taken at twice their size: shown at half their pixels, they read as the app does.
     return url ? <img src={url} alt={alt ?? ''} onLoad={(event) => { event.currentTarget.style.width = `${event.currentTarget.naturalWidth / 2}px` }} /> : null
   },
-  a: ({ node: _node, href, children }) => {
-    const section = href ? guideSettingsSection(href) : null
-    if (section) return <a href={href} onClick={(event) => { event.preventDefault(); setSettingsOpen(true, section) }}>{children}</a>
-    return <a href={href} target="_blank" rel="noreferrer">{children}</a>
-  }
+  a: ({ node: _node, href, children }) => <GuideLink href={href}>{children}</GuideLink>
+}
+
+function GuideLink({ href, children }: { href: string | undefined; children?: ReactNode }) {
+  const host = useHostKey()
+  const section = href ? guideSettingsSection(href) : null
+  if (section) return <a href={href} onClick={(event) => { event.preventDefault(); openHostSettings(host, section) }}>{children}</a>
+  return <a href={href} target="_blank" rel="noreferrer">{children}</a>
 }
 
 // Markdown drops a link it does not know the scheme of; the guide's own settings links stay.

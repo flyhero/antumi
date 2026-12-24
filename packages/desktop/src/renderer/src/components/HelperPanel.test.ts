@@ -1,9 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, Task, ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { useChat } from '../chat-state'
 import { usePreferences } from '../preferences'
 import { HandToHelperItem } from './ChatContextMenu'
@@ -13,6 +12,7 @@ import { ConversationView } from './ConversationView'
 import { TaskToolbar } from './TaskActions'
 import { HelperPanel } from './HelperPanel'
 import { helperMode, helperModes } from './HelperModelPicker'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -35,12 +35,13 @@ const task = Task.parse({ id: 'task', title: 'Task', details: '', repos: [], dep
 function connect(features = ['conversation-helper']) {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, close() {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc, conversations: { [parent.id]: parent }, tasks: { [task.id]: task } })
+  testCore.setState({ rpc, conversations: { [parent.id]: parent }, tasks: { [task.id]: task } })
 }
 const renderMenu = (selection: string, conversation: Conversation = parent) => renderToStaticMarkup(createElement(HandToHelperItem, { parent: conversation, selection, inspector: 'conversation', onClose: () => {} }))
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   useChat.setState({}, true)
   connect()
 })
@@ -69,7 +70,7 @@ describe('helper UI', () => {
       expect(html).toContain('>小助手')
       expect(html).not.toContain('aria-label="小助手等你处理"')
     }
-    useCore.setState({ conversations: { [parent.id]: parent, [helper.id]: helper } })
+    testCore.setState({ conversations: { [parent.id]: parent, [helper.id]: helper } })
     const conversationHtml = renderToStaticMarkup(createElement(ConversationInspector, { conversation: parent, widthRatio: 0.35, onWidthRatioChange: () => {} }))
     const taskHtml = renderToStaticMarkup(createElement(TaskInspector, { task, widthRatio: 0.35, onWidthRatioChange: () => {} }))
     for (const html of [conversationHtml, taskHtml]) {
@@ -79,7 +80,7 @@ describe('helper UI', () => {
   })
 
   it('marks both inspector buttons while keeping a no-project parent inspectable', () => {
-    useCore.setState({ conversations: { [parent.id]: parent, [helper.id]: helper } })
+    testCore.setState({ conversations: { [parent.id]: parent, [helper.id]: helper } })
     const conversationHtml = renderToStaticMarkup(createElement(ConversationView, { id: parent.id }))
     const taskHtml = renderToStaticMarkup(createElement(TaskToolbar, { task, view: 'chat' }))
     for (const html of [conversationHtml, taskHtml]) {
@@ -137,7 +138,7 @@ describe('helper UI', () => {
   })
 
   it.each(['reply', 'work', 'empty'] as const)('shows a helper cost once for a %s turn', (shape) => {
-    useCore.setState({ conversations: { [parent.id]: parent, [helper.id]: { ...helper, chat: { turn: 'idle' } } } })
+    testCore.setState({ conversations: { [parent.id]: parent, [helper.id]: { ...helper, chat: { turn: 'idle' } } } })
     const base = { stageId: 'stage', revision: 1, at: 1000 }
     const items: ChatItem[] = [ChatItem.parse({ ...base, id: 'user', kind: 'user', text: 'question' })]
     if (shape === 'work') items.push(ChatItem.parse({ ...base, id: 'reason', kind: 'reasoning', text: 'thinking', streaming: false }))

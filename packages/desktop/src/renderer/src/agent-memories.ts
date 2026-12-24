@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect } from 'react'
 import { RpcError, memoryCapacity, memoryUse, type AgentCall, type AgentMemory, type ChatItem, type Conversation, type MemoryScope, type RpcConnection } from '@antumi/protocol'
-import { changeAgentMemories, useAgentMemorySupported, useCore, watchAgentMemories, type AgentMemoryList } from './core-store'
+import { changeAgentMemories, useAgentMemorySupported, useCore, watchAgentMemories, type AgentMemoryList, useHostKey } from './core-store'
 import { getLanguage, t } from './i18n'
 import { reasonText } from './labels'
 import { memoryNoteProfile, memoryWrite, type MemoryStanding } from './memory-tool-presentation'
+import type { HostKey } from '../../shared/backend-location'
 
 // A saved agent's memory as the app shows it: core keeps it and every rule of it (agent-memory.ts
 // in protocol), and this only reads it into the groups a person looks through.
@@ -11,11 +12,12 @@ import { memoryNoteProfile, memoryWrite, type MemoryStanding } from './memory-to
 // An agent's memory, asked of core by the first thing to show it and kept current from then on.
 // Null until core answers, where core keeps none, and for an agent that is not a saved one.
 export function useAgentMemories(profileId: string | null): AgentMemoryList | null {
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const supported = useAgentMemorySupported()
   useEffect(() => {
-    if (rpc && supported && profileId) watchAgentMemories(rpc, profileId)
-  }, [rpc, supported, profileId])
+    if (rpc && supported && profileId) watchAgentMemories(host, rpc, profileId)
+  }, [rpc, supported, profileId, host])
   return useCore((s) => (supported && profileId ? s.agentMemories[profileId] ?? null : null))
 }
 
@@ -172,6 +174,7 @@ type MemoryCall = Pick<Extract<ChatItem, { kind: 'tool' }>, 'name' | 'input' | '
 // Only what the user can act on: a write to a saved agent's memory, on a core that keeps one. A
 // caller's entry is its agent's; the conversation's own agent's is the rest (ChatMemoryOwner).
 export function useHeldMemories<Call extends MemoryCall>(tools: readonly Call[]): ReadonlyMap<Call, HeldMemory> {
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const supported = useAgentMemorySupported()
   const owner = useContext(ChatMemoryOwner)
@@ -184,25 +187,25 @@ export function useHeldMemories<Call extends MemoryCall>(tools: readonly Call[])
   }) : []
   const asked = [...new Set(held.map((each) => each.profileId))].join(' ')
   useEffect(() => {
-    if (rpc) for (const profileId of asked.split(' ').filter(Boolean)) watchAgentMemories(rpc, profileId)
-  }, [rpc, asked])
+    if (rpc) for (const profileId of asked.split(' ').filter(Boolean)) watchAgentMemories(host, rpc, profileId)
+  }, [rpc, asked, host])
   return new Map(held.map(({ tool, profileId, id }) => [tool, heldMemory(profileId, id, lists[profileId] ?? null)]))
 }
 
 // A held entry put to use from where its call is shown, the list changed as the agent's own page
 // would change it. One already accepted comes back as it is; one deleted since leaves the list
 // here too, and its row says so. Anything else core refused (its scope is full) is said in words.
-export async function acceptAgentMemory(rpc: RpcConnection | null, { profileId, id }: Pick<HeldMemory, 'profileId' | 'id'>): Promise<{ problem: string | null }> {
+export async function acceptAgentMemory(host: HostKey, rpc: RpcConnection | null, { profileId, id }: Pick<HeldMemory, 'profileId' | 'id'>): Promise<{ problem: string | null }> {
   if (!rpc) return { problem: t('coreStore.notConnectedToAntumiCore') }
   try {
     const accepted = await rpc.call('agentMemories.accept', { id })
-    changeAgentMemories(profileId, (list) => {
+    changeAgentMemories(host, profileId, (list) => {
       const waiting = list.memories.find((each) => each.id === id)
       return waiting ? { ...list, memories: withAccepted(list.memories, waiting, accepted) } : list
     })
     return { problem: null }
   } catch (error) {
-    if (error instanceof RpcError && error.reason === 'memory-not-found') changeAgentMemories(profileId, (list) => ({ ...list, memories: list.memories.filter((each) => each.id !== id) }))
+    if (error instanceof RpcError && error.reason === 'memory-not-found') changeAgentMemories(host, profileId, (list) => ({ ...list, memories: list.memories.filter((each) => each.id !== id) }))
     return { problem: memoryProblemText(error) }
   }
 }
@@ -215,11 +218,11 @@ export function memoryProblemText(error: unknown): string {
 
 // The user's own entry, new or the one named rewritten, shown at once where it was kept; else why
 // core refused it.
-export async function saveAgentMemory(rpc: RpcConnection | null, entry: { profileId: string; id?: string; text: string; project: string | null }): Promise<{ problem: string | null }> {
+export async function saveAgentMemory(host: HostKey, rpc: RpcConnection | null, entry: { profileId: string; id?: string; text: string; project: string | null }): Promise<{ problem: string | null }> {
   if (!rpc) return { problem: t('coreStore.notConnectedToAntumiCore') }
   try {
     const saved = await rpc.call('agentMemories.save', entry)
-    changeAgentMemories(entry.profileId, (list) => ({ ...list, memories: list.memories.some((each) => each.id === saved.id) ? list.memories.map((each) => (each.id === saved.id ? saved : each)) : [...list.memories, saved] }))
+    changeAgentMemories(host, entry.profileId, (list) => ({ ...list, memories: list.memories.some((each) => each.id === saved.id) ? list.memories.map((each) => (each.id === saved.id ? saved : each)) : [...list.memories, saved] }))
     return { problem: null }
   } catch (error) {
     return { problem: memoryProblemText(error) }

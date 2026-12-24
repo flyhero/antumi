@@ -1,11 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Squad, Task } from '@antumi/protocol'
-import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
 import { TaskBoard } from './TaskBoard'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -30,7 +29,7 @@ const review = Task.parse({ ...pending, id: 'review', title: 'Review', status: '
 
 beforeEach(() => {
   usePreferences.setState(usePreferences.getInitialState(), true)
-  useCore.setState({ tasks: { pending, review }, squads: {} })
+  testCore.setState({ tasks: { pending, review }, squads: {} })
 })
 
 it('starts on the board and keeps dependency lines there', () => {
@@ -41,7 +40,7 @@ it('starts on the board and keeps dependency lines there', () => {
 })
 
 it('keeps quick add available on an empty board in each view', () => {
-  useCore.setState({ tasks: {} })
+  testCore.setState({ tasks: {} })
   for (const taskBoardView of ['board', 'list', 'table', 'swimlanes'] as const) {
     usePreferences.setState({ taskBoardView })
     const html = render()
@@ -77,7 +76,7 @@ it('shows the assigned team in all four views', () => {
       { id: '123e4567-e89b-42d3-a456-426614174002', name: 'Developer', agent: 'codex', capability: 'develop' }
     ]
   })
-  useCore.setState({ tasks: { pending: { ...pending, squadId } }, squads: { [squadId]: squad } })
+  testCore.setState({ tasks: { pending: { ...pending, squadId } }, squads: { [squadId]: squad } })
   for (const taskBoardView of ['board', 'list', 'table', 'swimlanes'] as const) {
     usePreferences.setState({ taskBoardView })
     expect(render()).toContain('class="task-card-agent" title="Release Engineering"')

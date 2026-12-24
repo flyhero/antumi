@@ -41,6 +41,8 @@ export type AgentLaunch = {
   userBrowser?: boolean
   // Claude Code's custom compaction window for conversations using the local configuration.
   claudeAutoCompactWindow?: number
+  // Codex's context window and compaction limit, where the user set them, on no provider.
+  codexContext?: { window?: number; compactLimit?: number }
   // Whether Antumi's tools for the user's to-dos come along, and the note on when to use them; unset is on.
   todos?: boolean
   // Whether Antumi's own step-progress tool is offered where the agent's headless CLI lacks one; unset is on.
@@ -66,6 +68,10 @@ export type AgentLaunch = {
   // reads nor adds to it. Project files (CLAUDE.md, AGENTS.md) still load. An adapter whose CLI
   // has no switch for it ignores this.
   nativeMemory?: 'off'
+  // Without the project's own configuration of its CLI (hooks, MCP servers, plugins, allow rules): a
+  // run that only reads and that nobody watches, where one of them would run a program unasked. The
+  // user's own configuration still loads. Set only for an adapter that has skipsProjectConfig.
+  skipProjectConfig?: boolean
   isolatedHistory?: boolean
 }
 
@@ -88,6 +94,15 @@ export type CheckinClaim =
   | { claimed: true; credit: number | null; streakDays: number | null }
   | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' | CheckinBlock }
 
+// Today's check-in of a single-account agent that only reads it from its own sign-in and never claims
+// it (Doubao's): null where it is not signed in, and a CheckinReading that may have active true.
+export type NativeCheckinSupport = {
+  timezone: string
+  // 'unsupported-sign-in' where this computer cannot read the agent's sign-in for it, 'device-missing' where it lacks the
+  // app the status is read with.
+  status(): Promise<CheckinReading | 'unsupported-sign-in' | 'device-missing' | null>
+}
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
@@ -96,6 +111,8 @@ export type AccountSupport = {
   credits?: {
     origin(edition: string | null | undefined): string | null
   }
+  // Whether a failed turn's error says the service refused the account's sign-in, which core then renews or ends (accessRefused).
+  loginRefused?(error: string): boolean
   // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
   browserSignIn?: BrowserSignInFlow
   // The timezone defines which day the service counts as today. retryAfter: how long the daily claim waits after this failure,
@@ -119,6 +136,11 @@ export type AccountSupport = {
   // site: for an agent with several (accountSites), the one the sign-in is at, where its file says; shown for an account with no
   // site saved, never used to sign it in or read it.
   checkIdentity?(home: string | undefined, options?: { fresh?: boolean; initial?: boolean }): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null; site?: string | null }>
+  // Whose sign-in is in `home` (the user's own where undefined), in a value that a renewed token keeps and another account
+  // changes: a process still running on the one before is started again. Null where it cannot tell. Kept in memory only.
+  signInOwner?(home: string | undefined): Promise<string | null>
+  // Whether its sign-in file is there but cannot be read as one: signedIn then says null, and the user is told why.
+  signInUnreadable?(home: string | undefined): Promise<boolean>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
@@ -132,6 +154,8 @@ export type AccountSupport = {
   authCommand?(action: 'login' | 'logout', home?: string): Promise<AccountAuthCommand>
   // Synchronizes credentials after a login terminal exits successfully.
   afterLogin?(home: string | undefined, backend?: string): Promise<void>
+  // For an agent whose descriptor has accountSignOut: takes the user's own sign-in away, leaving everything else in their folder.
+  signOutOwn?(): Promise<void>
   // Preserves account data before its private folder is deleted.
   beforeRemove?(home: string): Promise<void>
   // Its sign-in is an interactive session that asks to trust the folder it starts in, warning of
@@ -188,6 +212,8 @@ export type TurnRequestContext = {
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
 // writing one and registering it (agents/index.ts).
 export interface AgentAdapter {
+  // Its CLI can start without the project's own configuration (AgentLaunch.skipProjectConfig).
+  skipsProjectConfig?: true
   readonly maintenance?: {
     // The adapter detects its app-managed runtime and already knows its pinned version.
     managedRuntime?: boolean
@@ -297,6 +323,8 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
+  // Read-only daily check-in status for a single-account agent without managed account folders (Doubao's).
+  readonly nativeCheckin?: NativeCheckinSupport
   nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
@@ -340,6 +368,10 @@ export interface AgentAdapter {
       notice: string
       prepare(stage: AgentStage, launch: AgentLaunch, failure: Rejection): Promise<PreparedLaunch>
     }
+    // Backoff delays (ms) for retrying transient cold-start failures before the stage is ready.
+    startRetry?: {
+      delaysMs(launch: AgentLaunch, error: Rejection): readonly number[] | undefined
+    }
   }
   // How its turns are handled beyond what its driver does.
   readonly turns?: {
@@ -357,6 +389,10 @@ export interface AgentAdapter {
     retryByRestart?: boolean
     // The message that goes with a denial reaches it only as a message of its own.
     denialAsMessage?: boolean
+    // But for a question, whose skip carries it.
+    questionDenialInReply?: boolean
+    // It goes in the denial itself. With neither, the agent is only told no.
+    denialInReply?: boolean
   }
   // Its model and effort are remembered as its state reports them after a switch, not as asked.
   readonly optionsFromState?: boolean

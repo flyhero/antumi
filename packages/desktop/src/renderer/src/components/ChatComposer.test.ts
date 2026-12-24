@@ -1,13 +1,14 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { EditorState } from '@codemirror/state'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, type ChatItem, type ChatQueued, type Conversation, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
-import { ChatComposer, queuedText, steerShortcutMode } from './ChatComposer'
+import { ChatComposer, queuedText, steerShortcutMode, suggestionTransaction } from './ChatComposer'
 import { ChatPlanCard } from './ChatPlan'
 import { ChatSurfaceContext, conversationSurface } from './chat-surface'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -35,7 +36,8 @@ const state: Extract<ChatItem, { kind: 'state' }> = {
 beforeEach(() => {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features: ['chat-command-discovery'], close() {}, closed: new Promise(() => {}) }
-  useCore.setState({ ...useCore.getInitialState(), rpc }, true)
+  testCore.setState({ ...testCore.getInitialState(), rpc }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   saveComposerDraft(conversation.id, { ...EMPTY_DRAFT, text: '/' })
 })
 
@@ -44,26 +46,34 @@ function render(value: Conversation, inspector: 'task' | 'conversation' = 'conve
     createElement(ChatComposer, { conversation: value, state, onSendNow() {} })))
 }
 
+it('continues typing at the end of an accepted suggestion', () => {
+  const { state } = suggestionTransaction(EditorState.create(), '检查代码\r\n运行测试 🧪')
+  expect(state.selection.main.empty).toBe(true)
+  expect(state.selection.main.head).toBe(state.doc.length)
+  const typed = state.update(state.replaceSelection('，再提交'))
+  expect(typed.state.doc.toString()).toBe('检查代码\n运行测试 🧪，再提交')
+})
+
 describe('commands on stopped and running chat surfaces', () => {
   it('hides scheduling for a forced read-only workspace while keeping instruction-only members', () => {
-    const rpc = useCore.getState().rpc
+    const rpc = testCore.getState().rpc
     if (!rpc) throw new Error('missing test connection')
-    useCore.setState({ rpc: { ...rpc, features: ['schedules'] } })
+    testCore.setState({ rpc: { ...rpc, features: ['schedules'] } })
     expect(render(conversation)).toContain('chat-schedule-button')
     expect(render({ ...conversation, workspaceReadOnly: true })).not.toContain('chat-schedule-button')
     expect(render({ ...conversation, workspaceReadOnly: true, readOnlyByInstruction: true })).toContain('chat-schedule-button')
   })
 
   it('hides scheduled plan approval for a forced read-only workspace', () => {
-    const rpc = useCore.getState().rpc
+    const rpc = testCore.getState().rpc
     if (!rpc) throw new Error('missing test connection')
-    useCore.setState({ rpc: { ...rpc, features: ['schedules'] } })
+    testCore.setState({ rpc: { ...rpc, features: ['schedules'] } })
     const item: Extract<ChatItem, { kind: 'approval' }> = {
       id: 'plan', stageId: 'first', requestId: 'plan', kind: 'approval', revision: 1, at: 0,
       tool: 'ExitPlanMode', toolItemId: null, title: 'Plan', detail: '# Plan', decisions: ['allow', 'deny'], resolution: null
     }
     const plan = (value: Conversation) => {
-      useCore.setState({ conversations: { [value.id]: value } })
+      testCore.setState({ conversations: { [value.id]: value } })
       return renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: conversationSurface(value) },
         createElement(ChatPlanCard, { conversationId: value.id, item, modes: [] })))
     }
@@ -94,9 +104,9 @@ describe('commands on stopped and running chat surfaces', () => {
   })
 
   it('keeps cached commands when an older core cannot discover them', () => {
-    const rpc = useCore.getState().rpc
+    const rpc = testCore.getState().rpc
     if (!rpc) throw new Error('missing test connection')
-    useCore.setState({ rpc: { ...rpc, features: [] } })
+    testCore.setState({ rpc: { ...rpc, features: [] } })
     const html = render(conversation)
     expect(html).toContain('/cached-review')
     expect(html).not.toContain('正在加载命令和技能')

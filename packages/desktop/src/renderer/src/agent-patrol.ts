@@ -2,6 +2,7 @@ import { checkRoutineProfile, type AgentProfile, type Routine, type RoutineField
 import { useCore } from './core-store'
 import { t } from './i18n'
 import { createRoutine, updateRoutine } from './routines'
+import type { HostKey } from '../../shared/backend-location'
 
 export function useAgentPatrolSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-patrol') ?? false)
@@ -58,7 +59,7 @@ export function patrolBlockerText(blocker: RoutineProfileBlocker, agent: string)
 
 // Turning it on makes the routine, or resumes the one it made before; off pauses it. Null where
 // core refused, which says why.
-export function setPatrol(profile: Pick<AgentProfile, 'id' | 'name' | 'capability' | 'projectPaths'>, routine: Routine | null, on: boolean): Promise<Routine | null> {
-  if (routine) return updateRoutine(routine.id, { enabled: on })
-  return on ? createRoutine(patrolFields(profile)) : Promise.resolve(null)
+export function setPatrol(host: HostKey, profile: Pick<AgentProfile, 'id' | 'name' | 'capability' | 'projectPaths'>, routine: Routine | null, on: boolean): Promise<Routine | null> {
+  if (routine) return updateRoutine(host, routine.id, { enabled: on })
+  return on ? createRoutine(host, patrolFields(profile)) : Promise.resolve(null)
 }

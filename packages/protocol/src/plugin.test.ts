@@ -180,6 +180,8 @@ it('bounds names and contributions', () => {
   expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs' }, { name: 'docs', url: 'https://example.com' }] })).toBe(false)
   expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs', url: 'https://example.com' }] })).toBe(false)
   expect(contributes({ mcpServers: [{ name: 'docs', url: 'http://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', url: 'ftp://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', url: 'https://example.com/mcp' }] })).toBe(true)
   expect(contributes({ mcpServers: [{ name: 'antumi', main: 'a.mjs' }] })).toBe(false)
   expect(contributes({ mcpServers: [{ name: 'Docs', main: 'a.mjs' }] })).toBe(false)
 })

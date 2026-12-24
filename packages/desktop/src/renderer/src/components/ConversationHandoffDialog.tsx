@@ -2,11 +2,14 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { AgentKind, RpcError, type Conversation, type RpcConnection, type RpcParams, type Routine } from '@antumi/protocol'
 import { t } from '../i18n'
 import { reasonText } from '../labels'
-import { perform, selectTask, useCore } from '../core-store'
+import { selectTask, usePerform } from '../core-store'
+import { useWindow } from '../window-store'
 import { useChat } from '../chat-state'
 import { isShortcut, useShortcutLabel } from '../keyboard-shortcuts'
+import { NamedTitle } from './HostPicker'
 import { Segmented } from './SettingsControls'
-import { HandoffTargetPicker, handoffIsTeam, HANDOFF_START_OPTIONS, PROFILE, SQUAD } from './HandoffTargetPicker'
+import { HandoffTargetPicker, handoffIsTeam, HANDOFF_START_OPTIONS } from './HandoffTargetPicker'
+import { PROFILE, SQUAD } from '../routine-draft'
 
 // As long a part of the run's reply as a routine's own handoff keeps (routine-service RESULT_CHARS).
 const RESULT_CHARS = 4000
@@ -66,7 +69,7 @@ export async function handoffFromConversation(rpc: Pick<RpcConnection, 'call'>, 
     } catch (error) {
       // The task is already made. Keep it (pending) and say why it did not start, rather than lose
       // its id: losing it leaves this dialog open, and submitting again would create a second task.
-      useCore.setState({
+      useWindow.setState({
         error: error instanceof RpcError && error.reason ? reasonText(error.reason, error.message) : error instanceof Error ? error.message : String(error)
       })
     }
@@ -81,6 +84,7 @@ export function ConversationHandoffDialog({ conversation, routine, onClose }: {
   routine: Pick<Routine, 'id' | 'title'>
   onClose: () => void
 }) {
+  const perform = usePerform()
   const ids = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const submitKey = useShortcutLabel('submit-form')
@@ -133,7 +137,7 @@ export function ConversationHandoffDialog({ conversation, routine, onClose }: {
     >
       <div className="modal-body">
         <header className="modal-header">
-          <h2 id={`${ids}-heading`}>{t('ConversationHandoff.handoff')}</h2>
+          <NamedTitle id={`${ids}-heading`}>{t('ConversationHandoff.handoff')}</NamedTitle>
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}>×</button>
         </header>
 

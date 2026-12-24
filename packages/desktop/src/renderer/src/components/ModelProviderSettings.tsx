@@ -7,11 +7,13 @@ import {
   AGENT_KINDS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
   type AgentKind, type GeminiAuth, type GeminiProxy, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ProviderSmallJobs, type ModelProviderPreset, type ModelProviderPresetId, type ModelProviderProbe, type ProviderModel, type ProviderWire
 } from '@antumi/protocol'
-import { perform, refreshModelProviderQuota, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
+import { refreshModelProviderQuota, useAccountsSupported, useCore, usePerform, useHostKey } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { agentLabel } from '../labels'
 import { formatTokens, pickedIds } from '../provider-model-limits'
 import { blankRow, modelsOfRows, rowOf, rowProblems, withListedRows, withPastedRows, type ModelRow, type RowProblem } from '../provider-model-rows'
 import { formatProviderHeaders, parseProviderHeaders } from '../provider-headers'
+import { useHostPlace, type HostPlace } from '../host-place'
 import { Segmented } from './SettingsControls'
 import { ProviderMark } from './ProviderMark'
 import { SettingsEmptyState } from './SettingsEmptyState'
@@ -39,6 +41,7 @@ type Draft = {
   anthropicUrl: string
   anthropicAuth: 'auth_token' | 'api_key'
   chatUrl: string
+  codexWebSocket: boolean
   responsesUrl: string
   geminiUrl: string
   geminiAuth: GeminiAuth
@@ -65,7 +68,7 @@ const presetName = (id: ModelProviderPresetId) => contentText({ zh: MODEL_PROVID
 const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => contentText(note))
 
 export function draftOfPreset(preset: ModelProviderPreset): Draft {
-  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
+  const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', codexWebSocket: false, geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
   if (preset === 'custom') return { ...blank, name: '', preset, rows: [blankRow()], defaultModel: '', smallModel: '', agents: [] }
   const entry = MODEL_PROVIDER_PRESETS[preset]
   return {
@@ -95,6 +98,7 @@ export function draftOf(provider: ModelProvider): Draft {
     rows: provider.models.map(rowOf),
     defaultModel: provider.defaultModel, smallModel: provider.smallModel, agents: [...provider.agents],
     anthropicUrl: provider.anthropic?.baseUrl ?? '', anthropicAuth: provider.anthropic?.auth ?? 'auth_token',
+    codexWebSocket: provider.codexWebSocket ?? false,
     chatUrl: provider.openai?.chatUrl ?? '', responsesUrl: provider.openai?.responsesUrl ?? '',
     geminiUrl: provider.gemini?.baseUrl ?? '', geminiAuth: provider.gemini?.auth ?? 'api_key', geminiProxy: provider.gemini?.proxy ?? 'follow'
   }
@@ -127,10 +131,11 @@ function withRows(draft: Draft, rows: readonly ModelRow[]): Draft {
 }
 
 // An older core keeps neither headers nor where small jobs go: they are sent only to one that does.
-export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean): ModelProviderInput {
+export function inputOf(draft: Draft, extras: boolean, images: boolean, canGemini: boolean, canQuota: boolean, canWebSocket = false): ModelProviderInput {
   const endpoints = endpointsOf(draft, canGemini)
   const { gemini: _gemini, ...baseEndpoints } = endpoints
   return {
+    ...(canWebSocket && { codexWebSocket: draft.codexWebSocket }),
     ...(canQuota && draft.preset === 'custom' && { newApiThreshold: draft.quotaThreshold === null ? null : Number(draft.quotaThreshold) }),
     ...(extras ? { headers: parseProviderHeaders(draft.headers).headers, smallJobs: draft.smallJobs } : {}),
     id: draft.id, name: draft.name.trim(), preset: draft.preset, ...(draft.preset === 'custom' ? (canGemini ? endpoints : baseEndpoints) : {}),
@@ -151,6 +156,7 @@ function urlProblems(draft: Draft, canGemini = true): string[] {
 }
 
 function PresetGrid({ value, onPick }: { value: Choice; onPick: (choice: Choice) => void }) {
+  const at = useHostPlace()
   return (
     <div className="provider-presets" role="radiogroup" aria-label={t('ModelProviderSettings.plan')}>
       {[...MODEL_PROVIDER_PRESET_IDS, ...PROVIDER_TEMPLATES, 'custom' as const].map((choice) => (
@@ -160,7 +166,7 @@ function PresetGrid({ value, onPick }: { value: Choice; onPick: (choice: Choice)
             {choiceName(choice)}
             {choice !== 'custom' && choice !== 'cliproxyapi' && <VerifiedBadge preset={choice} />}
           </span>
-          <span className="provider-preset-host" title={choice === 'custom' || choice === 'cliproxyapi' ? undefined : presetHost(choice)}>{choiceHint(choice)}</span>
+          <span className="provider-preset-host" title={choice === 'custom' || choice === 'cliproxyapi' ? undefined : presetHost(choice)}>{choiceHint(choice, at)}</span>
         </button>
       ))}
     </div>
@@ -172,7 +178,7 @@ function ChoiceMark({ choice }: { choice: Choice }) {
 }
 
 const choiceName = (choice: Choice) => (choice === 'custom' ? t('ModelProviderSettings.custom') : choice === 'cliproxyapi' ? 'CLIProxyAPI' : presetName(choice))
-const choiceHint = (choice: Choice) => (choice === 'custom' ? t('ModelProviderSettings.customHint') : choice === 'cliproxyapi' ? t('ModelProviderSettings.cliProxyHint') : presetHost(choice))
+const choiceHint = (choice: Choice, at: HostPlace) => (choice === 'custom' ? t('ModelProviderSettings.customHint') : choice === 'cliproxyapi' ? t('ModelProviderSettings.cliProxyHint', at) : presetHost(choice))
 
 function presetHost(preset: ModelProviderPresetId): string {
   const { anthropic, openai } = MODEL_PROVIDER_PRESETS[preset]
@@ -293,6 +299,8 @@ const ROWS_SHOWN_FOLDED = 8
 
 // choosing: the plan is the form's default rather than one the user picked, so the picker starts open.
 export function ProviderForm({ initial, choosing = false, onDone }: { initial: Draft; choosing?: boolean; onDone: (saved: ModelProvider | null, retest?: boolean) => void }) {
+  const at = useHostPlace()
+  const perform = usePerform()
   const [draft, setDraft] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [listing, setListing] = useState<Listing | 'running' | null>(null)
@@ -306,7 +314,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const [picking, setPicking] = useState(choosing && initial.id === null)
   const [allRows, setAllRows] = useState(false)
   // What is set there already shows; otherwise it holds nothing most providers need.
-  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(initial.headers.trim()) || initial.quotaThreshold !== null)
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(initial.headers.trim()) || initial.codexWebSocket || initial.quotaThreshold !== null)
   const authId = useId()
   const geminiAuthId = useId()
   const geminiProxyId = useId()
@@ -320,6 +328,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   useLayoutEffect(() => { form.current?.closest('.settings-content')?.scrollTo({ top: 0 }) }, [])
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
   const endpoints = endpointsOf(draft, canGemini)
+  const canWebSocket = useCore((s) => s.rpc?.features.includes('provider-codex-websocket') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const canFast = useCore((s) => s.rpc?.features.includes('provider-codex-fast') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const models = modelsOf(draft, canImages)
   const ids = models.map((model) => model.id)
@@ -356,6 +365,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const advancedInvalid = (canExtras && badHeaders.length > 0) || (quotaMonitor && !validThreshold)
   const advancedParts = [
     ...(preset ? [t('ModelProviderSettings.addresses')] : []),
+    ...(canWebSocket ? ['Codex WebSocket'] : []),
     ...(quotaMonitor ? [t('ModelProviderSettings.newApiMonitor')] : []),
     ...(canExtras ? [t('ModelProviderSettings.smallJobs'), t('ModelProviderSettings.headers')] : [])
   ]
@@ -384,7 +394,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     event?.preventDefault()
     if (!ready || saving) return
     setSaving(true)
-    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota)))
+    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft, canExtras, canImages, canGemini, canQuota, canWebSocket)))
     setSaving(false)
     // Tested again only where a test could answer differently: each test is requests the provider sees.
     const retest = draft.id === null || Boolean(draft.apiKey.trim()) || addressesOf(draft, canGemini) !== addressesOf(initial, canGemini) || draft.anthropicAuth !== initial.anthropicAuth
@@ -411,7 +421,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
           <label className="chat-command-field">
             <span>{t('ModelProviderSettings.geminiUrl')}</span>
             <input className="input mono" value={draft.geminiUrl} onChange={(event) => set({ geminiUrl: event.target.value })} placeholder="https://generativelanguage.googleapis.com" spellCheck={false} />
-            <span className="chat-command-hint">{t('ModelProviderSettings.geminiUrlHint')}</span>
+            <span className="chat-command-hint">{t('ModelProviderSettings.geminiUrlHint', at)}</span>
           </label>
           {draft.geminiUrl.trim() && (
             <>
@@ -451,7 +461,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
           <ChoiceMark choice={choice} />
           <span className="provider-plan-name">{choiceName(choice)}</span>
           {presetId && <VerifiedBadge preset={presetId} />}
-          <span className="provider-plan-host" title={choiceHint(choice)}>{choiceHint(choice)}</span>
+          <span className="provider-plan-host" title={choiceHint(choice, at)}>{choiceHint(choice, at)}</span>
           {draft.id === null && (
             <button type="button" className="link-button" aria-expanded={picking} aria-controls={plansId} onClick={() => setPicking(!picking)}>
               {picking ? t('ModelProviderSettings.hidePlans') : t('ModelProviderSettings.changePlan')}
@@ -471,7 +481,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
       <div className="chat-command-field">
         <div className="provider-field-label">
           <label htmlFor={keyId}>API Key</label>
-          <InfoTip text={t('ModelProviderSettings.keyHint')} />
+          <InfoTip text={t('ModelProviderSettings.keyHint', at)} />
           {preset && <a className="provider-link" href={preset.keyUrl} target="_blank" rel="noreferrer">{t('ModelProviderSettings.getKey')}</a>}
         </div>
         <input id={keyId} className="input mono" aria-label="API Key" aria-describedby={keyHintId} type="password" autoComplete="new-password" value={draft.apiKey} onChange={(event) => set({ apiKey: event.target.value })}
@@ -530,7 +540,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         )}
         {unknownAntigravityModels.length > 0 && (
           <span className="chat-command-hint warning">
-            {t('ModelProviderSettings.antigravityModelHint', { value1: unknownAntigravityModels.slice(0, 4).join(t('labels.listSeparator')) + (unknownAntigravityModels.length > 4 ? '…' : '') })}
+            {t('ModelProviderSettings.antigravityModelHint', { ...at, value1: unknownAntigravityModels.slice(0, 4).join(t('labels.listSeparator')) + (unknownAntigravityModels.length > 4 ? '…' : '') })}
           </span>
         )}
         <div className="provider-model-pickers">
@@ -576,6 +586,11 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
               </ul>
             </div>
           )}
+          {canWebSocket && <div className="chat-command-field">
+            <label><input type="checkbox" checked={draft.codexWebSocket}
+              onChange={(event) => set({ codexWebSocket: event.target.checked })} /> Codex WebSocket</label>
+            <span className="chat-command-hint">{t('ModelProviderSettings.webSocketHint')}</span>
+          </div>}
           {quotaMonitor && <div className="chat-command-field">
             <label><input type="checkbox" checked={draft.quotaThreshold !== null}
               onChange={(event) => set({ quotaThreshold: event.target.checked ? '50000' : null })} /> {t('ModelProviderSettings.newApiMonitor')}</label>
@@ -669,6 +684,7 @@ function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProb
   provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; canRefreshQuota: boolean; refreshingQuota: boolean
   onProbe: () => void; onRefreshQuota: () => void; onEdit: () => void
 }) {
+  const perform = usePerform()
   const bodyId = useId()
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -763,6 +779,8 @@ function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProb
 // Third-party coding plans an agent can be started on in place of its own account. Nothing goes into
 // the agents' own configuration; the key stays in Antumi's credentials.
 export function ModelProviderSettings() {
+  const at = useHostPlace()
+  const host = useHostKey()
   const connected = useCore((s) => s.connection === 'connected')
   const providers = useCore((s) => s.modelProviders)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -778,7 +796,7 @@ export function ModelProviderSettings() {
 
   if (!connected) return <SettingsEmptyState icon={<CloudIcon />} title={t('SettingsPage.providersDisconnected')}>{t('ChatCommandSettings.connectToAntumiCoreToView')}</SettingsEmptyState>
   if (importing && canImport) return <CcSwitchImportSettings onDone={() => setImporting(false)} />
-  if (draft) return <ProviderForm key={draft.id ?? 'new'} initial={draft} choosing={choosing} onDone={(saved, retest) => { setDraft(null); if (saved && retest) void probeProvider(saved.id); else if (saved) keepProbe(saved.id, saved.revision - 1, saved.revision) }} />
+  if (draft) return <ProviderForm key={draft.id ?? 'new'} initial={draft} choosing={choosing} onDone={(saved, retest) => { setDraft(null); if (saved && retest) void probeProvider(host, saved.id); else if (saved) keepProbe(host, saved.id, saved.revision - 1, saved.revision) }} />
   const importButton = canImport && (
     <button type="button" className="button" title={t('CcSwitchImport.entryHint')} onClick={() => setImporting(true)}>{t('CcSwitchImport.title')}</button>
   )
@@ -810,18 +828,18 @@ export function ModelProviderSettings() {
                   <ChoiceMark choice={template} />
                   <span className="settings-row-label">{choiceName(template)}</span>
                 </span>
-                <span className="settings-row-description agent-install-card-description">{choiceHint(template)}</span>
+                <span className="settings-row-description agent-install-card-description">{choiceHint(template, at)}</span>
               </button>
             ))}
           </div>
         </section>
-        <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}<InfoTip text={t('SettingsPage.providerAccountHint')} /></h3>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>
+        <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}<InfoTip text={t('SettingsPage.providerAccountHint', at)} /></h3>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>
       </> : (
         <div className="settings-card provider-list">
           <div className="agent-list-head">
             <span className="agent-list-title">{t('ModelProviderSettings.added')}</span>
             <span className="agent-list-count">{providers.length}</span>
-            <InfoTip text={t('ModelProviderSettings.intro')} />
+            <InfoTip text={t('ModelProviderSettings.intro', at)} />
             <span className="provider-list-actions">
               {importButton}
               <button type="button" className="button primary" onClick={() => { setChoosing(true); setDraft(draftOfPreset(MODEL_PROVIDER_PRESET_IDS[0])) }}><PlusIcon />{t('ModelProviderSettings.add')}</button>
@@ -834,8 +852,8 @@ export function ModelProviderSettings() {
               probe={probes[provider.id]?.revision === provider.revision ? probes[provider.id]?.result : undefined}
               canRefreshQuota={canRefreshProviderQuota(provider, canRefreshQuota)}
               refreshingQuota={refreshingQuotas.includes(provider.id)}
-              onProbe={() => void probeProvider(provider.id)}
-              onRefreshQuota={() => void refreshModelProviderQuota(provider.id)}
+              onProbe={() => void probeProvider(host, provider.id)}
+              onRefreshQuota={() => void refreshModelProviderQuota(host, provider.id)}
               onEdit={() => { setChoosing(false); setDraft(draftOf(provider)) }}
             />
           ))}

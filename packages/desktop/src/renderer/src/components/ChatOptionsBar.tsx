@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { getLocale, localized, t } from '../i18n'
-import { accountsSupported, agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, ChatPermissionMode, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@antumi/protocol'
-import { perform, setConversationAccount, setSettingsOpen, showError, useCore } from '../core-store'
+import { accountsSupported, agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTakesMode, startModes, ChatPermissionMode, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@antumi/protocol'
+import { setConversationAccount, useCore, useHostKey, usePerform } from '../core-store'
+import { showError } from '../window-store'
+import { openHostSettings } from '../front-host'
 import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
 import { providerFor, servingProviders } from '../model-provider-choice'
 import { beginPermissionSwitch, endPermissionSwitch, usePermissionSwitching } from '../permission-switching'
@@ -15,7 +17,8 @@ import { ContextUsage } from './ContextUsage'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { RouteBadge, routeText } from './RouteBadge'
 import { agentLabel } from '../labels'
-import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon } from './icons'
+import { useHostPlace } from '../host-place'
+import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon, ShieldXIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
 // The fixed provider's row in the route's column; never sent, as nothing there can be picked.
@@ -63,6 +66,7 @@ export function modeIcon(mode: string | null): ReactNode {
     case 'auto': return <ShieldCheckIcon />
     case 'plan': return <ShieldEllipsisIcon />
     case 'readOnly': return <LockIcon />
+    case 'dontAsk': return <ShieldXIcon />
     case 'bypass': case 'fullAccess': case 'danger-full-access': return <ShieldOffIcon />
     default: return undefined
   }
@@ -167,6 +171,9 @@ export function squadMemberModeSwitchable(conversation: Pick<Conversation, 'squa
 // as a handoff stops it. handoffDisabled: a handoff or start under way holds the whole menu.
 // optionsSupported: off, an older core takes no options, and the route shows for the handoff alone.
 export function ChatOptionsBar({ conversation, state, compact = false, repairPermission, permissionOnly = false, handoff, handoffDisabled = false, optionsSupported = true }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission; permissionOnly?: boolean; handoff?: ComposerHandoff; handoffDisabled?: boolean; optionsSupported?: boolean }) {
+  const at = useHostPlace()
+  const host = useHostKey()
+  const perform = usePerform()
   const { id, agent, chatOptions: next } = conversation
   // One of an agent that only reads, told so rather than fenced, is the user's to switch.
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId) || (conversation.readOnlyByInstruction ? readOnlyManaged(conversation) : Boolean(conversation.workspaceReadOnly))
@@ -181,6 +188,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const providerModelsCurrent = useCore((s) => s.rpc?.features.includes('provider-models-current') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
+  const [pendingEffort, setPendingEffort] = useState<{ id: string; model: string | null; value: string } | null>(null)
   const providers = useCore((s) => s.modelProviders)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const accountsOn = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
@@ -206,8 +214,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const idle = !running || conversation.chat?.turn === 'idle' || Boolean(conversation.chat?.betweenTurns)
   const set = (option: ChatOption, value: string) => {
     if (option !== 'permissionMode' || !running) {
-      void perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
-      return
+      return perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
     }
     beginPermissionSwitch(id, value)
     void perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
@@ -226,7 +233,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     : !nativeDshPresets && !conversation.planOnly && !state?.permissionModes.length && agentDescriptor(agent).legacyPermissionModes
       ? permissionModesForClient(agent, startModes(agent, fallbackModel, activeBackend, Boolean(activeProvider)), false)
       : waitingModes
-  ).filter((mode) => (nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')) && (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTeamModes(true).some((each) => each === mode)))
+  ).filter((mode) => (nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')) && (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTakesMode(mode, true)))
   const effectiveModelId = modelId ?? agentDefault?.model ?? null
   const model = availableModels.find((each) => each.id === effectiveModelId)
   const bypass = agentBypassMode(agent)
@@ -265,14 +272,14 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const fixedHint = t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration')
   // The agent's own accounts list under its own entry, which then shows even with no provider to pick.
   const accountChoice = accountsOn && accounts && accountsSupported(agent) && !conversation.modelProvider && !isHelper(conversation)
-    ? accountPickerOptions(accounts, agent, next?.account ?? null) : null
+    ? accountPickerOptions(accounts, agent, next?.account ?? null, at) : null
   const served = providerSwitchable ? servingProviders(providers, agent) : []
   // A provider set by a role, team or group chat shows in its column, locked, with what it means.
-  const fixedRoute = providerSwitchable ? null : routeText(conversation)
+  const fixedRoute = providerSwitchable ? null : routeText(conversation, at)
   const routeProviders = fixedRoute
-    ? [...providerOptions(agent, [], null), { value: FIXED_ROUTE, label: fixedRoute.short, description: fixedRoute.title }]
+    ? [...providerOptions(agent, [], null, at), { value: FIXED_ROUTE, label: fixedRoute.short, description: fixedRoute.title }]
     : (providerSwitchable && (served.length > 0 || conversation.modelProvider)) || accountChoice
-      ? providerOptions(agent, served, conversation.modelProvider ?? null) : []
+      ? providerOptions(agent, served, conversation.modelProvider ?? null, at) : []
   const routeLocked = managed || switchingProvider || switchingPermission || !idle
   const ownLocked = !optionsSupported || routeLocked || (models.length === 0 && routeProviders.length === 0)
   const defaultModelId = effectiveModelId ?? availableModels.find((each) => each.isDefault)?.id ?? null
@@ -294,7 +301,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     accounts: accountChoice?.options ?? [],
     account: accountChoice?.picked ?? '',
     onAccount: (account: string) => void setConversationAccount(id, account || null),
-    onManage: providerSwitchable ? () => setSettingsOpen(true, 'model-providers') : undefined,
+    onManage: providerSwitchable ? () => openHostSettings(host, 'model-providers') : undefined,
     placeholder: refreshingCatalog ? t('AgentModelPicker.loadingModels') : t('ChatPicker.defaultModel'),
     models: models.map((each) => {
       const tiers = tiersFor(each)
@@ -302,10 +309,17 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     }),
     model: modelId,
     resolvedModel: defaultModelId,
-    effort,
+    effort: pendingEffort?.id === id && pendingEffort.model === modelId ? pendingEffort.value : effort,
     tier: serviceTier ?? (activeProvider ? 'inherit' : null),
     onModel: (value: string) => set('model', value),
-    onEffort: (value: string) => set('effort', value),
+    // The released mark stays in place until the agent reports the level: Claude Code does so a moment
+    // after core has answered. Refused, it goes back at once; never reported, a second later.
+    onEffort: (value: string) => {
+      const choice = { id, model: modelId, value }
+      const settle = () => setPendingEffort((latest) => latest === choice ? null : latest)
+      setPendingEffort(choice)
+      void Promise.resolve(set('effort', value)).then((saved) => { if (saved) setTimeout(settle, 1000); else settle() })
+    },
     onTier: (value: string) => set('serviceTier', value),
     onRefresh: !routeLocked && optionsSupported ? refreshCatalog : undefined,
     refreshing: refreshingCatalog,

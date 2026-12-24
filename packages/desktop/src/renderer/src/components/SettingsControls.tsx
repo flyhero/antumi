@@ -1,6 +1,7 @@
 import { t } from '../i18n'
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { RotateLeftIcon } from './icons'
+import { RowHeading, RowMark, RowsUnderTitle, useMarkedRows } from './ThisComputersRows'
 
 export function SettingsRow({
   label,
@@ -15,9 +16,11 @@ export function SettingsRow({
   return (
     <div className="settings-row">
       <div className="settings-row-text">
-        <div id={labelId} className="settings-row-label">
-          {label}
-        </div>
+        <RowHeading>
+          <div id={labelId} className="settings-row-label">
+            {label}
+          </div>
+        </RowHeading>
         {description && <p className="settings-row-description">{description}</p>}
       </div>
       <div className="settings-row-control">{control(labelId)}</div>
@@ -29,10 +32,11 @@ export function SettingsRow({
 // card heads itself.
 export function SettingsGroup({ title, icon, children }: { title?: string; icon?: ReactNode; children: ReactNode }) {
   const titleId = useId()
+  const marked = useMarkedRows()
   return (
     <section className="settings-subsection" aria-labelledby={title ? titleId : undefined}>
-      {title && <h3 id={titleId} className="settings-subsection-title">{icon}{title}</h3>}
-      <div className="settings-card">{children}</div>
+      {title && <h3 id={titleId} className="settings-subsection-title">{icon}{title}<RowMark /></h3>}
+      <div className="settings-card">{title && marked ? <RowsUnderTitle>{children}</RowsUnderTitle> : children}</div>
     </section>
   )
 }
@@ -50,10 +54,12 @@ export function Segmented<T extends string>({
   options: readonly { value: T; label: string }[]
   onChange: (value: T) => void
   disabled?: boolean
-  // The selected mark glides to the new choice instead of jumping.
+  // A sliding mark that can also be dragged across the choices.
   slide?: boolean
 }) {
-  const selected = options.findIndex((option) => option.value === value)
+  const [drag, setDrag] = useState<{ pointer: number; value: T; moved: boolean } | null>(null)
+  const shown = drag?.value ?? value
+  const selected = options.findIndex((option) => option.value === shown)
   const group = useRef<HTMLDivElement>(null)
   const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   // The first place is taken without gliding there; the choices may wrap, so it is measured, and again on resize.
@@ -74,6 +80,24 @@ export function Segmented<T extends string>({
       observer.disconnect()
     }
   }, [slide, selected, options.length])
+
+  // Choices can wrap and differ in width. In a gap or beyond an end, keep the nearest one.
+  function nearest(event: PointerEvent<HTMLDivElement>) {
+    let distance = Infinity
+    let index = -1
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]')
+    buttons.forEach((button, i) => {
+      const rect = button.getBoundingClientRect()
+      const dx = Math.max(0, rect.left - event.clientX, event.clientX - rect.right)
+      const dy = Math.max(0, rect.top - event.clientY, event.clientY - rect.bottom)
+      const next = dx * dx + dy * dy
+      if (next < distance) {
+        distance = next
+        index = i
+      }
+    })
+    return { button: buttons[index], option: options[index] }
+  }
 
   function moveSelection(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (disabled) return
@@ -98,14 +122,46 @@ export function Segmented<T extends string>({
   }
 
   return (
-    <div ref={group} className="segmented" data-slide={slide || undefined} data-placed={placed || undefined} role="radiogroup" aria-labelledby={labelId} aria-disabled={disabled || undefined}>
+    <div
+      ref={group}
+      className="segmented"
+      data-slide={slide || undefined}
+      data-placed={placed || undefined}
+      role="radiogroup"
+      aria-labelledby={labelId}
+      aria-disabled={disabled || undefined}
+      onPointerMove={(event) => {
+        if (drag?.pointer !== event.pointerId || disabled) return
+        const { option } = nearest(event)
+        if (option && option.value !== drag.value) setDrag({ ...drag, value: option.value, moved: true })
+      }}
+      onPointerUp={(event) => {
+        if (drag?.pointer !== event.pointerId) return
+        setDrag(null)
+        if (disabled) return
+        const { button, option } = nearest(event)
+        button?.focus({ preventScroll: true })
+        // A press that stayed on its choice is a click, which also picks the one already shown: it may
+        // only be followed from a default. Dragging away and back picks nothing.
+        const clicked = !drag.moved && option?.value === drag.value
+        if (option && (clicked || option.value !== value)) onChange(option.value)
+      }}
+      onLostPointerCapture={(event) => { if (drag?.pointer === event.pointerId) setDrag(null) }}
+      onPointerCancel={(event) => { if (drag?.pointer === event.pointerId) setDrag(null) }}
+    >
       {slide && thumb && <span className="segmented-thumb" aria-hidden="true" style={thumb} />}
       {options.map((option, index) => (
         <button
           key={option.value}
           type="button"
           role="radio"
-          aria-checked={option.value === value}
+          aria-checked={option.value === shown}
+          onPointerDown={(event) => {
+            if (!slide || disabled || drag || !event.isPrimary || event.button !== 0 || options.length < 2) return
+            // Capture on the group so the click following pointerup cannot also activate a button.
+            group.current?.setPointerCapture(event.pointerId)
+            setDrag({ pointer: event.pointerId, value: option.value, moved: false })
+          }}
           tabIndex={index === Math.max(0, selected) ? 0 : -1}
           disabled={disabled}
           onKeyDown={(event) => moveSelection(event, index)}

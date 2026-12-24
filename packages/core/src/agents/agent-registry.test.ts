@@ -32,6 +32,8 @@ describe('agent registry', () => {
     expect(descriptor.startModes).toContain(descriptor.discussionMode)
     expect(adapter.permissionModes.includes(agentBypassMode(kind))).toBe(descriptor.capabilities.bypass)
     expect(adapter.permissionModes.includes('auto')).toBe(Boolean(descriptor.capabilities.autoMode || descriptor.runtimeAutoMode))
+    // The accounts page offers to sign the user's own account out exactly where core can.
+    expect(Boolean(adapter.accounts?.signOutOwn)).toBe(descriptor.accountSignOut === true)
     if (adapter.fallbackMode) expect(adapter.permissionModes).toContain(adapter.fallbackMode)
     if (descriptor.backendModes) {
       for (const [backend, modes] of Object.entries(descriptor.backendModes)) {

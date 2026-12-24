@@ -1,5 +1,6 @@
-import { create } from 'zustand'
 import type { PluginBadge, PluginBadgesChange, PluginInfo, PluginViewTarget } from '@antumi/protocol'
+import { createPerHostStore } from './per-host-store'
+import type { HostKey } from '../../shared/backend-location'
 
 // The badges plugins put on tasks and conversations, as core pushed them: loaded once after
 // connecting, then changed by what plugins.badgesChanged says. Drawing one never asks anything.
@@ -38,11 +39,11 @@ export function visibleBadges(badges: readonly PluginBadge[], plugins: readonly 
   return { shown: ordered.slice(0, limit), more: Math.max(0, ordered.length - limit) }
 }
 
-export const usePluginBadges = create<{ index: BadgeIndex }>()(() => ({ index: {} }))
-export const receiveBadges = (badges: readonly PluginBadge[]): void => usePluginBadges.setState({ index: indexBadges(badges) })
-export const receiveBadgesChange = (change: PluginBadgesChange): void => usePluginBadges.setState((state) => {
+export const usePluginBadges = createPerHostStore<{ index: BadgeIndex }>(() => ({ index: {} }))
+export const receiveBadges = (host: HostKey, badges: readonly PluginBadge[]): void => usePluginBadges.of(host).setState({ index: indexBadges(badges) })
+export const receiveBadgesChange = (host: HostKey, change: PluginBadgesChange): void => usePluginBadges.of(host).setState((state) => {
   const index = applyBadgesChange(state.index, change)
   return index === state.index ? state : { index }
 })
-export const forgetBadges = (): void => usePluginBadges.setState({ index: {} })
+export const forgetBadges = (host: HostKey): void => usePluginBadges.of(host).setState({ index: {} })
 export const badgesOf = (index: BadgeIndex, target: PluginViewTarget): readonly PluginBadge[] => index[badgeKey(target)] ?? EMPTY

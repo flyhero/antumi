@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { remoteCommand, runOverSsh, shellQuote, sshArgs, sshExecutable, validSshDestination, type SshHost } from './ssh-command'
+import { endSharedConnection, remoteCommand, runOverSsh, shellQuote, sshArgs, sshExecutable, validSshDestination, type SshHost } from './ssh-command'
 
 class FakeChild extends ChildProcess {
   readonly out = new PassThrough()
@@ -110,6 +110,28 @@ describe('sshArgs', () => {
     expect(sshExecutable(host)).toBe('/usr/bin/ssh')
     expect(sshExecutable({ ...host, isFile: () => false })).toBeNull()
     expect(sshExecutable({ ...host, platform: 'win32', env: { SystemRoot: 'D:\\Win' }, isFile: (file) => file === 'D:\\Win\\System32\\OpenSSH\\ssh.exe' })).toBe('D:\\Win\\System32\\OpenSSH\\ssh.exe')
+  })
+})
+
+describe('endSharedConnection', () => {
+  it('asks the connection in the app\'s own folder to exit, and nothing where none is shared', async () => {
+    const { host, calls } = fakeHost('/home/me/.antumi/ssh', () => ({ code: 0 }))
+    await endSharedConnection(host, 'dev@box')
+    expect(calls).toEqual([['-o', 'ControlPath=/home/me/.antumi/ssh/%C', '-O', 'exit', '--', 'dev@box']])
+    // The same place its connections are shared from.
+    expect(sshArgs(host, 'dev@box', 'cmd')).toContain(calls[0]?.[1])
+    await endSharedConnection({ ...host, controlDir: null }, 'dev@box')
+    await endSharedConnection({ ...host, isFile: () => false }, 'dev@box')
+    await endSharedConnection(host, '-oProxyCommand=evil')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('waits for one that does not answer no longer than a moment', async () => {
+    const child = new FakeChild()
+    const { host } = fakeHost('/tmp/x', () => ({ code: 0 }))
+    const started = Date.now()
+    await endSharedConnection({ ...host, spawn: () => child }, 'box', 30)
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 })
 

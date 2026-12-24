@@ -56,6 +56,12 @@ function shown(f: ReturnType<typeof fixture>) {
 }
 
 describe('the island under an input method', () => {
+  it('tells the page the tallest height the card may take on its display', () => {
+    const f = fixture()
+    shown(f)
+    expect(f.window.webContents.send).toHaveBeenCalledWith('antumi:request-popup-geometry', { island: true, notch: { width: 185, height: 32 }, maxHeight: 785 })
+  })
+
   it('steps below the candidate panel while composing, and back to the status level after', () => {
     const f = fixture()
     const level = shown(f)

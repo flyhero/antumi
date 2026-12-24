@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useHostKey } from '../host-scope'
 import type { PetEdge, PetMode } from '../../../shared/desktop-pet'
 import { canShowDesktopPet } from '../desktop-bridge'
 import { t, useLocale } from '../i18n'
@@ -53,6 +54,7 @@ export function PetContextMenu({
   onOpenSettings(): void
   onClose(): void
 }) {
+  const host = useHostKey()
   useLocale((s) => s.language)
   const [projectsExpanded, setProjectsExpanded] = useState(false)
   const [modesExpanded, setModesExpanded] = useState(false)
@@ -108,7 +110,7 @@ export function PetContextMenu({
               title={choice.path}
               onClick={act(() => onNewConversation(choice.path))}
             >
-              <span className="pet-menu-label">{projectName(choice.path)}</span>
+              <span className="pet-menu-label">{projectName(host, choice.path)}</span>
             </button>
           ))}
           <button

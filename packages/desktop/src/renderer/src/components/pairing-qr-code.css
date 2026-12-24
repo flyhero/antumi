@@ -1,0 +1,3 @@
+.mobile-qr { width: 168px; height: 168px; flex-shrink: 0; color-scheme: light; border-radius: var(--radius-sm); }
+.mobile-qr-back { fill: var(--surface); }
+.mobile-qr-modules { fill: var(--text); }

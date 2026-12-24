@@ -9,6 +9,9 @@ import { ReferenceMark, useOpenReference } from './ChatReference'
 import { CLIPBOARD_TYPE, mentionLabel, shiftMentions, type Mention, type MentionedText, type MentionTarget } from '../chat-mentions'
 import { t } from '../i18n'
 import { CloseIcon } from './icons'
+import { HostScope, useHostKey } from '../host-scope'
+import type { HostKey } from '../../../shared/backend-location'
+import { within, type TextSelection } from '../field-selection'
 
 const EMPTY: MentionedText = { text: '', mentions: [] }
 // How many of the texts the input held are kept with their mentions, for undo to find again.
@@ -65,6 +68,9 @@ const referenceState = StateField.define<readonly Mention[]>({
 })
 
 const widgetRoots = new WeakMap<HTMLElement, Root>()
+// A widget is a tree of its own, outside the field's HostScope: it is told the field's host, and drawn
+// again if that changes.
+type WidgetScope = { host: HostKey; drawn: Map<HTMLElement, () => void> }
 function WidgetContent({ mention, readOnly, view, open }: { mention: Mention; readOnly: boolean; view: EditorView; open: (target: MentionTarget) => void }) {
   useLayoutEffect(() => { view.requestMeasure() }, [view])
   const { target, start, end } = mention
@@ -83,17 +89,20 @@ function WidgetContent({ mention, readOnly, view, open }: { mention: Mention; re
 }
 
 class ReferenceWidget extends WidgetType {
-  constructor(readonly mention: Mention, readonly readOnly: boolean, readonly open: (target: MentionTarget) => void) { super() }
+  constructor(readonly mention: Mention, readonly readOnly: boolean, readonly open: (target: MentionTarget) => void, readonly scope: WidgetScope) { super() }
   override eq(other: ReferenceWidget): boolean { return this.readOnly === other.readOnly && JSON.stringify(this.mention) === JSON.stringify(other.mention) }
   override toDOM(view: EditorView): HTMLElement {
     const element = document.createElement('span')
     element.className = 'cm-reference'
     const root = createRoot(element)
     widgetRoots.set(element, root)
-    root.render(<WidgetContent mention={this.mention} readOnly={this.readOnly} view={view} open={this.open} />)
+    const draw = () => root.render(<HostScope host={this.scope.host}><WidgetContent mention={this.mention} readOnly={this.readOnly} view={view} open={this.open} /></HostScope>)
+    this.scope.drawn.set(element, draw)
+    draw()
     return element
   }
   override destroy(element: HTMLElement): void {
+    this.scope.drawn.delete(element)
     const root = widgetRoots.get(element)
     queueMicrotask(() => root?.unmount())
   }
@@ -107,18 +116,27 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onInput' | 'onSe
   placeholder?: string
   readOnly?: boolean
   autoFocus?: boolean
+  // What it opens with selected, instead of the caret at the start.
+  selection?: TextSelection
 }
 
 // Atomic widgets keep structured references together as the surrounding text is edited.
-export function MentionField({ value, setValue, input, onSelectionChange, placeholder: hint = '', readOnly = false, autoFocus, onKeyDownCapture, ...props }: Props) {
+export function MentionField({ value, setValue, input, onSelectionChange, placeholder: hint = '', readOnly = false, autoFocus, selection, onKeyDownCapture, ...props }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const open = useOpenReference()
   const handlers = useRef({ setValue, onSelectionChange, open })
   handlers.current = { setValue, onSelectionChange, open }
+  const hostKey = useHostKey()
+  const { current: scope } = useRef<WidgetScope>({ host: hostKey, drawn: new Map() })
   const wording = useRef(new Compartment())
   const initial = useRef(value)
   const label = props['aria-label'] ?? ''
 
+  useLayoutEffect(() => {
+    if (scope.host === hostKey) return
+    scope.host = hostKey
+    for (const draw of scope.drawn.values()) draw()
+  }, [scope, hostKey])
   useLayoutEffect(() => {
     if (!host.current) return
     const decorations = StateField.define<DecorationSet>({
@@ -126,7 +144,7 @@ export function MentionField({ value, setValue, input, onSelectionChange, placeh
       update: (_, transaction) => {
         const mentions = transaction.state.field(referenceState)
         return Decoration.set(mentions.map((mention) =>
-          Decoration.replace({ widget: new ReferenceWidget(mention, transaction.state.readOnly, (target) => handlers.current.open(target)) }).range(mention.start, mention.end)), true)
+          Decoration.replace({ widget: new ReferenceWidget(mention, transaction.state.readOnly, (target) => handlers.current.open(target), scope) }).range(mention.start, mention.end)), true)
       },
       provide: (field) => [EditorView.decorations.from(field), EditorView.atomicRanges.of((view) => view.state.field(field))]
     })
@@ -171,7 +189,7 @@ export function MentionField({ value, setValue, input, onSelectionChange, placeh
       })
     })
     input.current = view
-    view.dispatch({ effects: setMentions.of(initial.current.mentions), annotations: external.of(true) })
+    view.dispatch({ effects: setMentions.of(initial.current.mentions), annotations: external.of(true), ...(selection ? { selection: within(selection, view.state.doc.length) } : {}) })
     if (autoFocus) view.focus()
     return () => { input.current = null; view.destroy() }
   }, [input])

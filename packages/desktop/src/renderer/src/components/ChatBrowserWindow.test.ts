@@ -1,11 +1,12 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { describeBrowserPage, describeClosedTab, type BrowserTab, type ChatItem, type ChatToolStatus } from '@antumi/protocol'
 import { ChatBrowserWindow } from './ChatBrowserWindow'
 import { ChatBrowserTabs } from '../browser-state'
+import { renderToStaticMarkup } from '../test-host'
 
-vi.mock('../core-store', () => ({ showBrowserTab: vi.fn() }))
+const connected = vi.hoisted(() => ({ features: ['browser'] }))
+vi.mock('../core-store', () => ({ showBrowserTab: vi.fn(), useHostKey: () => 'local', useCore: (select: (state: { rpc: typeof connected }) => unknown) => select({ rpc: connected }) }))
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const tabId = '10dbacd0-d598-495a-997a-498a87d1e70e'
@@ -45,6 +46,14 @@ describe('the browser window', () => {
     expect(html).toContain('localhost/three')
     expect(html).toContain('chat-browser-open')
     expect(html).not.toContain('示意')
+  })
+
+  it('offers no way to open a page where there is no browser panel', () => {
+    connected.features = []
+    const html = render([page('one', tabId, 'First')])
+    connected.features = ['browser']
+    expect(html).toContain('localhost/one')
+    expect(html).not.toContain('chat-browser-open')
   })
 
   it('retains the whole window and the last page when individual tabs or all tabs close', () => {

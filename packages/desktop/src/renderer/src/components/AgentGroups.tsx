@@ -2,32 +2,34 @@ import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { MAX_AGENT_GROUP_NAME, agentGroupNameTaken, sortAgentGroups, type AgentGroup, type AgentProfile } from '@antumi/protocol'
 import { ALL_GROUPS, UNGROUPED, groupCounts, type GroupFilter } from '../agent-groups'
 import { askConfirm } from '../confirm-dialog'
-import { perform, useCore } from '../core-store'
+import { perform, useCore, useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { ContextMenu, MenuItem, MenuRadioItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { MoreIcon, PencilIcon, PlusIcon, TrashIcon } from './icons'
+import { coreOf } from '../hosts'
+import type { HostKey } from '../../../shared/backend-location'
 
 // The Agents page's groups: the filter chips above the list, and the menu that moves agents into
 // one. Only a list-level arrangement: the profile editor never shows or saves a group.
 
-export async function saveAgentGroup(name: string, id?: string): Promise<AgentGroup | null> {
-  const saved = await perform((rpc) => rpc.call('agentGroups.save', { name, ...(id ? { id } : {}) }))
-  if (saved) useCore.setState((state) => ({ agentGroups: sortAgentGroups([...state.agentGroups.filter((group) => group.id !== saved.id), saved]) }))
+export async function saveAgentGroup(host: HostKey, name: string, id?: string): Promise<AgentGroup | null> {
+  const saved = await perform(host, (rpc) => rpc.call('agentGroups.save', { name, ...(id ? { id } : {}) }))
+  if (saved) coreOf(host).setState((state) => ({ agentGroups: sortAgentGroups([...state.agentGroups.filter((group) => group.id !== saved.id), saved]) }))
   return saved
 }
 
-export async function moveToAgentGroup(ids: readonly string[], groupId: string | null): Promise<boolean> {
+export async function moveToAgentGroup(host: HostKey, ids: readonly string[], groupId: string | null): Promise<boolean> {
   if (ids.length === 0) return true
-  const moved = await perform((rpc) => rpc.call('agentProfiles.setGroup', { ids: [...ids], groupId }))
-  if (moved) useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, ...Object.fromEntries(moved.map((profile) => [profile.id, profile])) } }))
+  const moved = await perform(host, (rpc) => rpc.call('agentProfiles.setGroup', { ids: [...ids], groupId }))
+  if (moved) coreOf(host).setState((state) => ({ agentProfiles: { ...state.agentProfiles, ...Object.fromEntries(moved.map((profile) => [profile.id, profile])) } }))
   return moved !== null
 }
 
-async function deleteAgentGroup(group: AgentGroup, count: number): Promise<boolean> {
+async function deleteAgentGroup(host: HostKey, group: AgentGroup, count: number): Promise<boolean> {
   if (!await askConfirm({ message: count > 0 ? t('AgentGroups.deleteQuestion', { name: group.name, count }) : t('AgentGroups.deleteEmptyQuestion', { name: group.name }), confirm: t('AgentGroups.deleteConfirm'), danger: true })) return false
-  const done = await perform((rpc) => rpc.call('agentGroups.delete', { id: group.id }))
+  const done = await perform(host, (rpc) => rpc.call('agentGroups.delete', { id: group.id }))
   if (!done) return false
-  useCore.setState((state) => ({
+  coreOf(host).setState((state) => ({
     agentGroups: state.agentGroups.filter((each) => each.id !== group.id),
     agentProfiles: Object.fromEntries(Object.entries(state.agentProfiles).map(([id, profile]) => [id, profile.groupId === group.id ? { ...profile, groupId: null } : profile]))
   }))
@@ -43,6 +45,7 @@ export function menuBelow(element: HTMLElement): MenuPoint {
 // A group's name being typed: Enter or leaving the field saves it, Escape gives up. In a menu only
 // Enter saves: leaving it is picking something else, and Escape closes the menu.
 function GroupNameField({ group, inMenu = false, onSaved, onCancel = () => {} }: { group?: AgentGroup; inMenu?: boolean; onSaved(group: AgentGroup): void; onCancel?: () => void }) {
+  const host = useHostKey()
   const groups = useCore((state) => state.agentGroups)
   const [value, setValue] = useState(group?.name ?? '')
   const [busy, setBusy] = useState(false)
@@ -54,7 +57,7 @@ function GroupNameField({ group, inMenu = false, onSaved, onCancel = () => {} }:
     if (!name || name === group?.name) { if (!inMenu) { settled.current = true; onCancel() } return }
     if (taken) return
     setBusy(true)
-    const saved = await saveAgentGroup(name, group?.id)
+    const saved = await saveAgentGroup(host, name, group?.id)
     setBusy(false)
     if (!saved) return
     settled.current = true
@@ -83,6 +86,7 @@ function Chip({ pressed, count, onClick, onContextMenu, children }: { pressed: b
 // items: the agents of the tab shown, counted under each chip; everything: all of them, archived
 // too, which deleting a group would leave ungrouped. `end`: what sits at the row's far end.
 export function AgentGroupBar({ items, everything, filter, onFilter, end }: { items: readonly AgentProfile[]; everything: readonly AgentProfile[]; filter: GroupFilter; onFilter(filter: GroupFilter): void; end?: ReactNode }) {
+  const host = useHostKey()
   const groups = useCore((state) => state.agentGroups)
   const [creating, setCreating] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -110,7 +114,7 @@ export function AgentGroupBar({ items, everything, filter, onFilter, end }: { it
       <MenuItem label={t('AgentGroups.delete')} icon={<TrashIcon />} danger onSelect={() => {
         const { group } = menu
         setMenu(null)
-        void deleteAgentGroup(group, everything.filter((profile) => profile.groupId === group.id).length).then((deleted) => { if (deleted) onFilter(ALL_GROUPS) })
+        void deleteAgentGroup(host, group, everything.filter((profile) => profile.groupId === group.id).length).then((deleted) => { if (deleted) onFilter(ALL_GROUPS) })
       }} />
     </ContextMenu>}
   </div>
@@ -119,11 +123,12 @@ export function AgentGroupBar({ items, everything, filter, onFilter, end }: { it
 // Where ids go: a group, none, or a group made here for them. current: the group they are in when
 // that is one for all of them (undefined when it isn't), checked in the menu.
 export function MoveToGroupMenu({ at, trigger, ids, current, onClose, onMoved }: { at: MenuPoint; trigger: HTMLElement | null; ids: readonly string[]; current?: string | null; onClose(): void; onMoved?: () => void }) {
+  const host = useHostKey()
   const groups = useCore((state) => state.agentGroups)
   const move = async (groupId: string | null) => {
     onClose()
     if (groupId === current) return
-    if (await moveToAgentGroup(ids, groupId)) onMoved?.()
+    if (await moveToAgentGroup(host, ids, groupId)) onMoved?.()
   }
   return <ContextMenu at={at} trigger={trigger} label={t('AgentGroups.moveTo')} onClose={onClose}>
     <div className="chat-picker-heading">{t('AgentGroups.moveTo')}</div>

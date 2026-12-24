@@ -8,7 +8,7 @@ import { Compartment, EditorState, Prec, type Text } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view'
 import { indentationMarkers } from '@replit/codemirror-indentation-markers'
 import { tags } from '@lezer/highlight'
-import { perform } from '../core-store'
+import { usePerform, useHostKey } from '../core-store'
 import { dropFileDraft, fileDraft, fileScopeKey, fileScopeParams, keepFileDraft, markedDirty, registerFileDraft, saveFileScroll, updateFileTabs, useFileTabs, type FileScope, type FileTab } from '../file-tabs'
 import { copyFileText } from '../file-actions'
 import { fileQuoteText, quoteFileInChat, selectedFilePassage, useFileQuoteTarget } from '../file-quotes'
@@ -92,6 +92,8 @@ type Notice = 'disk' | 'conflict' | null
 export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
   scope: FileScope; tab: FileTab; disk: FileDisk; wrap: boolean; writable: boolean; preview: boolean; ref?: Ref<FileSourceHandle>
 }) {
+  const hostKey = useHostKey()
+  const perform = usePerform()
   const key = fileScopeKey(scope)
   const markdownTheme = usePreferences((state) => state.markdownTheme)
   const markdownThemePacks = useMarkdownThemePacks()
@@ -120,7 +122,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
   const setBase = (text: string, mtimeMs: number | null) => { base.current = { text, doc: null, mtimeMs } }
   const syncDirty = (view: EditorView) => {
     const dirty = !view.state.doc.eq(baseDoc(view))
-    updateFileTabs(key, (state) => markedDirty(state, path, dirty))
+    updateFileTabs(hostKey, key, (state) => markedDirty(state, path, dirty))
     return dirty
   }
   const replace = (view: EditorView, text: string) => {
@@ -141,7 +143,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
     revision.current += 1
     setBase(text, result.mtimeMs)
     setNotice(null)
-    if (!syncDirty(view)) dropFileDraft(key, path)
+    if (!syncDirty(view)) dropFileDraft(hostKey, key, path)
   }
   const saveRef = useRef(save)
   saveRef.current = save
@@ -158,7 +160,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
     setPreviewText(read.text)
     setNotice(null)
     syncDirty(view)
-    dropFileDraft(key, path)
+    dropFileDraft(hostKey, key, path)
   }
 
   useImperativeHandle(ref, () => ({
@@ -170,7 +172,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
     if (!host.current) return
     let current = true
     const language = new Compartment()
-    const draft = fileDraft(key, path)
+    const draft = fileDraft(hostKey, key, path)
     if (draft) setBase(draft.base, draft.mtimeMs)
     const view = new EditorView({
       parent: host.current,
@@ -196,15 +198,15 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
       })
     })
     editor.current = view
-    const releaseDraft = registerFileDraft(key, path, () => view.state.doc.eq(baseDoc(view))
+    const releaseDraft = registerFileDraft(hostKey, key, path, () => view.state.doc.eq(baseDoc(view))
       ? null : { text: view.state.sliceDoc(), base: base.current.text, mtimeMs: base.current.mtimeMs })
     syncDirty(view)
-    const saved = useFileTabs.getState()[key]?.tabs.find((tab) => tab.file.path === path)
+    const saved = useFileTabs.of(hostKey).getState()[key]?.tabs.find((tab) => tab.file.path === path)
     const restore = requestAnimationFrame(() => {
       view.scrollDOM.scrollTop = saved?.scrollTop ?? 0
       view.scrollDOM.scrollLeft = saved?.scrollLeft ?? 0
     })
-    const scroll = () => saveFileScroll(key, path, view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft)
+    const scroll = () => saveFileScroll(hostKey, key, path, view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft)
     view.scrollDOM.addEventListener('scroll', scroll)
     const description = LanguageDescription.matchFilename(languages, path.split(/[\\/]/).at(-1) ?? path)
     if (description) void description.load().then((support) => {
@@ -217,13 +219,13 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
       cancelAnimationFrame(restore)
       view.scrollDOM.removeEventListener('scroll', scroll)
       // Kept while the tab stays open, so switching tabs or panels loses nothing; a closed tab was confirmed.
-      const open = useFileTabs.getState()[key]?.tabs.some((tab) => tab.file.path === path)
-      if (open && !view.state.doc.eq(baseDoc(view))) keepFileDraft(key, path, { text: view.state.sliceDoc(), base: base.current.text, mtimeMs: base.current.mtimeMs })
-      else dropFileDraft(key, path)
+      const open = useFileTabs.of(hostKey).getState()[key]?.tabs.some((tab) => tab.file.path === path)
+      if (open && !view.state.doc.eq(baseDoc(view))) keepFileDraft(hostKey, key, path, { text: view.state.sliceDoc(), base: base.current.text, mtimeMs: base.current.mtimeMs })
+      else dropFileDraft(hostKey, key, path)
       view.destroy()
       editor.current = null
     }
-  }, [key, path])
+  }, [key, path, hostKey])
 
   // A fresh read: taken as is under no edits, else only noted, so typing is never thrown away.
   useEffect(() => {
@@ -255,10 +257,10 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
     const frame = requestAnimationFrame(() => {
       view.dispatch({ selection: { anchor: line }, effects: EditorView.scrollIntoView(line, { y: 'center' }) })
       view.focus()
-      updateFileTabs(key, (state) => ({ ...state, tabs: state.tabs.map((each) => each.file.path === path && each.reveal === tab.reveal ? { ...each, line: null } : each) }))
+      updateFileTabs(hostKey, key, (state) => ({ ...state, tabs: state.tabs.map((each) => each.file.path === path && each.reveal === tab.reveal ? { ...each, line: null } : each) }))
     })
     return () => cancelAnimationFrame(frame)
-  }, [key, path, tab.line, tab.reveal])
+  }, [key, path, tab.line, tab.reveal, hostKey])
 
   return <>
     {notice && <div className="file-notice" role="alert">

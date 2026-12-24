@@ -8,7 +8,7 @@ import * as LocalAuthentication from 'expo-local-authentication'
 import { ApkUpdateSheet } from './components/apk-update-sheet'
 import { Button } from './components/ui'
 import { t } from './i18n'
-import { decodeChatLink, decodePairingCode } from '@antumi/protocol'
+import { decodeChatLink, decodePairingCode, decodeWebScanLink } from '@antumi/protocol'
 import { push, reset } from './navigation'
 import { NativeNavigator } from './native-navigation'
 import { boot, openComputer, startNotificationRouting, unlock, useSession } from './session'
@@ -55,6 +55,8 @@ export function App() {
     const opened = (url: string | null | undefined) => {
       if (!url) return
       if (decodePairingCode(url)) return push({ name: 'pair', link: url })
+      // Only opens the question; signing the page in takes the user's tap.
+      if (decodeWebScanLink(url)) return push({ name: 'webSignIn', link: url })
       const chat = decodeChatLink(url)
       if (chat && openComputer(chat.computer)) reset({ name: 'chat', id: chat.conversation })
     }

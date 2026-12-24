@@ -2,8 +2,11 @@ import { t, tr } from '../i18n'
 import { memo, useEffect, useState } from 'react'
 import type { Terminal } from '@antumi/protocol'
 import { addQuote } from '../chat-quotes'
-import { closeTerminal, openTerminal, selectTerminal, setTerminalMaximized, toggleTerminalPanel, useCore, useTerminalCommandsSupported, type CoreState } from '../core-store'
+import { closeTerminal, openTerminal, toggleTerminalPanel, useCore, useWindowAndCore, useTerminalCommandsSupported, type CoreState, useHostKey } from '../core-store'
+import { selectTerminal, setTerminalMaximized, useWindow, type WindowState } from '../window-store'
 import { hideThisPanel, quoteFromPanel, thisPanelKind } from '../panel-window-page'
+import { useOutOfReach } from '../host-links'
+import { RowHostMark } from './HostMark'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon, CloseIcon, MaximizeIcon, PlusIcon, QuoteIcon, RestoreIcon } from './icons'
 import { PanelWindowButton } from './PanelWindowButton'
@@ -14,11 +17,11 @@ import { usePanelShortcut } from '../panel-shortcuts'
 
 // Where a passage of the terminal goes: the conversation whose agent runs it, else the chat the
 // user currently has open, matching the active section (a task's included).
-export function quoteTarget(state: CoreState, terminal: Terminal | undefined): string | null {
+export function quoteTarget(w: WindowState, state: Pick<CoreState, 'tasks'>, terminal: Terminal | undefined): string | null {
   if (terminal?.conversationId) return terminal.conversationId
-  if (state.settingsOpen || state.overviewOpen || state.inboxOpen || state.worktreesOpen || state.routinesOpen) return null
-  if (state.section === 'conversations') return state.selectedConversationId
-  if (state.section === 'tasks') return state.selectedId ? state.tasks[state.selectedId]?.conversationId ?? null : null
+  if (w.settingsOpen || w.overviewOpen || w.inboxOpen || w.worktreesOpen || w.routinesOpen) return null
+  if (w.section === 'conversations') return w.selectedConversationId
+  if (w.section === 'tasks') return w.selectedId ? state.tasks[w.selectedId]?.conversationId ?? null : null
   return null
 }
 
@@ -30,7 +33,7 @@ function selectedLines(sessionId: string): string {
 // Quotes what is selected in the terminal into a chat's input, to ask the agent about it; shown by
 // the selection itself. It says where the passage went, then goes.
 function QuoteSelection({ terminal, dismiss }: { terminal: Terminal; dismiss: () => void }) {
-  const target = useCore((s) => quoteTarget(s, terminal))
+  const target = useWindowAndCore((w, s) => quoteTarget(w, s, terminal))
   const title = useCore((s) => (target ? s.conversations[target]?.title ?? null : null))
   const [done, setDone] = useState(false)
   useEffect(() => {
@@ -45,10 +48,10 @@ function QuoteSelection({ terminal, dismiss }: { terminal: Terminal; dismiss: ()
       if (thisPanelKind()) {
         const accepted = await quoteFromPanel(target, text)
         setDone(accepted)
-        if (!accepted) useCore.setState({ error: t('PanelWindow.sendFailed') })
+        if (!accepted) useWindow.setState({ error: t('PanelWindow.sendFailed') })
       } else setDone(addQuote(target, null, text) !== null)
     } catch (error) {
-      useCore.setState({ error: error instanceof Error ? error.message : String(error) })
+      useWindow.setState({ error: error instanceof Error ? error.message : String(error) })
     }
   }
   if (done) return <span className="terminal-quote-done" role="status">{title ? t('TerminalPanel.quotedIn', { title: title }) : t('TerminalPanel.quotedInComposer')}</span>
@@ -66,7 +69,7 @@ function QuoteSelection({ terminal, dismiss }: { terminal: Terminal; dismiss: ()
 }
 
 // Finite commands show how they ended; agent terminals also show whose they are.
-function TabLabel({ terminal, agent, profile }: { terminal: Terminal; agent: ReturnType<typeof useCore.getState>['conversations'][string]['agent'] | null; profile: ReturnType<typeof useCore.getState>['conversations'][string]['profile'] }) {
+function TabLabel({ terminal, agent, profile }: { terminal: Terminal; agent: CoreState['conversations'][string]['agent'] | null; profile: CoreState['conversations'][string]['profile'] }) {
   if (!terminal.command) return <>{terminal.title}</>
   const failed = terminal.exited && terminal.exitCode !== 0
   return (
@@ -90,6 +93,7 @@ const TerminalTab = memo(function TerminalTab({ terminal, active }: { terminal: 
   const ownerTitle = useCore((s) => (terminal.conversationId ? s.conversations[terminal.conversationId]?.title ?? null : null))
   const ownerAgent = useCore((s) => (terminal.conversationId ? s.conversations[terminal.conversationId]?.agent ?? null : null))
   const ownerProfile = useCore((s) => (terminal.conversationId ? s.conversations[terminal.conversationId]?.profile ?? null : null))
+  const away = useOutOfReach()
   return (
     <div className="terminal-tab" data-active={active || undefined} data-agent={terminal.conversationId ? true : undefined}>
       <button
@@ -101,7 +105,7 @@ const TerminalTab = memo(function TerminalTab({ terminal, active }: { terminal: 
       >
         <TabLabel terminal={terminal} agent={ownerAgent} profile={ownerProfile} />
       </button>
-      <button type="button" className="terminal-tab-close" aria-label={t('TerminalPanel.closeTerminal', { value1: terminal.title })} title={t('TerminalPanel.closeEndThisTerminal')} onClick={() => closeTerminal(terminal.id)}>
+      <button type="button" className="terminal-tab-close" aria-label={t('TerminalPanel.closeTerminal', { value1: terminal.title })} title={away ?? t('TerminalPanel.closeEndThisTerminal')} disabled={away !== null} onClick={() => closeTerminal(terminal.id)}>
         ×
       </button>
     </div>
@@ -112,22 +116,25 @@ const TerminalTab = memo(function TerminalTab({ terminal, active }: { terminal: 
 // The dock puts them below the browser when both are open. Hiding the panel leaves them running in
 // the daemon; closing a tab ends what runs in it.
 export function TerminalPanel({ windowed = false }: { windowed?: boolean }) {
+  const host = useHostKey()
   const shortcut = usePanelShortcut('toggle-terminal')
   const terminals = useCore((s) => s.terminals)
-  const activeId = useCore((s) => s.activeTerminalId)
-  const maximized = useCore((s) => s.terminalMaximized)
+  const activeId = useWindow((s) => s.activeTerminalId)
+  const maximized = useWindow((s) => s.terminalMaximized)
   const commandsSupported = useTerminalCommandsSupported()
+  const away = useOutOfReach()
   const active = terminals.find((terminal) => terminal.id === activeId) ?? terminals.at(-1)
   return (
     <aside className="side-panel terminal-panel" aria-label={t('SettingsPage.terminal')} data-maximized={maximized || undefined}>
       <header className="terminal-panel-header">
+        <RowHostMark />
         <div className="terminal-tab-strip">
           <div className="terminal-tabs" role="tablist" aria-label={t('SettingsPage.terminal')}>
             {terminals.map((terminal) => (
               <TerminalTab key={terminal.id} terminal={terminal} active={terminal.id === active?.id} />
             ))}
           </div>
-          <button type="button" className="tool-button terminal-tab-add" aria-label={t('TerminalPanel.newTerminal')} data-tooltip={t('TerminalPanel.newTerminal')} onClick={() => void openTerminal()}>
+          <button type="button" className="tool-button terminal-tab-add" aria-label={t('TerminalPanel.newTerminal')} data-tooltip={away ?? t('TerminalPanel.newTerminal')} disabled={away !== null} onClick={() => void openTerminal(host)}>
             <PlusIcon />
           </button>
         </div>
@@ -144,7 +151,7 @@ export function TerminalPanel({ windowed = false }: { windowed?: boolean }) {
             {maximized ? <RestoreIcon /> : <MaximizeIcon />}
           </button>
         )}
-        <button type="button" className="tool-button" aria-label={t('TerminalPanel.hideTerminal')} data-tooltip={[t('TerminalPanel.hideTerminalKeepsRunning'), shortcut].filter(Boolean).join(' ')} onClick={windowed ? hideThisPanel : () => void toggleTerminalPanel()}>
+        <button type="button" className="tool-button" aria-label={t('TerminalPanel.hideTerminal')} data-tooltip={[t('TerminalPanel.hideTerminalKeepsRunning'), shortcut].filter(Boolean).join(' ')} onClick={windowed ? () => hideThisPanel(host) : () => void toggleTerminalPanel(host)}>
           <CloseIcon />
         </button>
       </header>

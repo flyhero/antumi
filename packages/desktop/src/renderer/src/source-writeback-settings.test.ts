@@ -1,19 +1,21 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { EMPTY_WRITEBACK, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { EMPTY_WRITEBACK, createRpcClient, type RpcConnection, type WritebackRuleHints } from '@antumi/protocol'
+import { useWindow } from './window-store'
 import { SourceWritebackSettings } from './components/SourceWritebackSettings'
+import { testCore, renderToStaticMarkup } from './test-host'
 
 vi.mock('./core-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./core-store')>()
-  return { ...actual, useCore: Object.assign((selector: (state: import('./core-store').CoreState) => unknown) => selector(actual.useCore.getState()), actual.useCore) }
+  const { coreOf } = await import('./hosts')
+  return { ...actual, useCore: (selector: (state: import('./core-store').CoreState) => unknown) => selector(coreOf('local').getState()) }
 })
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['source-writeback-per-type'], close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
 })
 
 it('lists configured and unconfigured types without a common rule editor', () => {
@@ -53,7 +55,7 @@ it('offers asking on the issue, with who else may answer, only on a core and sou
   }))
   expect(settings(true)).not.toContain('缺信息时在事项上提问')
   const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['source-writeback-per-type', 'source-tracker-questions'], close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
   const html = settings(true)
   expect(html).toContain('高级选项<span class="source-writeback-extra-note">在事项上提问</span>')
   expect(html).toMatch(/<input type="checkbox" checked=""\/>缺信息时在事项上提问/)
@@ -62,4 +64,22 @@ it('offers asking on the issue, with who else may answer, only on a core and sou
   expect(html).toContain('placeholder="用户 ID"')
   // A tracker that takes no comments cannot be asked on.
   expect(settings(false)).not.toContain('缺信息时在事项上提问')
+})
+
+it('shows the custom status hint only when the lane has a stage that accepts custom statuses', () => {
+  const render = (rules: WritebackRuleHints) => renderToStaticMarkup(createElement(SourceWritebackSettings, {
+    provider: 'demo', instance: 'default', config: EMPTY_WRITEBACK,
+    types: [{ id: 'issue', label: 'Issue', rules }],
+    lanes: [{ typeId: 'issue', name: 'Issue', mode: 'on' }]
+  }))
+  const fixedPresets: WritebackRuleHints = {
+    start: { presets: [{ value: 'in_progress', label: '进行中' }], custom: false },
+    review: { presets: [{ value: 'review', label: '评审中' }], custom: false },
+    done: false
+  }
+  expect(render(fixedPresets)).not.toContain('自己填的状态写平台上显示的名字')
+  expect(render({ ...fixedPresets, done: { presets: [{ value: 'done', label: '已完成' }], custom: false } })).not.toContain('自己填的状态写平台上显示的名字')
+  expect(render({ ...fixedPresets, review: false, done: false })).not.toContain('自己填的状态写平台上显示的名字')
+  expect(render({ start: { custom: true, presets: [] }, review: false, done: false })).toContain('自己填的状态写平台上显示的名字')
+  expect(render({ start: false, review: false, done: { custom: true, presets: [] } })).toContain('自己填的状态写平台上显示的名字')
 })

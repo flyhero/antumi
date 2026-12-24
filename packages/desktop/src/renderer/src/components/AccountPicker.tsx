@@ -1,7 +1,9 @@
 import { getLocale, t } from '../i18n'
 import { accountAuthState, accountsSupported, activeAccount, agentDescriptor, type AgentAccount, type AgentAccounts, type AgentKind } from '@antumi/protocol'
-import { setSettingsOpen, useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { accountName, accountsOf } from '../agent-accounts'
+import { HERE, useHostPlace } from '../host-place'
 import { ChatPicker, type PickerOption, type PickerSize } from './ChatPicker'
 
 function accountStatusSuffix(account: AgentAccount): string | null {
@@ -26,7 +28,7 @@ export function accountDetail(account: AgentAccount): string | null {
   return t('AgentAccounts.keyAccount', { value1: edition })
 }
 
-export function accountPickerOptions(accounts: AgentAccounts, agent: AgentKind, value: string | null): {
+export function accountPickerOptions(accounts: AgentAccounts, agent: AgentKind, value: string | null, at = HERE): {
   options: PickerOption[]
   picked: string | null
 } | null {
@@ -38,10 +40,10 @@ export function accountPickerOptions(accounts: AgentAccounts, agent: AgentKind, 
   return {
     picked,
     options: [
-      { value: '', label: t('AccountPicker.followActive'), description: active ? t('AccountPicker.followActiveDescription', { value1: accountName(active) }) : null },
+      { value: '', label: t('AccountPicker.followActive'), description: active ? t('AccountPicker.followActiveDescription', { value1: accountName(active, at) }) : null },
       ...own.map((account) => ({
         value: account.id,
-        label: accountName(account),
+        label: accountName(account, at),
         description: [accountDetail(account), accountStatusSuffix(account)].filter(Boolean).join(' · ') || null,
         disabled: !account.signedIn
       }))
@@ -60,10 +62,12 @@ export function AccountPicker({ agent, value, onChange, disabled = false, title,
   placement?: 'above' | 'below'
   size?: PickerSize
 }) {
+  const at = useHostPlace()
+  const host = useHostKey()
   const supported = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
   const accounts = useCore((s) => s.accounts)
   if (!supported || !accounts || !accountsSupported(agent)) return null
-  const resolved = accountPickerOptions(accounts, agent, value)
+  const resolved = accountPickerOptions(accounts, agent, value, at)
   if (!resolved) return null
   return (
     <ChatPicker
@@ -77,7 +81,7 @@ export function AccountPicker({ agent, value, onChange, disabled = false, title,
       options={resolved.options}
       onChange={(next) => onChange(next || null)}
       footer={(close) => (
-        <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setSettingsOpen(true, 'accounts') }}>{t('AgentAccounts.manage')}</button>
+        <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); openHostSettings(host, 'accounts') }}>{t('AgentAccounts.manage')}</button>
       )}
     />
   )

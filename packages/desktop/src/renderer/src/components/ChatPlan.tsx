@@ -12,8 +12,10 @@ import { TranslateButton, useTranslated } from './TranslateButton'
 import { useResponder } from './ChatRequestCards'
 import { ChatPicker } from './ChatPicker'
 import { SchedulePicker } from './SchedulePicker'
-import { perform, useCore, usePlanModesSupported, useSchedulesSupported } from '../core-store'
-import { setPreference, usePreferences, type Preferences } from '../preferences'
+import { useCore, usePlanModesSupported, useSchedulesSupported, usePerform, useHostKey } from '../core-store'
+import { useWindow } from '../window-store'
+import { planRunMode, type PlanRunMode as RunMode } from '../plan-run-mode'
+import { PLAN_RUN_MODES, setPreference, usePreferences } from '../preferences'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon } from './icons'
 import { createSchedule } from '../schedules'
@@ -22,6 +24,7 @@ import { agentDescriptor, hasReadOnlyFence, type AgentKind } from '@antumi/proto
 
 // Approving later, once the quota is back: an empty scheduled message approves the plan waiting.
 function SchedulePlanButton({ conversationId }: { conversationId: string }) {
+  const host = useHostKey()
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   return (
@@ -32,7 +35,7 @@ function SchedulePlanButton({ conversationId }: { conversationId: string }) {
           align="end"
           title={t('ChatPlan.scheduleApprovalOfThisPlan')}
           note={t('ChatPlan.approveAndStartWhenDueWithoutWaitingFor')}
-          onSchedule={async (notBefore) => (await createSchedule({ kind: 'conversation', conversationId, text: '' }, notBefore)) !== null}
+          onSchedule={async (notBefore) => (await createSchedule(host, { kind: 'conversation', conversationId, text: '' }, notBefore)) !== null}
           onClose={close}
         />
       )}
@@ -51,9 +54,6 @@ const RESOLUTION: Record<NonNullable<PlanItem['resolution']>, string> = localize
   cancelled: t('ChatPlan.notExecuted')
 }))
 
-// The permission modes a plan can be carried out in, in the order the menu offers them.
-type RunMode = Preferences['planRunMode']
-const RUN_MODES: readonly RunMode[] = ['auto', 'acceptEdits', 'ask', 'bypass']
 const RUN_MODE: Record<RunMode, { label: string; hint: string }> = localized(() => ({
   auto: { label: t('ChatPlan.automaticMode'), hint: t('ChatPlan.runSafeActionsDirectlyAskBeforeRiskyOnes') },
   acceptEdits: { label: t('ChatPlan.acceptEditsAutomatically'), hint: t('ChatPlan.editFilesDirectlyAskBeforeRunningCommands') },
@@ -62,7 +62,7 @@ const RUN_MODE: Record<RunMode, { label: string; hint: string }> = localized(() 
 }))
 
 function isRunMode(mode: string): mode is RunMode {
-  return RUN_MODES.some((each) => each === mode)
+  return PLAN_RUN_MODES.some((each) => each === mode)
 }
 
 function status(plan: PlanItem): string {
@@ -153,6 +153,7 @@ const SUBMIT_LABEL: Record<PlanChoice, string> = localized(() => ({ run: t('Chat
 const PREVIEW_LINES = 12
 
 export function ChatPlanCard({ conversationId, item, modes }: { conversationId: string; item: PlanItem; modes: readonly string[] }) {
+  const perform = usePerform()
   const surface = useChatSurface()
   const { busy, respond } = useResponder(conversationId, item.requestId)
   const [note, setNote] = useState('')
@@ -169,9 +170,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const schedulable = useSchedulesSupported() && agentDescriptor(agent).capabilities.unattended && !fenced && !savePlan && !routine
   const offeredRunModes = item.runModes ?? modes
   const nativeRunMode = offeredRunModes.length === 1 && offeredRunModes[0] === 'workspace-write' ? 'workspace-write' : null
-  const runModes = RUN_MODES.filter((mode) => offeredRunModes.includes(mode))
-  const picked = usePreferences((s) => s.planRunMode)
-  const runMode: RunMode = runModes.includes(picked) ? picked : runModes.includes('auto') ? 'auto' : runModes[0] ?? 'ask'
+  const { modes: runModes, mode: runMode } = planRunMode(usePreferences((s) => s.planRunMode), offeredRunModes)
   const modesSupported = usePlanModesSupported() && (runModes.length > 0 || nativeRunMode !== null)
   const choices: PlanChoice[] = squadStart ? (savePlan ? ['squad', 'save', 'revise', 'stop'] : ['squad', 'revise', 'stop']) : savePlan ? ['save', 'revise', 'stop'] : modesSupported ? ['run', 'revise', 'stop'] : ['allow', 'allowForSession', 'revise', 'stop']
   // Only an untouched card follows a new default. Never substitute another action on Enter.
@@ -192,7 +191,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const key = itemKey(item)
   // One translation for the plan, wherever it shows (the inspector's plan tab too).
   const translated = useTranslated(conversationId, planTranslationKey(key), item.detail ?? '', true, preview)
-  const inView = useCore((s) => surface.inspector === 'task'
+  const inView = useWindow((s) => surface.inspector === 'task'
     ? s.inspectorOpen && s.taskInspectorTab === 'plan' && (s.taskInspectorPlan === null || s.taskInspectorPlan === key)
     : s.conversationInspectorOpen && s.conversationInspectorTab === 'plan' && (s.conversationPlan === null || s.conversationPlan === key))
   // Comments made on the plan, and passages quoted from the chat, go back with it to keep planning.

@@ -18,6 +18,7 @@ import {
   sameDrill,
   tokenParts
 } from './usage-report'
+import { TEST_HOST } from './test-host'
 
 const totals = (input: number, output: number, cacheRead: number, cacheWrite: number, costUsd: number | null = null): UsageTotals =>
   ({ requests: 1, input, output, cacheRead, cacheWrite, costUsd, reportedUsd: null, estimatedUsd: costUsd, priced: costUsd === null ? 0 : 1 })
@@ -149,7 +150,7 @@ describe('createDashboardLoader', () => {
     }
   }
 
-  const makeLoader = () => createDashboardLoader({ perform: performStub, now: () => clock, timeZone: () => 'Asia/Shanghai' })
+  const makeLoader = () => createDashboardLoader(TEST_HOST, { perform: performStub, now: () => clock, timeZone: () => 'Asia/Shanghai' })
 
   beforeEach(() => {
     clock = 10_000

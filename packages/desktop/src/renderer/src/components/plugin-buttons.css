@@ -1,0 +1,29 @@
+/* Buttons plugins put in the title bar and under the composer. Narrow, the first stays only where it
+   is the one there is; two or more fold into the menu. */
+.plugin-buttons { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; }
+.plugin-buttons .plugin-icon-image { width: 16px; height: 16px; object-fit: contain; }
+.plugin-buttons .chat-spinner { width: 14px; height: 14px; }
+.plugin-buttons > .tool-button[aria-disabled='true'] { cursor: default; }
+.plugin-buttons-more[data-narrow-only] { display: none; }
+/* The puzzle piece fills its grid where the icons beside it leave air. */
+.plugin-buttons > .plugin-buttons-more svg { width: 16px; height: 16px; }
+
+.statusbar .plugin-buttons > .tool-button { width: 24px; height: 24px; }
+.statusbar .plugin-buttons svg { width: 15px; height: 15px; }
+.plugin-buttons[data-place='composer'] > .tool-button { width: 24px; height: 24px; border-radius: var(--radius-sm); }
+.plugin-buttons[data-place='composer'] svg { width: 16px; height: 16px; }
+
+:is(.statusbar, .title-bar)[data-compact] .plugin-buttons:has(> .plugin-buttons-more) > .tool-button:not(.plugin-buttons-more) { display: none; }
+:is(.statusbar, .title-bar)[data-compact] .plugin-buttons-more { display: grid; }
+@container chat-view (max-width: 640px) {
+  .plugin-buttons[data-place='composer']:has(> .plugin-buttons-more) > .tool-button:not(.plugin-buttons-more) { display: none; }
+  .plugin-buttons[data-place='composer'] > .plugin-buttons-more { display: grid; }
+}
+
+/* Narrower still, every button there costs the model and permission pickers their words: the
+   commands move into the + menu, where the row has one. */
+.plugin-add-items { display: none; }
+@container chat-view (max-width: 520px) {
+  .chat-options > .menu-anchor:first-child ~ .plugin-buttons[data-place='composer'] { display: none; }
+  .plugin-add-items { display: block; }
+}

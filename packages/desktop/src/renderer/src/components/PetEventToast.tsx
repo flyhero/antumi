@@ -1,5 +1,7 @@
 import { t } from '../i18n'
 import type { PetNoticeEvent } from '../pet-events'
+import { hostOf } from '../hosts'
+import { RowHostMark } from './HostMark'
 import { CheckIcon, CloseIcon, HelpIcon, LockIcon, WarningIcon } from './icons'
 import './pet-companion.css'
 
@@ -27,6 +29,7 @@ export function PetEventToast({
       <button type="button" className="pet-event-content" onClick={onOpen}>
         <span className="pet-event-title" title={event.title}>{event.title}</span>
         <span className="pet-event-body">{event.body}</span>
+        <RowHostMark host={hostOf(event.conversationId ?? event.target.id) ?? undefined} />
       </button>
       <button
         type="button"

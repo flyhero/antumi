@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { AgentProfile, type Conversation } from '@antumi/protocol'
 import { ConversationMark, ConversationStatus } from './ConversationStatus'
+import { renderToStaticMarkup } from '../test-host'
 
 const conversation: Conversation = {
   id: '11111111-1111-4111-8111-111111111111', title: 't', titleLocked: false, agent: 'claude', workspacePath: '/w',

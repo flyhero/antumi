@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { PluginInstalledRow } from './components/PluginInstalledRow'
 import { describe, expect, it, vi } from 'vitest'
 import { RpcError, type PluginApproval, type PluginInfo, type PluginWidenedRefusal } from '@antumi/protocol'
 import { inspectionApproval, updateApproval, withApproval } from './plugin-approval'
+import { renderToStaticMarkup } from './test-host'
 
 const none = { antumi: [], network: [], files: [], processes: [] }
 const info = (patch: Partial<PluginInfo> = {}): PluginInfo => ({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], pages: [], versions: ['1.0.0'], origin: { kind: 'local', path: '/p' }, problem: null, ...patch })

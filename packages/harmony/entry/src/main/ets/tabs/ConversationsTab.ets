@@ -1,8 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { Session } from '../session/session';
 import { Conversation } from '../model/conversation';
-import { ConversationSections, commandRoom, conversationSections, filterConversations, turnStart, waitingContext } from '../model/conversation-rows';
-import { listedConversations, waitingCount } from '../model/listed-conversations';
+import { commandRoom, filterConversations, waitingContext } from '../model/conversation-rows';
+import { listedConversations } from '../model/listed-conversations';
+import { Discussion, DiscussionMember, canArchiveDiscussion } from '../model/discussion';
+import { ListEntry, ListSections, entryStart, filterDiscussions, inKnownGroup, listEntries, listSections, listedDiscussions, requestsCovered } from '../model/discussion-rows';
 import { listedProjects } from '../model/conversation-projects';
 import { canArchiveConversation, canManageConversation } from '../model/conversation-actions';
 import { SearchHit } from '../model/search-snippet';
@@ -15,7 +17,8 @@ import { PALETTE_KEY, Radius, Space, Type, currentColors } from '../common/Theme
 import { PaletteColors } from '../model/palettes';
 import { ListGroup, MoreRow } from '../common/ListGroup';
 import { ConversationRow } from '../common/ConversationRow';
-import { faceColorOf, faceIdOf, mascotOf } from '../common/AgentFace';
+import { DiscussionRow } from '../common/DiscussionRow';
+import { MemberFace, faceColorOf, faceIdOf, mascotOf, memberFace } from '../common/AgentFace';
 import { LinkBanner, TabTitle, TabRefresh } from '../common/TabPage';
 import { ProjectFilter } from '../common/ProjectFilter';
 import { ActionButton, ActionToast, EmptyState } from '../common/Ui';
@@ -36,7 +39,7 @@ const SEARCH_FIELD = 'conversation-search';
 // The 会话 tab, as the Android app's ConversationsScreen: what waits on the user first, a plain
 // approval answered right in its row, then what is at work, then the rest; narrowed by project or a
 // search (the header's search button opens the field); a long press on a row of the user's own
-// opens its archive and delete.
+// opens its archive and delete. A group chat is one row, in place of its members' conversations.
 @Component
 export struct ConversationsTab {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
@@ -62,10 +65,10 @@ export struct ConversationsTab {
   // The text search's answer for the query shown, by conversation id: null until it answers.
   @State hits: Map<string, string> | null = null;
   @State searchFailed: boolean = false;
-  // The conversation whose actions are open, '' for none; acting while its archive is on its way.
+  // The conversation or group chat whose actions are open, '' for none; acting while its archive is on its way.
   @State selectedId: string = '';
   @State acting: boolean = false;
-  // The conversation just archived, for its undo, '' for none.
+  // The conversation or group chat just archived, for its undo, '' for none.
   @State archivedId: string = '';
   @State archivedTitle: string = '';
   // Whether the needs-you bar floats over the tab (onWaitingHidden), for what rises above it.
@@ -81,7 +84,7 @@ export struct ConversationsTab {
   private session: Session | null = null;
   private unsubscribe: (() => void) | null = null;
   private clock: number = -1;
-  private cached: ConversationSections | null = null;
+  private cached: ListSections | null = null;
   private cachedAt: string = '';
 
   aboutToAppear(): void {
@@ -120,10 +123,10 @@ export struct ConversationsTab {
   }
 
   // Worked out once per change of the session or the narrowing, however often the page reads it.
-  private sections(): ConversationSections {
+  private sections(): ListSections {
     const key = this.sectionsKey();
     if (this.cached === null || this.cachedAt !== key) {
-      this.cached = conversationSections(this.matching());
+      this.cached = listSections(this.matching());
       this.cachedAt = key;
     }
     return this.cached;
@@ -133,29 +136,42 @@ export struct ConversationsTab {
     return `${this.version}|${this.project}|${this.needle()}|${this.searchRound}|${this.hits === null ? -1 : this.hits.size}`;
   }
 
+  // A group chat's row stands for its members' conversations.
+  private listed(): Conversation[] {
+    const session = this.live();
+    return listedConversations(session.conversations.values(), session.tasks)
+      .filter((conversation: Conversation) => !inKnownGroup(conversation, session.discussions.groups));
+  }
+
+  private groups(): Discussion[] {
+    return listedDiscussions(this.live().discussions.groups.values());
+  }
+
   // What the list may show at all: a routine's runs are reached from the routine, where the
   // computer offers routines (an older one lists them here), unless a search looks for them.
   private shownConversations(): Conversation[] {
     const session = this.live();
-    const listed = listedConversations(session.conversations.values(), session.tasks);
+    const listed = this.listed();
     if (this.needle().length > 0) return listed;
     const routineIds = new Set<string>((session.routines ?? []).map((routine: RoutineSummary) => routine.id));
     return listed.filter((conversation: Conversation) => !groupedUnderRoutine(conversation, routineIds));
   }
 
-  private matching(): Conversation[] {
+  private matching(): ListEntry[] {
     const hits = this.hits;
-    return filterConversations(this.shownConversations(), this.project.length > 0 ? this.project : null, this.needle(),
+    const project = this.project.length > 0 ? this.project : null;
+    const conversations = filterConversations(this.shownConversations(), project, this.needle(),
       hits === null ? null : new Set<string>(Array.from(hits.keys())), this.live().tasks);
+    return listEntries(conversations, filterDiscussions(this.groups(), project, this.needle()), this.live().conversations);
   }
 
   private projects(): string[] {
     const session = this.live();
-    return listedProjects(listedConversations(session.conversations.values(), session.tasks), session.tasks);
+    return listedProjects(this.listed(), session.tasks, this.groups());
   }
 
   private waitingTotal(): number {
-    return waitingCount(this.live().conversations.values(), this.live().tasks);
+    return this.live().waiting().length;
   }
 
   private needle(): string {
@@ -230,8 +246,25 @@ export struct ConversationsTab {
     return conversation !== undefined && this.holdable(conversation) ? conversation : null;
   }
 
+  // The group chat whose actions are open.
+  private selectedGroup(): Discussion | null {
+    const group = this.selectedId.length > 0 ? this.live().discussions.groups.get(this.selectedId) : undefined;
+    return group !== undefined && group.archivedAt === null && this.operates() ? group : null;
+  }
+
   private titleOf(conversation: Conversation): string {
-    return conversation.title.length > 0 ? conversation.title : say('untitled');
+    return this.named(conversation.title);
+  }
+
+  private named(title: string): string {
+    return title.length > 0 ? title : say('untitled');
+  }
+
+  private selectedTitle(): string {
+    const conversation = this.selected();
+    const group = this.selectedGroup();
+    if (conversation !== null) return this.titleOf(conversation);
+    return group !== null ? this.named(group.title) : '';
   }
 
   private async archiveSelected(): Promise<void> {
@@ -246,27 +279,54 @@ export struct ConversationsTab {
     this.archivedTitle = this.titleOf(conversation);
   }
 
+  private async archiveSelectedGroup(): Promise<void> {
+    const group = this.selectedGroup();
+    if (group === null || this.acting || !canArchiveDiscussion(group)) return;
+    this.acting = true;
+    const done = await this.live().discussions.setArchived(group.id, true);
+    this.acting = false;
+    if (!done) return;
+    this.selectedId = '';
+    this.archivedId = group.id;
+    this.archivedTitle = this.named(group.title);
+  }
+
   private undoArchive(): void {
     const id = this.archivedId;
     this.archivedId = '';
-    if (id.length > 0) this.live().unarchiveConversation(id);
+    if (id.length === 0) return;
+    if (this.live().discussions.groups.has(id)) this.live().discussions.setArchived(id, false);
+    else this.live().unarchiveConversation(id);
   }
 
   // Asked first, as on Android: it takes the chat and its delegations, and cannot be undone.
   private remove(conversation: Conversation): void {
     const id = conversation.id;
+    this.askToDelete(say('delete_conversation'), say('delete_conversation_confirm', this.titleOf(conversation)), () => {
+      this.live().deleteConversation(id);
+    });
+  }
+
+  private removeGroup(group: Discussion): void {
+    const id = group.id;
+    this.askToDelete(say('delete_discussion'), say('delete_discussion_confirm', this.named(group.title)), () => {
+      this.live().discussions.remove(id);
+    });
+  }
+
+  private askToDelete(title: string, message: string, confirmed: () => void): void {
     const computer = this.live().current;
     this.selectedId = '';
     this.getUIContext().showAlertDialog({
-      title: $r('app.string.delete_conversation'),
-      message: say('delete_conversation_confirm', this.titleOf(conversation)),
+      title: title,
+      message: message,
       primaryButton: { value: $r('app.string.close'), action: () => {} },
       secondaryButton: {
-        value: $r('app.string.delete_conversation'),
+        value: title,
         fontColor: this.colors.danger,
         action: () => {
           // Not on another computer the phone switched to meanwhile.
-          if (this.live().current === computer) this.live().deleteConversation(id);
+          if (this.live().current === computer) confirmed();
         }
       }
     });
@@ -278,7 +338,7 @@ export struct ConversationsTab {
   }
 
   private timing(): boolean {
-    return this.sections().running.some((conversation: Conversation) => turnStart(conversation) !== null);
+    return this.sections().running.some((entry: ListEntry) => entryStart(entry) !== null);
   }
 
   private operates(): boolean {
@@ -303,6 +363,14 @@ export struct ConversationsTab {
     this.pathStack.pushPathByName('chat', conversation.id);
   }
 
+  private openGroup(group: Discussion): void {
+    this.pathStack.pushPathByName('discussion', group.id);
+  }
+
+  private faces(group: Discussion): MemberFace[] {
+    return group.members.map((member: DiscussionMember) => memberFace(member, this.live().agents));
+  }
+
   private async answer(conversation: Conversation, decision: string): Promise<void> {
     const request = conversation.request;
     if (request === null) return;
@@ -324,7 +392,7 @@ export struct ConversationsTab {
 
   // The needs-you bar shows once the waiting section is above the top, or holds fewer than wait.
   private reportWaiting(): void {
-    const shown = this.sections().waiting.length;
+    const shown = requestsCovered(this.sections().waiting);
     const away = shown > 0 && this.scroller.currentOffset().yOffset > this.waitingBottom;
     const hidden = this.waitingTotal() > 0 && (away || shown < this.waitingTotal());
     if (hidden === this.hidden) return;
@@ -332,10 +400,53 @@ export struct ConversationsTab {
     this.onWaitingHidden(hidden);
   }
 
+  // Without the time: a row told of it as it passes is not built again, coming in anew each second.
   private rowKey(conversation: Conversation, index: number): string {
     return `${index === 0}:${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.doing ?? ''}:` +
       `${conversation.request !== null ? conversation.request.requestId : ''}:${conversation.lastTurnState ?? ''}:${conversation.lastExitCode ?? ''}:` +
-      `${this.now}:${this.busyFor(conversation)}:${this.shown}:${this.operates()}:${this.room()}:${this.context(conversation)}:${faceIdOf(this.profile(conversation))}:${this.snippet(conversation)}:${this.holdable(conversation)}`;
+      `${this.busyFor(conversation)}:${this.shown}:${this.operates()}:${this.room()}:${this.context(conversation)}:${faceIdOf(this.profile(conversation))}:${this.snippet(conversation)}:${this.holdable(conversation)}`;
+  }
+
+  private entryKey(entry: ListEntry, index: number): string {
+    if (entry.conversation !== null) return this.rowKey(entry.conversation, index);
+    const group = entry.discussion!;
+    const members = group.members.map((member: DiscussionMember) => `${member.id},${member.status}`).join(';');
+    const requests = entry.requests.map((request: Conversation) => `${request.id},${request.request !== null ? request.request.requestId : ''},${this.busyFor(request)}`).join(';');
+    return `${index === 0}:${group.id}:${group.updatedAt}:${group.lastPost !== null ? group.lastPost.createdAt : 0}:${group.state}:${group.round}:${members}:${requests}:` +
+      `${this.shown}:${this.operates()}:${this.room()}:${(this.live().agents ?? []).length}`;
+  }
+
+  @Builder
+  Entry(entry: ListEntry, index: number) {
+    if (entry.conversation !== null) {
+      this.Line(entry.conversation, index)
+    } else if (entry.discussion !== null) {
+      this.GroupLine(entry.discussion, entry.requests, index)
+    }
+  }
+
+  @Builder
+  GroupLine(group: Discussion, requests: Conversation[], index: number) {
+    DiscussionRow({
+      discussion: group,
+      requests: requests,
+      faces: this.faces(group),
+      first: index === 0,
+      ticking: this.shown,
+      now: this.now,
+      operates: this.operates(),
+      room: this.room(),
+      busy: requests.length > 0 ? this.busyFor(requests[0]) : '',
+      holdable: this.operates(),
+      onOpen: () => this.openGroup(group),
+      onHold: () => {
+        this.selectedId = group.id;
+      },
+      onAnswer: (decision: string) => {
+        if (requests.length > 0) this.answer(requests[0], decision);
+      }
+    })
+      .transition(arrival())
   }
 
   @Builder
@@ -369,16 +480,16 @@ export struct ConversationsTab {
   // a conversation that starts or stops running moves between them.
   @Builder
   WaitingRows() {
-    ForEach(this.sections().waiting, (conversation: Conversation, index: number) => {
-      this.Line(conversation, index)
-    }, (conversation: Conversation, index: number) => this.rowKey(conversation, index))
+    ForEach(this.sections().waiting, (entry: ListEntry, index: number) => {
+      this.Entry(entry, index)
+    }, (entry: ListEntry, index: number) => this.entryKey(entry, index))
   }
 
   @Builder
   RunningRows() {
-    ForEach(this.runningOpen ? this.sections().running : this.sections().running.slice(0, RUNNING_SHOWN), (conversation: Conversation, index: number) => {
-      this.Line(conversation, index)
-    }, (conversation: Conversation, index: number) => this.rowKey(conversation, index))
+    ForEach(this.runningOpen ? this.sections().running : this.sections().running.slice(0, RUNNING_SHOWN), (entry: ListEntry, index: number) => {
+      this.Entry(entry, index)
+    }, (entry: ListEntry, index: number) => this.entryKey(entry, index))
     if (this.sections().running.length > RUNNING_SHOWN) {
       MoreRow({
         label: this.runningOpen ? say('show_fewer') : say('more_rows', this.sections().running.length - RUNNING_SHOWN),
@@ -392,9 +503,9 @@ export struct ConversationsTab {
 
   @Builder
   RecentRows() {
-    ForEach(this.sections().recent, (conversation: Conversation, index: number) => {
-      this.Line(conversation, index)
-    }, (conversation: Conversation, index: number) => this.rowKey(conversation, index))
+    ForEach(this.sections().recent, (entry: ListEntry, index: number) => {
+      this.Entry(entry, index)
+    }, (entry: ListEntry, index: number) => this.entryKey(entry, index))
   }
 
   // While searching: offline, failed, or still asking the computer for the chat text; '' once it
@@ -481,6 +592,28 @@ export struct ConversationsTab {
           disabled: this.acting,
           onTap: () => this.remove(this.selected()!)
         })
+      } else if (this.selectedGroup() !== null) {
+        ActionButton({
+          label: say('archive_discussion'),
+          disabled: !canArchiveDiscussion(this.selectedGroup()!),
+          busy: this.acting,
+          onTap: () => {
+            this.archiveSelectedGroup();
+          }
+        })
+        if (!canArchiveDiscussion(this.selectedGroup()!)) {
+          Text(say('archive_discussion_busy'))
+            .fontSize(Type.meta.size)
+            .lineHeight(Type.meta.line)
+            .fontColor(this.colors.textMuted)
+            .padding({ left: Space.xs })
+        }
+        ActionButton({
+          label: say('delete_discussion'),
+          kind: 'danger',
+          disabled: this.acting,
+          onTap: () => this.removeGroup(this.selectedGroup()!)
+        })
       }
     }
   }
@@ -503,8 +636,8 @@ export struct ConversationsTab {
     }
     .width('100%')
     .height('100%')
-    .bindSheet(this.selected() !== null && !this.locked, this.Actions(),
-      sheetOptions(this.selected() !== null ? this.titleOf(this.selected()!) : '', this.colors, false, () => {
+    .bindSheet((this.selected() !== null || this.selectedGroup() !== null) && !this.locked, this.Actions(),
+      sheetOptions(this.selectedTitle(), this.colors, false, () => {
         this.selectedId = '';
       }))
   }

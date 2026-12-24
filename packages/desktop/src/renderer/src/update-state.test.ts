@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('./core-store', () => ({ releaseIdleChats: vi.fn(async () => {}) }))
 import { installUpdate as installUpdateNow, updateOffered, useUpdate } from './update-state'
 import { releaseIdleChats } from './core-store'
-import { useBackendLocation } from './backend-location-state'
+import { registerHost, removeHost } from './hosts'
 import { UpdateState } from '../../shared/app-update'
 
 describe('downloaded updates', () => {
@@ -20,14 +20,18 @@ describe('installing', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.mocked(releaseIdleChats).mockClear()
+    removeHost('local')
+    removeHost('ssh:dev@box')
   })
 
   it.each(['darwin', 'win32'])('releases idle chats on %s and answers with the sessions that blocked it', async (platform) => {
     const installUpdate = vi.fn(async () => state({}))
     vi.stubGlobal('window', { antumi: { platform, installUpdate } })
-    useBackendLocation.setState({ state: { wsl: false, ssh: false, chosen: { kind: 'local' }, running: 'local', distros: null, problem: null } })
+    registerHost('ssh:dev@box')
+    registerHost('local')
     expect(await installUpdateNow()).toEqual([{ sessionId: 'chat' }])
-    expect(releaseIdleChats).toHaveBeenCalledOnce()
+    // An install stops this machine's sessions, and no server's.
+    expect(vi.mocked(releaseIdleChats).mock.calls).toEqual([['local']])
     expect(useUpdate.getState().state?.error).toBe('agents-running')
   })
 

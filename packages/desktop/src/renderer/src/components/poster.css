@@ -1,0 +1,42 @@
+/* A poster carries this sheet inside itself (PosterCard.tsx), as the share card does its own: nothing
+   here may lean on styles.css beyond the variables listed there. Sizes are half of a 1080-wide
+   picture's pixels. The ground is the agent's own colour, so it is always the light side. */
+.poster, .poster * { box-sizing: border-box; margin: 0; padding: 0; }
+.poster {
+  --floor: 380px; --words: 442px;
+  position: relative; width: 540px; height: 720px; overflow: hidden; color-scheme: light;
+  background: linear-gradient(var(--tint-ground) var(--floor), var(--palette-surface) 0);
+  color: var(--text); font-family: var(--font); font-variant-numeric: tabular-nums; text-align: left;
+}
+/* The words go on top, clear of what the phone's app draws over the bottom and the right. */
+.poster[data-shape='story'] { --floor: 750px; --words: 88px; height: 960px; }
+
+.poster-face { position: absolute; }
+.poster-words { position: absolute; top: var(--words); right: 40px; left: 40px; }
+.poster-words h3 { display: -webkit-box; overflow: hidden; font-size: 50px; font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.poster-words h3[data-long] { font-size: 34px; }
+.poster-words p { display: -webkit-box; margin-top: 10px; overflow: hidden; color: var(--text-muted); font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.poster[data-shape='story'] .poster-words p, .poster[data-shape='story'] .poster-members span { color: color-mix(in srgb, var(--text) 72%, transparent); }
+.poster[data-kind='squad'] .poster-words h3 { font-size: 42px; -webkit-line-clamp: 1; }
+.poster[data-kind='squad'] .poster-words h3[data-long] { font-size: 30px; }
+.poster[data-kind='squad'] .poster-words p { margin-top: 6px; font-size: 15px; -webkit-line-clamp: 1; }
+
+.poster-finished { margin-top: 18px; font-size: 17px; font-weight: 600; }
+
+.poster-members { display: grid; gap: 7px 28px; margin-top: 14px; font-size: 15px; line-height: 1.5; list-style: none; }
+.poster-members[data-two] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 28px; font-size: 14px; }
+.poster-members li { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.poster-members b { flex: none; max-width: 60%; overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+.poster-members span { flex: none; color: var(--text-muted); }
+.poster .poster-members .poster-tool { display: flex; color: var(--text); }
+.poster-members .agent-mark { width: 18px; height: 18px; }
+.poster-members .agent-mark-claude { color: #d97757; }
+.poster .poster-members .poster-model { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.poster-members em { flex: none; margin-left: auto; font-style: normal; font-weight: 600; }
+
+.poster-foot { position: absolute; right: 40px; bottom: 28px; left: 40px; display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; }
+.poster[data-shape='story'] .poster-foot { bottom: auto; top: 806px; }
+.poster-foot img { width: 24px; height: 24px; }
+.poster-foot b { color: var(--text); font-weight: 600; }
+.poster-foot span:last-child { margin-left: auto; }
+.poster[data-shape='story'] .poster-foot span:last-child { margin-left: 8px; }

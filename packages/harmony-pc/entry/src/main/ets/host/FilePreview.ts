@@ -1,10 +1,10 @@
-// The renderer names a local file as antumi-preview://file/<escaped path>, the scheme desktop
-// main serves. These rules are plain TypeScript so the same code runs in the HAP and in vitest.
+// The renderer names a file as antumi-preview://<host>/<escaped path>, the scheme desktop main
+// serves (packages/desktop/src/shared/file-preview.ts). There is one backend here, so its files are
+// read whichever of the two forms names it: `local`, or a server's destination in hex. These rules are plain TypeScript so the same code runs in the HAP and in vitest.
 
 export const PREVIEW_SCHEME = 'antumi-preview';
 
-const PREFIX = 'antumi-preview://file';
-const BASE = 'antumi-preview://file/';
+const ORIGIN = /^antumi-preview:\/\/(?:local|ssh(?:\.x[0-9a-f]+)+)(?=\/|$)/;
 
 export interface PreviewHeader {
   headerKey: string;
@@ -12,14 +12,15 @@ export interface PreviewHeader {
 }
 
 export function isPreviewUrl(url: string): boolean {
-  return url.startsWith(BASE) || url === PREFIX;
+  return ORIGIN.test(url);
 }
 
 // The query and fragment are cut before decoding: a ? inside a file name arrives escaped, so only
 // real markers are removed here.
 export function filePreviewPath(url: string): string | null {
-  if (!isPreviewUrl(url)) return null;
-  let path = url.slice(PREFIX.length);
+  const origin = ORIGIN.exec(url);
+  if (origin === null) return null;
+  let path = url.slice(origin[0].length);
   const cut = path.search(/[?#]/);
   if (cut !== -1) path = path.slice(0, cut);
   try {

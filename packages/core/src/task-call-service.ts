@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
 import {
   CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentBypassMode, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
   checkAskCaller, checkTaskDispatch, handedOutMode, type DelegationMode, checkTaskMessage, checkTaskProfile, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
@@ -14,6 +13,7 @@ import type { ConversationService } from './conversation-service'
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { readWorktreeOutcome } from './delegation-worktree'
 import { PLAN_RUN } from './plan-replies'
+import { findProject, unknownProject } from './project-choice'
 import { Rejection } from './rejection'
 import type { TaskCallStore } from './task-call-store'
 import type { TaskService } from './task-service'
@@ -54,7 +54,6 @@ const checksFailed = (count: number, error: unknown) => {
 // failed one whose task is there goes on when the user sets that task going), its caller told.
 const settled = (call: TaskCall, task: Task | null) => call.version <= call.deliveredVersion && openQuestion(call)?.question.delivered !== false
   && (call.state === 'done' || call.state === 'cancelled' || (call.state === 'failed' && !task))
-const sameProject = (a: string, b: string) => path.resolve(a) === path.resolve(b)
 
 // A conversation's board tasks (feature task-calls): it hands a task out, the task runs as any
 // does, and what it comes to goes back through DelegationDeliveryService. A sibling of
@@ -208,18 +207,21 @@ export class TaskCallService {
     const references = parent.referencePaths ?? []
     const own = parent.projectPaths
     const writable = own.filter((project) => !references.includes(project))
-    const named = wanted?.map((each) => own.find((project) => sameProject(project, each)) ?? each)
-    const chosen = [...new Set(named ?? (writable.length ? writable : own))]
-    if (!chosen.length) throw new Rejection('missing-repo', '当前会话没有项目；任务要在项目的 worktree 里做，请先给会话加上 Git 项目')
+    if (!own.length) throw new Rejection('missing-repo', '当前会话没有项目；任务要在项目的 worktree 里做，请先给会话加上 Git 项目')
+    const chosen = new Set(wanted ? [] : writable.length ? writable : own)
+    for (const each of wanted ?? []) {
+      const project = await findProject(own, each)
+      if (!project) throw unknownProject('task-call-project', `${each} 不是当前会话的项目`, own)
+      chosen.add(project)
+    }
     const roots = new Set<string>()
     for (const project of chosen) {
-      if (!own.some((each) => sameProject(each, project))) throw new Rejection('task-call-project', `${project} 不是当前会话的项目`)
       const root = await gitTopLevel(project)
       if (!root) throw new Rejection('worktree-not-git', `${project} 不是 Git 项目，任务需要独立的 worktree 和分支`)
       if (roots.has(root)) throw new Rejection('repo-duplicate', '多个项目指向同一个 Git 仓库')
       roots.add(root)
     }
-    return chosen
+    return [...chosen]
   }
 
   async message(id: string, callId: string, text: string, by: CallerQuestionAnswerer): Promise<TaskCall> {

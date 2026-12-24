@@ -1,12 +1,13 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Conversation } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { usePreferences } from '../preferences'
 import { translationKey, useTranslations } from '../translation'
 import { SelectionTranslation } from './ChatContextMenu'
+import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
+import { useHostPreferences } from '../host-preferences'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })
@@ -28,10 +29,12 @@ const key = translationKey(id, `selection:${text}`, 'zh-CN', '')
 const render = () => renderToStaticMarkup(createElement(SelectionTranslation, { conversationId: id, text, onClose: () => {} }))
 
 beforeEach(() => {
-  useCore.setState({ ...useCore.getInitialState(), conversations: { [id]: Conversation.parse({
+  testCore.setState({ ...testCore.getInitialState(), conversations: { [id]: Conversation.parse({
     id, title: '会话', titleLocked: false, agent: 'claude', workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0
   }) } }, true)
-  usePreferences.setState({ translateTo: 'zh-CN', quickModels: {} })
+  useWindow.setState(useWindow.getInitialState(), true)
+  usePreferences.setState({ translateTo: 'zh-CN' })
+  useHostPreferences.of(TEST_HOST).setState({ quickModels: {} })
   useTranslations.setState({ results: {}, original: {} })
 })
 

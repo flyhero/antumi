@@ -31,7 +31,7 @@
 
 - **接入新的 Agent**：按 [接入新的 Agent](docs/ADDING-AN-AGENT.md) 一步步来。
 - **界面文案和翻译**：文字放在哪、ICU 规则、怎么加一种语言，见 [界面文案与翻译](docs/I18N.md)。
-- **任务来源**（GitHub、Jira 之外的系统）：写一个插件，不用改 Antumi 源码，见 [任务来源插件](docs/PLUGINS.md)。
+- **写插件**（任务来源、页面、面板、命令、智能体工具、技能包等）：在自己的仓库开发，不用改 Antumi 源码，从模板到上架市场见 [插件开发入门](docs/PLUGIN-DEVELOPMENT.md)。
 - **修 bug、改进功能**：先读 [技术架构](docs/ARCHITECTURE.md) 里相关的一节。进程边界、协议和安全规则写在 [AGENTS.md](AGENTS.md)，界面上的颜色、字号和间距按 [DESIGN.md](DESIGN.md)。
 
 ## 从源码运行
@@ -111,7 +111,7 @@ Check your plan against these before you start; PRs are reviewed against them to
 
 - **Adding a new Agent**: follow [Adding a new Agent](docs/ADDING-AN-AGENT.en.md) step by step.
 - **Interface text and translations**: where text lives, its ICU rules and how to add a language are in [Interface text and translations](docs/I18N.en.md).
-- **Task sources** (systems beyond GitHub and Jira): write a plugin, no changes to Antumi's source needed, see [Task source plugins](docs/PLUGINS.md).
+- **Plugins** (task sources, pages, panels, commands, tools for agents, skill packs and more): develop in your own repository, no changes to Antumi's source needed. [Writing a plugin](docs/PLUGIN-DEVELOPMENT.en.md) goes from a template to the plugin market.
 - **Bug fixes and improvements**: read the relevant section of [Architecture](docs/ARCHITECTURE.md) (Chinese). Process boundaries, protocol and safety rules are in [AGENTS.md](AGENTS.md); colours, type and spacing follow [DESIGN.md](DESIGN.md).
 
 ## Running from source

@@ -1,24 +1,29 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { DefaultTheme, NavigationContainer, StackActions, createNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native'
 import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack'
 import { Platform, useColorScheme } from 'react-native'
 import { setNavigationAdapter, syncNativeRoutes, useNavigation, type RootParamList } from './navigation'
+import { groupOfMember } from './discussion-rows'
+import { useDiscussions } from './discussions'
 import { useTheme } from './theme'
 import { QuotaScreen } from './components/quota'
 import { AgentScreen } from './screens/AgentScreen'
 import { ChatScreen } from './screens/ChatScreen'
 import { ComputersScreen } from './screens/ComputersScreen'
+import { DiscussionScreen } from './screens/DiscussionScreen'
 import { DelegationsScreen } from './screens/DelegationsScreen'
 import { HandoffScreen } from './screens/HandoffScreen'
 import { HomeScreen } from './screens/HomeScreen'
 import { NewScreen } from './screens/NewScreen'
 import { PairScreen } from './screens/PairScreen'
+import { PreviewScreen } from './screens/PreviewScreen'
 import { RoutineScreen } from './screens/RoutineScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { SshKeysScreen } from './screens/SshKeysScreen'
 import { SshPairScreen } from './screens/SshPairScreen'
 import { SshScreen } from './screens/SshScreen'
 import { TaskScreen } from './screens/TaskScreen'
+import { WebSignInScreen } from './screens/WebSignInScreen'
 
 type Props<K extends keyof RootParamList> = NativeStackScreenProps<RootParamList, K>
 
@@ -32,9 +37,22 @@ function PairRoute({ route }: Props<'pair'>) {
   return <PairScreen key={route.key} route={current?.name === 'pair' ? current : { name: 'pair', link: route.params?.link }} />
 }
 
+function WebSignInRoute({ route }: Props<'webSignIn'>) { return <WebSignInScreen link={route.params?.link} /> }
 function RoutineRoute({ route }: Props<'routine'>) { return <RoutineScreen id={route.params.id} /> }
-function ChatRoute({ route }: Props<'chat'>) { return <ChatScreen id={route.params.id} /> }
+// A group chat member's conversation is read in its group, wherever it was opened from; one opened
+// before the phone had heard of the group turns into the group's page as it does.
+function ChatRoute({ route }: Props<'chat'>) {
+  const { id } = route.params
+  const group = useDiscussions((s) => groupOfMember(s.discussions, id))
+  // Kept once known, so a group deleted while open leaves as its own page does.
+  const [held, hold] = useState(group)
+  if (group && group !== held) hold(group)
+  const shown = group ?? held
+  return shown ? <DiscussionScreen id={shown} /> : <ChatScreen id={id} />
+}
+function DiscussionRoute({ route }: Props<'discussion'>) { return <DiscussionScreen id={route.params.id} /> }
 function DelegationsRoute({ route }: Props<'delegations'>) { return <DelegationsScreen id={route.params.id} /> }
+function PreviewRoute({ route }: Props<'preview'>) { return <PreviewScreen {...route.params} /> }
 function AgentRoute({ route }: Props<'agent'>) { return <AgentScreen id={route.params.id} /> }
 function HandoffRoute({ route }: Props<'handoff'>) { return <HandoffScreen id={route.params.id} /> }
 function QuotaRoute({ route }: Props<'quota'>) { return <QuotaScreen target={route.params.target} /> }
@@ -81,11 +99,14 @@ export function NativeNavigator() {
       }}>
         <Stack.Screen name="computers" component={ComputersScreen} />
         <Stack.Screen name="pair" component={PairRoute} />
+        <Stack.Screen name="webSignIn" component={WebSignInRoute} />
         {/* The home screen with the four tabs; tasks, agents and settings for a computer are tabs of it. */}
         <Stack.Screen name="conversations" component={HomeScreen} />
         <Stack.Screen name="routine" component={RoutineRoute} />
         <Stack.Screen name="chat" component={ChatRoute} />
+        <Stack.Screen name="discussion" component={DiscussionRoute} />
         <Stack.Screen name="delegations" component={DelegationsRoute} />
+        <Stack.Screen name="preview" component={PreviewRoute} />
         <Stack.Screen name="agent" component={AgentRoute} />
         <Stack.Screen name="handoff" component={HandoffRoute} />
         <Stack.Screen name="new" component={NewConversationRoute} options={SHEET} />

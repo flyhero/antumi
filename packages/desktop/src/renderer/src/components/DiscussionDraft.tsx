@@ -2,11 +2,14 @@ import { useDiscussionAttachments } from './DiscussionAttachments'
 import { getLanguage, t, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_TEXT, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
-import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionFreeSupported, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionProfilesSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
-import { composerDraft } from '../composer-drafts'
+import { useCore, useDiscussionFormatsSupported, useDiscussionFreeSupported, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionProfilesSupported, useDiscussionRequirementsSupported, useHostKey } from '../core-store'
+import { type DraftCarry, closeConversationDraft, openDiscussionPresets, selectDiscussion, showError, useWindow } from '../window-store'
+import { rememberConfigurationHost } from '../front-host'
+import { composerDraft, newConversationSlot } from '../composer-drafts'
 import { createDiscussion, defaultMemberName, discussionPresetDraftSettings, loadDiscussionPosts, memberAsJoining, memberProfileUnavailable, type DiscussionDraftSettings, type DiscussionMemberDraft } from '../discussions'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
+import { useHostPreferences } from '../host-preferences'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { useShortcutLabel } from '../keyboard-shortcuts'
@@ -19,14 +22,23 @@ import { DiscussionMemberCard } from './DiscussionMemberCard'
 import { DiscussionRoundsPicker } from './DiscussionRoundsPicker'
 import { ChevronDownIcon, CloseIcon, EnterIcon } from './icons'
 import { Popover } from './Popover'
-import { ProjectPicker } from './ProjectPicker'
+import { ProjectPicker, projectNames } from './ProjectPicker'
 import { DiscussionRequirements } from './DiscussionRequirements'
 import { DraftModeSwitch } from './DraftModeSwitch'
 import { availableFormats, chosenFormat, defaultRounds, DISCUSSION_FORMATS, FORMAT_REASON, REASON_OF, recommendFormat, type FormatChoice } from '../discussion-formats'
 import { flowSteps, memberRole } from '../discussion-flow'
 import { useFormatSuggestion } from '../discussion-format-suggestion'
 import { debateStances } from '../discussion-requirements'
+import { hostKeys, perHost } from '../hosts'
+import type { HostKey } from '../../../shared/backend-location'
+import { membersThere, moveProjects } from '../host-change'
+import { hostName } from '../host-links'
+import { createdOn } from '../new-work-host'
+import { ChangedHint, ProjectsHint } from './ChangedHint'
+import { HostPicker } from './HostPicker'
+import { hostsReady } from '../host-ready'
 import { useVoiceInput } from '../voice/use-voice-input'
+import { selectAgain, selectionOf } from '../field-selection'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import './discussion-draft.css'
 
@@ -35,7 +47,7 @@ const PRESET_CHIPS = 3
 
 // What the page holds besides what is written, kept while the app runs so switching to one agent
 // and back finds the members as they were.
-let kept: DiscussionDraftSettings | null = null
+const keptOf = perHost((): { settings: DiscussionDraftSettings | null } => ({ settings: null }))
 
 function membersFor(installed: readonly AgentKind[], carry: DraftCarry | null): DiscussionMemberDraft[] {
   const first = carry?.agent ?? installed[0] ?? 'claude'
@@ -115,6 +127,7 @@ export function applyPresetChoiceToDraft(
 // projects sit above it, and the members and options are in the middle. One begun from another
 // group starts with its members, projects and options, for a topic of its own.
 export function DiscussionDraft({ from, preset = null }: { from: Discussion | null; preset?: DiscussionPreset | null }) {
+  const host = useHostKey()
   const installed = useInstalledAgents()
   const sendKey = useShortcutLabel('send-message')
   const width = usePreferences((p) => p.chatWidth)
@@ -127,12 +140,12 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const profilesSupported = useDiscussionProfilesSupported()
   const modesSupported = useDiscussionMemberModesSupported()
   // From one agent's draft: what was written, its projects, and its agent as the first member.
-  const [carry] = useState(() => useCore.getState().conversationDraftCarry)
-  const requested = useCore((s) => s.conversationDraftProjects)
+  const [carry] = useState(() => useWindow.getState().conversationDraftCarry)
+  const requested = useWindow((s) => s.conversationDraftProjects)
   const [appliedPreset, setAppliedPreset] = useState<DiscussionPreset | null>(() => (from ? null : preset))
   // Going on from what a group chat produced, the format asked for comes along.
   const [settings] = useState<DiscussionDraftSettings>(() => {
-    const base = from ? settingsFrom(from) : preset ? discussionPresetDraftSettings(preset) : kept ?? {
+    const base = carry?.movedGroup ? carry.movedGroup.settings : from ? settingsFrom(from) : preset ? discussionPresetDraftSettings(preset) : keptOf(host).settings ?? {
       choice: 'auto', members: membersFor(installed, providersSupported ? carry : carry && { ...carry, modelProvider: null }), chair: 0, rounds: null, anonymous: false, requirements: DEFAULT_DISCUSSION_REQUIREMENTS
     }
     return carry?.format ? { ...base, choice: carry.format, rounds: null } : base
@@ -153,15 +166,26 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const [requirementsOpen, setRequirementsOpen] = useState(false)
   const closeEditor = useCallback(() => setEditing(null), [])
   const closeRequirements = useCallback(() => setRequirementsOpen(false), [])
-  const [busy, setBusy] = useState(false)
+  const [starting, setBusy] = useState(false)
+  // Being set to another host, which takes what is attached along first.
+  const [moving, setMoving] = useState(false)
+  const busy = starting || moving
+  const moved = carry?.movedGroup
+  // What the change of host is still told of, until each is touched.
+  const [projectsTold, setProjectsTold] = useState(true)
+  const [changed, setChanged] = useState<Readonly<Record<string, string>>>(() => moved?.changed ?? {})
+  const touchMember = (key: string) => setChanged(({ [key]: _touched, ...rest }) => rest)
+  const shown = useRef(false)
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
+  useEffect(() => selectAgain(topicInput.current, moved?.selection), [moved])
   const voice = useVoiceInput({ textarea: topicInput, setText: setTopic, disabled: busy, resetKey: from?.id ?? 'new-discussion' })
-  useEffect(() => { if (!from && !appliedPreset) kept = { choice, members, chair, rounds: roundsPicked, anonymous, requirements } }, [from, appliedPreset, choice, members, chair, roundsPicked, anonymous, requirements])
+  useEffect(() => { if (!from && !appliedPreset) keptOf(host).settings = { choice, members, chair, rounds: roundsPicked, anonymous, requirements } }, [from, appliedPreset, choice, members, chair, roundsPicked, anonymous, requirements, host])
   const formatsSupported = useDiscussionFormatsSupported()
   const freeSupported = useDiscussionFreeSupported()
   const available = availableFormats({ formats: formatsSupported, free: freeSupported })
   // Auto follows what is written: the rule's guess at once, then a member agent's small model's
   // judgement once typing pauses. The format a start runs is what the page shows throughout.
-  const quickModels = usePreferences((p) => p.quickModels)
+  const quickModels = useHostPreferences((p) => p.quickModels)
   const suggestion = useFormatSuggestion(trimmedTopic, members.map((member) => ({ agent: member.agent, ...(quickModels[member.agent] ? { model: quickModels[member.agent] } : {}) })), formatsSupported && choice === 'auto' && !topicTooLong)
   const judged = suggestion.format && available.includes(suggestion.format) ? suggestion.format : null
   const recommended = judged ? { format: judged, reason: REASON_OF[judged] } : recommendFormat(topic, available)
@@ -207,7 +231,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
     setChair(stances.chair)
   }
   // Switching draft type leaves the single chat's attachments in its draft.
-  const [imagesLeft] = useState(() => composerDraft(null).images.length)
+  const [imagesLeft] = useState(() => composerDraft(newConversationSlot(host, hostKeys())).images.length)
   // Names in use more than once would make @ ambiguous. A saved agent's member goes by the agent.
   const joining = members.map((member) => (profilesSupported ? memberAsJoining(member, profiles) : member))
   const blockedModeIndex = modesSupported ? joining.findIndex((member) => discussionModeBlocked(member.agent, member.permissionMode)) : -1
@@ -215,7 +239,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const unavailableNames = profilesSupported ? members.flatMap((member, index) => (memberProfileUnavailable(member, profiles) ? [profiles[member.profileId ?? '']?.name ?? names[index] ?? ''] : [])) : []
   const unavailable = unavailableNames.length > 0
   const clash = names.find((name, index) => names.indexOf(name) !== index)
-  const attachments = useDiscussionAttachments(busy)
+  const attachments = useDiscussionAttachments(busy, undefined, moved?.attachments)
   const canStart = !busy && !voice.active && !topicTooLong && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
     && (trimmedTopic !== '' || attachments.hasAttachments) && members.length >= MIN_DISCUSSION_MEMBERS && !clash && names.every(Boolean) && !unavailable
   const attachTopic = () => {
@@ -227,7 +251,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   }
 
   // Rows settle their modes in the same commit, so each change applies to the latest list.
-  const update = (index: number, next: DiscussionMemberDraft) => setMembers((current) => current.map((each, at) => (at === index ? next : each)))
+  const update = (index: number, next: DiscussionMemberDraft) => { touchMember(next.key); setMembers((current) => current.map((each, at) => (at === index ? next : each))) }
   const add = () => setMembers([...members, { key: crypto.randomUUID(), agent: installed[members.length % Math.max(installed.length, 1)] ?? 'claude', name: null, role: '' }])
   const remove = (index: number) => {
     setEditing(null)
@@ -240,6 +264,30 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
     ...(first?.modelProvider ? { modelProvider: first.modelProvider } : {}),
     model: first?.model ?? null
   })
+  // The page set to another host: its members looked up there, what is attached put there.
+  const setHost = async (next: HostKey) => {
+    if (busy || attachments.waiting) return
+    setMoving(true)
+    try {
+      await hostsReady(next)
+      const [projects, there, attached] = await Promise.all([moveProjects(host, next, projectPaths), membersThere(host, next, members), attachments.moveTo(host, next)])
+      if (!shown.current) return
+      if (!attached) return showError(t('HostChoice.imagesNotMoved', { host: hostName(next) }))
+      const settings = { choice, members: there.members, chair, rounds: roundsPicked, anonymous, requirements }
+      keptOf(next).settings = settings
+      useWindow.setState({
+        conversationDraftHost: next, conversationDraftProjects: null, discussionDraftFrom: null, discussionDraftPreset: null,
+        conversationDraftCarry: {
+          text: topic, projects: projects.paths, agent: null, model: null,
+          movedGroup: { settings, changed: there.changed, projects: projects.missing.length > 0 ? projectNames(host, projects.missing) : null, attachments: attached, selection: selectionOf(topicInput.current) }
+        }
+      })
+    } catch (error) {
+      showError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (shown.current) setMoving(false)
+    }
+  }
   const start = async () => {
     if (!canStart) return
     const blockedMember = members[blockedModeIndex]
@@ -248,7 +296,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
       return
     }
     setBusy(true)
-    const created = await createDiscussion({
+    const created = await createDiscussion(host, {
       topic: trimmedTopic,
       ...attachments.value,
       ...(requirementsSupported ? { requirements: requirements.trim() } : {}),
@@ -270,7 +318,8 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
     })
     setBusy(false)
     if (!created) return
-    kept = null
+    createdOn(host)
+    keptOf(host).settings = null
     void loadDiscussionPosts(created.id)
     selectDiscussion(created.id)
   }
@@ -311,7 +360,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
           onChange={selectPreset}
         />
       )}
-      <button type="button" className="discussion-draft-chip" data-dashed="" disabled={busy} onClick={openDiscussionPresets}>
+      <button type="button" className="discussion-draft-chip" data-dashed="" disabled={busy} onClick={() => { openDiscussionPresets(); rememberConfigurationHost(host) }}>
         {t('DiscussionDraft.managePresets')}
       </button>
     </div>
@@ -389,6 +438,9 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
                     </li>
                   )}
                 </ul>
+                {members.map((member, index) => changed[member.key] !== undefined && <p key={member.key} className="discussion-draft-changed">
+                  {names[index]}<ChangedHint was={changed[member.key] ?? ''} now={[agentLabel(member.agent), member.model].filter(Boolean).join(' · ')} />
+                </p>)}
                 {blockedModeIndex >= 0 && <p className="discussion-draft-error" role="status">
                   {t('DiscussionDraft.memberPermissionBlocked', { name: names[blockedModeIndex] ?? '' })}
                 </p>}
@@ -404,7 +456,9 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
           </div>
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">
-              <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />
+              <HostPicker value={host} onChange={(next) => { if (next) void setHost(next) }} label={t('BackendLocation.title')} upOnly placement="above" disabled={busy || attachments.waiting} />
+              <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={(paths) => { setProjectsTold(false); setProjectPaths(paths) }} locked={busy} />
+              {moved?.projects && projectsTold && <ProjectsHint was={moved.projects} all={projectPaths.length === 0} />}
               <DiscussionRoundsPicker compact format={format} value={rounds} placement="above" disabled={busy} onChange={setRoundsPicked} />
               <button type="button" className="chat-picker" aria-pressed={anonymous} data-tooltip={t('DiscussionDraft.useMemberABWithoutRevealingAgentOr')} disabled={busy} onClick={() => setAnonymous(!anonymous)}>
                 {t(anonymous ? 'DiscussionDraft.anonymousOn' : 'DiscussionDraft.anonymousOff')}

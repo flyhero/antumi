@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Conversation, createRpcClient, type RpcConnection, type SourceInbox } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { InvestigationPreparing } from './InvestigationPreparing'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
 vi.mock('zustand', async (importOriginal) => {
@@ -15,7 +15,7 @@ vi.mock('zustand', async (importOriginal) => {
   } }
 })
 
-beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+beforeEach(() => { testCore.setState(testCore.getInitialState(), true); useWindow.setState(useWindow.getInitialState(), true) })
 
 it('shows the retry schedule and connection state for the matching automatic conversation', () => {
   const client = createRpcClient(() => {})
@@ -34,7 +34,7 @@ it('shows the retry schedule and connection state for the matching automatic con
   }
   const card = (patch: Partial<SourceInbox>) => {
     const inbox: SourceInbox = { provider: 'github', instance: 'default', active: true, items: [item], dismissed: [], refreshedAt: 0, refreshing: false, problem: null, ...patch }
-    useCore.setState({ connection: 'connected', rpc, inboxes: { 'github/default': inbox } })
+    testCore.setState({ connection: 'connected', rpc, inboxes: { 'github/default': inbox } })
     return renderToStaticMarkup(createElement(InvestigationPreparing, { conversation }))
   }
   expect(card({})).toContain('acme/app#42 没拉取到：连不上（插件握手超时）')

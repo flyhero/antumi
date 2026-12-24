@@ -1,5 +1,4 @@
 import { createElement, isValidElement, type ReactElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { BACKDROPS, BACKDROP_LABEL } from '../backdrops'
@@ -9,6 +8,7 @@ import { wallpaperUrl, type WallpaperAsset } from '../../../shared/wallpaper'
 import { canManageWallpaper, clearWallpaper, pickWallpaper, setWallpaperFromDrop } from '../desktop-bridge'
 import { AppearanceSettings } from './AppearanceSettings'
 import { BackdropPicker } from './BackdropPicker'
+import { renderToStaticMarkup } from '../test-host'
 
 const captured = vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })

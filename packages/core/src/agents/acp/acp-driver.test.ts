@@ -425,6 +425,44 @@ describe('ACP agents that run a little off the standard', () => {
     }
   })
 
+  it('pairs a matching formOtherSuffix field titled Other, while leaving unrelated string fields off', () => {
+    const driver = openedWith({ ...plain, formQuestions: true, formOtherSuffix: '_other' })
+    prompt(driver)
+    receive(driver, { id: 77, method: 'elicitation/create', params: { mode: 'form', message: 'Pick one', requestedSchema: { properties: {
+      q1: { type: 'string', title: 'Color', oneOf: [{ const: '1', title: 'Red', description: 'Warm' }] },
+      q1_other: { type: 'string', title: 'Other' },
+      q2: { type: 'string', title: 'Size', oneOf: [{ const: '1', title: 'S' }] },
+      q2_other: { type: 'string', title: 'Notes' }
+    } } } })
+    const asked = items(driver, 'question')[0]!
+    expect(asked.questions).toMatchObject([
+      { id: 'q1', freeTextField: 'q1_other', options: [{ id: '1', label: 'Red', description: 'Warm' }] },
+      { id: 'q2', freeTextField: false }
+    ])
+    expect(driver.respond(asked.requestId, { decision: 'allow', answers: { q1_other: ['Green'], q2: ['1'] } })).toEqual([
+      { jsonrpc: '2.0', id: 77, result: { action: 'accept', content: { q1_other: 'Green', q2: '1' } } }
+    ])
+  })
+
+  it('pairs <title> (other) custom fields from OpenCode-style forms and preserves option descriptions', () => {
+    const driver = openedWith({ ...plain, formQuestions: true, formFieldDescriptions: true, formOtherSuffix: '_custom' })
+    prompt(driver)
+    receive(driver, { id: 78, method: 'elicitation/create', params: { mode: 'form', message: 'Questions', requestedSchema: { properties: {
+      q0: { type: 'string', title: 'Package manager', description: 'Which package manager?', oneOf: [{ const: 'pnpm', title: 'pnpm', description: 'Fast' }] },
+      q0_custom: { type: 'string', title: 'Package manager (other)', description: 'Type your own answer' },
+      q1: { type: 'array', description: 'Which tools?', items: { anyOf: [{ const: 'lint', title: 'Lint', description: 'ESLint' }] } },
+      q1_custom: { type: 'string', title: 'q1 (other)', description: 'Add your own answer' },
+      q2: { type: 'string', title: 'Mode', description: 'Which mode?', oneOf: [{ const: 'a', title: 'A' }] },
+      q2_custom: { type: 'string', title: 'Mode (other)', description: 'Unrelated note' }
+    } } } })
+    const asked = items(driver, 'question')[0]!
+    expect(asked.questions).toEqual([
+      { id: 'q0', header: 'Package manager', question: 'Which package manager?', options: [{ id: 'pnpm', label: 'pnpm', description: 'Fast' }], multiSelect: false, freeTextField: 'q0_custom' },
+      { id: 'q1', header: '', question: 'Which tools?', options: [{ id: 'lint', label: 'Lint', description: 'ESLint' }], multiSelect: true, freeTextField: 'q1_custom' },
+      { id: 'q2', header: 'Mode', question: 'Which mode?', options: [{ id: 'a', label: 'A', description: null }], multiSelect: false, freeTextField: false }
+    ])
+  })
+
   it('opens past a config option of a kind it cannot read, rather than calling the session invalid', () => {
     const driver = openedWith(plain)
     expect(driver.failure()).toBeNull()
@@ -484,7 +522,17 @@ describe('ACP agents that run a little off the standard', () => {
     due(driver)
     receive(driver, { id: 'plain-session', error: { code: -32000, message: 'Authentication required' } })
     expect(driver.failure()).toBe('Plain 未登录，请先在终端里登录后重试')
+    expect(driver.permanentFailure()).toBe(true)
   })
+
+  it('marks an incompatible ACP protocol as a permanent start failure', () => {
+    const driver = new AcpDriver(plain, 'stage', OPTIONS)
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 'nope' } })
+    expect(driver.failure()).toBe('Plain ACP 协议版本不兼容，请升级 CLI')
+    expect(driver.permanentFailure()).toBe(true)
+  })
+
 
   it('names an untitled approval after the call it announced, and shows a subagent’s brief once it streams in', () => {
     const driver = openedWith(plain)

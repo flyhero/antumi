@@ -7,6 +7,7 @@ import type { ChatModel, ProviderEndpoint, ProviderModel } from '@antumi/protoco
 export type ProviderLaunch = {
   providerId: string
   endpoint: ProviderEndpoint
+  codexWebSocket?: boolean
   models: readonly ProviderModel[]
   defaultModel: string
   smallModel: string

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { AGENT_KINDS } from '@antumi/protocol'
+import { adapterOf } from './agents'
 import { chatCommand } from './conversation-command'
 
 describe('chatCommand', () => {
@@ -21,6 +23,16 @@ describe('chatCommand', () => {
     // Asking is passed as default, so a default mode in Claude Code's settings cannot override it.
     expect(chatCommand('claude', 's', false, null, [], { preferred: { permissionMode: 'ask' } }).args).toEqual(expect.arrayContaining(['--permission-mode', 'default']))
     expect(chatCommand('claude', 's', false, null, []).args).not.toContain('--permission-mode')
+  })
+
+  it('leaves the project\'s own configuration out of a run nobody watches', () => {
+    const claude = (skipProjectConfig: boolean) => chatCommand('claude', 's', false, null, [], { skipProjectConfig }).args
+    expect(claude(true)[claude(true).indexOf('--setting-sources') + 1]).toBe('user')
+    expect(claude(false)).not.toContain('--setting-sources')
+    expect(chatCommand('opencode', null, false, null, [], { skipProjectConfig: true }).env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: '1' })
+    expect(chatCommand('opencode', null, false, null, []).env).not.toHaveProperty('OPENCODE_DISABLE_PROJECT_CONFIG')
+    // The others are not started so, nor told they were.
+    expect(AGENT_KINDS.filter((kind) => adapterOf(kind).skipsProjectConfig).sort()).toEqual(['claude', 'codex', 'opencode'])
   })
 
   it('gives each agent the user\'s MCP servers beside Antumi\'s, asking about their tools as for any other', () => {
@@ -68,8 +80,8 @@ describe('chatCommand', () => {
   })
 
   it('gives Cursor each extra project as a workspace root before its ACP server', () => {
-    expect(chatCommand('cursor', null, false, null, ['/code/web', '/code/api']).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/code/api', 'acp'])
-    expect(chatCommand('cursor', null, false, null).args).toEqual(['acp'])
+    expect(chatCommand('cursor', null, false, null, ['/code/web', '/code/api']).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/code/api', '--trust', 'acp'])
+    expect(chatCommand('cursor', null, false, null).args).toEqual(['--trust', 'acp'])
   })
 
   it('lets Claude drive the user\'s Chrome as the setting says, either way, and leaves Codex as it is', () => {
@@ -92,8 +104,8 @@ describe('chatCommand', () => {
     expect(fenced).toEqual(expect.arrayContaining(['--append-system-prompt', expect.stringContaining('/notes/vault')]))
     // Codex hears of it in its config; the root itself goes with each turn.
     expect(chatCommand('codex', null, false, null, [], { knowledgeBase: vault }).args).toEqual(['app-server', '-c', expect.stringMatching(/^developer_instructions=".*\/notes\/vault.*"$/)])
-    expect(chatCommand('cursor', null, false, null, ['/code/web'], { knowledgeBase: vault }).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/notes/vault', 'acp'])
-    expect(chatCommand('cursor', null, false, null, [], { knowledgeBase: { ...vault, write: false } }).args).toEqual(['acp'])
+    expect(chatCommand('cursor', null, false, null, ['/code/web'], { knowledgeBase: vault }).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/notes/vault', '--trust', 'acp'])
+    expect(chatCommand('cursor', null, false, null, [], { knowledgeBase: { ...vault, write: false } }).args).toEqual(['--trust', 'acp'])
     // Without one, nothing changes.
     expect(chatCommand('claude', 's', false, null, []).args).not.toContain('--append-system-prompt')
   })
@@ -143,7 +155,7 @@ describe('chatCommand', () => {
     const skills = { dir: '/antumi/skills/bundles/abc' }
     expect(chatCommand('claude', 's', false, null, [], { skills }).args).toEqual(expect.arrayContaining(['--plugin-dir', '/antumi/skills/bundles/abc']))
     expect(chatCommand('claude', 's', false, null, [], { skills }).args).not.toContain('--add-dir')
-    expect(chatCommand('cursor', null, false, null, ['/code/web'], { skills }).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/antumi/skills/bundles/abc', 'acp'])
+    expect(chatCommand('cursor', null, false, null, ['/code/web'], { skills }).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/antumi/skills/bundles/abc', '--trust', 'acp'])
     expect(chatCommand('codex', null, false, null, [], { skills }).args).toEqual(['app-server'])
     expect(chatCommand('claude', 's', false, null, []).args).not.toContain('--plugin-dir')
   })
@@ -177,7 +189,7 @@ describe('chatCommand', () => {
     expect(lockedCodex).toContain('features.memories=false')
     expect(chatCommand('codex', null, false, null, [], { nativeMemory: 'off', lockdown }).args).toEqual(lockedCodex)
     // An agent whose CLI has no switch for it starts as before.
-    expect(chatCommand('cursor', null, false, null, [], { nativeMemory: 'off' }).args).toEqual(['acp'])
+    expect(chatCommand('cursor', null, false, null, [], { nativeMemory: 'off' }).args).toEqual(['--trust', 'acp'])
   })
 
   it.each(['markdown', 'obsidian'] as const)('passes %s instructions to Claude and Codex without changing folder access', (kind) => {

@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderToStaticMarkup } from '../test-host'
 import { describe, expect, it } from 'vitest'
 import { t } from '../i18n'
 import { ChatSkillCard, saveStep } from './ChatSkillCard'

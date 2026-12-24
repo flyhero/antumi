@@ -23,7 +23,7 @@ function fakeFeishu() {
   const frames: FeishuFrame[] = []
   const sockets = new Set<WebSocket>()
   const png = Buffer.from(pngBytes(8, 8))
-  const state = { limited: 0, staleOnce: false, tokens: 0, mcpStale: false, tenantDenied: false }
+  const state = { limited: 0, staleOnce: false, tokens: 0, mcpStale: false, tenantDenied: false, refused: false, deleteReactionFailed: false }
   const read = (request: IncomingMessage) => new Promise<string>((resolve) => {
     let body = ''
     request.on('data', (chunk) => { body += String(chunk) })
@@ -64,7 +64,14 @@ function fakeFeishu() {
       }
       if (path.startsWith('/open-apis/drive/v1/permissions/')) return json({ code: 0, data: { member: { member_type: 'openid' } } })
       if (path.startsWith('/open-apis/im/v1/messages')) {
+        if (state.refused) return json({ code: 230001, msg: 'sensitive server text' }, 400)
         if (state.limited > 0) { state.limited -= 1; return json({ code: 230020, msg: 'frequency limit' }, 400, { 'x-ogw-ratelimit-reset': '2' }) }
+        if (request.method === 'DELETE' && path.includes('/reactions/')) {
+          return state.deleteReactionFailed ? json({ code: 231003, msg: 'delete failed' }, 400) : json({ code: 0, data: {} })
+        }
+        if (request.method === 'POST' && path.endsWith('/reactions')) {
+          return json({ code: 0, data: { reaction_id: `rx_${calls.length}` } })
+        }
         return json({ code: 0, data: { message_id: `om_sent${calls.length}` } })
       }
       return json({ code: 404, msg: 'unknown' })
@@ -242,6 +249,30 @@ describe('the Feishu connector', () => {
     ])
   })
 
+  it('replaces the previous status reaction on done or failed, even if deleting the old one fails', async () => {
+    const first = await connector.deliver(delivery({ op: 'react', target: 'om_r1', text: null, emoji: 'eyes' }))
+    expect(first).toMatchObject({ ok: true })
+    expect(first.platformId).toMatch(/^rx_/)
+
+    const second = await connector.deliver(delivery({ op: 'react', target: 'om_r1', text: null, emoji: 'done', replaces: { emoji: 'eyes', id: first.platformId } }))
+    expect(second).toMatchObject({ ok: true })
+    expect(feishu.sentMessages().map(({ method, path, body }) => ({ method, path, body }))).toEqual([
+      { method: 'POST', path: '/open-apis/im/v1/messages/om_r1/reactions', body: { reaction_type: { emoji_type: 'OnIt' } } },
+      { method: 'POST', path: '/open-apis/im/v1/messages/om_r1/reactions', body: { reaction_type: { emoji_type: 'DONE' } } },
+      { method: 'DELETE', path: `/open-apis/im/v1/messages/om_r1/reactions/${first.platformId}`, body: {} }
+    ])
+
+    const third = await connector.deliver(delivery({ op: 'react', target: 'om_r2', text: null, emoji: 'eyes' }))
+    feishu.state.deleteReactionFailed = true
+    const fourth = await connector.deliver(delivery({ op: 'react', target: 'om_r2', text: null, emoji: 'failed', replaces: { emoji: 'eyes', id: third.platformId } }))
+    expect(third.ok).toBe(true)
+    expect(fourth.ok).toBe(true)
+    expect(feishu.sentMessages().slice(-2).map(({ method, path, body }) => ({ method, path, body }))).toEqual([
+      { method: 'POST', path: '/open-apis/im/v1/messages/om_r2/reactions', body: { reaction_type: { emoji_type: 'CrossMark' } } },
+      { method: 'DELETE', path: `/open-apis/im/v1/messages/om_r2/reactions/${third.platformId}`, body: {} }
+    ])
+  })
+
   it('puts a user core names in a paragraph of its own before the text', async () => {
     expect(await connector.deliver(delivery({ thread: 'om_1', text: '已完成', mention: 'ou_asker' }))).toMatchObject({ ok: true })
     expect(feishu.sentMessages().at(-1)?.body).toMatchObject({ content: JSON.stringify({ zh_cn: { content: [[{ tag: 'at', user_id: 'ou_asker' }], [{ tag: 'md', text: '已完成' }]] } }) })
@@ -296,6 +327,17 @@ describe('the Feishu connector', () => {
   it('lets a user open a document the bot made, as the bot and with no notice', async () => {
     expect(await connector.grant?.({ channelId: CHANNEL, token: 'doxA', docType: 'docx', user: 'ou_1', perm: 'edit' })).toEqual({ ok: true, error: null })
     expect(feishu.calls.at(-1)).toMatchObject({ method: 'POST', path: '/open-apis/drive/v1/permissions/doxA/members?type=docx&need_notification=false', token: 't-1', body: { member_type: 'openid', member_id: 'ou_1', perm: 'edit', type: 'user' } })
+  })
+
+  it('logs only numeric details when Feishu refuses a delivery', async () => {
+    feishu.state.refused = true
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await connector.deliver(delivery({ text: 'private message' }))).toMatchObject({ failure: 'permanent', error: 'channel-delivery-refused' })
+      expect(log).toHaveBeenCalledWith('[channel-feishu] delivery refused (http=400, code=230001, op=post)')
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private message')
+      expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive server text')
+    } finally { log.mockRestore() }
   })
 
   it('waits as long as Feishu says when told to slow down', async () => {

@@ -1,11 +1,12 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Conversation, createRpcClient, type RpcConnection, type SourceInbox, type SourceIssue } from '@antumi/protocol'
-import { openConversationDraft, useCore } from '../core-store'
+import { openConversationDraft } from '../core-store'
+import { useWindow } from '../window-store'
 import { setInboxTypeFilter } from '../source-inboxes'
 import { SourceInboxView } from './SourceInboxView'
+import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
 vi.mock('zustand', async (importOriginal) => {
@@ -28,7 +29,7 @@ const inbox = (items: SourceIssue[]): SourceInbox => ({
 function connect(features: string[]): void {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({
+  testCore.setState({
     connection: 'connected', rpc,
     sources: [{ provider: 'github', name: 'GitHub', settings: [], instances: [{ instance: 'default', enabled: true, settings: {}, credential: { configured: true, source: 'store', account: null } }] }],
     inboxes: { 'github/default': inbox([issue('1'), issue('2', { conversationId })]) }
@@ -37,7 +38,7 @@ function connect(features: string[]): void {
 
 const render = () => renderToStaticMarkup(createElement(SourceInboxView))
 const row = (html: string, key: string) => html.split('<li class="inbox-row"').find((part) => part.includes(`>${key}</a>`)) ?? ''
-beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+beforeEach(() => { testCore.setState(testCore.getInitialState(), true); useWindow.setState(useWindow.getInitialState(), true) })
 
 describe('source inbox', () => {
   it('offers inline viewing only with a compatible core and preserves original links', () => {
@@ -51,24 +52,24 @@ describe('source inbox', () => {
   })
   it('offers source installation only when no provider is installed and the core supports plugins', () => {
     connect(['plugins'])
-    useCore.setState({ sources: [], inboxes: {} })
+    testCore.setState({ sources: [], inboxes: {} })
     expect(render()).toContain('>安装插件</button>')
     expect(render()).toContain('设置 → 插件')
 
     connect(['plugins'])
-    useCore.setState({ inboxes: {} })
+    testCore.setState({ inboxes: {} })
     expect(render()).toContain('>去设置</button>')
     expect(render()).not.toContain('>安装插件</button>')
 
     connect([])
-    useCore.setState({ sources: [], inboxes: {} })
+    testCore.setState({ sources: [], inboxes: {} })
     expect(render()).toContain('>去设置</button>')
     expect(render()).not.toContain('>安装插件</button>')
   })
 
   it('offers to look into an issue, and once one is, the conversation instead', () => {
     connect(['source-investigate'])
-    useCore.setState({ conversations: { [conversationId]: Conversation.parse({ id: conversationId, title: 'Bug 2', titleLocked: true, agent: 'claude', workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }) } })
+    testCore.setState({ conversations: { [conversationId]: Conversation.parse({ id: conversationId, title: 'Bug 2', titleLocked: true, agent: 'claude', workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }) } })
     const html = render()
     expect(row(html, '1')).toContain('>会话分析</button>')
     expect(row(html, '1')).not.toContain('分析中')
@@ -85,7 +86,7 @@ describe('source inbox', () => {
       createdAt: 0, updatedAt: 0, startedAt: 0, canRetry: false,
       fix: { taskId: null, state: 'skipped', urls: [], message: '事项不再独归你，或事项已完成' }
     } })
-    useCore.setState({ inboxes: { 'github/default': inbox([item, issue('2')]) } })
+    testCore.setState({ inboxes: { 'github/default': inbox([item, issue('2')]) } })
 
     const html = render()
     expect(row(html, '1')).toMatch(/>Bug 1<\/button><div class="inbox-row-automation">.*分析完成.*没有新建任务.*事项不再独归你，或事项已完成/)
@@ -102,7 +103,7 @@ describe('source inbox', () => {
     const execution = issue('2', { autoInvestigation: { ...run, key: '2', status: 'completed', reason: null, message: null,
       fix: { taskId: null, state: 'waiting-user', urls: [], message: '事项已改派给 QA', stop: { cause: 'reassigned', assignee: 'QA', at: 1 } } } })
     const asked = issue('3', { autoInvestigation: { ...run, key: '3', status: 'waiting-user', reason: 'user-input', message: null } })
-    useCore.setState({ inboxes: { 'github/default': inbox([analysis, execution, asked]) } })
+    testCore.setState({ inboxes: { 'github/default': inbox([analysis, execution, asked]) } })
 
     const html = render()
     expect(row(html, '1')).toMatch(/class="source-run-stop".*事项已被完成或关闭，自动处理已停下.*>继续<\/button>/)
@@ -120,7 +121,7 @@ describe('source inbox', () => {
     const analysis = issue('1', { autoInvestigation: { ...run, status: 'waiting-user', reason: 'tracker-reply', message: '已在事项上提问，等 PM 回复', question } })
     const execution = issue('2', { autoInvestigation: { ...run, key: '2', status: 'completed', reason: null, message: null,
       fix: { taskId: null, state: 'waiting-user', urls: [], message: '已在事项上提问，等 PM 回复', question: { ...question, mentions: [], unattributed: true } } } })
-    useCore.setState({ inboxes: { 'github/default': inbox([analysis, execution]) } })
+    testCore.setState({ inboxes: { 'github/default': inbox([analysis, execution]) } })
 
     const html = render()
     expect(row(html, '1')).toMatch(/>等回复<.*class="source-question".*已在事项上提问，等 PM 回复.*href="https:\/\/github.com\/acme\/app\/issues\/1#issuecomment-9".*查看提问/)
@@ -139,26 +140,26 @@ describe('source inbox', () => {
 
   it('opens the new-conversation page on the issue, with the projects asked for', () => {
     const picked = { provider: 'github', instance: 'default', key: '1', title: 'Bug 1', url: 'https://github.com/acme/app/issues/1', source: 'GitHub' }
-    openConversationDraft(['/code/app'], picked)
-    expect(useCore.getState()).toMatchObject({ conversationDraft: true, section: 'conversations', conversationDraftIssue: picked, conversationDraftProjects: { paths: ['/code/app'] } })
-    openConversationDraft()
-    expect(useCore.getState().conversationDraftIssue).toBeNull()
+    openConversationDraft(TEST_HOST, ['/code/app'], picked)
+    expect(useWindow.getState()).toMatchObject({ conversationDraft: true, section: 'conversations', conversationDraftIssue: picked, conversationDraftProjects: { paths: ['/code/app'] } })
+    openConversationDraft(TEST_HOST)
+    expect(useWindow.getState().conversationDraftIssue).toBeNull()
   })
 
   it('narrows the list to one type once an inbox holds two, falling back when that type is gone', () => {
     connect(['source-issue-preview'])
     expect(render()).not.toContain('inbox-type-filter')
-    useCore.setState({ inboxes: { 'github/default': inbox([issue('1'), issue('2', { type: 'Pull request' }), issue('3')]) } })
+    testCore.setState({ inboxes: { 'github/default': inbox([issue('1'), issue('2', { type: 'Pull request' }), issue('3')]) } })
     expect(render()).toMatch(/aria-checked="true">全部<span class="count">3<\/span>/)
-    setInboxTypeFilter('github/default', 'Pull request')
+    setInboxTypeFilter(TEST_HOST, 'github/default', 'Pull request')
     let html = render()
     expect(html).toMatch(/aria-checked="true">Pull request<span class="count">1<\/span>/)
     expect(row(html, '2')).not.toBe('')
     expect(row(html, '1')).toBe('')
-    useCore.setState({ inboxes: { 'github/default': inbox([issue('1'), issue('3'), issue('4', { type: 'Bug' })]) } })
+    testCore.setState({ inboxes: { 'github/default': inbox([issue('1'), issue('3'), issue('4', { type: 'Bug' })]) } })
     html = render()
     expect(row(html, '1')).not.toBe('')
     expect(html).toMatch(/aria-checked="true">全部/)
-    setInboxTypeFilter('github/default', null)
+    setInboxTypeFilter(TEST_HOST, 'github/default', null)
   })
 })

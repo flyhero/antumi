@@ -3,7 +3,7 @@ import { holdsSquadResult } from '../attention'
 import { askConfirm } from '../confirm-dialog'
 import { useState } from 'react'
 import { ChatPermissionMode, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { perform, useCore, usePerform, useHostKey } from '../core-store'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, useProviderCatalogState, type ModelChoice } from '../agent-models'
 import { rememberSquadMode, squadModeLabel } from '../squads'
 import { clockText, memberProgress, membersOffMode, orderedWorks, workHeadline, type MemberProgress, type MemberState } from '../squad-progress'
@@ -16,6 +16,7 @@ import { ChatPicker } from './ChatPicker'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon } from './icons'
 import { Spinner } from './Spinner'
+import { hostOf } from '../hosts'
 
 // Ended work the panel shows before the rest folds away.
 const RECENT_ENDED = 3
@@ -47,6 +48,7 @@ function StateMark({ state, since, now }: { state: MemberState | SquadWork['stat
 }
 
 function MemberModel({ runId, progress }: { runId: string; progress: MemberProgress }) {
+  const perform = usePerform()
   const { member, leader, state } = progress
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -104,6 +106,7 @@ function MemberRow({ progress, modelRunId, now, onConversation }: { progress: Me
 }
 
 function WorkRow({ run, work, live, now, held, onConversation }: { run: SquadRun; held: boolean; work: SquadWork; live: boolean; now: number; onConversation(id: string): void }) {
+  const perform = usePerform()
   const [open, setOpen] = useState(false)
   const member = run.squad.members.find((each) => each.id === work.memberId)
   const retried = run.works.some((each) => each.retryOf === work.id)
@@ -150,10 +153,12 @@ function WorkRow({ run, work, live, now, held, onConversation }: { run: SquadRun
 // The team's development permissions, switched while it runs: for its develop work under way and
 // to come, and remembered as the team's for its next start.
 function RunMode({ run }: { run: SquadRun }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const modes = squadModes(run.squad, run.allowBypass)
   const switchTo = async (mode: ChatPermissionMode) => {
     if (!await perform((rpc) => rpc.call('squads.setPermissionMode', { id: run.id, permissionMode: mode }))) return
-    rememberSquadMode(run.squad.id, mode)
+    rememberSquadMode(host, run.squad.id, mode)
   }
   return <ChatPicker label={t('SquadLaunchDialog.developmentPermissions')} value={run.permissionMode} placeholder={squadModeLabel(run.permissionMode)} tone={modeTone(run.permissionMode)} align="end" placement="below"
     options={modes.map((mode) => ({ value: mode, label: squadModeLabel(mode) }))}
@@ -161,11 +166,13 @@ function RunMode({ run }: { run: SquadRun }) {
 }
 
 export async function grantBypass(run: SquadRun) {
+  const host = hostOf(run.taskId)
   if (!run.canGrantBypass || !await askConfirm({ message: t('SquadWorkPanel.confirmGrant', { name: run.squad.name }), confirm: t('ChatPlan.allowEverything') })) return
-  await perform((rpc) => rpc.call('squads.grantBypass', { id: run.id }))
+  await perform(host, (rpc) => rpc.call('squads.grantBypass', { id: run.id }))
 }
 
 function RunSection({ run, current, now, onConversation }: { run: SquadRun; current: boolean; now: number; onConversation(id: string): void }) {
+  const perform = usePerform()
   const conversations = useCore((state) => state.conversations)
   const memberModels = useCore((state) => state.rpc?.features.includes('squad-member-model-switch'))
   // Each developer works in its own mode where core has them, changed in the team's settings.

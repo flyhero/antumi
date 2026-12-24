@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import { BridgeAdmission, type BridgeRecord, type BridgeState } from './bridge-admission'
 import { BridgeLink, type BridgeLinkState } from './bridge-link'
-import { signPass } from './bridge-pass'
-import { BRIDGE_VERSION_HEADER, base64url, bridgeKeyId, bridgePhoneUrl, type BridgeControl } from './bridge-protocol'
+import { BRIDGE_CLOSE, BRIDGE_VERSION_HEADER, bridgeKeyId, bridgePhoneUrl, type BridgeControl } from './bridge-protocol'
 import { BridgeServer } from './bridge-server'
+import { FakeBridge } from './fake-bridge'
 import { bridgeIdentity, bridgeInvitation } from './fake-bridge-computer'
 import { until } from './fake-connection'
 import { bridgePublicKey, newBridgeKey } from './mobile-bridge'
@@ -240,20 +240,30 @@ describe('the link to the bridge', () => {
   })
 
   describe('to a node', () => {
-    const issuer = bridgeIdentity()
-    const passFor = (who: { key: string }, hours = 48, at = Date.now()) => signPass({
-      key: base64url(bridgePublicKey(who.key)), name: 'u-abcdef', iat: Math.floor(at / 1000), exp: Math.floor(at / 1000) + hours * 3600
-    }, issuer.privateKey)
-    const node = (mode: 'open' | 'token' = 'token') => bridge({ config: { mode, issuers: [{ key: issuer.key }] } })
+    const node = async (refuse?: Parameters<typeof FakeBridge.start>[0]) => {
+      const fake = await FakeBridge.start(refuse)
+      stops.push(() => fake.stop())
+      return fake
+    }
 
-    it('comes in with its pass alone and carries a phone, arming no offline alert', async () => {
-      const { address, admission } = await node()
+    it('shows its pass alone, and hears no grant from it', async () => {
+      const fake = await node()
       const who = identity()
-      const { states } = link(address, who, undefined, passFor(who))
-      const ready = await connected(states)
-      expect(ready).toEqual({ state: 'connected', error: null })
-      expect(admission.state().records[who.id]).toMatchObject({ source: 'pass', issuer: issuer.key })
-      expect(admission.state().records[who.id]?.hash).toBeUndefined()
+      const { states, grants } = link(fake.address, who, 'an.invitation', 'a.pass', 'Shared_code-0123456789')
+      expect(await connected(states)).toEqual({ state: 'connected', error: null })
+      expect(fake.hellos).toEqual([{ type: 'hello', key: expect.any(String), signature: expect.any(String), pass: 'a.pass' }])
+      fake.send(who.id, { type: 'grant', nodes: [] })
+      fake.send(who.id, { type: 'drain' })
+      await until(() => (states.at(-1)?.draining ? true : undefined))
+      expect(grants).toEqual([])
+    })
+
+    it('carries a phone, arming no offline alert', async () => {
+      // An open bridge lets the computer in whatever its pass.
+      const { address } = await bridge()
+      const who = identity()
+      const { states } = link(address, who, undefined, 'a.pass')
+      expect(await connected(states)).toEqual({ state: 'connected', error: null })
       const { socket, received } = phone(bridgePhoneUrl(address, who.id))
       socket.on('open', () => socket.send('hi'))
       await until(() => received[0])
@@ -261,49 +271,48 @@ describe('the link to the bridge', () => {
     })
 
     it('renews its pass on the open socket, without reconnecting', async () => {
-      const { address, admission } = await node()
-      const who = identity()
-      const { link: live, states } = link(address, who, undefined, passFor(who, 1))
+      const fake = await node()
+      const { link: live, states } = link(fake.address, identity(), undefined, 'first.pass')
       await connected(states)
-      const before = admission.state().records[who.id]?.passExp ?? 0
-      live.setPass(passFor(who, 3))
-      await until(() => ((admission.state().records[who.id]?.passExp ?? 0) > before ? true : undefined))
+      live.setPass('second.pass')
+      await until(() => fake.passes[1])
+      expect(fake.passes).toEqual(['first.pass', 'second.pass'])
       expect(states.map((state) => state.state)).toEqual(['connecting', 'connected'])
     })
 
     it('waits for a new pass once the node finds its own expired, and comes back with it', async () => {
-      const { address } = await node()
-      const who = identity()
-      const { link: live, states } = link(address, who, undefined, passFor(who, 1, Date.now() - 2 * 3_600_000))
+      const fake = await node((pass) => (pass === 'old.pass' ? BRIDGE_CLOSE.passExpired : undefined))
+      const { link: live, states } = link(fake.address, identity(), undefined, 'old.pass')
       expect((await failed(states)).error).toBe('pass-expired')
       await new Promise((resolve) => setTimeout(resolve, 1_300))
       expect(states.map((state) => state.state)).toEqual(['connecting', 'failed'])
       expect(live.awaitingPass).toBe(true)
-      live.setPass(passFor(who))
+      live.setPass('new.pass')
       expect(await connected(states)).toMatchObject({ state: 'connected' })
     })
 
     it('stops for good once the node removes it, a new pass or not', async () => {
-      const { address, server } = await node()
+      const fake = await node()
       const who = identity()
-      const { link: live, states } = link(address, who, undefined, passFor(who))
+      const { link: live, states } = link(fake.address, who, undefined, 'first.pass')
       await connected(states)
-      server.remove(who.id)
+      fake.close(who.id, BRIDGE_CLOSE.removed)
       expect((await failed(states)).error).toBe('removed')
-      live.setPass(passFor(who, 24))
+      live.setPass('second.pass')
       await staysDown(states, live)
     })
+  })
 
-    it('hears its grant from the home bridge, and a node hands on none', async () => {
-      const home = await bridge()
-      const who = identity()
-      const { states, grants } = link(home.address, who)
-      await connected(states)
-      const exp = Date.now() + 3_600_000
-      home.server.grant(who.id, { pass: 'p.q', exp, nodes: [{ address: 'node.example.com:7830', name: 'Tokyo' }] })
-      expect(await until(() => grants[0])).toEqual({ type: 'grant', pass: 'p.q', exp, nodes: [{ address: 'node.example.com:7830', name: 'Tokyo' }] })
-      home.server.clearGrant(who.id)
-      expect(await until(() => grants[1])).toEqual({ type: 'grant', nodes: [] })
-    })
+  it('hears its grant from the home bridge', async () => {
+    const home = await FakeBridge.start()
+    stops.push(() => home.stop())
+    const who = identity()
+    const { states, grants } = link(home.address, who)
+    await connected(states)
+    const grant = { type: 'grant' as const, pass: 'p.q', exp: Date.now() + 3_600_000, nodes: [{ address: 'node.example.com:7830', name: 'Tokyo' }] }
+    home.send(who.id, grant)
+    expect(await until(() => grants[0])).toEqual(grant)
+    home.send(who.id, { type: 'grant', nodes: [] })
+    expect(await until(() => grants[1])).toEqual({ type: 'grant', nodes: [] })
   })
 })

@@ -1,4 +1,4 @@
-import { isPluginHostMethod, MAX_PLUGIN_HOST_IN_FLIGHT, MAX_PLUGIN_HOST_PER_CALL, pluginHostSchemas, type PluginHostAnswer, type PluginHostMethod, type PluginHostParams, type PluginHostResult } from '../../protocol/src/plugin-host.js'
+import { isPluginHostMethod, MAX_PLUGIN_HOST_IN_FLIGHT, MAX_PLUGIN_HOST_PER_CALL, PLUGIN_HOST_UNSAID_METHODS, pluginHostSchemas, type PluginHostAnswer, type PluginHostMethod, type PluginHostParams, type PluginHostResult } from '../../protocol/src/plugin-host.js'
 import type { z } from 'zod'
 
 // A refusal or failure core answered a host call with. code is one of PLUGIN_HOST_ERRORS, or one
@@ -10,11 +10,14 @@ export class PluginHostError extends Error {
   }
 }
 
-type Json = Exclude<PluginHostResult<'storage.get'>['value'], undefined>
+export type Json = Exclude<PluginHostResult<'storage.get'>['value'], undefined>
 // Calling back into Antumi during a call. Methods and their types are the protocol's table
 // (pluginHostMethods), so a method added there needs nothing here.
 export type PluginHostClient = {
   call<M extends PluginHostMethod>(method: M, params: PluginHostParams<M>): Promise<PluginHostResult<M>>
+  // Whether this Antumi has the method, without calling it. The scope the method needs is another
+  // matter: declared in the manifest, and granted by the user's installing the plugin.
+  has(method: PluginHostMethod): boolean
   // The plugin's own key-value data (storage.*).
   readonly storage: {
     get(key: string): Promise<Json | undefined>
@@ -29,7 +32,8 @@ type HostAnswer = z.output<typeof PluginHostAnswer>
 
 // One operation's host calls. Beyond the calls core takes at once they wait their turn here, so a
 // plugin awaiting many at once does not break the protocol; past the limit of one call they fail.
-export function hostChannel(options: { supported: boolean; signal: AbortSignal; send(message: { type: 'host'; id: string; method: string; params: unknown }): void }) {
+// methods: what core said it has.
+export function hostChannel(options: { supported: boolean; methods?: readonly string[]; signal: AbortSignal; send(message: { type: 'host'; id: string; method: string; params: unknown }): void }) {
   const pending = new Map<string, Waiting & { method: string }>()
   const queued: (() => void)[] = []
   let sent = 0
@@ -62,8 +66,10 @@ export function hostChannel(options: { supported: boolean; signal: AbortSignal; 
   const next = () => { if (pending.size < MAX_PLUGIN_HOST_IN_FLIGHT) queued.shift()?.() }
   function call<M extends PluginHostMethod>(method: M, params: PluginHostParams<M>): Promise<PluginHostResult<M>>
   function call(method: string, params: unknown): Promise<unknown> { return start(method, params) }
+  const methods = new Set<string>(options.supported ? options.methods ?? PLUGIN_HOST_UNSAID_METHODS : [])
   const client: PluginHostClient = {
     call,
+    has: (method) => methods.has(method),
     storage: {
       get: async (key) => (await call('storage.get', { key })).value,
       set: async (key, value) => { await call('storage.set', { key, value }) },

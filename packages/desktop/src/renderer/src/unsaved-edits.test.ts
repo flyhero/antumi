@@ -1,7 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { saveTaskText, startUnsavedEditRetries, unsavedTaskText } from './unsaved-edits'
+import { TEST_HOST, testCore } from './test-host'
 
 type Sent = { id: number; method: string; params: { id: string; title?: string; details?: string } }
 
@@ -27,16 +28,16 @@ function fakeCore() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('unsaved task edits', () => {
-  beforeAll(() => startUnsavedEditRetries())
-  beforeEach(() => useCore.setState({ rpc: null, error: null }))
+  beforeAll(() => startUnsavedEditRetries(TEST_HOST))
+  beforeEach(() => { testCore.setState({ rpc: null }); useWindow.setState({ error: null }) })
 
   it('keeps an edit made while core is away and sends it once core is back', async () => {
-    saveTaskText('t1', 'details', 'offline draft')
+    saveTaskText(TEST_HOST, 't1', 'details', 'offline draft')
     await settle()
     expect(unsavedTaskText('t1', 'details')).toBe('offline draft')
 
     const core = fakeCore()
-    useCore.setState({ rpc: core.connection })
+    testCore.setState({ rpc: core.connection })
     await settle()
     const [request] = core.sentFor('t1')
     expect(request).toMatchObject({ method: 'tasks.update', params: { id: 't1', details: 'offline draft' } })
@@ -47,8 +48,8 @@ describe('unsaved task edits', () => {
 
   it('keeps an edit whose request dies with the connection', async () => {
     const core = fakeCore()
-    useCore.setState({ rpc: core.connection })
-    saveTaskText('t2', 'title', 'renamed')
+    testCore.setState({ rpc: core.connection })
+    saveTaskText(TEST_HOST, 't2', 'title', 'renamed')
     core.connection.failAll(new Error('connection closed'))
     await settle()
     expect(unsavedTaskText('t2', 'title')).toBe('renamed')
@@ -56,9 +57,9 @@ describe('unsaved task edits', () => {
 
   it('sends the latest text again when typing went on during a save', async () => {
     const core = fakeCore()
-    useCore.setState({ rpc: core.connection })
-    saveTaskText('t3', 'details', 'a')
-    saveTaskText('t3', 'details', 'ab')
+    testCore.setState({ rpc: core.connection })
+    saveTaskText(TEST_HOST, 't3', 'details', 'a')
+    saveTaskText(TEST_HOST, 't3', 'details', 'ab')
     core.ok(core.sentFor('t3')[0]!)
     await settle()
     expect(core.sentFor('t3').map((request) => request.params.details)).toEqual(['a', 'ab'])
@@ -69,17 +70,17 @@ describe('unsaved task edits', () => {
 
   it('drops an edit core refuses, quietly when the task is gone', async () => {
     const core = fakeCore()
-    useCore.setState({ rpc: core.connection })
-    saveTaskText('gone', 'details', 'x')
+    testCore.setState({ rpc: core.connection })
+    saveTaskText(TEST_HOST, 'gone', 'details', 'x')
     core.refuse(core.sentFor('gone')[0]!, 'task-not-found')
     await settle()
     expect(unsavedTaskText('gone', 'details')).toBeUndefined()
-    expect(useCore.getState().error).toBeNull()
+    expect(useWindow.getState().error).toBeNull()
 
-    saveTaskText('t4', 'title', 'y')
+    saveTaskText(TEST_HOST, 't4', 'title', 'y')
     core.refuse(core.sentFor('t4')[0]!, 'invalid-params')
     await settle()
     expect(unsavedTaskText('t4', 'title')).toBeUndefined()
-    expect(useCore.getState().error).toContain('没能保存')
+    expect(useWindow.getState().error).toContain('没能保存')
   })
 })

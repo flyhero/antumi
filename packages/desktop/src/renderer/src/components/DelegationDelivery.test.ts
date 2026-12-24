@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { Conversation } from '@antumi/protocol'
 import { DelegationDeliveryWaiting, DelegationDeliveryWaitingNote, waitingWritersText } from './DelegationDelivery'
+import { renderToStaticMarkup, TEST_HOST } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -30,7 +30,7 @@ function makeConversation(patch: Partial<Conversation> = {}): Conversation {
 
 describe('DelegationDelivery waiting state', () => {
   it('formats overlapping project names and nested directories concisely with full paths for tooltip', () => {
-    const text = waitingWritersText(
+    const text = waitingWritersText(TEST_HOST, 
       [{ name: 'Developer', roots: ['/work/project-b', '/work/project-b/src'] }],
       ['/work/project-a', '/work/project-b']
     )

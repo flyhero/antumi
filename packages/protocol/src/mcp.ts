@@ -14,13 +14,14 @@ export const McpServerName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).refi
 export type McpServerName = z.infer<typeof McpServerName>
 
 export const McpEnvKey = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
-export const McpHeaderName = z.string().regex(/^[A-Za-z0-9-]{1,128}$/)
+export const McpHeaderName = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
 
 // Environment values and headers carry the tokens a server signs in with, so all of them are kept
 // as secrets: a client sees which keys are set, never what they are set to.
 export const McpTransport = z.discriminatedUnion('type', [
   z.object({ type: z.literal('stdio'), command: z.string().min(1).max(4096), args: z.array(z.string().max(4096)).max(64), cwd: z.string().max(4096).nullable(), envKeys: z.array(McpEnvKey).max(64) }),
-  z.object({ type: z.literal('http'), url: z.string().url().max(2048), headerKeys: z.array(McpHeaderName).max(64) })
+  // clientId: the client a sign-in goes as where the authorization server has no registration of its own (docs/ARCHITECTURE.md, MCP).
+  z.object({ type: z.literal('http'), url: z.string().url().max(2048), headerKeys: z.array(McpHeaderName).max(64), clientId: z.string().max(2048).nullable().optional() })
 ])
 export type McpTransport = z.infer<typeof McpTransport>
 
@@ -33,7 +34,9 @@ export const McpServer = z.object({
   createdAt: z.number(),
   updatedAt: z.number(),
   // The plugin this server came from, which keeps it read-only but for enabled and agents; absent, the user's own.
-  pluginId: z.string().max(200).optional()
+  pluginId: z.string().max(200).optional(),
+  // Set by core on a remote server the user has signed in to (mcpServers.signIn); absent otherwise.
+  signedIn: z.boolean().optional()
 })
 export type McpServer = z.infer<typeof McpServer>
 
@@ -44,7 +47,7 @@ export type McpSecretInput = z.infer<typeof McpSecretInput>
 
 export const McpTransportInput = z.discriminatedUnion('type', [
   z.object({ type: z.literal('stdio'), command: z.string().trim().min(1).max(4096), args: z.array(z.string().max(4096)).max(64), cwd: z.string().trim().max(4096).nullable(), env: z.array(McpSecretInput.extend({ key: McpEnvKey })).max(64) }),
-  z.object({ type: z.literal('http'), url: z.string().trim().url().max(2048), headers: z.array(McpSecretInput.extend({ key: McpHeaderName })).max(64) })
+  z.object({ type: z.literal('http'), url: z.string().trim().url().max(2048), headers: z.array(McpSecretInput.extend({ key: McpHeaderName })).max(64), clientId: z.string().trim().max(2048).nullable().optional() })
 ])
 export type McpTransportInput = z.infer<typeof McpTransportInput>
 
@@ -59,13 +62,15 @@ export const McpServerInput = z.object({
 export type McpServerInput = z.infer<typeof McpServerInput>
 
 // What connecting to a server found: its tools, or why it could not be reached, and what the
-// command printed on stderr either way.
+// command printed on stderr either way. signInRequired: a remote server refused the request for want
+// of a sign-in (mcpServers.signIn).
 export const McpProbe = z.object({
   ok: z.boolean(),
   tools: z.array(z.object({ name: z.string(), description: z.string() })),
   error: z.string().nullable(),
   stderr: z.string().nullable(),
-  at: z.number()
+  at: z.number(),
+  signInRequired: z.boolean().optional()
 })
 export type McpProbe = z.infer<typeof McpProbe>
 
@@ -73,11 +78,17 @@ export type McpProbe = z.infer<typeof McpProbe>
 // the name Antumi would give it, and, where it cannot, why not. Its secret values stay where they
 // are until it is imported, which core reads again.
 export const McpImportSource = AgentKind
+// What that configuration holds, for showing only: McpTransport's limits are on what Antumi keeps,
+// and here one entry past them would fail the whole list.
+const McpImportTransport = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('stdio'), command: z.string(), args: z.array(z.string()), cwd: z.string().nullable(), envKeys: z.array(z.string()) }),
+  z.object({ type: z.literal('http'), url: z.string(), headerKeys: z.array(z.string()) })
+])
 export const McpImportCandidate = z.object({
   source: McpImportSource,
   name: z.string(),
   suggestedName: McpServerName.nullable(),
-  transport: McpTransport,
+  transport: McpImportTransport,
   problem: z.string().nullable()
 })
 export type McpImportCandidate = z.infer<typeof McpImportCandidate>

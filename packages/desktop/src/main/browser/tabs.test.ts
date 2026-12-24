@@ -41,7 +41,7 @@ const attachment: TabAttachment = { close: async () => {}, setViewport: async ()
 
 describe('TabRegistry', () => {
   it('keeps a conversation\'s tabs apart from another\'s and marks the one last used', () => {
-    const registry = new TabRegistry(() => {})
+    const registry = new TabRegistry('local', () => {})
     const a = registry.add('conv-a', new FakePage().asPage(), attachment)
     const b = registry.add('conv-a', new FakePage().asPage(), attachment)
     registry.add('conv-b', new FakePage().asPage(), attachment)
@@ -55,7 +55,7 @@ describe('TabRegistry', () => {
 
   it('follows the page through a navigation and forgets it when it closes', async () => {
     const changes: number[] = []
-    const registry = new TabRegistry(() => changes.push(registry.size))
+    const registry = new TabRegistry('local', () => changes.push(registry.size))
     const page = new FakePage()
     const tab = registry.add('conv', page.asPage(), attachment)
     page.go('https://example.com/', 'Example')
@@ -71,7 +71,7 @@ describe('TabRegistry', () => {
   })
 
   it('reads the console since the last navigation when asked', () => {
-    const registry = new TabRegistry(() => {})
+    const registry = new TabRegistry('local', () => {})
     const page = new FakePage()
     const tab = registry.add('conv', page.asPage(), attachment)
     page.emit('console', { type: () => 'log', text: () => 'before' })
@@ -84,14 +84,14 @@ describe('TabRegistry', () => {
   })
 
   it('carries the size a tab is held at', () => {
-    const registry = new TabRegistry(() => {})
+    const registry = new TabRegistry('local', () => {})
     const tab = registry.add(null, new FakePage().asPage(), attachment, { width: 390, height: 844 })
     expect(registry.describe(tab).viewport).toEqual({ width: 390, height: 844 })
     registry.setViewport(tab, null)
     expect(registry.describe(tab).viewport).toBeNull()
   })
   it('keeps a native page through a debugger disconnect and reconnects it under the same owner and id', () => {
-    const registry = new TabRegistry(() => {})
+    const registry = new TabRegistry('local', () => {})
     const original = new FakePage('https://example.com/', 'Checkout')
     const tab = registry.add(null, original.asPage(), attachment)
     registry.share(tab, 'conv')

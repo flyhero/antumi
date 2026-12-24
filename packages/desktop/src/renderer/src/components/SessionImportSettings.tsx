@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { isAgentKind, type AgentKind, type Conversation, type ExternalSession } from '@antumi/protocol'
 import { t } from '../i18n'
-import { perform, selectConversation, useCore } from '../core-store'
+import { perform, selectConversation, useCore, useHostKey, usePerform } from '../core-store'
 import { agentLabel } from '../labels'
 import { timeAgo } from '../conversation-state'
 import { AgentIcon, CheckIcon, ChevronRightIcon, RefreshIcon } from './icons'
@@ -12,9 +12,10 @@ import { sessionProjectPath } from '../resumable-sessions'
 import { Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
 import { labelValue } from '../text-punctuation'
+import type { HostKey } from '../../../shared/backend-location'
 
-const keyOf = (session: ExternalSession) => `${session.agent}:${session.sessionId}`
-const selectable = (session: ExternalSession) => session.problem === null && session.status !== 'imported'
+export const keyOf = (session: ExternalSession) => `${session.agent}:${session.sessionId}`
+export const selectable = (session: ExternalSession) => session.problem === null && session.status !== 'imported'
 
 // The input is ordered by recency, so each project appears where its newest session does.
 export function sessionImportGroups(sessions: readonly ExternalSession[]): Map<string, ExternalSession[]> {
@@ -28,8 +29,25 @@ export function sessionImportGroups(sessions: readonly ExternalSession[]): Map<s
   return groups
 }
 
+// A folder may exceed the RPC's 100-session limit; the batches after one that fails are left out of
+// completed, to be tried again.
+export async function importSessions(host: HostKey, sessions: readonly ExternalSession[]): Promise<{ completed: Set<string>; conversations: Conversation[] }> {
+  const completed = new Set<string>()
+  const conversations: Conversation[] = []
+  for (let offset = 0; offset < sessions.length; offset += 100) {
+    const batch = sessions.slice(offset, offset + 100)
+    const result = await perform(host, (rpc) => rpc.call('sessionImports.import', { sessions: batch.map(({ agent, sessionId }) => ({ agent, sessionId })) }))
+    if (!result) break
+    conversations.push(...result.conversations)
+    batch.forEach((session) => completed.add(keyOf(session)))
+  }
+  return { completed, conversations }
+}
+
 // Each source's history becomes a conversation in the folder it ran in.
 export function SessionImportSettings() {
+  const host = useHostKey()
+  const perform = usePerform()
   const connected = useCore((s) => s.connection === 'connected')
   const [sessions, setSessions] = useState<ExternalSession[] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -51,7 +69,7 @@ export function SessionImportSettings() {
       setSessions(found.sessions)
       setWarnings(found.warnings ?? [])
       // What the guide and the overview offer to go on with must not offer what came in here.
-      useExternalSessions.setState({ sessions: found.sessions })
+      useExternalSessions.of(host).setState({ sessions: found.sessions })
     }
   }
   useEffect(() => { if (connected) void load() }, [connected])
@@ -85,25 +103,13 @@ export function SessionImportSettings() {
   const submit = async () => {
     if (!picked.length || busy) return
     setBusy(true)
-    const completed = new Set<string>()
-    const conversations: Conversation[] = []
-    try {
-      // A folder may exceed the RPC's 100-session limit; keep failed batches selected for retry.
-      for (let offset = 0; offset < picked.length; offset += 100) {
-        const batch = picked.slice(offset, offset + 100)
-        const result = await perform((rpc) => rpc.call('sessionImports.import', { sessions: batch.map(({ agent: kind, sessionId }) => ({ agent: kind, sessionId })) }))
-        if (!result) break
-        conversations.push(...result.conversations)
-        batch.forEach((session) => completed.add(keyOf(session)))
-      }
-    } finally {
-      if (completed.size > 0) {
-        setImported(conversations)
-        setChosen((current) => new Set([...current].filter((key) => !completed.has(key))))
-        await load()
-      }
-      setBusy(false)
+    const { completed, conversations } = await importSessions(host, picked)
+    if (completed.size > 0) {
+      setImported(conversations)
+      setChosen((current) => new Set([...current].filter((key) => !completed.has(key))))
+      await load()
     }
+    setBusy(false)
   }
 
   if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
@@ -167,6 +173,7 @@ export function SessionImportGroup({ project, members, chosen, busy, expanded, t
   toggle: (keys: readonly string[], on: boolean) => void
   onExpand: () => void
 }) {
+  const host = useHostKey()
   const listId = useId()
   const available = members.filter(selectable).map(keyOf)
   const selected = available.filter((key) => chosen.has(key)).length
@@ -176,37 +183,40 @@ export function SessionImportGroup({ project, members, chosen, busy, expanded, t
       <div className="session-import-folder">
         <input type="checkbox" checked={all} disabled={!available.length || busy} onChange={(event) => toggle(available, event.target.checked)}
           ref={(input) => { if (input) input.indeterminate = selected > 0 && !all }}
-          aria-label={t('SessionImportSettings.selectFolder', { value1: projectName(project) })} />
+          aria-label={t('SessionImportSettings.selectFolder', { value1: projectName(host, project) })} />
         <button type="button" className="session-import-folder-toggle" aria-expanded={expanded} aria-controls={listId} onClick={onExpand}>
           <ChevronRightIcon />
-          <span className="settings-project-name">{projectName(project)}</span>
+          <span className="settings-project-name">{projectName(host, project)}</span>
           <span className="settings-project-path mono" title={project}>{project}</span>
           <span className="session-import-count">{t('SessionImportSettings.sessionCount', { count: members.length })}</span>
           {selected > 0 && <span className="session-import-selected">{t('SessionImportSettings.selectedCount', { count: selected })}</span>}
         </button>
       </div>
       <ul id={listId} className="settings-project-list" hidden={!expanded}>
-        {expanded && members.map((session) => {
-          const key = keyOf(session)
-          return (
-            <li key={key} className="settings-project session-import-row">
-              <input type="checkbox" checked={chosen.has(key) && selectable(session)} disabled={!selectable(session) || busy}
-                onChange={(event) => toggle([key], event.target.checked)} aria-label={t('SessionImportSettings.select', { value1: session.title })} />
-              <span className="session-import-agent" title={agentLabel(session.agent)}><AgentIcon agent={session.agent} /></span>
-              <span className="session-import-title" title={session.cwd === project ? session.firstPrompt : `${session.firstPrompt}\n${session.cwd}`}>{session.title}</span>
-              {session.source && <span className="session-import-badge">{t(session.source === 'desktop' ? 'SessionImportSettings.desktop' : 'SessionImportSettings.cli')}</span>}
-              {session.continuation === 'handoff' && <span className="session-import-badge" title={t('SessionImportSettings.handoffHint')}>{t('SessionImportSettings.handoff')}</span>}
-              {session.problem === 'missing-cwd' && <span className="session-import-badge">{t('SessionImportSettings.missingFolder')}</span>}
-              {session.status === 'imported' && <span className="session-import-badge">{t('SessionImportSettings.statusImported')}</span>}
-              {session.status === 'updated' && <span className="session-import-badge updated">{t('SessionImportSettings.statusUpdated')}</span>}
-              <span className="muted session-import-time">{timeAgo(session.updatedAt, Date.now())}</span>
-              {session.conversationId && (
-                <button type="button" className="button ghost" onClick={() => selectConversation(session.conversationId)}>{t('SessionImportSettings.open')}</button>
-              )}
-            </li>
-          )
-        })}
+        {expanded && members.map((session) => (
+          <SessionImportRow key={keyOf(session)} session={session} project={project} checked={chosen.has(keyOf(session))} busy={busy} onChange={(on) => toggle([keyOf(session)], on)} />
+        ))}
       </ul>
     </section>
+  )
+}
+
+export function SessionImportRow({ session, project, checked, busy, onChange }: { session: ExternalSession; project: string; checked: boolean; busy: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <li className="settings-project session-import-row">
+      <input type="checkbox" checked={checked && selectable(session)} disabled={!selectable(session) || busy}
+        onChange={(event) => onChange(event.target.checked)} aria-label={t('SessionImportSettings.select', { value1: session.title })} />
+      <span className="session-import-agent" title={agentLabel(session.agent)}><AgentIcon agent={session.agent} /></span>
+      <span className="session-import-title" title={session.cwd === project ? session.firstPrompt : `${session.firstPrompt}\n${session.cwd}`}>{session.title}</span>
+      {session.source && <span className="session-import-badge">{t(session.source === 'desktop' ? 'SessionImportSettings.desktop' : 'SessionImportSettings.cli')}</span>}
+      {session.continuation === 'handoff' && <span className="session-import-badge" title={t('SessionImportSettings.handoffHint')}>{t('SessionImportSettings.handoff')}</span>}
+      {session.problem === 'missing-cwd' && <span className="session-import-badge">{t('SessionImportSettings.missingFolder')}</span>}
+      {session.status === 'imported' && <span className="session-import-badge">{t('SessionImportSettings.statusImported')}</span>}
+      {session.status === 'updated' && <span className="session-import-badge updated">{t('SessionImportSettings.statusUpdated')}</span>}
+      <span className="muted session-import-time">{timeAgo(session.updatedAt, Date.now())}</span>
+      {session.conversationId && (
+        <button type="button" className="button ghost" onClick={() => selectConversation(session.conversationId)}>{t('SessionImportSettings.open')}</button>
+      )}
+    </li>
   )
 }

@@ -320,6 +320,7 @@ describe('ChannelService', () => {
     await ask()
     await deliverAll()
     expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'failed', errorReason: 'daemon-outdated' })
+    expect(sent('deliver').at(-1)).toMatchObject({ op: 'react', emoji: 'failed', replaces: { emoji: 'eyes', id: 'p-1' } })
   })
 
   it('keeps a project it already reads once that is no longer recent, but adds no other', async () => {
@@ -329,13 +330,44 @@ describe('ChannelService', () => {
     await expect(channels.save({ ...base, projectPaths: [repo, '/etc'] })).rejects.toMatchObject({ reason: 'channel-project-not-recent' })
   })
 
+  it('marks a question answered once its card is in the chat, in place of the mark before', async () => {
+    const feishu = await channels.save({ profileId: profile.id, platform: 'feishu', projectPaths: [repo], allowedUsers: ['ou_1'], allowedPlaces: ['oc_1'], allowDirect: true, credentials: { appId: 'cli_1', appSecret: 's' } })
+    fromGateway({ type: 'state', channelId: feishu.id, state: 'connected', error: null, tenant: 'T1', tenantName: 'Acme', botUserId: 'ou_bot' })
+    const asked = await ask({ channelId: feishu.id, place: 'oc_1', user: 'ou_1' })
+    await deliverAll()
+    expect(sent('deliver').map(({ op, target, emoji, replaces }) => ({ op, target, emoji, replaces }))).toEqual([
+      { op: 'react', target: asked.messageId, emoji: 'eyes', replaces: undefined },
+      { op: 'card', target: null, emoji: null, replaces: undefined },
+      { op: 'react', target: asked.messageId, emoji: 'done', replaces: { emoji: 'eyes', id: 'p-1' } }
+    ])
+    const channelOf = () => conversations.get(channels.requests(feishu.id, null, 1).items[0]!.conversationId!).channel
+    expect(channelOf()?.thread).toBe(asked.messageId)
+    // A direct chat goes on in one conversation, so no message of it is named.
+    await ask({ channelId: feishu.id, kind: 'direct', place: 'oc_dm', user: 'ou_1' })
+    expect(channelOf()).toMatchObject({ place: 'oc_dm' })
+    expect(channelOf()).not.toHaveProperty('thread')
+  })
+
+  it('does not mark a question answered when its answer was refused', async () => {
+    await ask()
+    const confirm = (index: number, ok: boolean) => fromGateway({ type: 'delivered', outboxId: sent('deliver')[index]!.outboxId, ok, platformId: null, retryAfterMs: null, error: null, ...(ok ? {} : { failure: 'permanent' as const }) })
+    confirm(0, true)
+    await vi.waitFor(() => expect(sent('deliver')).toHaveLength(2))
+    confirm(1, false)
+    now += 2000
+    channels.tick()
+    await settle()
+    expect(sent('deliver').map(({ op }) => op)).toEqual(['react', 'post'])
+  })
+
   it('answers a mention in its thread, from a locked-down conversation of the asker\'s own', async () => {
     const asked = await ask()
     expect(sent('accepted')).toEqual([{ type: 'accepted', channelId: channel.id, eventKey: asked.eventKey }])
     await deliverAll()
     expect(sent('deliver').map(({ op, place, thread, target, text, emoji }) => ({ op, place, thread, target, text, emoji }))).toEqual([
       { op: 'react', place: 'C1', thread: null, target: asked.messageId, text: null, emoji: 'eyes' },
-      { op: 'post', place: 'C1', thread: asked.messageId, target: null, text: 'echo: 登录在哪实现的？', emoji: null }
+      { op: 'post', place: 'C1', thread: asked.messageId, target: null, text: 'echo: 登录在哪实现的？', emoji: null },
+      { op: 'react', place: 'C1', thread: null, target: asked.messageId, text: null, emoji: 'done' }
     ])
     const [request] = channels.requests(channel.id, null, 10).items
     expect(request).toMatchObject({ asker: 'U1', place: 'C1', direct: false, text: '登录在哪实现的？', state: 'answered', refusal: null })
@@ -442,27 +474,32 @@ describe('ChannelService', () => {
       await vi.waitFor(() => expect(approval(reading.id)).toMatchObject({ resolution: expect.stringMatching(/^allow/) }))
     })
 
-    it('goes on in a thread as the agent was when the thread began, and in a new conversation once the owner archives it', async () => {
+    it('goes on in a thread until the connection is set otherwise or the owner archives it, then in a new conversation', async () => {
       profiles = [developer]
       channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10 })
       const first = await ask()
       const conversation = await answered()
       expect(conversation.channel?.open).toBe(true)
-      // Locked down since: the thread goes on open, a new one is locked.
-      channel = await channels.save({ ...channel, open: false })
       conversations.attend(conversation.id)
       await ask({ thread: first.messageId, text: '那登出呢？' })
       expect((await answered()).id).toBe(conversation.id)
       expect(conversations.isUnattended(conversation.id)).toBe(true)
-      await ask({ text: '另一个问题' })
-      expect((await answered()).channel?.open).toBeUndefined()
+      // Locked down since: what was open is not gone on with, in the thread it was opened in either.
+      channel = await channels.save({ ...channel, open: false })
+      await ask({ thread: first.messageId, text: '现在呢？' })
+      const locked = await answered()
+      expect(locked.channel?.open).toBeUndefined()
+      expect(locked.id).not.toBe(conversation.id)
       // Put away by the owner: the thread goes on in a new conversation, as when it is deleted.
       channel = await channels.save({ ...channel, open: true })
-      await conversations.setArchived(conversation.id, true)
+      await ask({ thread: first.messageId, text: '又放开了' })
+      const reopened = await answered()
+      expect(reopened.channel?.open).toBe(true)
+      await conversations.setArchived(reopened.id, true)
       await ask({ thread: first.messageId, text: '还在吗？' })
       const next = await answered()
       expect(next.channel?.open).toBe(true)
-      expect(next.id).not.toBe(conversation.id)
+      expect(next.id).not.toBe(reopened.id)
     })
 
     const OWNER_WAITS = '这一步需要主人确认，已经通知主人，确认后会继续。'
@@ -781,6 +818,166 @@ describe('ChannelService', () => {
     })
   })
 
+  describe('with its owner paired', () => {
+    const developer = AgentProfile.parse({ ...profile, capability: 'develop' })
+    const pairAs = async (user: string) => {
+      const { code } = channels.pairOwner(channel.id)
+      await ask({ kind: 'direct', place: `D-${user}`, user, text: ` ${code} ` })
+      channel = channels.list().find((each) => each.id === channel.id)!
+    }
+    const answered = (id = channel.id) => vi.waitFor(() => {
+      const request = channels.requests(id, null, 1).items[0]
+      expect(request).toMatchObject({ state: 'answered' })
+      return conversations.get(request!.conversationId!)
+    })
+    const wrong = (code: string) => (code === '000000' ? '000001' : '000000')
+
+    it('knows the owner by the code they send it in a direct chat, once, and asks no agent about it', async () => {
+      const { code, expiresInMs } = channels.pairOwner(channel.id)
+      expect(code).toMatch(/^\d{6}$/)
+      expect(expiresInMs).toBe(5 * 60_000)
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: code })
+      expect(channels.list()[0]).toMatchObject({ owner: { user: 'U9', pairedAt: now } })
+      expect(announced.at(-1)![0]).toMatchObject({ owner: { user: 'U9' } })
+      await deliverAll()
+      expect(posts()).toEqual(['已认出你是主人，现在可以直接私聊我提问。'])
+      expect(channels.requests(channel.id, null, 10).items).toEqual([])
+      expect(daemon.spawns).toEqual([])
+      // Spent: someone else who saw it is turned away as anyone not on the list is.
+      await ask({ kind: 'direct', place: 'D8', user: 'U8', text: code })
+      expect(channels.list()[0]!.owner).toMatchObject({ user: 'U9' })
+    })
+
+    it('takes no code in a group, from another workspace, too late, or after too many wrong ones', async () => {
+      let { code } = channels.pairOwner(channel.id)
+      await ask({ user: 'U9', text: code })
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', tenant: 'T2', text: code })
+      expect(channels.list()[0]!.owner).toBeNull()
+      now += 5 * 60_000
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: code })
+      expect(channels.list()[0]!.owner).toBeNull()
+      code = channels.pairOwner(channel.id).code
+      for (let i = 0; i < 5; i++) await ask({ kind: 'direct', place: 'D7', user: 'U7', text: wrong(code) })
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: code })
+      expect(channels.list()[0]!.owner).toBeNull()
+      await deliverAll()
+      expect(posts().filter((text) => text?.startsWith('配对码不对'))).toHaveLength(4)
+      expect(posts().filter((text) => text?.startsWith('配对码输错太多次'))).toHaveLength(1)
+    })
+
+    it('gives a code only while connected, and voids the one before it', async () => {
+      const first = channels.pairOwner(channel.id).code
+      let second = channels.pairOwner(channel.id).code
+      while (second === first) second = channels.pairOwner(channel.id).code
+      await ask({ kind: 'direct', place: 'D9', user: 'U9', text: first })
+      expect(channels.list()[0]!.owner).toBeNull()
+      fromGateway({ type: 'state', channelId: channel.id, state: 'connecting', error: null })
+      expect(() => channels.pairOwner(channel.id)).toThrow(expect.objectContaining({ reason: 'channel-not-connected' }))
+    })
+
+    it('answers the owner open and everyone else locked down, in one thread too, telling the agent whose words they are', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, open: false, ownerOpen: true })
+      await pairAs('U9')
+      const first = await ask({ user: 'U9' })
+      const own = await answered()
+      expect(own).toMatchObject({ channel: { asker: 'U9', open: true, owner: true }, projectPaths: [repo] })
+      expect(daemon.spawns[0]!.args.join(' ')).toContain('提问的就是这台电脑的主人')
+      await ask({ user: 'U1', thread: first.messageId, text: '我也问一句' })
+      const others = await answered()
+      expect(others.id).not.toBe(own.id)
+      expect(isLocked(others)).toBe(true)
+      expect(others.channel?.owner).toBeUndefined()
+      // In a group nobody named, the owner is let in no more than anyone.
+      await ask({ user: 'U9', place: 'C9' })
+      expect(channels.requests(channel.id, null, 10).items).toHaveLength(2)
+    })
+
+    it.each([
+      ['slack', { appToken: 'xapp-2', botToken: 'xoxb-2' }],
+      ['feishu', { appId: 'cli_1', appSecret: 's' }],
+      ['lark', { appId: 'cli_1', appSecret: 's' }],
+      ['dingtalk', { appId: 'ding1', appSecret: 's' }],
+      ['wecom', { botId: 'bot', secret: 's' }]
+    ] as const)('pairs on %s, and answers the owner open and a colleague locked down there', async (platform, given) => {
+      profiles = [developer]
+      const tenant = platform === 'wecom' ? 'wecom:bot' : 'T1'
+      channel = await channels.save({ profileId: profile.id, platform, projectPaths: [repo], allowedUsers: ['U1'], allowedPlaces: ['C1'], open: false, ownerOpen: true, credentials: given })
+      // DingTalk names no bot of its own.
+      fromGateway({ type: 'state', channelId: channel.id, state: 'connected', error: null, tenant, tenantName: null, botUserId: platform === 'dingtalk' ? null : 'bot' })
+      const say = (user: string, direct: boolean, text: string) => ask({
+        tenant, user, text, kind: direct ? 'direct' : 'mention', place: direct ? `D-${user}` : 'C1',
+        ...(platform === 'wecom' ? { wecom: { reqId: `r-${user}-${text}`, tenant, receivedAt: now, user, direct } } : {})
+      })
+      await say('U9', true, channels.pairOwner(channel.id).code)
+      expect(channels.list().find((each) => each.id === channel.id)).toMatchObject({ owner: { user: 'U9' } })
+      await vi.waitFor(() => expect(posts().some((text) => text?.includes('已认出你是主人'))).toBe(true))
+      await say('U9', true, '改一下')
+      expect((await answered()).channel).toMatchObject({ platform, open: true, owner: true })
+      await say('U1', false, '在哪')
+      expect(isLocked(await answered())).toBe(true)
+    })
+
+    it('holds the owner to no daily count, nor counts theirs against everyone else', async () => {
+      channel = await channels.save({ ...channel, dailyPerUser: 1, dailyTotal: 1 })
+      await pairAs('U9')
+      for (let i = 0; i < 3; i++) {
+        await ask({ kind: 'direct', place: 'D9', user: 'U9', text: `第 ${i} 个` })
+        await answered()
+      }
+      await ask({ user: 'U1' })
+      await answered()
+      await ask({ user: 'U2' })
+      expect(channels.requests(channel.id, null, 10).items.map(({ asker, state }) => [asker, state])).toEqual([['U2', 'refused'], ['U1', 'answered'], ['U9', 'answered'], ['U9', 'answered'], ['U9', 'answered']])
+    })
+
+    it('goes on in no open conversation of the owner\'s once they are unpaired', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, open: false, ownerOpen: true })
+      await pairAs('U1')
+      await ask({ kind: 'direct', place: 'D1' })
+      const own = await answered()
+      expect(own.channel?.open).toBe(true)
+      expect(channels.unpairOwner(channel.id).owner).toBeNull()
+      await ask({ kind: 'direct', place: 'D1', text: '接着说' })
+      const after = await answered()
+      expect(after.id).not.toBe(own.id)
+      expect(isLocked(after)).toBe(true)
+    })
+
+    it('keeps the pairing through a save and new credentials for the same bot, and drops it for another', async () => {
+      await pairAs('U9')
+      const { owner: _owner, ownerOpen: _ownerOpen, ...older } = channel
+      expect((await channels.save({ ...older, credentials: { botToken: 'xoxb-new' } })).owner).toBeNull()
+      const connect = (botUserId: string) => fromGateway({ type: 'state', channelId: channel.id, state: 'connected', error: null, tenant: 'T1', tenantName: 'Acme', botUserId })
+      connect('B1')
+      expect(channels.list()[0]!.owner).toMatchObject({ user: 'U9' })
+      connect('B2')
+      expect(channels.list()[0]!.owner).toBeNull()
+    })
+
+    it('sets the owner apart only where it is told to, and keeps that from a client that leaves it out', async () => {
+      // From before: the owner is answered as everyone is.
+      expect(channel.ownerOpen).toBeUndefined()
+      profiles = [developer]
+      await pairAs('U9')
+      await ask({ kind: 'direct', place: 'D9', user: 'U9' })
+      expect(isLocked(await answered())).toBe(true)
+      channel = await channels.save({ ...channel, ownerOpen: true })
+      const { ownerOpen: _none, ...older } = channel
+      expect(await channels.save({ ...older, open: false })).toMatchObject({ open: false, ownerOpen: true })
+    })
+
+    it('connects an agent that cannot be locked down for its owner alone', async () => {
+      profiles = [{ ...developer, agent: 'opencode' }]
+      const base = { profileId: profile.id, platform: 'feishu' as const, open: false, ownerOpen: true }
+      const alone = await channels.save(base)
+      expect(alone).toMatchObject({ open: false, ownerOpen: true })
+      expect(channels.openings(profile.id)).toContain(true)
+      await expect(channels.save({ ...base, id: alone.id, allowedUsers: ['U1'] })).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
+    })
+  })
+
   it('takes an event once, however often it is delivered', async () => {
     const asked = await ask()
     fromGateway({ type: 'event', ...asked })
@@ -984,6 +1181,81 @@ describe('ChannelService', () => {
     await settle()
     await deliverAll()
     expect(posts()).toEqual(['echo: 登录在哪实现的？\n\n有 1 张图片没读到。'])
+  })
+
+  it('does not blame image support or retry without images on unrelated send failures', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    const send = vi.spyOn(conversations, 'send').mockRejectedValueOnce(new Rejection('chat-send-failed', 'process exited'))
+    await ask({ images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [request] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: request!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('failed'))
+    await deliverAll()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(store.request(request!.id)?.notes).toEqual([])
+    expect(posts()).toEqual(['现在答不了，请稍后再试。'])
+  })
+
+  it('falls back to text for mixed messages and fails image-only messages when the model rejects images', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    const realSend = conversations.send.bind(conversations)
+    const send = vi.spyOn(conversations, 'send').mockImplementation(async (conversationId, text, images, ...rest) => {
+      if (images && images.length > 0) throw new Rejection('chat-images-unsupported', '当前模型不支持图片输入')
+      return realSend(conversationId, text, images, ...rest)
+    })
+
+    // Mixed text + image falls back to text-only with a note.
+    await ask({ text: '看看这个报错', images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [mixed] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: mixed!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('answered'))
+    await deliverAll()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n这个模型看不了图片，只回答了文字部分。'])
+
+    // Image-only message on non-WeCom platforms fails with a clear hint instead of sending a blank image prompt.
+    send.mockClear()
+    await ask({ text: '', images: [{ ref: 'F2', name: 'only.png', mime: 'image/png', bytes: 100 }] })
+    const [imageOnly] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: imageOnly!.id, ref: 'F2', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('failed'))
+    await deliverAll()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(posts().at(-1)).toBe('当前模型无法处理这张图片，请补充文字说明。')
+  })
+
+  it('answers the words of a message whose image is larger than the agent takes, and says so', async () => {
+    // Under what a channel takes in, over what Claude does.
+    const small = Buffer.from(pngBytes(8, 8))
+    const size = 6 * 1024 * 1024
+    const head = Buffer.alloc(8)
+    head.writeUInt32BE(size)
+    head.write('IDAT', 4)
+    const png = Buffer.concat([small.subarray(0, 33), head, Buffer.alloc(size + 4), small.subarray(33)])
+    const askWith = async (text: string, ref: string, state: string) => {
+      await ask({ text, images: [{ ref, name: 'large.png', mime: 'image/png', bytes: png.length }] })
+      const [request] = channels.requests(channel.id, null, 1).items
+      fromGateway({ type: 'image', requestId: request!.id, ref, data: png.toString('base64'), done: true, error: null })
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe(state))
+      await deliverAll()
+      return store.request(request!.id)
+    }
+    await askWith('看看这个报错', 'F1', 'answered')
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n图片太大，只回答了文字部分。'])
+    const alone = await askWith('', 'F2', 'failed')
+    expect(alone?.errorReason).toBe('chat-image-too-large')
+    expect(posts().at(-1)).toBe('图片太大，请压缩后重发。')
+  })
+
+  it('treats a message too large for the agent with its images as images too large', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    vi.spyOn(conversations, 'send').mockRejectedValueOnce(new Rejection('chat-prompt-too-large'))
+    await ask({ text: '看看这个报错', images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [request] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: request!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('answered'))
+    await deliverAll()
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n图片太大，只回答了文字部分。'])
   })
 
   it('runs a tool over the channel\'s projects for its conversation, and writes down what was read', async () => {
@@ -1335,5 +1607,121 @@ describe('ChannelService', () => {
     expect(credentials.get('channel-slack', channel.id)).toBeNull()
     expect(() => conversations.get(request!.conversationId!)).toThrow()
     expect(channels.hasChannels(profile.id)).toBe(false)
+  })
+
+  it('sends a single Feishu/Lark reply card, and process and usage only when the connection asks for them', async () => {
+    const lark = await channels.save({
+      profileId: profile.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_1', appSecret: 'sec_1' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_1'],
+      allowedPlaces: ['oc_1'],
+      showExecutionStats: true
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+    // Saving without the field keeps what was chosen.
+    const { showExecutionStats: _stats, ...withoutStats } = lark
+    const resaved = await channels.save(withoutStats)
+    expect(resaved.showExecutionStats).toBe(true)
+
+    daemon.reply = () => {}
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLark1', kind: 'mention', tenant: 'T_lark', place: 'oc_1', thread: null, messageId: 'm_lark_1', user: 'ou_1', ignorable: false, text: 'hello', images: [], otherFiles: 0 })
+    await settle()
+    const [request] = channels.requests(lark.id, null, 1).items
+    expect(request?.state).toBe('running')
+    const sessionId = conversations.get(request!.conversationId!).sessionId!
+    now += 61_000
+    daemon.emit(sessionId, {
+      type: 'assistant',
+      uuid: 'u1',
+      parent_tool_use_id: null,
+      message: { id: 'msg_1', role: 'assistant', content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'src/auth.ts' } }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'user',
+      uuid: 'u2',
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'ok' }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'assistant',
+      uuid: 'u3',
+      parent_tool_use_id: null,
+      message: { id: 'msg_2', content: [{ type: 'text', text: '一切正常。' }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: '一切正常。',
+      terminal_reason: 'completed',
+      duration_ms: 6000,
+      usage: { input_tokens: 100, cache_read_input_tokens: 400, cache_creation_input_tokens: 0, output_tokens: 50 }
+    })
+    await settle()
+    await deliverAll()
+    const delivered = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
+    expect(delivered.map((message) => message.op)).toEqual(['card'])
+    expect(delivered[0]?.card).toMatchObject({
+      schema: '2.0',
+      body: {
+        elements: [
+          { tag: 'markdown', content: '⚠️ **已完成 · 61.0s**' },
+          { tag: 'markdown', content: '一切正常。' },
+          {
+            tag: 'collapsible_panel',
+            expanded: false,
+            header: { title: { content: '📋 执行过程（1 次工具调用）' } }
+          },
+          {
+            tag: 'markdown',
+            text_size: 'notation',
+            content: '累计 ↑500 ↓50 · 缓存命中 80%\n⚠️ 建议优化：耗时超过 60 秒'
+          }
+        ]
+      }
+    })
+    expect(channels.requests(lark.id, null, 1).items[0]?.delivery).toEqual({ state: 'sent', sent: 1, total: 1, error: null })
+  })
+
+  it('keeps a long Feishu/Lark reply in one card when it fits, and falls back wholly to plain-text pieces when over the card limit', async () => {
+    const lark = await channels.save({
+      profileId: profile.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_2', appSecret: 'sec_2' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_1'],
+      allowedPlaces: ['oc_2']
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark2', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+
+    // 6000 ASCII chars exceeds the 4000-char plain-text limit, yet fits in one 28 KB card.
+    const medium = 'a'.repeat(6_000)
+    daemon.reply = (sessionId) => {
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'u_med', message: { id: 'm_med_a', content: [{ type: 'text', text: medium }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: medium, terminal_reason: 'completed', duration_ms: 5 })
+    }
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLarkMedium', kind: 'mention', tenant: 'T_lark2', place: 'oc_2', thread: null, messageId: 'm_med', user: 'ou_1', ignorable: false, text: 'medium', images: [], otherFiles: 0 })
+    await settle()
+    await deliverAll()
+    const mediumSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
+    expect(mediumSent.map((message) => message.op)).toEqual(['card'])
+    // With stats off the card is the answer alone.
+    expect(mediumSent[0]?.card).toMatchObject({ body: { elements: [{ tag: 'markdown', content: medium }] } })
+    expect(JSON.stringify(mediumSent[0]?.card)).toContain(medium)
+
+    // 11000 CJK chars (~33 KB UTF-8) exceeds the card byte limit: fall back wholly to plain-text pieces.
+    const huge = '中'.repeat(11_000)
+    daemon.reply = (sessionId) => {
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'u_huge', message: { id: 'm_huge_a', content: [{ type: 'text', text: huge }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: huge, terminal_reason: 'completed', duration_ms: 5 })
+    }
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLarkHuge', kind: 'mention', tenant: 'T_lark2', place: 'oc_2', thread: null, messageId: 'm_huge', user: 'ou_1', ignorable: false, text: 'huge', images: [], otherFiles: 0 })
+    await settle()
+    await deliverAll()
+    const hugeSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post')).slice(mediumSent.length)
+    expect(hugeSent.length).toBeGreaterThan(1)
+    expect(hugeSent.every((message) => message.op === 'post')).toBe(true)
   })
 })

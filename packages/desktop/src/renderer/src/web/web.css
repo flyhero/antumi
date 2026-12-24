@@ -1,0 +1,56 @@
+/* The sign-in page and the update notice of the interface in a browser (docs/WEB.md). */
+.web-sign-in {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 24px;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.web-sign-in[open] { display: grid; place-items: center; }
+
+.web-sign-in-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  width: min(420px, 100%);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  line-height: 1.5;
+}
+
+.web-sign-in-body h1 { margin: 0; font-size: 20px; font-weight: 600; }
+.web-sign-in-body p { margin: 0; color: var(--text-muted); }
+.web-sign-in-body .web-sign-in-problem { color: var(--warning-text); }
+.web-sign-in-field { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-muted); }
+
+.web-scan { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.web-scan-code { position: relative; display: grid; place-items: center; }
+.web-scan-code.ended .mobile-qr { opacity: 0.12; }
+.web-scan-code .button { position: absolute; }
+
+.web-sign-in-or { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted); }
+.web-sign-in-or::before, .web-sign-in-or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+
+.web-updated {
+  position: fixed;
+  z-index: 100;
+  right: 16px;
+  bottom: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}

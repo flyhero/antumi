@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { UpdateState } from '../../shared/app-update'
-import { useBackendLocation } from './backend-location-state'
 import { releaseIdleChats } from './core-store'
+import { hostKeys } from './hosts'
 
 // What main last said of a newer Antumi; null outside Electron, or in a dev build that does not look.
 export const useUpdate = create<{ state: UpdateState | null }>()(() => ({ state: null }))
@@ -33,10 +33,11 @@ export function canStopForInstall(): boolean {
 }
 
 // Installs, and answers with the sessions that kept it from going: none when it went or failed
-// otherwise. Idle chat agents go first, as they would after their idle wait.
+// otherwise. Idle chat agents go first, as they would after their idle wait: this machine's, the only
+// ones an install stops.
 export async function installUpdate(confirmed?: string[]): Promise<UpdateState['blockers']> {
   try {
-    if (!confirmed && canStopForInstall() && useBackendLocation.getState().state?.running === 'local') await releaseIdleChats().catch(() => {})
+    if (!confirmed && canStopForInstall() && hostKeys().includes('local')) await releaseIdleChats('local').catch(() => {})
     // An older main answers nothing; its state still arrives through the feed.
     const result = UpdateState.safeParse(await window.antumi?.installUpdate?.(confirmed))
     if (!result.success) return []

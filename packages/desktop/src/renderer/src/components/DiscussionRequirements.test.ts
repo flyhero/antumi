@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_REQUIREMENTS } from '@antumi/protocol'
 import { DiscussionRequirements } from './DiscussionRequirements'
 import { DISCUSSION_REQUIREMENT_PRESETS } from '../discussion-requirements'
+import { renderToStaticMarkup } from '../test-host'
 
 const render = (value: string) => renderToStaticMarkup(createElement(DiscussionRequirements, { value, onChange: () => {} }))
 

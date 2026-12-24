@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AGENT_KINDS, type Conversation, type StageRuleSnapshot } from '@antumi/protocol'
-import { openCodingRulesSettings, useCodingRulesEnabled, useConversationRuleSnapshots } from '../core-store'
+import { useCodingRulesEnabled, useConversationRuleSnapshots, useHostKey } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { deliveryLabel, precedenceLabel, scopeLabel, skipReasonLabel } from '../coding-rules-presentation'
 import { showChatFile } from '../file-actions'
 import { t } from '../i18n'
@@ -15,6 +16,7 @@ function stageAgentName(agent: string): string {
 // Layer 3 Inspector panel showing frozen per-stage rule snapshots, unmatched reasons, and
 // discovered read-only native rule files (AGENTS.md / CLAUDE.md / etc.).
 export function RulesInspector({ conversation }: { conversation: Conversation }) {
+  const host = useHostKey()
   const enabled = useCodingRulesEnabled()
   const snapshots = useConversationRuleSnapshots(enabled ? conversation.id : null)
   const stages = snapshots?.stages ?? []
@@ -31,7 +33,7 @@ export function RulesInspector({ conversation }: { conversation: Conversation })
     ?? null
 
   const openNativeProjectFile = (filePath: string) => {
-    void showChatFile(
+    void showChatFile(host, 
       { conversationId: conversation.id, roots: conversation.projectPaths },
       { path: filePath, line: null }
     )
@@ -60,7 +62,7 @@ export function RulesInspector({ conversation }: { conversation: Conversation })
             {activeStage ? `${stageAgentName(activeStage.agent)} · ${dayAndTime(activeStage.builtAt)}` : t('CodingRules.title')}
           </span>
         )}
-        <button type="button" className="link-button" onClick={openCodingRulesSettings}>
+        <button type="button" className="link-button" onClick={() => openHostSettings(host, 'coding-rules')}>
           {t('CodingRules.inspectorManage')}
         </button>
       </div>

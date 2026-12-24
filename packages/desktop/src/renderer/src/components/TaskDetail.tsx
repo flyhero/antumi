@@ -4,7 +4,7 @@ import { SourceWritebackPanel } from './SourceWritebackPanel'
 import { localized, t, tr } from '../i18n'
 import { useState, type ReactNode } from 'react'
 import { checkChangePrimary, checkEditProjects, shortTaskId, type Task } from '@antumi/protocol'
-import { selectConversation, selectTask, updateTask, useCore, useTaskCancelSupported } from '../core-store'
+import { selectConversation, selectTask, updateTask, useCore, useTaskCancelSupported, useHostKey } from '../core-store'
 import { dayAndTime } from '../labels'
 import { saveTaskText, unsavedTaskText, useTaskSaveState, type SaveState } from '../unsaved-edits'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -14,6 +14,9 @@ import { ConversationSourceFix } from './SourceFixStatus'
 import { TaskChannelSourceCard } from './TaskChannelSourceCard'
 import { BoardCrumb } from './TaskBoard'
 import { TaskAlerts } from './TaskAlerts'
+import { RowHostMark } from './HostMark'
+import { OutOfReachNotice } from './OutOfReach'
+import { useOutOfReach } from '../host-links'
 import { TaskPlanCard } from './TaskPlanCard'
 import { TaskImages, useImageAdder } from './TaskImages'
 import { reopenTask, TaskStatusMenu, TaskSteps, TaskToolbar } from './TaskActions'
@@ -97,11 +100,13 @@ export function TaskDetail({ taskId }: { taskId: string }) {
 }
 
 function TaskDetailBody({ task }: { task: Task }) {
+  const outOfReach = useOutOfReach() !== null
+  const host = useHostKey()
   const tasks = useCore((s) => s.tasks)
   // Text core has not confirmed yet wins over core's copy, so a failed save stays on screen.
   const title = useDraft(unsavedTaskText(task.id, 'title') ?? task.title, (next) => {
     if (next.trim()) {
-      saveTaskText(task.id, 'title', next.trim())
+      saveTaskText(host, task.id, 'title', next.trim())
     }
   })
   const dependents = Object.values(tasks).filter((other) => other.dependsOn.includes(task.id))
@@ -112,6 +117,7 @@ function TaskDetailBody({ task }: { task: Task }) {
       <header className="detail-header">
         <BoardCrumb />
         <span className="muted mono">{shortTaskId(task.id)}</span>
+        <RowHostMark />
         <TaskAlerts task={task} />
         <SourceLink source={task.source} />
         {task.plugin && <PluginOriginPill pluginId={task.plugin} />}
@@ -119,8 +125,9 @@ function TaskDetailBody({ task }: { task: Task }) {
         <SaveIndicator taskId={task.id} />
         <TaskToolbar task={task} view="detail" />
       </header>
+      <OutOfReachNotice />
 
-      <div className="task-detail-layout">
+      <div className="task-detail-layout" inert={outOfReach || undefined}>
         <div className="task-detail-heading">
           <input className="input title-input" {...title} maxLength={200} aria-label={t('ConversationList.title')} />
           <Lineage task={task} tasks={tasks} />
@@ -185,7 +192,7 @@ function TaskDetailBody({ task }: { task: Task }) {
           <MarkdownEditor
             className="task-detail-details"
             value={unsavedTaskText(task.id, 'details') ?? task.details}
-            onSave={(next) => saveTaskText(task.id, 'details', next)}
+            onSave={(next) => saveTaskText(host, task.id, 'details', next)}
             label={t('NewTaskDialog.taskDetails')}
             hint={t('TaskDetail.goalContextAcceptanceCriteriaImportantFilesMarkdownSupported')}
           />

@@ -15,7 +15,7 @@ import {
   type DelegationQuota,
   type QuotaVerdict
 } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { currentInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { usePreferences, type Preferences } from '../preferences'
@@ -23,6 +23,8 @@ import { adviceText, alternativeAgent, recommendationText } from '../quota-advic
 import { formatClock, resetText, useNow, windowLabel } from '../usage-format'
 import { askConfirm } from '../confirm-dialog'
 import { parenthesized } from '../text-punctuation'
+import { coreOf } from '../hosts'
+import type { HostKey } from '../../../shared/backend-location'
 
 // What quotaVerdict matches a model-specific window against: everything the catalog says of it,
 // since the default model names the real one only in its description.
@@ -30,8 +32,8 @@ export function modelText(model: Pick<ChatModel, 'id' | 'label' | 'description'>
   return model ? [model.id, model.label, model.description].filter(Boolean).join(' ') : null
 }
 
-function verdictOf(agent: AgentKind, now: number, model?: string | null): QuotaVerdict {
-  return quotaVerdict(useCore.getState().usage?.[agent], now, model)
+function verdictOf(host: HostKey | null, agent: AgentKind, now: number, model?: string | null): QuotaVerdict {
+  return quotaVerdict(coreOf(host).getState().usage?.[agent], now, model)
 }
 
 const usageList = (usage: Partial<Record<AgentKind, AgentUsage>> | null): AgentUsage[] =>
@@ -95,6 +97,7 @@ export function quotaLevel(verdict: QuotaVerdict): 'normal' | 'warning' | 'criti
 }
 
 export function useAgentQuota(agent: AgentKind | null, model?: string | null) {
+  const host = useHostKey()
   const usage = useCore((s) => (agent ? s.usage?.[agent] : undefined))
   const display = usePreferences((s) => s.usageDisplay)
   const now = useNow(60_000)
@@ -103,7 +106,7 @@ export function useAgentQuota(agent: AgentKind | null, model?: string | null) {
   const verdict = quotaVerdict(usage, now, model)
   const text = quotaText(verdict, display, now)
   if (!text || !verdict.window) return null
-  return { text, level: quotaLevel(verdict), advice: adviceOn ? modelAdvice(agent, model, now) : null }
+  return { text, level: quotaLevel(verdict), advice: adviceOn ? modelAdvice(host, agent, model, now) : null }
 }
 
 export function AgentQuotaHint({ agent, model, className }: { agent: AgentKind; model?: string | null; className?: string }) {
@@ -118,14 +121,14 @@ export function AgentQuotaHint({ agent, model, className }: { agent: AgentKind; 
 
 // What to say of the model about to run, where its own cap is near or there is room to spend on
 // it: the hint's tooltip.
-function modelAdvice(agent: AgentKind, model: string | null | undefined, now: number): string | null {
+function modelAdvice(host: HostKey, agent: AgentKind, model: string | null | undefined, now: number): string | null {
   const named = model?.toLowerCase()
   if (!named) return null
-  const all = usageList(useCore.getState().usage)
+  const all = usageList(coreOf(host).getState().usage)
   const advice = agentAdvice(all.find((entry) => entry.agent === agent), now).find(
     (item) => (item.kind === 'switch-model' || item.kind === 'use-more') && item.model !== null && named.includes(item.model.toLowerCase())
   )
-  return advice ? adviceText(advice, now, alternativeAgent(agent, all, currentInstalledAgents(), now)) : null
+  return advice ? adviceText(advice, now, alternativeAgent(agent, all, currentInstalledAgents(host), now)) : null
 }
 
 // Chinese text sets Latin letters and digits off from Han characters with a space.
@@ -136,8 +139,8 @@ function spaced(label: string): string {
 
 // Asked before starting an agent whose quota is used up: it would stall at once. Only a nudge; the
 // user may know better (a reset about to land, a credit to spend).
-export async function confirmQuota(agent: AgentKind, model?: string | null, account?: string | null): Promise<boolean> {
-  const { rpc, accounts, accountUsage: readings, usage } = useCore.getState()
+export async function confirmQuota(host: HostKey | null, agent: AgentKind, model?: string | null, account?: string | null): Promise<boolean> {
+  const { rpc, accounts, accountUsage: readings, usage } = coreOf(host).getState()
   if (!rpc || (rpc.features.includes('agent-accounts') && accountsSupported(agent) && !accounts)) return true
   const now = Date.now()
   const verdict = quotaVerdict(account ? accountUsage(readings, agent, account) : usage?.[agent], now, model)
@@ -146,15 +149,15 @@ export async function confirmQuota(agent: AgentKind, model?: string | null, acco
   }
   const reset = resetText(verdict.window, now)
   // The other agent best spent now, rather than whichever comes first.
-  const other = rankAgents(usageList(useCore.getState().usage), currentInstalledAgents().filter((kind) => kind !== agent), now)[0] ?? null
-  const otherVerdict = other ? verdictOf(other, now) : null
+  const other = rankAgents(usageList(coreOf(host).getState().usage), currentInstalledAgents(host).filter((kind) => kind !== agent), now)[0] ?? null
+  const otherVerdict = other ? verdictOf(host, other, now) : null
   const display = usePreferences.getState().usageDisplay
   const suggestion =
     other && otherVerdict && (otherVerdict.state === 'ok' || otherVerdict.state === 'tight')
       ? t('AgentQuota.stillHasQuotaYouCanSwitchToIt', { value1: agentLabel(other), value2: otherVerdict.window ? parenthesized(quotaText(otherVerdict, display, now) ?? '') : '' })
       : ''
   // Waiting for the reset is a choice too, where core can start things later.
-  const later = useCore.getState().rpc?.features.includes('schedules')
+  const later = coreOf(host).getState().rpc?.features.includes('schedules')
     ? t('AgentQuota.youCanAlsoCancelAndUseTheClock')
     : ''
   return askConfirm({

@@ -2,6 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync }
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { signInvitation } from './bridge-invitation'
+import { bridgeIdentity } from './fake-bridge-computer'
 import { bridgeKeyId } from './bridge-protocol'
 import { bridgePublicKey, legacyBridgeId, MobileBridgeSettings } from './mobile-bridge'
 
@@ -54,6 +56,34 @@ describe('the bridge identity', () => {
     await settings.configure('other.example.com')
     expect(settings.gatewayConfig()).toMatchObject({ address: 'other.example.com', id, key })
     expect(settings.gatewayConfig()?.token).toBeUndefined()
+  })
+
+  it('recognizes only the author’s accepted invitation and keeps no copy of the token', async () => {
+    const author = bridgeIdentity()
+    const now = 1_800_000_000
+    const settings = new MobileBridgeSettings(dir, () => now * 1000, author.key)
+    const fields = { id: 'Inv_ite-0123', name: 'studio', iat: now, exp: now + 3600 }
+    const token = signInvitation(fields, author.privateKey)
+    const address = 'relay.example.com'
+    await settings.configure(address, { token })
+    expect(settings.status()?.authorInvited).toBeUndefined()
+    await settings.used({ token })
+    expect(settings.status()?.authorInvited).toBe(true)
+    expect(stored().token).toBeUndefined()
+    expect(new MobileBridgeSettings(dir).status()?.authorInvited).toBe(true)
+    expect(settings.gatewayConfig()).not.toHaveProperty('authorInvited')
+    for (const other of [signInvitation(fields, bridgeIdentity().privateKey), 'invalid',
+      signInvitation({ ...fields, iat: now - 3600, exp: now }, author.privateKey)]) {
+      await settings.configure(address, { token: other })
+      await settings.used({ token })
+      await settings.used({ token: other })
+      expect(settings.status()?.authorInvited).toBeUndefined()
+    }
+    await settings.configure(address, { token })
+    await settings.used({ token })
+    await settings.configure('other.example.com', { code: 'c'.repeat(43) })
+    await settings.used({ code: 'c'.repeat(43) })
+    expect(settings.status()?.authorInvited).toBeUndefined()
   })
 
   it('keeps a code beside an invitation until the bridge lets the computer in with it, and drops it for another address', async () => {

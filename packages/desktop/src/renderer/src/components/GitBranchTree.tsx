@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { GitBranch, GitTag } from '@antumi/protocol'
+import { useHostKey } from '../host-scope'
 import { t } from '../i18n'
 import { branchGroupIds, branchMatch, branchRows, type BranchRow } from '../git-branches'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { setPreference, usePreferences } from '../preferences'
 import { ContextMenu, MenuCheckboxItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { BranchIcon, CheckIcon, ChevronRightIcon, CollapseAllIcon, ExpandAllIcon, MoreIcon, StarIcon, TagIcon } from './icons'
@@ -17,6 +19,7 @@ export function GitBranchTree({ branches, tags, recent, selected, current, direc
   pick: (ref: string) => void; actions: (branch: GitBranch, close: () => void) => ReactNode; tagActions: (tag: GitTag, close: () => void) => ReactNode;
   toggleFavorite?: (branch: GitBranch) => void; favoriting: ReadonlySet<string>; onMenuClose: () => void
 }) {
+  const host = useHostKey()
   const [query, setQuery] = useState('')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [active, setActive] = useState('HEAD')
@@ -25,7 +28,7 @@ export function GitBranchTree({ branches, tags, recent, selected, current, direc
   const grouped = usePreferences((s) => s.gitGroupByDirectory)
   const showRecent = usePreferences((s) => s.gitShowRecent)
   const showTags = usePreferences((s) => s.gitShowTags)
-  const foldedGroups = usePreferences((s) => s.gitFoldedGroups)
+  const foldedGroups = useHostPreferences((s) => s.gitFoldedGroups)
   const tree = useRef<HTMLDivElement>(null)
   const prefix = useId()
   const folded = useMemo(() => new Set(foldedGroups[directory] ?? branchGroupIds({ branches, tags, current, recent, grouped, showRecent, showTags }, 1)), [foldedGroups, directory, branches, tags, current, recent, grouped, showRecent, showTags])
@@ -43,11 +46,11 @@ export function GitBranchTree({ branches, tags, recent, selected, current, direc
     const next = new Set(folded)
     if (open ?? !row.open) next.delete(row.id)
     else next.add(row.id)
-    setPreference('gitFoldedGroups', { ...foldedGroups, [directory]: [...next] })
+    setHostPreference(host, 'gitFoldedGroups', { ...foldedGroups, [directory]: [...next] })
   }
   const anyOpen = groupIds.some((id) => !folded.has(id))
   const expandAll = (open: boolean) => {
-    setPreference('gitFoldedGroups', { ...foldedGroups, [directory]: open ? [] : groupIds })
+    setHostPreference(host, 'gitFoldedGroups', { ...foldedGroups, [directory]: open ? [] : groupIds })
     setActive('')
   }
   const revealMenu = (row: BranchRow, at?: MenuPoint) => {

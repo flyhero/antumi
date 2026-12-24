@@ -7,9 +7,14 @@ directories:
 files:
   - out/**
   - '!out/backend/**'
+  - '!out/renderer/**'
 # node-pty is named directly: a from under a node_modules path sidesteps the matcher's
 # built-in node_modules exclusion, which silently dropped it from backend/.
 extraResources:
+  # The interface, for the window and for core, which serves it to browsers (docs/WEB.md) and reads no
+  # asar. Not asarUnpack: electron-builder makes one glob of every file named, and this many break it.
+  - from: out/renderer
+    to: renderer
   - from: build
     to: icons
     filter: ['icon-win.png', 'icon-win.ico']
@@ -22,9 +27,9 @@ extraResources:
     to: backend/plugins
   - from: out/backend/node_modules/node-pty
     to: backend/node_modules/node-pty
-  # The backend as another Linux machine runs it: a WSL distro on Windows, an SSH host anywhere
-  # (docs/WSL.md, docs/REMOTE.md), packed on Linux by pack-linux-backend. A build made without it
-  # simply offers neither.
+  # The backend as another machine runs it: a WSL distro on Windows, a Linux or macOS SSH host
+  # anywhere (docs/WSL.md, docs/REMOTE.md), packed by pack-linux-backend on Linux and by
+  # pack-mac-backend. A build made without it simply offers neither.
   - from: build/linux-backend
     to: linux-backend
 # All native code arrives prebuilt (node-pty via bundle-backend); nothing to rebuild.

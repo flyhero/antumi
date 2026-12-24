@@ -4,6 +4,7 @@ import { ChatView, Delivery, Session } from '../session/session';
 import { ChatDiff, ChatImage, ChatItem, StageState, Todo, ToolCall, approvalTool, chatItemKey, latestState, openRequest } from '../model/chat';
 import { ChatRow, chatRows } from '../model/chat-rows';
 import { RowSource } from '../common/RowSource';
+import { PreviewFile, PreviewRoute, previewPages } from '../model/preview';
 import { uniqueKeys } from '../model/row-changes';
 import { CONTEXT_COMPACTED, ContextUse, contextUse, diffCounts, exitCode, readableNotice, resolutionText, runSummary, toolLabel, toolStatus, turnText,
   usageLimitText } from '../model/chat-text';
@@ -28,6 +29,7 @@ import { barGlass } from '../common/Glass';
 import { withAlpha } from '../model/backdrops';
 import { ChatTitle } from '../chat/ChatTitle';
 import { UserMessage } from '../chat/UserMessage';
+import { PreviewCard } from '../chat/PreviewCard';
 import { StepsList } from '../chat/Steps';
 import { ApprovalCard, QuestionCard } from '../chat/RequestCards';
 import { ComposerChips } from '../chat/ComposerChips';
@@ -77,7 +79,7 @@ struct ChatPage {
   @State ready: boolean = false;
   private readyTimer: number = -1;
   // The rows the list builds lazily, only those on screen and a few around them.
-  private source: RowSource = new RowSource();
+  private source: RowSource<ChatRow> = new RowSource<ChatRow>();
   private inputController: TextAreaController = new TextAreaController();
   @State open: string = '';
   // The background list the working line opens.
@@ -348,7 +350,7 @@ struct ChatPage {
   }
 
   private rows(): ChatRow[] {
-    return chatRows(this.items(), this.working(), this.request());
+    return chatRows(this.items(), this.working(), this.request(), this.live().previewsSupported());
   }
 
   // Running subagents and background commands, for the working line, the chip and their list.
@@ -654,6 +656,42 @@ struct ChatPage {
     .border({ width: 1, color: this.colors.border })
   }
 
+  // What a show_preview call showed: its pages to open, its pictures as they are. A single page
+  // stands for the whole call; several, or a call that failed, keep the call's own row above them.
+  @Builder
+  Previews(item: ChatItem, tool: ToolCall, key: string) {
+    Column({ space: Space.sm }) {
+      if (tool.status === 'failed' || previewPages(tool).length > 1) {
+        Column() {
+          this.ToolLine(tool, key)
+        }
+        .width('100%')
+        .padding(Space.md)
+        .borderRadius(Radius.md)
+        .border({ width: 1, color: this.colors.border })
+      }
+      ForEach(previewPages(tool), (page: PreviewFile) => {
+        PreviewCard({
+          path: page.path, title: page.title ?? '',
+          onOpen: (title: string) => {
+            if (this.pathStack !== null) this.pathStack.pushPathByName('preview', new PreviewRoute(this.conversationId, item.stageId, item.id, page.path, title));
+          }
+        })
+      }, (page: PreviewFile) => page.path)
+      // Opened, the call's row holds them itself.
+      if (tool.images.length > 0 && this.open !== key) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(tool.images, (picture: ChatImage) => {
+            ChatImageView({ picture: picture, longSide: 160, session: this.live() })
+              .margin({ right: Space.xs, bottom: Space.xs })
+          }, (picture: ChatImage) => picture.id)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+  }
+
   @Builder
   Item(item: ChatItem) {
     if (item.kind === 'user' && agentQuestionCallIds(item).length > 0) {
@@ -796,6 +834,8 @@ struct ChatPage {
       this.Working()
     } else if (row.kind === 'tools') {
       this.Tools(row)
+    } else if (row.kind === 'previews' && row.item !== null) {
+      this.Previews(row.item, row.tools[0], row.key)
     } else if (row.item !== null) {
       this.Item(row.item)
     }

@@ -274,13 +274,16 @@ export class EnvironmentService {
       return { tool, status: 'missing', version: null, path: null, signedIn: null, ...(installer && { gitInstaller: installer }) }
     }
     const version = await this.version(path)
+    const status = version === null ? 'unknown' : 'ok'
+    const login = status === 'ok' && adapter?.nativeAccountLogin ? { nativeAccountLogin: true as const } : {}
     const auth = authentication?.[tool]
     const identity = auth ? await auth().catch(() => ({ signedIn: null })) : { signedIn: signedIn[tool] ? await signedIn[tool]().catch(() => null) : null }
     return {
       tool,
-      status: version === null ? 'unknown' : 'ok',
+      status,
       version,
       path,
+      ...login,
       ...identity,
       ...(version === null ? { problem: 'probe-failed' as const } : {})
     }

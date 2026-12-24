@@ -57,6 +57,12 @@ describe('a squad run at a glance', () => {
     expect(membersOffMode(own, { [id(22)]: options(22, 'acceptEdits') })).toEqual([])
     expect(membersOffMode(own, { [id(22)]: options(22, 'ask') })).toEqual([{ member: squad.members[1], mode: 'ask' }])
   })
+  it('names a DeepSeek Harness member at work in another of its own modes, and none in the same by its common name', () => {
+    const team = { ...run, squad: { ...run.squad, members: run.squad.members.map((each) => ({ ...each, agent: 'dsh' as const })) } }
+    const at = (permissionMode: string) => membersOffMode(team, { [id(22)]: { ...conversation(22, null), chatOptions: { permissionMode, model: null, effort: null } } })
+    expect(at('danger-full-access')).toMatchObject([{ mode: 'danger-full-access' }])
+    expect(at('workspace-write')).toEqual([])
+  })
   it('puts what goes on first, then what ended, the latest first', () => {
     const { open, ended } = orderedWorks(run.works)
     expect(open.map((each) => each.id)).toEqual([id(31), id(32)])

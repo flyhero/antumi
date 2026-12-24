@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkChannelConnections, checkChannelProfile } from './channel-profile'
+import { channelOpenings, checkChannelConnections, checkChannelProfile } from './channel-profile'
 
 describe('checkChannelProfile', () => {
   it.each([
@@ -34,5 +34,17 @@ describe('checkChannelConnections', () => {
     ['hermes', 'readOnly', [true], null]
   ] as const)('%s, %s, %o: %s', (agent, capability, opens, blocker) => {
     expect(checkChannelConnections({ agent, capability }, opens)).toBe(blocker)
+  })
+})
+
+describe('channelOpenings', () => {
+  it('is everyone\'s one setting until the owner has one of their own', () => {
+    expect(channelOpenings({ open: true })).toEqual([true])
+    expect(channelOpenings({ allowedUsers: ['U1'] })).toEqual([false])
+  })
+
+  it('counts everyone else\'s only once someone else is named', () => {
+    expect(channelOpenings({ open: false, ownerOpen: true, allowedUsers: [] })).toEqual([true])
+    expect(channelOpenings({ open: false, ownerOpen: true, allowedUsers: ['U1'] })).toEqual([true, false])
   })
 })

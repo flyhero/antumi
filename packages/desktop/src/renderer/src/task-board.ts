@@ -60,10 +60,11 @@ export function boardTasks(tasks: readonly Task[], filter: BoardFilter, sort: Ta
 }
 
 // A task can span projects, but belongs to exactly one lane, even with no project yet.
-export function boardLanes(rows: readonly Task[]) {
+// `laneOf`: which it is, where the path alone does not say.
+export function boardLanes(rows: readonly Task[], laneOf: (task: Task) => string | null = (task) => task.repos[0]?.path ?? null) {
   const lanes = new Map<string | null, Partial<Record<TaskStatus, Task[]>>>()
   for (const task of rows) {
-    const project = task.repos[0]?.path ?? null
+    const project = laneOf(task)
     const lane = lanes.get(project) ?? {}
     const cell = lane[task.status] ??= []
     cell.push(task)

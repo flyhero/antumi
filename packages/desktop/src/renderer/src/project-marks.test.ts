@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { setPreference, usePreferences } from './preferences'
 import { assignProjectMarks, suggestProjectMonogram } from './project-marks'
 import { renameProject } from './project-names'
+import { setHostPreference, useHostPreferences } from './host-preferences'
+import { TEST_HOST } from './test-host'
 
 beforeEach(() => {
-  setPreference('projectMarks', {})
-  setPreference('projectNames', {})
-  setPreference('projectColors', {})
+  setHostPreference(TEST_HOST, 'projectMarks', {})
+  setHostPreference(TEST_HOST, 'projectNames', {})
+  setHostPreference(TEST_HOST, 'projectColors', {})
 })
 
 describe('suggestProjectMonogram', () => {
@@ -30,18 +31,18 @@ describe('suggestProjectMonogram', () => {
 
 describe('assignProjectMarks', () => {
   it('gives each project letters no earlier project shows, and keeps them', () => {
-    assignProjectMarks(['/work/todo-web', '/work/api-server'])
-    assignProjectMarks(['/work/todo-worker', '/work/todo-web'])
-    const marks = usePreferences.getState().projectMarks
+    assignProjectMarks(TEST_HOST, ['/work/todo-web', '/work/api-server'])
+    assignProjectMarks(TEST_HOST, ['/work/todo-worker', '/work/todo-web'])
+    const marks = useHostPreferences.of(TEST_HOST).getState().projectMarks
     expect(marks['/work/todo-web']).toEqual({ name: 'todo-web', text: 'TW' })
     expect(marks['/work/api-server']).toEqual({ name: 'api-server', text: 'AS' })
     expect(marks['/work/todo-worker']).toEqual({ name: 'todo-worker', text: 'TO' })
   })
 
   it('redraws the letters of a renamed project', () => {
-    assignProjectMarks(['/work/api'])
-    renameProject('/work/api', 'Billing')
-    assignProjectMarks(['/work/api'])
-    expect(usePreferences.getState().projectMarks['/work/api']).toEqual({ name: 'Billing', text: 'BI' })
+    assignProjectMarks(TEST_HOST, ['/work/api'])
+    renameProject(TEST_HOST, '/work/api', 'Billing')
+    assignProjectMarks(TEST_HOST, ['/work/api'])
+    expect(useHostPreferences.of(TEST_HOST).getState().projectMarks['/work/api']).toEqual({ name: 'Billing', text: 'BI' })
   })
 })

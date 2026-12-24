@@ -1,3 +1,4 @@
+import { useHostKey } from '../host-scope'
 import { AgentCalls } from './AgentCalls'
 import { useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { t, tr } from '../i18n'
@@ -8,7 +9,8 @@ import { GitInspector } from './GitInspector'
 import { useEffect, useState } from 'react'
 import { openTodoCount, type RepoChanges, type Task, type SquadRun } from '@antumi/protocol'
 import { pathShortener, type PlanItem } from '../chat-state'
-import { clearInspectorFile, refreshConversationRuleSnapshots, setInspectorOpen, setTaskInspectorTab, showInspectorFile, showTaskPlan, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
+import { refreshConversationRuleSnapshots, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
+import { clearInspectorFile, setInspectorOpen, setTaskInspectorTab, showInspectorFile, showTaskPlan, useWindow } from '../window-store'
 import { createDiffFileNavigation, flattenInspectorChanges } from '../diff-file-navigation'
 import { changedFileIndex } from '../inspector-file'
 import { usePreferences } from '../preferences'
@@ -50,6 +52,7 @@ function useTaskChanges(taskId: string, updatedAt: number, refreshCount: number)
 }
 
 function ChangeList({ changes, onOpen }: { changes: RepoChanges[] | null; onOpen: (repo: string, file: string) => void }) {
+  const host = useHostKey()
   if (changes === null) return <p className="inspector-empty muted">{t('ConversationInspector.loadingChanges')}</p>
   const compared = changes.filter((repo) => repo.base)
   if (compared.length === 0) return <p className="inspector-empty muted">{t('TaskInspector.thisTaskHasNoWorktreeYetAgentChanges')}</p>
@@ -57,7 +60,7 @@ function ChangeList({ changes, onOpen }: { changes: RepoChanges[] | null; onOpen
     <div className="branch-status inspector-repos">
       <ProjectGroups items={compared}>
         {(repo, primary) => (
-          <section key={repo.path} className="branch-status-project inspector-repo" data-primary={primary || undefined} aria-label={projectName(repo.path)}>
+          <section key={repo.path} className="branch-status-project inspector-repo" data-primary={primary || undefined} aria-label={projectName(host, repo.path)}>
             <ProjectRow path={repo.path} branch={repo.branch}>
               <span className="inspector-row-since">{tr('TaskInspector.since', { value1: <span className="mono">{repo.base}</span> })}</span>
             </ProjectRow>
@@ -94,8 +97,8 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
   const helper = useHelper(helperSupported ? conversationId : null)
   const gitRevision = useCore((state) => state.gitRevision)
   const rpc = useCore((state) => state.rpc)
-  const wanted = useCore((state) => state.taskInspectorTab)
-  const selectedPlan = useCore((state) => state.taskInspectorPlan)
+  const wanted = useWindow((state) => state.taskInspectorTab)
+  const selectedPlan = useWindow((state) => state.taskInspectorPlan)
   const worktree = task.repos.some((repo) => repo.worktreePath !== null)
   const todosShown = useTodosShown() && task.conversationId !== null
   const todos = useConversationTodos(todosShown ? task.conversationId : null)
@@ -110,7 +113,7 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
   const [gitMaximized, setGitMaximized] = useState(false)
   useEffect(() => { setGitMaximized(false) }, [wanted, task.id])
 
-  const selected = useCore((state) => state.inspectorFile?.kind === 'task' && state.inspectorFile.id === task.id ? state.inspectorFile : null)
+  const selected = useWindow((state) => state.inspectorFile?.kind === 'task' && state.inspectorFile.id === task.id ? state.inspectorFile : null)
   const selectedFolder = task.repos.find((repo) => repo.path === selected?.project)?.worktreePath
   const changedFilesView = usePreferences((state) => state.changedFilesView)
   const changes = useTaskChanges(task.id, task.updatedAt, refreshCount)

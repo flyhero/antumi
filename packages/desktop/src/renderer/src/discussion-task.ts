@@ -1,5 +1,5 @@
 import { MAX_DETAILS_LENGTH, type Discussion, type DiscussionMember, type DiscussionPost } from '@antumi/protocol'
-import type { NewTaskDraft } from './core-store'
+import type { NewTaskDraft } from './window-store'
 import { t } from './i18n'
 
 // A group chat's conclusion as the task form's opening values: the user still picks who develops it,

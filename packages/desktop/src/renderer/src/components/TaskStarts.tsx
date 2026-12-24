@@ -1,7 +1,8 @@
+import { useHostKey } from '../host-scope'
 import { getLanguage, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { checkEditReference, checkEditStart, START_HEAD, type RepoStartOptions, type Task, type TaskRepo } from '@antumi/protocol'
-import { perform, updateTask, useCore, useTaskStartSupported } from '../core-store'
+import { updateTask, useCore, useTaskStartSupported, usePerform } from '../core-store'
 import { dayAndTime, reasonText } from '../labels'
 import { fallbackText, pickedText, shortRef, START_NOTE_TEXT } from '../task-starts'
 import { CheckIcon, ChevronDownIcon } from './icons'
@@ -98,9 +99,10 @@ function StartMenu({ repo, option, branchTasks, reference, onPick, onClose }: {
 
 // One project's row: its name, and the one control that says where its work starts.
 function Row({ repo, named, children }: { repo: TaskRepo; named: boolean; children: ReactNode }) {
+  const host = useHostKey()
   return (
     <div className="task-start">
-      {named && <span className="task-start-project" title={repo.path}>{projectName(repo.path)}</span>}
+      {named && <span className="task-start-project" title={repo.path}>{projectName(host, repo.path)}</span>}
       <span className="task-start-value">{children}</span>
     </div>
   )
@@ -109,6 +111,7 @@ function Row({ repo, named, children }: { repo: TaskRepo; named: boolean; childr
 // Where a project's branch is to start, or, for an additional one, that it is only read: picked in
 // one menu, which a folder outside git offers nothing but the latter in.
 function StartPicker({ task, repo, option, named, additional }: { task: Task; repo: TaskRepo; option: RepoStartOptions; named: boolean; additional: boolean }) {
+  const host = useHostKey()
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const branchTasks = useBranchTasks()
@@ -135,7 +138,7 @@ function StartPicker({ task, repo, option, named, additional }: { task: Task; re
   const hint = repo.reference ? t('TaskStarts.referenceDescription')
     : needsReference ? t('TaskStarts.aFolderThatIsNoGitRepository')
     : repo.startRef === null ? fallbackText(option, titleIn(branchTasks)).says
-    : picked.says ?? t('TaskStarts.whereToBranchTheTaskFor', { value1: projectName(repo.path) })
+    : picked.says ?? t('TaskStarts.whereToBranchTheTaskFor', { value1: projectName(host, repo.path) })
   return (
     <Row repo={repo} named={named}>
       <span className="menu-anchor">
@@ -146,7 +149,7 @@ function StartPicker({ task, repo, option, named, additional }: { task: Task; re
           aria-haspopup="dialog"
           aria-expanded={open}
           disabled={blocker !== null || fixed}
-          aria-label={t('TaskStarts.startingPointFor', { value1: projectName(repo.path), value2: label })}
+          aria-label={t('TaskStarts.startingPointFor', { value1: projectName(host, repo.path), value2: label })}
           data-tooltip={blocker ? reasonText(blocker, blocker) : fixed ? t('TaskStarts.aFolderThatIsNoGitRepository') : hint}
           data-tooltip-align="start"
           onClick={() => setOpen((current) => !current)}
@@ -177,6 +180,7 @@ function StartRecord({ repo, named }: { repo: TaskRepo & { start: NonNullable<Ta
 // folder runs in place and has none; neither has a branch made before starts were recorded. An
 // additional project may instead be one the agent only reads, with no branch at all.
 export function TaskStarts({ task }: { task: Task }) {
+  const perform = usePerform()
   const supported = useTaskStartSupported()
   const referable = useCore((s) => s.rpc?.features.includes('task-references') ?? false)
   const [options, setOptions] = useState<readonly RepoStartOptions[]>([])
@@ -191,7 +195,7 @@ export function TaskStarts({ task }: { task: Task }) {
     return () => {
       live = false
     }
-  }, [supported, task.id, key])
+  }, [supported, task.id, key, perform])
 
   if (!supported) return null
   const named = task.repos.length > 1

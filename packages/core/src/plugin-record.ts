@@ -14,9 +14,15 @@ export type Installed = z.infer<typeof Installed> & { dev?: true }
 // keeps it as it was and never touches the directory it names.
 export const DevStored = z.object({ dev: z.literal(true), manifest: PluginManifest, enabled: z.boolean(), origin: z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }) })
   .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
+// allOff: the switch over every plugin (PluginRegistry.setAllOff), which a core before it drops.
 // language: the interface language a client last used (see PluginRegistry.rememberLocale); locale:
-// its Chinese or English, all a core before language reads.
-export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocale.optional(), language: InterfaceLanguage.optional() })
+// its Chinese or English, all a core before language reads. Either being one this version does not
+// know costs only that, not the whole file.
+export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()),
+  // Where an uninstalled plugin whose sources keep their sign-in came from, by its id: only a package
+  // from there is given it again (PluginRegistry.partFromLast).
+  departed: z.record(z.string(), Installed.shape.origin).optional(),
+  allOff: z.boolean().optional(), locale: UiLocale.optional().catch(undefined), language: InterfaceLanguage.optional().catch(undefined) })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 // icon: the logo the manifest's icon file names, read with it.
@@ -43,6 +49,7 @@ export function described(manifest: PluginManifest, image?: PluginIconImage) {
 
 // added: over the version of it installed now (current), which installing or switching would replace.
 export function inspection({ manifest, icon }: { manifest: PluginManifest; icon?: PluginIconImage }, current: Installed | undefined): PluginInspection {
-  const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
-  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}) }
+  const installed = current && !current.dev ? current.manifest : null
+  const added = pluginAccessAdded(installed ?? { id: manifest.id, contributes: {} }, manifest)
+  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(manifest.contributes.fileViewers?.length ? { fileViewers: manifest.contributes.fileViewers } : {}), ...(added && installed ? { added } : {}), ...(added?.mcpServers && !installed ? { mcpServers: added.mcpServers } : {}) }
 }

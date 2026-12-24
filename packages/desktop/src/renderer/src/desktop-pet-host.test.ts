@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopPetAction, PetEdge, PetSavedPosition } from '../../shared/desktop-pet'
 import * as bridge from './desktop-bridge'
 import * as core from './core-store'
+import { setSettingsOpen, useWindow } from './window-store'
 import { usePreferences, DEFAULT_PREFERENCES } from './preferences'
 import { startDesktopPetHost } from './desktop-pet-host'
+import { TEST_HOST, testCore } from './test-host'
 
 const handlers = vi.hoisted(() => ({
   position: (_value: PetSavedPosition) => {}, mini: (_value: PetEdge | null) => {}, action: (_value: DesktopPetAction) => {},
@@ -17,12 +19,16 @@ vi.mock('./desktop-bridge', async (importOriginal) => ({
   onDesktopPetAction: (listener: typeof handlers.action) => { handlers.action = listener; return handlers.cleanup }
 }))
 vi.mock('./core-store', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./core-store')>(), selectTask: vi.fn(), openConversationTarget: vi.fn(), openConversationDraft: vi.fn(), setSettingsOpen: vi.fn()
+  ...await importOriginal<typeof import('./core-store')>(), selectTask: vi.fn(), openConversationTarget: vi.fn(), openConversationDraft: vi.fn()
+}))
+vi.mock('./window-store', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./window-store')>(), setSettingsOpen: vi.fn()
 }))
 let stop: (() => void) | undefined
 beforeEach(() => {
   usePreferences.setState(DEFAULT_PREFERENCES, true)
-  core.useCore.setState(core.useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   vi.clearAllMocks()
   vi.mocked(bridge.canShowDesktopPet).mockReturnValue(true)
 })
@@ -43,11 +49,11 @@ describe('desktop pet host', () => {
     expect(bridge.syncDesktopPet).toHaveBeenCalledTimes(1)
     usePreferences.setState({ petMode: 'desktop' })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledWith([])
-    core.useCore.setState({ unseen: { a: true }, conversations: { a: { id: 'a', title: 'a', titleLocked: false, agent: 'claude', sessionId: 's', workspacePath: '/w', projectPaths: [], managedWorkspace: true, createdAt: 1, updatedAt: 1 } } })
+    testCore.setState({ unseen: { a: true }, conversations: { a: { id: 'a', title: 'a', titleLocked: false, agent: 'claude', sessionId: 's', workspacePath: '/w', projectPaths: [], managedWorkspace: true, createdAt: 1, updatedAt: 1 } } })
     expect(bridge.tellDesktopPetAttention).toHaveBeenLastCalledWith(['a'])
     usePreferences.setState({ petMode: 'off' })
     const calls = vi.mocked(bridge.tellDesktopPetAttention).mock.calls.length
-    core.useCore.setState({ unseen: {} })
+    testCore.setState({ unseen: {} })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(calls)
   })
   it('deduplicates unchanged attention and resends after leaving desktop mode', () => {
@@ -55,21 +61,21 @@ describe('desktop pet host', () => {
     stop = startDesktopPetHost()
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledExactlyOnceWith([])
     const conversation = { id: 'a', title: 'a', titleLocked: false, agent: 'claude' as const, sessionId: 's', workspacePath: '/w', projectPaths: [], managedWorkspace: true, createdAt: 1, updatedAt: 1 }
-    core.useCore.setState({ conversations: { a: conversation } })
-    core.useCore.setState({ tasks: {}, unseen: {} })
+    testCore.setState({ conversations: { a: conversation } })
+    testCore.setState({ tasks: {}, unseen: {} })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(1)
-    core.useCore.setState({ unseen: { a: true } })
+    testCore.setState({ unseen: { a: true } })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(2)
     expect(bridge.tellDesktopPetAttention).toHaveBeenLastCalledWith(['a'])
-    core.useCore.setState({ conversations: { a: { ...conversation, title: 'Renamed', updatedAt: 2 } } })
+    testCore.setState({ conversations: { a: { ...conversation, title: 'Renamed', updatedAt: 2 } } })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(2)
     usePreferences.setState({ petMode: 'off' })
-    core.useCore.setState({ conversations: { a: conversation } })
+    testCore.setState({ conversations: { a: conversation } })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(2)
     usePreferences.setState({ petMode: 'desktop' })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(3)
     expect(bridge.tellDesktopPetAttention).toHaveBeenLastCalledWith(['a'])
-    core.useCore.setState({ unseen: {} })
+    testCore.setState({ unseen: {} })
     expect(bridge.tellDesktopPetAttention).toHaveBeenCalledTimes(4)
     expect(bridge.tellDesktopPetAttention).toHaveBeenLastCalledWith([])
   })
@@ -97,10 +103,10 @@ describe('desktop pet host', () => {
     await Promise.resolve()
     expect(core.selectTask).toHaveBeenCalledWith('t')
     expect(core.openConversationTarget).toHaveBeenCalledWith('c')
-    expect(core.openConversationDraft).toHaveBeenCalledWith(['/project'])
-    expect(core.openConversationDraft).toHaveBeenCalledWith(undefined)
-    expect(core.openConversationDraft).toHaveBeenCalledWith(['/picked'])
-    expect(core.setSettingsOpen).toHaveBeenCalledWith(true, 'pet')
+    expect(core.openConversationDraft).toHaveBeenCalledWith(TEST_HOST, ['/project'])
+    expect(core.openConversationDraft).toHaveBeenCalledWith(TEST_HOST, undefined)
+    expect(core.openConversationDraft).toHaveBeenCalledWith(TEST_HOST, ['/picked'])
+    expect(setSettingsOpen).toHaveBeenCalledWith(true, 'pet')
   })
   it('unsubscribes all listeners and ignores a folder picker finishing after cleanup', async () => {
     stop = startDesktopPetHost()

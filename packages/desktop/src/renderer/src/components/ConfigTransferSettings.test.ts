@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ConfigTransferBundle, createRpcClient, RpcRequest, type ConfigTransferPreviewItem } from '@antumi/protocol'
 import { previewCounts } from './ConfigTransferSettings'
-import { previewConfigTransfer, useCore } from '../core-store'
+import { previewConfigTransfer } from '../core-store'
+import { useWindow } from '../window-store'
 import { t } from '../i18n'
+import { TEST_HOST, testCore } from '../test-host'
 
 const item = (overrides: Partial<ConfigTransferPreviewItem>): ConfigTransferPreviewItem => ({
   category: 'chatCommands',
@@ -43,11 +45,11 @@ describe('config transfer import gate', () => {
         result: { token: 'preview', schemaVersion: 1, createdAt: 0, items: [], paths: [], notes: [] }
       }))
     })
-    useCore.setState({ rpc: { ...rpc, maxFrameBytes, features: [], close() {}, closed: Promise.resolve() } })
+    testCore.setState({ rpc: { ...rpc, maxFrameBytes, features: [], close() {}, closed: Promise.resolve() } })
     return requests
   }
 
-  afterEach(() => useCore.setState({ rpc: null, error: null }))
+  afterEach(() => { testCore.setState({ rpc: null }); useWindow.setState({ error: null }) })
 
   it('keeps a mapped refresh from disconnecting an older core', async () => {
     const requests = connect()
@@ -59,27 +61,27 @@ describe('config transfer import gate', () => {
     })
     const content = JSON.stringify(bundle).padEnd(2 * 1024 * 1024, '\t')
 
-    await expect(previewConfigTransfer(content)).resolves.toMatchObject({ token: 'preview' })
-    await expect(previewConfigTransfer(content, [{ from, to }])).resolves.toBeNull()
+    await expect(previewConfigTransfer(TEST_HOST, content)).resolves.toMatchObject({ token: 'preview' })
+    await expect(previewConfigTransfer(TEST_HOST, content, [{ from, to }])).resolves.toBeNull()
     expect(requests).toHaveLength(1)
-    expect(useCore.getState().error).toBe(t('ConfigTransfer.tooLarge'))
+    expect(useWindow.getState().error).toBe(t('ConfigTransfer.tooLarge'))
   })
 
   it('checks the announced ceiling using UTF-8 bytes', async () => {
     const requests = connect(400)
-    await expect(previewConfigTransfer('x'.repeat(150))).resolves.toMatchObject({ token: 'preview' })
-    await expect(previewConfigTransfer('中'.repeat(150))).resolves.toBeNull()
+    await expect(previewConfigTransfer(TEST_HOST, 'x'.repeat(150))).resolves.toMatchObject({ token: 'preview' })
+    await expect(previewConfigTransfer(TEST_HOST, '中'.repeat(150))).resolves.toBeNull()
     expect(requests).toHaveLength(1)
   })
 
   it('keeps the file limit of an older core and allows bigger files on a new core', async () => {
     const content = ' '.repeat(3 * 1024 * 1024)
     const legacyRequests = connect()
-    await expect(previewConfigTransfer(content)).resolves.toBeNull()
+    await expect(previewConfigTransfer(TEST_HOST, content)).resolves.toBeNull()
     expect(legacyRequests).toHaveLength(0)
 
     const newRequests = connect(64 * 1024 * 1024)
-    await expect(previewConfigTransfer(content)).resolves.toMatchObject({ token: 'preview' })
+    await expect(previewConfigTransfer(TEST_HOST, content)).resolves.toMatchObject({ token: 'preview' })
     expect(newRequests).toHaveLength(1)
   })
 })

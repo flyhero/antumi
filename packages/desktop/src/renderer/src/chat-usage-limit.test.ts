@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import type { Conversation } from '@antumi/protocol'
 import { ChatUsageLimitEntry, usageLimitOpen, usageLimitText, type UsageLimitItem } from './components/ChatUsageLimit'
+import { renderToStaticMarkup } from './test-host'
 
 const NOW = Date.parse('2026-10-09T07:30:00Z')
 const conversation: Conversation = {
@@ -24,7 +24,7 @@ const store = vi.hoisted(() => {
   return { conversations, squadRuns: { 'run-1': { taskId: 'task-1' } }, schedules: [], usage: null, accounts: null, chatSettings: null }
 })
 vi.mock('./core-store', () => ({
-  perform: vi.fn(),
+  usePerform: () => vi.fn(),
   setSchedulesOpen: vi.fn(),
   useCore: (select: (state: typeof store) => unknown) => select(store),
   useUsageLimitSupported: () => true

@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { DirectoryEntry } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useCore } from '../core-store'
+import { HostScope } from '../host-scope'
 import { t } from '../i18n'
 import { choosable, parentFolder, pathSteps, useServerFolderDialog } from '../server-folder-dialog'
+import { NamedTitle } from './HostPicker'
 import { ArrowUpIcon, DocumentIcon, FolderIcon, PersonIcon } from './icons'
 
 // The server's folders, listed through core (docs/REMOTE.md 路径和文件): what the system's folder
@@ -16,7 +18,7 @@ type Listing = { path: string; entries: DirectoryEntry[]; truncated: boolean } |
 
 export function ServerFolderDialog() {
   const asking = useServerFolderDialog((state) => state.asking)
-  return asking ? <ServerFolderForm key={`${asking.title ?? ''}${asking.start ?? ''}`} /> : null
+  return asking ? <HostScope host={asking.host}><ServerFolderForm key={`${asking.host} ${asking.title ?? ''}${asking.start ?? ''}`} /></HostScope> : null
 }
 
 function ServerFolderForm() {
@@ -77,7 +79,7 @@ function ServerFolderForm() {
 
   return <dialog ref={dialog} className="modal server-folder-dialog" aria-labelledby="server-folder-title" onCancel={(event) => { event.preventDefault(); answer(null) }}>
     <form className="server-folder-body" onSubmit={(event) => { event.preventDefault(); if (picking) answer(picking) }}>
-      <h2 id="server-folder-title">{asking.title ?? (files?.length ? t('ServerFolder.titleFile') : t('ServerFolder.title'))}</h2>
+      <NamedTitle id="server-folder-title">{asking.title ?? (files?.length ? t('ServerFolder.titleFile') : t('ServerFolder.title'))}</NamedTitle>
       <div className="server-folder-bar">
         <button type="button" className="icon-button" title={t('ServerFolder.up')} aria-label={t('ServerFolder.up')} disabled={!up} onClick={() => { if (up) void open(up) }}><ArrowUpIcon /></button>
         <button type="button" className="icon-button" title={t('ServerFolder.home')} aria-label={t('ServerFolder.home')} onClick={() => { void rpc?.call('files.resolve', { roots: EVERYWHERE, path: '~' }).then((home) => { if (home) void open(home.path) }).catch(() => {}) }}><PersonIcon /></button>

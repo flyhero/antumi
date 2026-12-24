@@ -1,8 +1,10 @@
 import { t } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { openSearch, perform, setFilesMaximized, showFilesPanel, toggleFilesPanel, useCore, useFilesContextScope, useFilesScope } from '../core-store'
+import { showFilesPanel, useCore, useFilesContextScope, useFilesScope, useHostKey, usePerform } from '../core-store'
+import { openSearch, setFilesMaximized, toggleFilesPanel, useWindow } from '../window-store'
 import { fileScopeKey, type FileScope } from '../file-tabs'
 import { usePanelShortcut } from '../panel-shortcuts'
+import { RowHostMark } from './HostMark'
 import { useProjectHeads } from './BranchStatus'
 import { ChatPicker, type PickerOption } from './ChatPicker'
 import { FileEditor } from './FileEditor'
@@ -23,8 +25,10 @@ function useScopeBranch(scope: FileScope | null, updatedAt: number): string | nu
 
 // The files of what the user looks at, or of a project they pick here: the dock's 文件.
 export function FilesPanel({ windowed = false }: { windowed?: boolean }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const shortcut = usePanelShortcut('toggle-files')
-  const maximized = useCore((s) => s.filesMaximized)
+  const maximized = useWindow((s) => s.filesMaximized)
   const contextScope = useFilesContextScope()
   const scope = useFilesScope()
   const editor = useCore((s) => s.rpc?.features.includes('file-editor') ?? false)
@@ -34,12 +38,12 @@ export function FilesPanel({ windowed = false }: { windowed?: boolean }) {
   const [projects, setProjects] = useState<string[]>([])
   useEffect(() => {
     if (projectFiles) void perform((rpc) => rpc.call('projects.recent', {})).then((found) => setProjects(found ?? []))
-  }, [projectFiles])
+  }, [projectFiles, perform])
 
   const following = !scope || !contextScope || fileScopeKey(scope) === fileScopeKey(contextScope)
   const options = useMemo<PickerOption[]>(() => [
-    ...(contextScope?.roots.length ? [{ value: FOLLOW, label: projectNames(contextScope.roots), description: t('FilesPanel.followsWhatYouLookAt'), icon: <FolderIcon /> }] : []),
-    ...projects.filter((path) => !contextScope?.roots.includes(path)).map((path) => ({ value: path, label: projectName(path), description: path, icon: <FolderIcon /> }))
+    ...(contextScope?.roots.length ? [{ value: FOLLOW, label: projectNames(host, contextScope.roots), description: t('FilesPanel.followsWhatYouLookAt'), icon: <FolderIcon /> }] : []),
+    ...projects.filter((path) => !contextScope?.roots.includes(path)).map((path) => ({ value: path, label: projectName(host, path), description: path, icon: <FolderIcon /> }))
   ], [contextScope, projects])
   const value = following && contextScope?.roots.length ? FOLLOW : scope?.roots.length === 1 && !scope.conversationId ? scope.roots[0] ?? null : null
   // A scope without a conversation reads through its folders, which an older core cannot.
@@ -50,15 +54,16 @@ export function FilesPanel({ windowed = false }: { windowed?: boolean }) {
       <header className="terminal-panel-header files-panel-header">
         <div className="files-panel-where">
           {options.length > 0
-            ? <ChatPicker label={t('FilesPanel.whichFolders')} placement="below" value={value} placeholder={scope ? projectNames(scope.roots) : t('FilesPanel.pickAProject')} options={options}
-                onChange={(picked) => showFilesPanel(picked === FOLLOW ? null : { conversationId: null, roots: [picked] })} />
-            : <span className="files-panel-name">{scope?.roots.length ? projectNames(scope.roots) : t('FilesPanel.files')}</span>}
+            ? <ChatPicker label={t('FilesPanel.whichFolders')} placement="below" value={value} placeholder={scope ? projectNames(host, scope.roots) : t('FilesPanel.pickAProject')} options={options}
+                onChange={(picked) => showFilesPanel(host, picked === FOLLOW ? null : { conversationId: null, roots: [picked] })} />
+            : <span className="files-panel-name">{scope?.roots.length ? projectNames(host, scope.roots) : t('FilesPanel.files')}</span>}
           {branch && following && <span className="files-panel-branch mono" title={branch}>{branch}</span>}
+          <RowHostMark />
         </div>
         {readable && scope.roots.length > 0 && <button type="button" className="tool-button" aria-label={t('FilesPanel.goToFile')} data-tooltip={t('FilesPanel.goToFile')} onClick={() => openSearch('files')}><SearchIcon /></button>}
         <PanelWindowButton kind="files" windowed={windowed} />
         {!windowed && <button type="button" className="tool-button" aria-label={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} data-tooltip={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} onClick={() => setFilesMaximized(!maximized)}>{maximized ? <RestoreIcon /> : <MaximizeIcon />}</button>}
-        <button type="button" className="tool-button" aria-label={t('FilesPanel.hideFiles')} data-tooltip={[t('FilesPanel.hideFiles'), shortcut].filter(Boolean).join(' ')} onClick={windowed ? hideThisPanel : toggleFilesPanel}><CloseIcon /></button>
+        <button type="button" className="tool-button" aria-label={t('FilesPanel.hideFiles')} data-tooltip={[t('FilesPanel.hideFiles'), shortcut].filter(Boolean).join(' ')} onClick={windowed ? () => hideThisPanel(host) : toggleFilesPanel}><CloseIcon /></button>
       </header>
       <div className="files-panel-body">
         {readable

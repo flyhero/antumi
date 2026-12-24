@@ -1,8 +1,9 @@
-import { agentDescriptor, takesWork, type Routine } from '@antumi/protocol'
+import { agentDescriptor, takesWork } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { localized, t } from '../i18n'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
+import { PROFILE, SQUAD } from '../routine-draft'
 import { AgentAvatar } from './AgentAvatar'
 import { ChatPicker, type PickerOption } from './ChatPicker'
 
@@ -12,17 +13,6 @@ export const HANDOFF_START_OPTIONS: readonly { value: 'start' | 'keep'; label: s
   { value: 'keep', label: t('RoutineEditor.handoffStartKeep') }
 ]))
 
-// A saved agent among the picker's values, which are otherwise the bare agents' own names.
-export const PROFILE = 'profile:'
-// A team among the handoff picker's values, named as a saved agent is: `${SQUAD}<id>`.
-export const SQUAD = 'squad:'
-// A handoff's target as the picker names it, null for none (feature routine-handoff).
-export function handoffValueOf(handoff: Routine['handoff']): string | null {
-  if (!handoff) return null
-  if (handoff.kind === 'agent') return handoff.agent
-  if (handoff.kind === 'profile') return `${PROFILE}${handoff.profileId}`
-  return `${SQUAD}${handoff.squadId}`
-}
 // Whether a picked value names a team: a team's task cannot run unattended, so it stays pending.
 export function handoffIsTeam(value: string | null): boolean {
   return value?.startsWith(SQUAD) ?? false

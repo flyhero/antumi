@@ -126,6 +126,31 @@ describe('connectRpc', () => {
     expect(socket.close).toHaveBeenCalledOnce()
   })
 
+  it('offers the subprotocols of a target that has them, and none otherwise', () => {
+    const opened: unknown[][] = []
+    vi.stubGlobal('WebSocket', class extends FakeSocket {
+      constructor(...args: unknown[]) { super(); opened.push(args) }
+    })
+    void connectRpc({ url: 'wss://antumi.example.com/rpc', protocols: ['antumi-web', 'antumi-token.secret'] }).catch(() => {})
+    void connectRpc('ws://127.0.0.1:1/?token=secret').catch(() => {})
+    expect(opened).toEqual([['wss://antumi.example.com/rpc', ['antumi-web', 'antumi-token.secret']], ['ws://127.0.0.1:1/?token=secret']])
+    for (const socket of FakeSocket.opened) socket.onclose?.()
+  })
+
+  it.each([
+    { hostId: 'b0a4f3a2-6a4c-4a6e-9d55-0d1f5c7f3c11', hostName: 'Studio' },
+    {}
+  ])('says which machine the core is, where core did (%j)', async (host) => {
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const connecting = connectRpc('ws://127.0.0.1:1/')
+    const socket = FakeSocket.opened[0]!
+    socket.onopen?.()
+    const hello = JSON.parse(socket.sent[0]!)
+    socket.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: hello.id, result: { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', ...host } }) })
+    const rpc = await connecting
+    expect({ hostId: rpc.hostId, hostName: rpc.hostName }).toEqual({ hostId: undefined, hostName: undefined, ...host })
+  })
+
   // A client that connected to a core an update then replaced went on calling over the closed
   // socket during its start-up, and waited on an answer that could never come.
   it('fails calls made after the connection closed instead of waiting for ever', async () => {

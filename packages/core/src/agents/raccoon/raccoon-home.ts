@@ -21,14 +21,18 @@ export const raccoonFiles = (home: string) => ({
   catalog: path.join(home, 'model-catalog.json')
 })
 
+export function desktopProfile(home = os.homedir(), platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'office-raccoon')
+  if (platform === 'win32') return path.win32.join(env.APPDATA || path.win32.join(home, 'AppData', 'Roaming'), 'office-raccoon')
+  return path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'office-raccoon')
+}
+
 // The desktop app keeps its sign-in in its Electron profile; earlier versions used ~/.office-raccoon.
 // Only a missing file warrants trying the old location: never override a signed-out or expired account.
 export function desktopAuthFiles(home = os.homedir(), platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
-  const auth = ['office-raccoon', 'agent', 'config', 'auth.json']
-  const legacy = path.join(home, '.office-raccoon', 'agent', 'config', 'auth.json')
-  if (platform === 'darwin') return [path.join(home, 'Library', 'Application Support', ...auth), legacy]
-  if (platform === 'win32') return [path.win32.join(env.APPDATA || path.win32.join(home, 'AppData', 'Roaming'), ...auth), legacy]
-  return [path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), ...auth), legacy]
+  const auth = ['agent', 'config', 'auth.json']
+  const paths = platform === 'win32' ? path.win32 : path
+  return [paths.join(desktopProfile(home, platform, env), ...auth), path.join(home, '.office-raccoon', ...auth)]
 }
 
 async function readDesktopAuth(source: string | string[]): Promise<unknown> {
@@ -50,14 +54,25 @@ function tokenOf(auth: Auth | undefined): string | null {
 
 // When a JWT says it ends, in ms; null for a token that does not say.
 export function tokenExpiry(token: string): number | null {
+  const exp = claims(token)?.exp
+  return exp === undefined ? null : exp * 1000
+}
+
+const Claims = z.looseObject({ exp: z.number().optional().catch(undefined), sub: z.union([z.string(), z.number()]).transform(String).optional().catch(undefined) })
+
+function claims(token: string): z.infer<typeof Claims> | null {
   const payload = token.split('.')[1]
   if (!payload) return null
   try {
-    const exp = z.looseObject({ exp: z.number() }).safeParse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))).data?.exp
-    return exp === undefined ? null : exp * 1000
+    return Claims.safeParse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))).data ?? null
   } catch {
     return null
   }
+}
+
+// Who a JWT is for, where it says: its sub claim.
+export function tokenUser(token: string): string | null {
+  return claims(token)?.sub ?? null
 }
 
 // The desktop app's sign-in without its refresh token: box-agent refreshes a token it can, and the

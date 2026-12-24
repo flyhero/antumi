@@ -5,11 +5,15 @@ import { parseCursorQuick } from '../../model-metering'
 import { Rejection } from '../../rejection'
 import type { AgentAdapter, AgentLaunch, AgentStage } from '../agent-adapter'
 import { CURSOR_MODES, CursorAcp } from './cursor-acp'
-import { cursorCatalog, cursorInstallation, cursorLoginCommand, detectCursorCli, requireCursorCli } from './cursor-cli'
+import { CURSOR_ACP_ARGS, cursorCatalog, cursorInstallation, cursorLoginCommand, detectCursorCli, requireCursorCli } from './cursor-cli'
+import { cursorConnectionLost } from './cursor-dialect'
 import { cursorMcpReadyFile, cursorMcpServer, prepareCursorMcp, waitForCursorMcp } from './cursor-mcp'
 import { readCursorUsage } from './cursor-usage'
 
 const readyFile = (stage: AgentStage) => cursorMcpReadyFile(stage.sessionsRoot, stage.conversationId, stage.stageId)
+
+// Few: signing in can take half a minute, and each attempt has the whole start timeout.
+const CONNECTION_RETRY_DELAYS_MS = [500, 2000] as const
 
 const cursorLaunchFlag = (launch: AgentLaunch): '--force' | '--auto-review' | null => {
   if (launch.planOnly || launch.readOnly || launch.lockdown) return null
@@ -43,7 +47,7 @@ export const cursor: AgentAdapter = {
       args: [
         ...(flag ? [flag] : []),
         ...[...launch.extraProjects, ...(launch.knowledgeBase?.write ? [launch.knowledgeBase.path] : []), ...(launch.skills ? [launch.skills.dir] : [])].flatMap((dir) => ['--add-dir', dir]),
-        'acp'
+        ...CURSOR_ACP_ARGS
       ]
     }
   },
@@ -79,7 +83,10 @@ export const cursor: AgentAdapter = {
       await prepareCursorMcp(readyFile(stage))
       return { command }
     },
-    ready: (stage) => waitForCursorMcp(readyFile(stage))
+    ready: (stage) => waitForCursorMcp(readyFile(stage)),
+    startRetry: {
+      delaysMs: (_launch, error) => error.reason === 'chat-start-failed' && !error.permanent && cursorConnectionLost(error.message) ? CONNECTION_RETRY_DELAYS_MS : undefined
+    }
   },
   turns: {
     serialized: true,

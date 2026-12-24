@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { canBindWechatAgent, type AgentProfile } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { perform, setSettingsOpen, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { t } from '../i18n'
 import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
@@ -16,6 +17,7 @@ export function AgentWechatAccess({ profile }: { profile: AgentProfile }) {
 }
 
 function WechatSwitch({ profile }: { profile: AgentProfile }) {
+  const perform = usePerform()
   const id = useId()
   const status = useWechatRemoteStatus()
   const [busy, setBusy] = useState(false)

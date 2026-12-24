@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown, { type Components } from 'react-markdown'
 import { describe, expect, it, vi } from 'vitest'
 import { codeBlockOf, type CodeBlock } from './markdown-code-block'
 import { fileRehypePlugins, fileRemarkPlugins } from './components/FileMarkdown'
+import { renderToStaticMarkup } from './test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })

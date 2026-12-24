@@ -1,7 +1,8 @@
 import { t } from '../i18n'
 import { useState } from 'react'
 import type { Task } from '@antumi/protocol'
-import { useCore, useSquadsSupported } from '../core-store'
+import { useSquadsSupported } from '../core-store'
+import { useWindow } from '../window-store'
 import { agentLabel, dayAndTime } from '../labels'
 import { ChevronDownIcon } from './icons'
 import { ChatMarkdown, ChatRoots } from './ChatMarkdown'
@@ -28,7 +29,7 @@ export function TaskPlanCard({ task }: { task: Task }) {
           {!plan.approved && t('TaskPlanCard.sharedWithAgentWhenExecutionStarts')}
         </span>
       </header>
-      {supported && task.status === 'pending' && !task.squadId && <button type="button" className="link-button" onClick={() => useCore.setState({ taskLaunchId: task.id, squadPlan: null, squadLaunch: true })}>{t('TaskPlanCard.chooseDevelopmentSquad')}</button>}
+      {supported && task.status === 'pending' && !task.squadId && <button type="button" className="link-button" onClick={() => useWindow.setState({ taskLaunchId: task.id, squadPlan: null, squadLaunch: true })}>{t('TaskPlanCard.chooseDevelopmentSquad')}</button>}
       {open && (
         <div className="task-plan-body" role="region" aria-label={title} tabIndex={0}>
           <ChatRoots.Provider value={task.repos.map((repo) => repo.worktreePath ?? repo.path)}>

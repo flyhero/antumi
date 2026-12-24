@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useHostKey } from '../core-store'
 import { previewUrl } from '../file-links'
 import { ImageViewer } from './ImageViewer'
 
@@ -25,6 +26,7 @@ function ImagePreview({ path, src }: { path: string; src: string | undefined }) 
 
 // SVG source stays an image, so scripts and document links cannot run in the app.
 export function FileImage({ path, version, text }: { path: string; version?: string; text?: string }) {
+  const host = useHostKey()
   const [inline, setInline] = useState<{ text: string; url: string } | null>(null)
   useEffect(() => {
     if (text === undefined) return
@@ -32,6 +34,6 @@ export function FileImage({ path, version, text }: { path: string; version?: str
     setInline({ text, url })
     return () => URL.revokeObjectURL(url)
   }, [text])
-  const src = text === undefined ? `${previewUrl(path)}${version === undefined ? '' : `?v=${encodeURIComponent(version)}`}` : inline?.text === text ? inline.url : undefined
+  const src = text === undefined ? `${previewUrl(host, path)}${version === undefined ? '' : `?v=${encodeURIComponent(version)}`}` : inline?.text === text ? inline.url : undefined
   return <ImagePreview key={src ?? ''} path={path} src={src} />
 }

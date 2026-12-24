@@ -1,9 +1,10 @@
 import { t } from '../i18n'
-import { accountsSupported, agentDescriptor, checkTaskHandoff, offersServiceTier, quotaVerdict, type ChatImage, type ChatPermissionMode, type ChatReference, type AgentKind, type ChatModel, type Conversation, type ModelProvider, type TaskLaunchOptions } from '@antumi/protocol'
+import { accountsSupported, agentDescriptor, checkTaskHandoff, offersServiceTier, quotaVerdict, squadWorkActive, type ChatImage, type ChatPermissionMode, type ChatReference, type AgentKind, type ChatModel, type Conversation, type ModelProvider, type TaskLaunchOptions } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalogState } from '../agent-models'
 import { providerFor, servingProviders } from '../model-provider-choice'
 import { cancelHandoff, chooseHandoffAccount, chooseHandoffModel, chooseHandoffProvider, useHandoffs, type PendingHandoff } from '../chat-handoff'
-import { perform, setSettingsOpen, useCore, useTaskHandoffSupported } from '../core-store'
+import { useCore, useTaskHandoffSupported, useHostKey, usePerform } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
 import { useNow } from '../usage-format'
@@ -16,6 +17,7 @@ import { defaultStartMode, effortOption, serviceTierOptions, startModes, useAgen
 import { startOptions } from './ConversationActions'
 import type { RouteModel } from './ModelRoutePicker'
 import { askConfirm } from '../confirm-dialog'
+import { useHostPlace } from '../host-place'
 
 // The route of the agent taking over, as the composer's route menu takes it: its providers and own
 // accounts, its models, effort and speed, each pick going into the pending handoff.
@@ -111,6 +113,8 @@ export function handoffModelChoice(next: Pick<ChatModel, 'id' | 'efforts' | 'ser
 // The route of the agent picked to take over, read from its catalog on the provider or account it
 // would run on. supported: what the core takes with a handoff.
 function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | null, supported: { models: boolean; provider: boolean; route: boolean }) {
+  const at = useHostPlace()
+  const host = useHostKey()
   const { id } = conversation
   const providers = useCore((s) => s.modelProviders)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
@@ -125,7 +129,7 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const reported = conversation.agentChoices !== undefined
   const kept = agent ? conversation.agentChoices?.[agent] : undefined
   const ownAccounts = agent && supported.route && accountsOn && accounts && accountsSupported(agent) && !providerId
-    ? (value: string | null) => accountPickerOptions(accounts, agent, value) : null
+    ? (value: string | null) => accountPickerOptions(accounts, agent, value, at) : null
   const account = handoffKept(picked?.account, kept?.account, reported, (value) => ownAccounts?.(value)?.picked ?? null)
   const accountChoice = ownAccounts?.(account.shown) ?? null
   const { catalog, refreshing, refreshFailed, refresh } = useAgentCatalogState(agent, supported.models, targetProvider, providerId, reported ? account.shown : picked?.account)
@@ -145,13 +149,13 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const takesProviders = supported.provider && agentDescriptor(picked.agent).capabilities.modelProviders.length > 0 && (served.length > 0 || providerId !== null)
   const keep = { ...(picked.model ? { model: picked.model } : {}), ...(picked.effort ? { effort: picked.effort } : {}) }
   const route: HandoffRoute = {
-    providers: takesProviders || accountChoice ? providerOptions(picked.agent, served, providerId) : [],
+    providers: takesProviders || accountChoice ? providerOptions(picked.agent, served, providerId, at) : [],
     provider: providerId ?? '',
     onProvider: (value) => chooseHandoffProvider(id, value || null),
     accounts: accountChoice?.options ?? [],
     account: accountChoice?.picked ?? '',
     onAccount: (value) => chooseHandoffAccount(id, value || null),
-    onManage: takesProviders ? () => setSettingsOpen(true, 'model-providers') : undefined,
+    onManage: takesProviders ? () => openHostSettings(host, 'model-providers') : undefined,
     placeholder: supported.models && catalog === undefined ? t('AgentModelPicker.loadingModels') : t('AgentModelPicker.agentDefaultModel'),
     models: [
       ...(unlisted ? [{ value: unlisted, label: unlisted, description: t('AgentModelPicker.unlisted'), efforts: resolved.effort ? [effortOption(resolved.effort)] : [] }] : []),
@@ -190,6 +194,8 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
 // The composer's switch of agent: picking another agent readies a handoff, which the next send
 // carries out; picking the agent at work again calls it off.
 export function useComposerHandoff(conversation: Conversation, images: readonly ChatImage[] = []): ComposerHandoff {
+  const host = useHostKey()
+  const perform = usePerform()
   const { id } = conversation
   const task = useCore((s) => (conversation.taskId ? s.tasks[conversation.taskId] : undefined))
   const tasks = useCore((s) => s.tasks)
@@ -199,25 +205,36 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const imagesSupported = useCore((s) => s.rpc?.features.includes('handoff-images') ?? false)
   const providerSupported = useCore((s) => s.rpc?.features.includes('handoff-provider') ?? false)
   const routeSupported = useCore((s) => s.rpc?.features.includes('handoff-route') ?? false)
+  // A team member's work goes to another agent through its team (squad-member-handoff), in this run only.
+  const member = useCore((s) => Boolean(conversation.squadRunId && s.rpc?.features.includes('squad-member-handoff')))
+  const memberWork = useCore((s) => conversation.squadRunId ? s.squadRuns[conversation.squadRunId]?.works.findLast((work) => work.conversationId === id) : undefined)
   const installed = useInstalledAgents()
   const pending = useHandoffs((s) => s[id])
   const providers = useCore((s) => s.modelProviders)
   const usage = useCore((s) => s.usage)
   const now = useNow(60_000)
   const from = task?.agent ?? conversation.agent
-  // Saved agents, group chat and team members keep the agent they were configured with.
-  const locked = Boolean(conversation.profile || conversation.discussionId || conversation.helperOf || conversation.squadRunId || conversation.parentConversationId)
+  // Saved agents, group chat and team members keep the agent they were configured with; a team
+  // member's work can go to another through its team, a saved agent's too (for that run).
+  const locked = Boolean((conversation.profile && !member) || conversation.discussionId || conversation.helperOf || (conversation.squadRunId && !member) || conversation.parentConversationId)
   const targets = (!task || taskSupported) && !locked ? installed.filter((agent) => agent !== from) : []
   const picked = pending && targets.includes(pending.agent) ? pending : null
-  const handing = useHandoffRoute(conversation, picked, { models: modelsSupported, provider: providerSupported, route: routeSupported })
+  // A team member's handoff takes no speed tier or own account (squads.handoffMember).
+  const handing = useHandoffRoute(conversation, picked, { models: modelsSupported, provider: providerSupported, route: routeSupported && !member })
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   const dependencies = task ? task.dependsOn.map((other) => tasks[other]).filter((dependency) => dependency !== undefined) : []
   const found = task ? checkTaskHandoff(task, dependencies, turn) : null
-  const blocker = found ? reasonText(found, found) : images.length > 0 && !imagesSupported ? t('ChatHandoff.thisCoreCannotHandOffImagesYet') : null
-  const stopsRunning = !task && conversation.sessionId !== null && turn !== 'idle'
+  // Whether the member's work may go is core's to say; one at work is told what to do first.
+  const memberBlocker = !member ? null
+    : memberWork && squadWorkActive(memberWork) ? t('ChatHandoff.memberWorking')
+    : memberWork?.state === 'queued' ? t('ChatHandoff.memberQueued')
+    : memberWork?.state === 'completed' ? t('ChatHandoff.memberDone')
+    : images.length > 0 ? t('ChatHandoff.memberImages') : null
+  const blocker = found ? reasonText(found, found) : memberBlocker ?? (images.length > 0 && !imagesSupported ? t('ChatHandoff.thisCoreCannotHandOffImagesYet') : null)
+  const stopsRunning = !task && !member && conversation.sessionId !== null && turn !== 'idle'
   const targetBackend = useAgentBackend(picked?.agent ?? null, Boolean(handing?.onProvider))
-  // A task still planned goes on planning, whoever takes it.
-  const modes = picked && modesSupported && task?.status !== 'pending' ? startModes(picked.agent, handing?.model, targetBackend, Boolean(handing?.onProvider)) : []
+  // A task still planned goes on planning, whoever takes it; a team member's mode core settles as its team's.
+  const modes = picked && modesSupported && task?.status !== 'pending' && !member ? startModes(picked.agent, handing?.model, targetBackend, Boolean(handing?.onProvider)) : []
   const mode = picked && modes.length > 0 ? handoffMode(picked.agent, modes, picked.permissionMode, conversation.chatOptions?.permissionMode) : null
   const target = picked && handing && {
     agent: picked.agent,
@@ -242,11 +259,14 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const send = async (note: string, references?: ChatReference[]) => {
     if (!target || blocker) return false
     if (stopsRunning && !await askConfirm({ message: t('ChatHandoff.stopTheCurrentAndHandOffTo', { value1: agentLabel(from), value2: agentLabel(target.agent) }), confirm: t('ConfirmDialog.stopAndHandOff') })) return false
-    if (!target.options.modelProvider && !handing?.onProvider && !await confirmQuota(target.agent, modelText(target.model), target.route.account || null)) return false
+    if (!target.options.modelProvider && !handing?.onProvider && !await confirmQuota(host, target.agent, modelText(target.model), target.route.account || null)) return false
     const attachments = images.length ? { images: images.map((image) => image.id) } : {}
-    const result = task
-      ? await perform((rpc) => rpc.call('tasks.handoff', { id: task.id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), ...startOptions(), ...target.options }))
-      : await perform((rpc) => rpc.call('conversations.handoff', { id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), stopRunning: stopsRunning, ...startOptions(), ...target.options }))
+    const { model, effort, modelProvider } = target.options
+    const result = member
+      ? await perform((rpc) => rpc.call('squads.handoffMember', { id, agent: target.agent, note, model, effort, ...(modelProvider !== undefined ? { modelProvider } : {}) }))
+      : task
+      ? await perform((rpc) => rpc.call('tasks.handoff', { id: task.id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), ...startOptions(host), ...target.options }))
+      : await perform((rpc) => rpc.call('conversations.handoff', { id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), stopRunning: stopsRunning, ...startOptions(host), ...target.options }))
     if (result) cancelHandoff(id)
     return result !== null
   }

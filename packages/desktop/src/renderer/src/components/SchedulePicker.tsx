@@ -1,6 +1,7 @@
 import { t, tr } from '../i18n'
 import { useId, useState, type ReactNode } from 'react'
-import { setSettingsOpen, useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { fromLocalInput, nextNight, toLocalInput, UNATTENDED_LABEL } from '../schedules'
 import { Popover } from './Popover'
 import { Segmented } from './SettingsControls'
@@ -14,11 +15,12 @@ type When = 'quota' | 'time'
 // Where the unattended mode is set, for a sentence that links there: its text picks between
 // "change in settings" and "see Settings" by `settings`, the link opens the page.
 export function useSettingsLink(): { settings: 'explained' | 'change'; link: (children: ReactNode) => ReactNode } {
+  const host = useHostKey()
   // A core that allows every such run everything leaves nothing to change there, only to read.
   const fixed = useCore((s) => s.rpc?.features.includes('unattended-allowed') ?? false)
   return {
     settings: fixed ? 'explained' : 'change',
-    link: (children) => <button type="button" className="link-button settings-link" onClick={() => setSettingsOpen(true, 'permissions')}>{children}</button>
+    link: (children) => <button type="button" className="link-button settings-link" onClick={() => openHostSettings(host, 'permissions')}>{children}</button>
   }
 }
 

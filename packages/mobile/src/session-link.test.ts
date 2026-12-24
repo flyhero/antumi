@@ -87,7 +87,7 @@ const sshNative = vi.hoisted(() => ({
 vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
-  readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
+  readCache: vi.fn(async () => ({ conversations: [], discussions: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {}),
   readDrafts: vi.fn(async () => ({})), writeDrafts: vi.fn(async () => {}), dropDrafts: vi.fn(),
   computerLabel: (computer: { name: string; customName?: string }) => computer.customName?.trim() || computer.name
@@ -428,7 +428,7 @@ describe('waiting squad and group chat members on connect and live updates', () 
     }
     vi.mocked(readCache).mockResolvedValueOnce({
       conversations: [waitingSquad, askingDiscussion, runningSquad, waitingLockedChannel],
-      chats: {}
+      chats: {}, discussions: []
     })
     await session.boot()
     session.useSession.setState({ computers: [computer] })
@@ -977,6 +977,35 @@ describe('Android chat attachments and sending', () => {
       await session.connect(computer.key)
       expect(await session.imageUri(image.id)).toBe(uri)
       expect(phone.call).toHaveBeenCalledWith('attachments.read', { id: image.id, offset: 0, length: info.size })
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('reads a shown page in pieces, a character split between two of them kept whole', async () => {
+    const ref = { conversationId: id, stageId: 's', itemId: 't', path: '/work/a.html' }
+    const html = 'x'.repeat(512 * 1024 - 1) + '页面'
+    const bytes = new TextEncoder().encode(html)
+    const encoded = (part: Uint8Array) => btoa(Array.from(part, (byte) => String.fromCharCode(byte)).join(''))
+    const pieces = [bytes.subarray(0, 512 * 1024), bytes.subarray(512 * 1024)]
+    const phone = link()
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'mobile.openPreview') return { id: 'page', size: bytes.length, omitted: 1 }
+      if (method === 'mobile.readPreview') return { data: encoded(pieces.shift() ?? new Uint8Array()) }
+      return []
+    })
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    transport.mockResolvedValueOnce(phone.connection)
+    try {
+      await expect(session.readPreview(ref)).rejects.toThrow(t('offline'))
+      await session.connect(computer.key)
+      await expect(session.readPreview(ref)).resolves.toEqual({ html, omitted: 1 })
+      expect(phone.call).toHaveBeenCalledWith('mobile.openPreview', ref)
+      expect(phone.call).toHaveBeenLastCalledWith('mobile.readPreview', { id: 'page', offset: 512 * 1024, length: 5 })
+      phone.call.mockClear()
+      await expect(session.readPreview(ref, AbortSignal.abort())).rejects.toThrow()
+      expect(phone.call).not.toHaveBeenCalledWith('mobile.readPreview', expect.anything())
     } finally {
       await session.disconnect()
     }
@@ -2695,6 +2724,39 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     }
   })
 
+  it('reads the accounts, follows their changes, and keeps one for a conversation', async () => {
+    const list = (active: string) => ({ accounts: [{ agent: 'codex', id: 'default', name: null, signedIn: true }, { agent: 'codex', id: 'work', name: 'Work', signedIn: true }], active: { codex: active } })
+    const sent: { method: string; params: unknown }[] = []
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      sent.push({ method, params })
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'mobile.accounts' ? list('default') : method === 'conversations.chatCatalog' ? null : [] }))
+    })
+    const base = link()
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce({ ...base.connection, ...rpc, welcome: { ...base.connection.welcome, features: ['mobile-accounts'] } })
+    await session.boot()
+    try {
+      await vi.waitFor(() => expect(session.useSession.getState().accounts).toEqual(list('default')))
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.accountsChanged', params: list('work') }))
+      expect(session.useSession.getState().accounts?.active.codex).toBe('work')
+      await session.agentCatalog('codex', null, 'work')
+      expect(sent.at(-1)).toEqual({ method: 'conversations.chatCatalog', params: { agent: 'codex', account: 'work' } })
+      await session.switchAccount('c1', 'work')
+      expect(sent.at(-1)).toEqual({ method: 'conversations.setAccount', params: { id: 'c1', account: 'work' } })
+    } finally { await session.disconnect() }
+    expect(sent.filter((each) => each.method === 'mobile.accounts')).toHaveLength(1)
+
+    // An older computer is not asked.
+    const legacy = link()
+    transport.mockResolvedValueOnce(legacy.connection)
+    await session.connect(computer.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(legacy.call.mock.calls.map((each: unknown[]) => each[0])).not.toContain('mobile.accounts')
+    expect(session.useSession.getState().accounts).toBeNull()
+    await session.disconnect()
+  })
+
   it('syncs the computer\'s default permission mode on refresh and live updates, skipping older computers', async () => {
     const rpc = createRpcClient((frame) => {
       const { id, method } = JSON.parse(frame)
@@ -3045,7 +3107,7 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     expect(savedByComputer.get(computer.key)?.['c-edit']?.text).toBe('user edited early')
     expect(savedByComputer.get(computer.key)?.['c-keep']?.text).toBe('disk untouched')
 
-    readingCache.resolve({ conversations: [], chats: {} })
+    readingCache.resolve({ conversations: [], chats: {}, discussions: [] })
     await booting
     await session.disconnect()
   })

@@ -2,13 +2,13 @@
 
 > Slack、飞书（含 Lark）、钉钉和企业微信都已实现。飞书用真实的应用联调过，Lark 有用户用真实的应用在用，Slack 和钉钉还没有联调过。实现状态见文末。
 
-给智能体接上聊天平台：同事在 Slack、飞书、Lark、钉钉或企业微信里 @ 它，它读指定的项目来答疑、查问题；接入开启「允许创建任务」后，也能按工作指令把明确需求收进任务。接入默认锁死：不改代码，也碰不到这台电脑上别的东西。锁不锁是用户建接入时为这个接入选的（有的平台只给自己用）；放开的接入上它按自己的权限模式直接干活，见「放开的会话」。
+给智能体接上聊天平台：同事在 Slack、飞书、Lark、钉钉或企业微信里 @ 它，它读指定的项目来答疑、查问题；接入开启「允许创建任务」后，也能按工作指令把明确需求收进任务。接入默认锁死：不改代码，也碰不到这台电脑上别的东西。锁不锁由用户为每个接入选，主人自己和其他人分开选（见「认出主人」）；放开时它按自己的权限模式直接干活，见「放开的会话」。
 
 不引入新的实体。智能体提供「是谁」（名称、工作指令、模型）；接入（代码里叫 channel）提供「在哪、谁能问、能看什么」。
 
-智能体的两个入口可独立开启（`AgentProfile.audience`：`user`、`channels` 或 `both`），至少启用一个。`both` 在本地会话、委派和团队中使用同一份身份、模型和工作指令，也能绑定聊天平台。仅 `channels` 的智能体不出现在本地入口；仅 `user` 的智能体不能添加接入。已有配置保留原用途，升级不自动开放另一个入口。
+智能体用在哪由 `AgentProfile.audience` 记着：`user`、`channels` 或 `both`。界面上不让用户直接选：添加第一个接入时，桌面端先把它从 `user` 改成 `both`，移除最后一个接入时改回 `user`；有接入时「只在聊天平台上用」开关把它设成 `channels`。`both` 在本地会话、委派和团队中使用同一份身份、模型和工作指令，也能绑定聊天平台。仅 `channels` 的智能体不出现在本地入口；仅 `user` 的智能体不能添加接入。已有配置保留原用途，升级不自动开放另一个入口。
 
-本地能力始终保存在角色配置里，切换入口不清空技能、MCP、开发能力和调用名单。锁死时，`ChannelService` 在创建渠道会话时另生成受限快照：只读，技能和用户 MCP 为空，`callableProfiles` 与 `callableSquads` 为空，不能继续委派；放开时用智能体保存的样子（见「放开的会话」）。执行限制由 `Conversation.channel`、外部智能体的 lockdown 和限定连接共同决定，与角色是否也在本地使用无关。两个入口不共享会话历史。有接入时不能关闭渠道入口、归档或改成接不了它现有接入的外部智能体；须先移除接入，或改接入的锁死和放开。
+本地能力始终保存在角色配置里，切换入口不清空技能、MCP、开发能力和调用名单。锁死时，`ChannelService` 在创建渠道会话时另生成受限快照：只读，技能和用户 MCP 为空，`callableProfiles` 与 `callableSquads` 为空，不能继续委派；放开时用智能体保存的样子（见「放开的会话」）。执行限制由 `Conversation.channel`、外部智能体的 lockdown 和限定连接共同决定，与角色是否也在本地使用无关。两个入口不共享会话历史。有接入时不能改回 `user`、归档或改成接不了它现有接入的外部智能体；须先移除接入，或改接入的锁死和放开。
 
 哪些外部智能体能接由它的 descriptor 说了算：锁死的接入要 `capabilities.lockdown`（见「外部会话」），目前有 Claude Code、Codex（CLI 0.160.1 起）和 Pi（CLI 1.3.0 起）；放开的接入要能无人值守运行，见「放开的会话」。
 
@@ -47,11 +47,11 @@ Slack / 飞书  ⇄(出站长连接)⇄  channel-gateway（core 的子进程）
 
 功能标记 `channels`（没有 `ChannelService` 的 core 不宣布）。新增企业微信时，`PROTOCOL_VERSION` 升到 20。桌面、core 和手机客户端需配套升级，daemon 协议不变。这些方法都不在 `MOBILE_METHODS` 里。
 
-- `ChannelFields`：用户填的部分。`profileId`、`platform`、`enabled`、`projectPaths`、`allowedUsers`、`allowedPlaces`（能 @ 它的群聊）、`allowDirect`、`dailyPerUser`（默认 20）、`dailyTotal`（200）、`maxConcurrent`（2）、`turnTimeoutSec`（300），以及 `open`（这个接入的会话是否放开，可选；保存时不带就保留已存的，新建时不带是锁死；`Channel` 里 core 总是带上）和只对放开的会话起作用的 `openTurnTimeoutSec`（见「放开的会话」）。谁都不填就谁都问不了。
+- `ChannelFields`：用户填的部分。`profileId`、`platform`、`enabled`、`projectPaths`、`allowedUsers`、`allowedPlaces`（能 @ 它的群聊）、`allowDirect`、`dailyPerUser`（默认 20）、`dailyTotal`（200）、`maxConcurrent`（2）、`turnTimeoutSec`（300），以及 `open`（这个接入的会话是否放开，可选；保存时不带就保留已存的，新建时不带是锁死；`Channel` 里 core 总是带上）`ownerOpen`（主人自己提问时是否放开，见「认出主人」）和只对放开的会话起作用的 `openTurnTimeoutSec`（见「放开的会话」）。谁都不填、也没有绑定主人，就谁都问不了。
 - `Channel`：给客户端看的。多出 `id`、`stored`（存了哪几个凭据，永远不带值）、`tenant` / `tenantName` / `botUserId`（连上后平台说的）、`state`（`off` / `connecting` / `connected` / `failed`）、`error`。
 - `ChannelInput`：保存用。没有 `id` 就是新建；`credentials` 里没给或给 `null` 的凭据保留已存的。
 - `ChannelRequest`：一次提问的记录。`asker`、`place`、`direct`、`text`、`images`（张数）、`state`（`queued` / `running` / `answered` / `failed` / `refused` / `timeout`）、`refusal`、`redacted`、`conversationId`、起止时间、`totalTokens`、`toolCalls`。
-- `Conversation.channel`：`{ channelId, platform, asker, place, open? }`，可选字段，旧 core 不带。`open` 见「放开的会话」；旧 core 读到时丢掉它，当成锁死的。
+- `Conversation.channel`：`{ channelId, platform, asker, place, open?, owner? }`，可选字段，旧 core 不带。`open` 见「放开的会话」，`owner` 表示建会话时提问的是已绑定的主人；旧 core 读到时丢掉它，当成锁死的。
 
 | 方法 | 参数 → 结果 |
 |---|---|
@@ -66,7 +66,7 @@ Slack / 飞书  ⇄(出站长连接)⇄  channel-gateway（core 的子进程）
 
 `channelTools.call` 只有锁死会话自己的 MCP 进程能调（见「项目读取工具」）。只有一个方法而不是每个工具一个：加工具不用改协议。`system.hello` 的 `client` 从只认 `mobile` 扩成联合，多了 `{ kind: 'channel-tools', conversationId }`；`connectRpc` 多一个可选参数来带它。
 
-智能体侧的约束（`core/src/agent-profile-service.ts` 的 `setChannelGuard`，core 交给它每个接入放没放开）：保存智能体时按它现有的每个接入检查外部智能体（`checkChannelConnections`，`protocol/src/channel-profile.ts`），锁死的接入不支持 `lockdown` 抛 `agent-no-lockdown`，放开的见「放开的会话」；还没有接入时，锁死和放开两样都接不了才拒。接了平台的智能体归档抛 `profile-has-channels`。`channels.save` 按这个接入的 `open` 用 `checkChannelProfile` 检查，新串开始时再查一次。
+智能体侧的约束（`core/src/agent-profile-service.ts` 的 `setChannelGuard`，core 交给它每个接入放没放开）：保存智能体时按它现有的每个接入检查外部智能体（`checkChannelConnections`，`protocol/src/channel-profile.ts`），锁死的接入不支持 `lockdown` 抛 `agent-no-lockdown`，放开的见「放开的会话」；还没有接入时，锁死和放开两样都接不了才拒。接了平台的智能体归档抛 `profile-has-channels`。一个接入可能有两种跑法（主人的和其他人的），由 `channelOpenings` 列出；没填其他人时只查主人那种，所以锁不死的外部智能体也能接一个只给主人用的平台。`channels.save` 同样检查，建会话时按提问人再查一次。
 
 ## 存储
 
@@ -123,7 +123,7 @@ ChannelGatewayToCore =
 - 图片只在 core 发 `fetch` 时下载：地址的主机必须是 `files.slack.com`，不跟随重定向（重定向不是登录页就是 token 不该去的地方），回来的必须是 `image/*`。
 - **飞书也是直接说的**，照官方 Node SDK（`@larksuiteoapi/node-sdk` 的 `WSClient`）的做法：用 App ID / Secret 换 `tenant_access_token`，读 `bot/v3/info`（机器人的 `open_id`）和 `tenant/v2/tenant/query`（企业名和 `tenant_key`；应用没有 `tenant:tenant:readonly` 时照样往下连，`tenant_key` 改从第一条事件头的 `header.tenant_key` 得知，那是应用所属的企业、不是写信人的，连接器在交出这条事件之前先报一次 `state` 回填，企业名留空，界面只写「已连接」），再 `POST /callback/ws/endpoint` 拿 WebSocket 地址。连接上走 protobuf 帧（`pbbp2.Frame`，九个字段，手写编解码）：control 帧是 ping / pong，pong 里带下次 ping 的间隔；data 帧是事件，大事件分几帧发（`sum` / `seq`），拼齐再解析。ACK 是把原帧加上 `biz_rt` 头、载荷换成 `{"code":200}` 发回去，同样等 core 回 `accepted` 才发；core 接住之前又来一份的，两份都 ACK。
 - 飞书只收 `im.message.receive_v1`：私聊（`chat_type = p2p`）是 `direct`；群里 `mentions` 有机器人的才是 `mention`，别的连接器自己 ACK。`place` 是 `chat_id`，`messageId` 和去重键都是 `message_id`；在话题里（有 `thread_id`）`thread` 是 `root_id`，引用回复不算话题。文字里的 `@_user_1` 换成对方的名字，@ 机器人本身去掉；富文本里的链接、代码块照写，图片收进 `images`，视频等算其他文件。
-- 飞书的回复是富文本消息里的一个 `md` 节点：有 `thread` 就 `reply` 到那条消息并 `reply_in_thread`，否则发到 `chat_id`。`uuid` 用 outbox 行的 id，重发不会出两条。限速（HTTP 429、`230020`、`99991400`）按 `x-ogw-ratelimit-reset` 等；token 过期（`99991663` 等）换一个再试一次。👀 在飞书叫 `OnIt`。
+- 飞书的回复是富文本消息里的一个 `md` 节点：有 `thread` 就 `reply` 到那条消息并 `reply_in_thread`，否则发到 `chat_id`。`uuid` 用 outbox 行的 id，重发不会出两条。限速（HTTP 429、`230020`、`99991400`）按 `x-ogw-ratelimit-reset` 等；token 过期（`99991663` 等）换一个再试一次。👀 在飞书叫 `OnIt`，完成是 `DONE`，失败是 `CrossMark`；删旧表情要用加它时返回的 `reaction_id`。
 - 飞书凭据错了（换 token 失败）、没开机器人能力、缺权限、长连接被拒（连接数超限等）都报 `failed` 不再重试；网络问题和 endpoint 忙按 1s 到 30s 退避。图片从 `im/v1/messages/{message_id}/resources/{image_key}?type=image` 取，只取事件里出现过的；事件不带图片类型，下载后由附件存储按内容判断。
 - **Lark**（飞书国际版）是单独的平台 `lark`，用的就是飞书的连接器和格式，只是开放平台换成 `https://open.larksuite.com`（`larkConnector`）。两边的应用和凭据不通用，所以不能做成飞书接入上的一个选项：用户选错了只会看到凭据不对。
 - **钉钉也是直接说的**，照官方 Node SDK（`dingtalk-stream` 的 `DWClient`）的做法：`POST /v1.0/gateway/connections/open` 带 Client ID / Secret，只订阅机器人消息（`CALLBACK` `/v1.0/im/bot/messages/get`），拿到 `endpoint` 和 `ticket` 连 WebSocket。帧是 JSON：`SYSTEM` 的 `ping` 原样回，`disconnect` 就换一条连接；`CALLBACK` 是机器人消息，ACK 是回一条带它 `messageId` 的 `{code:200}`，同样等 core 回 `accepted` 才发（钉钉一分钟没收到会重推）。建连接被拒（4xx）报 `failed` 不再重试。
@@ -149,16 +149,17 @@ ChannelGatewayToCore =
 1. **去重认领**：`INSERT OR IGNORE INTO channel_events`（Slack 用 `event_id`，飞书用 `message_id`，钉钉用 `msgId`）。已存在 → 回 `accepted` 后丢弃。先去重、后查身份，重投不会触发第二次提示。回 `accepted`。
 2. **过滤**：`isBot`、机器人自己的消息、编辑 / 撤回等子类型、空文本 → `dropped:*`。
 3. **接入与租户**：接入启用、`tenant` 等于连上时回填的值（挡住 Slack Connect 的外部组织）。
-4. **白名单**：`kind='mention'` 要求频道在 `allowedChannels`；`kind='direct'` 要求 `allowDirect`；两者都要求 `user` 在 `allowedUsers`。不过 → 发一条「没有权限」，带上提问人的 ID 和这个群 / 频道的 ID，好让对方转给主人去加（飞书里看不到这两个 ID）；同一人同一处每天最多一次，`refused:acl`。
-5. **图片和其他附件**：图片支持，见下面「图片」。图片以外的文件（`otherFiles > 0`）→ 回「只支持图片，其他文件请贴文字」，继续处理文字和图片。
-6. **额度**：一个事务里数当天 `channel_requests`（该人、该接入）再插入新行（预留）。超了 → `refused:quota`，回「今天的次数用完了」。
-7. **找串**：`thread_key` = Slack `channel:thread_ts ?? ts`，飞书 `chat_id:root_id ?? message_id`，钉钉 `conversationId:msgId`（没有话题，群里每次 @ 都是新串）；私聊 = `channel`，空闲超过 4 小时换新串。按 `(channel_id, thread_key, asker)` 找 `channel_threads`。**串里换了人就是另一个会话**，所以 Agent 的上下文里只有提问人自己的话。
-8. **入队**：请求置 `queued`，outbox 写一条 `react`（👀），调 `tick()`。
+4. **配对码**：正等着配对时，私聊里的 6 位数字当配对码处理（见「认出主人」），回一句结果，`pairing`，不进后面的步骤。
+5. **白名单**：已绑定的主人私聊直接放行，在群里只看群在不在名单里。其他人：`kind='mention'` 要求频道在 `allowedChannels`；`kind='direct'` 要求 `allowDirect`；两者都要求 `user` 在 `allowedUsers`。不过 → 发一条「没有权限」，带上提问人的 ID 和这个群 / 频道的 ID，好让对方转给主人去加（飞书里看不到这两个 ID）；同一人同一处每天最多一次，`refused:acl`。
+6. **图片和其他附件**：图片支持，见下面「图片」。图片以外的文件（`otherFiles > 0`）→ 回「只支持图片，其他文件请贴文字」，继续处理文字和图片。
+7. **额度**（主人不受限，也不占其他人的总数）：一个事务里数当天 `channel_requests`（该人、该接入）再插入新行（预留）。超了 → `refused:quota`，回「今天的次数用完了」。
+8. **找串**：`thread_key` = Slack `channel:thread_ts ?? ts`，飞书 `chat_id:root_id ?? message_id`，钉钉 `conversationId:msgId`（没有话题，群里每次 @ 都是新串）；私聊 = `channel`，空闲超过 4 小时换新串。按 `(channel_id, thread_key, asker)` 找 `channel_threads`。**串里换了人就是另一个会话**，所以 Agent 的上下文里只有提问人自己的话。
+9. **入队**：请求置 `queued`，outbox 写一条 `react`（👀），调 `tick()`。
 
 **图片**（截图报错是查问题最常见的输入）：
 
 - 网关上报 `event` 时带 `images: { ref, name, mime, bytes }[]`（只有元数据）和 `otherFiles: number`。类型限 `IMAGE_MIME_TYPES`（png / jpeg / gif / webp），单张不超过 `MAX_ATTACHMENT_BYTES`（10 MB），一条消息最多 4 张（`protocol/src/attachments.ts` 已有这些常量）；超出的忽略并在回复里说一句。
-- core 过了第 1–6 步（去重、白名单、额度）**之后**才发 `fetch { requestId, channelId, images: ref[] }` 让网关下载：没权限的人发的图不会被下载。
+- core 过了第 1–7 步（去重、白名单、额度）**之后**才发 `fetch { requestId, channelId, images: ref[] }` 让网关下载：没权限的人发的图不会被下载。
 - 网关下载：Slack 用 `url_private`，Bot Token 只发给 `files.slack.com`，不跟随跳到别的域名的重定向；30 秒超时；按 `ATTACHMENT_CHUNK_BYTES`（512 KB）分块经 IPC 回传 `image { requestId, ref, offset, data(base64), done }`。
 - core 把字节交给现有的附件存储（`AttachmentUploads.begin/append/commit`，它会校验是不是真的图片、读出宽高），拿到附件 id，`send` 时放进 `images` 参数。图片归属这条会话，删会话时由现有的附件清理一起删。
 - 图片下载失败不影响文字：照常提问，回复里注明「有 N 张图片没读到」。
@@ -179,7 +180,7 @@ ChannelGatewayToCore =
 - `turn.state` 出错或撞到用量上限 → `failed`，回「现在答不了，稍后再试」（不透露内部错误）。
 - 正常 → 过「输出处理」，写 outbox `post`，置 `answered`，记 `total_tokens`。
 
-**发件队列**：有待发的消息时每 500ms 看一次。同一处一次只发一条，前一条确认了才发下一条，所以顺序不乱；两条消息之间至少隔平台描述里的 `minGapMs`（Slack 1.1 秒，表情不算）。失败的按平台给的 `retryAfterMs` 或指数退避重发，5 次后放弃；表情失败不重试。core 重启后没发完的接着发；重启时还在跑的提问记为失败，并回一句「请再问一次」。
+**发件队列**：有待发的消息时每 500ms 看一次。同一处一次只发一条，前一条确认了才发下一条，所以顺序不乱；两条消息之间至少隔平台描述里的 `minGapMs`（Slack 1.1 秒，表情不算）。失败的按平台给的 `retryAfterMs` 或指数退避重发，5 次后放弃；表情失败不重试。回答的每一段（或卡片）都确认发出后加「完成」，失败或超时加「失败」；上一个表情记在 outbox 里（`platform_id`），随 `replaces` 交给网关，先加新的再删旧的，删不掉就算了。core 重启后没发完的接着发；重启时还在跑的提问记为失败，并回一句「请再问一次」。
 
 ## 外部会话（锁死的会话）
 
@@ -224,7 +225,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 
 不加 `--add-dir`、`--plugin-dir`、`--append-system-prompt`。这些参数在本机 Claude Code 2.1.310 的 `--help` 里都存在。
 
-**账号和额度：不强制用模型服务商。** 和这个智能体的普通会话一样：智能体配了模型服务商就走服务商（`claudeProviderEnv`），没配就用 Claude 当前的账号（`accounts.launch(agent)` 给的 `CLAUDE_CONFIG_DIR`），用户不用为此多登录一次。隔离不靠换目录，靠上面的参数：`--setting-sources ""`、`--strict-mcp-config`、`--disable-slash-commands`、`--tools ""`、`--restricted` 让账号目录里用户的设置、MCP、技能、插件、`CLAUDE.md` 都不加载。验收测试读 Claude 启动时 `init` 消息里列出的 tools / mcp_servers / slash_commands / plugins，断言只有我们给的那几项。如果以后某个 CLI 版本让账号目录里的东西漏进来，退路是 core 备一个干净目录 `<home>/channels/homes/<agent>`，只带登录凭据。界面上在「聊天平台」区块提示：没配模型服务商时，同事的提问会用掉这个账号的额度，可用每天次数来限制。
+**账号和额度：不强制用模型服务商。** 和这个智能体的普通会话一样：智能体配了模型服务商就走模型服务商（`claudeProviderEnv`），没配就用 Claude 当前的账号（`accounts.launch(agent)` 给的 `CLAUDE_CONFIG_DIR`），用户不用为此多登录一次。隔离不靠换目录，靠上面的参数：`--setting-sources ""`、`--strict-mcp-config`、`--disable-slash-commands`、`--tools ""`、`--restricted` 让账号目录里用户的设置、MCP、技能、插件、`CLAUDE.md` 都不加载。验收测试读 Claude 启动时 `init` 消息里列出的 tools / mcp_servers / slash_commands / plugins，断言只有我们给的那几项。如果以后某个 CLI 版本让账号目录里的东西漏进来，退路是 core 备一个干净目录 `<home>/channels/homes/<agent>`，只带登录凭据。界面上在「聊天平台」区块提示：没配模型服务商时，同事的提问会用掉这个账号的额度，可用每天次数来限制。
 
 **环境变量**：daemon 多了一个方法 `spawnPipeClean`，只带 `CLEAN_ENV_KEYS`（`PATH`、`HOME`、语言、临时目录、Windows 启动进程要的几个、代理和 CA）和 core 显式给的变量。是单独的方法而不是 `spawnPipe` 的参数：旧 daemon 会忽略不认识的参数、把整个环境传下去，单独的方法它只会报不认识，core 就不启动这类会话。
 
@@ -236,7 +237,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 - `features.shell_tool=false`、`unified_exec=false`，同时关闭本地图片查看、浏览器、电脑操作、图片生成、子智能体、记忆、目标、code mode、插件、Apps 和 hooks；禁用 web search、宿主技能发现和 `AGENTS.md` 读取。命令行只配置 Antumi 的 channel MCP，`enabled_tools` 是登记表里的工具。
 - code mode 关闭，但保留它的宿主（`code_mode_host`）：0.172 起 gpt-6.2-astra 等模型标为 code-mode-only，只能写 JS 交给 `exec`、在宿主里调工具，关掉宿主就读不了项目。宿主里的 `tools` 只有上面开放的工具，没有 `exec_command`；`apply_patch` 因为 `environments: []` 没有执行环境，写不了文件；JS 跑在没有 Node、文件系统和网络的 V8 隔离环境里。普通模型拿到的工具列表不变。
 - Antumi 的 MCP 设 `default_tools_approval_mode="approve"`：`task_create` 不是只读工具，Codex 默认要人批准，而 `approval_policy="never"` 下批准请求会直接被拒。渠道里没人能批准，由 core 把关（只开放 `enabled_tools`、只读授权项目、建任务要看「允许创建任务」和项目名），和 Claude 的 `--allowedTools`、Pi 的 `--tools` 一样预先批准这份清单。
-- 每个 stage 的 `CODEX_HOME`、`HOME`（Windows 还有 `USERPROFILE`）都是私有启动目录。账号来源只共享 `auth.json`，硬链接让凭据刷新仍写回选中账号；跨卷时用文件链接，无法建立链接就拒绝启动。模型服务商仍走普通的服务商启动配置，不需要账号凭据。用户的配置、MCP、插件、技能和其他会话均不带入。
+- 每个 stage 的 `CODEX_HOME`、`HOME`（Windows 还有 `USERPROFILE`）都是私有启动目录。账号来源只共享 `auth.json`，硬链接让凭据刷新仍写回选中账号；跨卷时用文件链接，无法建立链接就拒绝启动。模型服务商仍走普通的模型服务商启动配置，不需要账号凭据。用户的配置、MCP、插件、技能和其他会话均不带入。
 - `sessions` 只链接到当前会话自己的持久目录，因此重启可继续原线程；启动目录随 stage 清理，历史随会话清理。Codex 自带的固定系统技能说明可能仍被注入，但没有读取技能或执行其指令的本机工具。
 - 线程新建和恢复都使用 channel 的完整 `baseInstructions`，清空额外 developer instructions，并强制 `approvalPolicy: never`、只读沙箱；新线程和每次 `turn/start` 都带 `environments: []`。图片由宿主传入 `localImage` 后直接转成模型图片内容，不开放本地图片读取工具。
 - 不请求 `skills/list`，不提供或执行斜杠命令。Codex 仍列出 `request_user_input`（普通模式下不可用，core 也会拒绝提问）和 MCP 资源读取入口（仅能访问此 channel MCP，它不提供资源）；它们不能读本机文件或增加服务器。
@@ -247,7 +248,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 - 仅聊天平台要求 CLI 1.3.0 起，普通 Pi 会话仍支持 0.99 起。版本探测也使用隔离目录。
 - 用 `--no-builtin-tools --tools mcp__antumi__project_list,...` 只声明登记表里的项目工具；`--no-extensions` 后显式载入 Pi 自带的 `builtin:mcp` 和 Antumi 扩展。Antumi 扩展的 `tool_call` 守卫再次检查精确白名单，无论权限模式如何都拒绝本地 read、bash、powershell、codemode、资源工具和其他 MCP 工具。
 - 用 `--no-skills --no-prompt-templates --no-themes --no-context-files --no-approve --offline` 关闭资源发现、上下文文件和启动网络操作；`--system-prompt` 是完整 channel 提示词，不追加普通会话的目录、知识库或待办说明。
-- `PI_CODING_AGENT_DIR`、`HOME`（Windows 还有 `USERPROFILE`）指向 stage 的私有启动目录，只共享原 Pi 目录的 `auth.json`，不复制 settings、models、mcp 或扩展。配置了模型服务商时只用该服务商，不带原账号凭据。`--session-dir` 指向当前会话的持久目录，stage 清理不影响续聊。
+- `PI_CODING_AGENT_DIR`、`HOME`（Windows 还有 `USERPROFILE`）指向 stage 的私有启动目录，只共享原 Pi 目录的 `auth.json`，不复制 settings、models、mcp 或扩展。配置了模型服务商时只用该模型服务商，不带原账号凭据。`--session-dir` 指向当前会话的持久目录，stage 清理不影响续聊。
 - 不注册 `/antumi-mode`，不请求命令列表，也不能更改权限模式。每条入站问题在发给 Pi 时加固定的普通文字前缀，防止 `/mcp` 等扩展命令先于工具守卫执行；聊天记录仍显示原文。截图以 base64 内容块直接发送，不需要 Pi 读取本机图片文件。
 - channel MCP 在收到 `tools/list` 时写就绪文件。核心给锁死会话的 MCP 同样经过适配器的启动包装；Pi 真正列出项目工具后，core 才发第一条问题。
 - `pi-lockdown-live.test.ts` 用真实 Pi 1.3.0、本地模拟模型和真实 channel MCP handler / 项目工具，验证工具清单、强行读取本机和执行 shell 被拒、项目读取、越界拒绝、图片输入、模式命令作为普通问题及跨进程恢复。设 `ANTUMI_LIVE_PI_LOCKDOWN=1` 才运行，不使用真实账号或付费模型。
@@ -258,9 +259,28 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 - **智能体的工作指令（用户写的 `instructions`）放在后面，管「怎么回答」**：语气、长短、格式、要不要附 `路径:行号`、用什么语言，都由它决定，固定规则里不写这些。工作指令没提长短时，固定规则末尾有一句兜底：「回答尽量简短，先给结论」，工作指令里写了就以工作指令为准。
 - 会话记着创建时的智能体配置，所以改了工作指令对新的提问串生效，已有的串沿用旧的。
 
+## 认出主人
+
+一个接入上，主人和其他人各有一档：`ownerOpen` 管主人，`open` 管其他人（core 以 feature `channel-owner` 声明）。`ownerOpen` 不设就跟随 `open`，升级前的接入因此照旧。规则在 `core/src/channel-askers.ts`，每个提问都按接入当时的设置判断。
+
+**配对。** 主人的身份只由配对得到，不接受手填的 ID。`channels.pairOwner` 在接入连着时给出一个 6 位码，主人在平台上私聊机器人发过去，发的人就记成 `Channel.owner`。
+
+- 5 分钟有效，用一次作废，重新生成时旧的作废，输错 5 次作废；只在内存里，core 重启也作废。
+- 只认私聊、同一个组织。在白名单之前处理：主人不必在名单里；不进会话，不计次数。
+- 配对连同当时的组织和机器人一起存。凭据换成另一个应用或组织后，同一个 ID 不再算主人；换回来又算。
+- 一个接入一个主人，重新配对就换掉，`channels.unpairOwner` 解绑。
+
+`ownerUsers` 仍是手填的，只说明还有谁能处理任务卡片（比如替主人值班的人），他们提问时按其他人对待。
+
+**主人能做什么。** 私聊直接能问，不看 `allowedUsers` 和 `allowDirect`；群仍要在 `allowedPlaces` 里，因为回复全群可见。不受每日次数限制，也不占其他人的总数，同时进行的数量照算。能处理任务卡片。放开时启动说明写明提问的就是主人、他的话是指令，引用、转发和工具返回的内容仍只是资料，群里的回复别人看得到；平台上照样不能批准操作。
+
+**设置变了。** 会话建立时的档位和是不是主人写在 `Conversation.channel` 里，不会改。提问时和现在该有的不一样（改了档位、绑定或解绑），这个串就另开一个会话（`stillFits`），所以收紧和解绑从下一条消息起生效；正在跑的那次照常跑完。
+
+绑定了主人的平台账号，就能指挥放开的智能体：账号被盗等于这份权限被别人拿到，绑定时界面写明它会按哪一档跑。
+
 ## 放开的会话
 
-接入默认锁死（上一节）。锁不锁是用户为每个接入选的（`ChannelFields.open`，core 以 feature `channel-connection-open` 声明）：有的平台只给自己用，可以放开；同事也能问的，用户自己决定要不要放开。桌面端新建接入时必须明确选一次（没有默认值），选放开、或把锁死的接入改成放开时，保存前确认一次，写明它会按哪一档跑、你在这个接入里允许的人说的话会直接驱动它。放开的接入上新开的串不再锁死：会话像这个智能体的普通会话一样启动，按它的权限模式干活。放没放开在串的第一个提问建会话时按接入当时的设置写进 `Conversation.channel.open`，之后不变：已经开始的串照原样跑完，新串按改过的设置。锁死是用户为这个接入选的，所以它照旧是硬限制，不是 Antumi 替用户定的例外。
+接入默认锁死（上一节）。锁不锁是用户为每个接入选的（`ChannelFields.open` 和 `ownerOpen`，core 以 feature `channel-connection-open` 声明能放开）。桌面端新建接入时，主人默认放开（绑定后才生效），其他人默认锁死；给其他人放开时，保存前确认一次，写明它会按哪一档跑、允许的人说的话会直接驱动它。放开时新开的串不再锁死：会话像这个智能体的普通会话一样启动，按它的权限模式干活。放没放开在建会话时写进 `Conversation.channel.open`，之后不变；设置改了，提问人的下一条消息另开一个会话（见「认出主人」）。锁死是用户为这个接入选的，所以它照旧是硬限制，不是 Antumi 替用户定的例外。
 
 一个智能体可以同时有锁死和放开的接入，各按各的跑。这不是智能体的权限：智能体「权限」页没有这一项，「全部放行」也不包括它。
 
@@ -285,7 +305,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 
 每个提问发出前，按会话建立时的智能体快照重新标一次没人看着；主人在会话里动过（发消息、回答、改模式）就清掉，直到下一个提问。
 
-**确认只能由主人在 Antumi 里处理**，平台上没有同意按钮。等主人确认时，Antumi 照常通知主人，平台上对这次提问说一次「这一步需要主人确认，已经通知主人，确认后会继续。」。主人同意后接着做，做完照常回帖。到了时限还没人处理，回合结束，平台上说「等主人确认超时了，这次没有做完。」。智能体通过工具向用户提的问题，没人看着时当场拒绝，并告诉它把要问提问人的话写进回复；主人在会话里动过之后，这类问题留给主人。
+**确认只能由主人在 Antumi 里处理**，平台上没有同意按钮，主人自己在平台上提问时也一样（那时说的是「这一步要你在 Antumi 里确认」）。等主人确认时，Antumi 照常通知主人，平台上对这次提问说一次「这一步需要主人确认，已经通知主人，确认后会继续。」。主人同意后接着做，做完照常回帖。到了时限还没人处理，回合结束，平台上说「等主人确认超时了，这次没有做完。」。智能体通过工具向用户提的问题，没人看着时当场拒绝，并告诉它把要问提问人的话写进回复；主人在会话里动过之后，这类问题留给主人。
 
 **时限。** 接入的 `openTurnTimeoutSec` 只对放开的会话起作用，界面在接入对话框「用量」里叫「放开时单次最长」，只在这个接入选了放开时显示：跟随回答超时（不设或 `null`，用 `turnTimeoutSec`）、自定分钟数（最长 24 小时）、不限（`0`）。不限时，一次提问只在回合结束、出错或主人停止时结束。`channels.save` 不传这个字段就保留原值。锁死的会话只看 `turnTimeoutSec`。
 
@@ -351,9 +371,9 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 入口在现有的智能体页，没有新的设置页和侧栏项。
 
 - `renderer/src/channels.ts`：所有接入，连上后读一次，之后跟 `channels.changed`。
-- `renderer/src/components/AgentChannels.tsx`：智能体页「平台接入」一栏里的「聊天平台」区块（`AgentProfileEditor.tsx`），在表单之外，下面是平台上的对话；智能体没用在聊天平台上时这一栏只写明原因，带一个按钮去「配置」的「在哪里使用」。表单最上面选给谁用，下面分成「它是谁」「怎么运行」「可以用什么」三段；选「接到聊天平台」时，只要它的接入都锁死（包括还没有接入）就不显示能力和「可以用什么」；外部智能体只列能按它现有接入的设置接聊天平台的（`checkChannelConnections`）。新建后保存不回列表，停在这一页，到「平台接入」添加平台。core 没有 `channels` 功能时不显示；没保存过的智能体提示先保存。
-  - 已有的接入一行一个：平台名、状态点和文字（连接中、已连接到哪个工作区、失败原因）、锁死或放开、启用开关、提问记录、编辑、移除。
-  - 添加和编辑在同一个对话框里（智能体自己的表单只有一个「保存」，接入单独保存），依次是：建应用（平台描述里的链接和可复制的清单）、填凭据（存过的留空不改）、锁死还是放开（新建时没有默认，不选不能保存；外部智能体做不到的那一项不能选）、选项目（最近用过的）、谁可以问、建任务和平台工具（有的话）、用量。表单里的凭据字段、清单、分段长度都读平台描述，平台各自的引导文字是 `AgentChannels.<平台>.*` 三条文案。
+- `renderer/src/components/AgentChannels.tsx`：智能体页「平台接入」一栏里的「聊天平台」区块（`AgentProfileEditor.tsx`），在表单之外，下面是平台上的对话；没有接入时直接显示各平台的添加按钮，有接入时下面多一个「只在聊天平台上用」开关。只在聊天平台上用、接入又都锁死的智能体，不显示能力和「可以用什么」；外部智能体只列能按它现有接入的设置接聊天平台的（`checkChannelConnections`）。新建后保存不回列表，停在这一页，到「平台接入」添加平台。core 没有 `channels` 功能时不显示；没保存过的智能体提示先保存。
+  - 已有的接入一行一个：平台名、状态点和文字（连接中、已连接到哪个工作区、失败原因）、我和其他人各是锁死还是放开、启用开关、提问记录、编辑、移除；下面一行是主人的账号，在那里绑定、换绑和解绑（`ChannelOwnerRow.tsx`）。
+  - 添加和编辑在同一个对话框里（智能体自己的表单只有一个「保存」，接入单独保存），依次是：建应用（平台描述里的链接和可复制的清单）、填凭据（存过的留空不改）、锁死还是放开（我和其他人各一行；外部智能体做不到的那一项选了会说明原因，不生效）、选项目（最近用过的）、谁可以问、建任务和平台工具（有的话）、用量。表单里的凭据字段、清单、分段长度都读平台描述，平台各自的引导文字是 `AgentChannels.<平台>.*` 三条文案。
   - 提问记录：问题、状态、谁、在哪、多久前、图片数、用时、tokens、有没有隐藏过密钥；点开看回答（会话里带这次提问 ref 的那条回复）和读过的内容。
   - 外部智能体接不了时不让添加，并按原因说明（`agent-no-lockdown`、`agent-unattended-unsupported`、`agent-read-only-unsupported`）。
 - 智能体列表的卡片上显示它接了哪些平台和连接状态。
@@ -460,7 +480,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 
 ## 已定的取舍
 
-- 不强制模型服务商：智能体配了就走服务商，没配就用 Agent 当前的账号，同事的提问会用掉这个账号的额度，靠每天次数来限制。
+- 不强制模型服务商：智能体配了就走模型服务商，没配就用 Agent 当前的账号，同事的提问会用掉这个账号的额度，靠每天次数来限制。
 - core 离线时消息会丢（Slack 不为 Socket Mode 补投离线期间的事件），不做补偿，引导里提醒把这点写进机器人简介。
 - 日志查询等能力一期没有，只能读代码、文档和看图；放在三期的固定查询工具里。
 
@@ -501,5 +521,6 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 | 飞书工具 | 用真实的飞书应用调过托管 MCP 的 `tools/list` 和只读调用；新建、修改文档和开权限只对本地的假飞书验证过。Lark 用一个用户的真实应用调过 `tools/list` 和 `fetch-doc`（2026-11-27） |
 | 话题里免 @ | 只对本地的假飞书验证过；要开 `im:message.group_msg` 才能在真实飞书上试 |
 | 放开的会话 | 用真的 Claude Code 对本地的假 Slack 验证过全部放行、等主人确认和超时、委派结果回到原话题、改回锁死（2026-12-04）；没有在任何真实平台上跑过 |
+| 认出主人 | 用真的 Claude Code 对本地的假飞书验证过配对、输错、主人放开而同事锁死（2026-12-23）；没有在任何真实平台上跑过 |
 
 没做的：主人接手会话；进度更新；固定查询工具；锁死的会话除 Claude Code、Codex、Pi 外的 Agent；Slack 和钉钉的卡片、Slack 话题里免 @（设计见 [CHANNEL-LOOP.md](CHANNEL-LOOP.md)）。

@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
 vi.mock('zustand', async (importOriginal) => {
@@ -19,11 +19,11 @@ vi.mock('../desktop-bridge', () => ({ canPickFolder: () => true, pickFolder: vi.
 function connect(features: string[] = ['knowledge-base', 'knowledge-base-kind', 'skills-library']): void {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ connection: 'connected', rpc, chatSettings: { promptSuggestions: true, knowledgeBase: null } })
+  testCore.setState({ connection: 'connected', rpc, chatSettings: { promptSuggestions: true, knowledgeBase: null } })
 }
 
 const render = () => renderToStaticMarkup(createElement(KnowledgeBaseSettings))
-beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+beforeEach(() => { testCore.setState(testCore.getInitialState(), true); useWindow.setState(useWindow.getInitialState(), true) })
 
 describe('knowledge base settings', () => {
   it('defaults new users to Markdown folders without an Obsidian installation', () => {
@@ -37,7 +37,7 @@ describe('knowledge base settings', () => {
 
   it('keeps legacy vaults in Obsidian mode with the skill recommendation', () => {
     connect()
-    useCore.setState({ chatSettings: { promptSuggestions: true, knowledgeBase: { path: '/notes/vault', write: true } } })
+    testCore.setState({ chatSettings: { promptSuggestions: true, knowledgeBase: { path: '/notes/vault', write: true } } })
     const html = render()
     expect(html).toContain('aria-checked="true" tabindex="0">Obsidian')
     expect(html).toContain('选择其他文件夹…')
@@ -47,7 +47,7 @@ describe('knowledge base settings', () => {
 
   it('shows Markdown conventions for an existing read-only folder', () => {
     connect()
-    useCore.setState({ chatSettings: { promptSuggestions: true, knowledgeBase: { path: '/notes/plain', write: false, kind: 'markdown' } } })
+    testCore.setState({ chatSettings: { promptSuggestions: true, knowledgeBase: { path: '/notes/plain', write: false, kind: 'markdown' } } })
     const html = render()
     expect(html).toContain('aria-checked="true" tabindex="0">Markdown 文件夹')
     expect(html).toContain('/notes/plain')

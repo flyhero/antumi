@@ -1,11 +1,13 @@
 import { startKind, type Squad, type Task } from '@antumi/protocol'
-import { perform, setTaskStarting, useCore } from '../core-store'
+import { perform, setTaskStarting } from '../core-store'
 import type { ChatSurface } from './chat-surface'
 import { performStart } from '../start-report'
+import { coreOf, hostOf } from '../hosts'
 
 export function taskPlanActions(
   task: Task, tasks: Record<string, Task>, planOnly: boolean, squad: Squad | null, onStarted?: (id: string) => void
 ): Pick<ChatSurface, 'squadStart' | 'savePlan' | 'planSaveReason'> {
+  const host = hostOf(task.id)
   const blocked = hasUnfinishedDependencies(task, tasks)
   return {
     planSaveReason: blocked ? 'dependencies' : task.squadId && !squad ? 'teamUnavailable' : undefined,
@@ -15,10 +17,10 @@ export function taskPlanActions(
       ? {
           id: squad.id, name: squad.name,
           start: async (item) => {
-            if (useCore.getState().startingTasks.includes(task.id)) return
+            if (coreOf(host).getState().startingTasks.includes(task.id)) return
             setTaskStarting(task.id, true)
             try {
-              const started = await performStart(() => task.conversationId, (rpc) => rpc.call('squads.start', {
+              const started = await performStart(host, () => task.conversationId, (rpc) => rpc.call('squads.start', {
                 id: task.id, squadId: squad.id, ...(task.launch.permissionMode ? { permissionMode: task.launch.permissionMode } : {}), allowBypass: true,
                 plan: { stageId: item.stageId, requestId: item.requestId }
               }))
@@ -31,7 +33,7 @@ export function taskPlanActions(
       : undefined,
     savePlan: planOnly
       ? async (item) => {
-          await perform((rpc) => rpc.call('tasks.savePlan', { id: task.id, stageId: item.stageId, requestId: item.requestId }))
+          await perform(host, (rpc) => rpc.call('tasks.savePlan', { id: task.id, stageId: item.stageId, requestId: item.requestId }))
         }
       : null
   }

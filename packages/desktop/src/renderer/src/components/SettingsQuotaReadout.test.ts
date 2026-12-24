@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentUsage, ProviderPlanUsage } from '@antumi/protocol'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
+import { renderToStaticMarkup } from '../test-host'
 
 const preference = vi.hoisted(() => ({ remaining: false }))
 vi.mock('../preferences', () => ({ usePreferences: (select: (state: { usageDisplay: 'used' | 'remaining' }) => unknown) => select({ usageDisplay: preference.remaining ? 'remaining' : 'used' }) }))

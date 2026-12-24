@@ -1,4 +1,4 @@
-// Bundles daemon, core, Antumi's MCP server and the phone and channel gateways into out/backend for a packaged app: one ESM file
+// Bundles daemon, core, Antumi's MCP server and the phone, channel and web gateways into out/backend for a packaged app: one ESM file
 // each, run by Electron's binary as plain Node (ELECTRON_RUN_AS_NODE), so users need no Node
 // install. node-pty stays external: its prebuilt binding is copied beside the bundles.
 import { execFileSync } from 'node:child_process'
@@ -33,9 +33,9 @@ const buildId = `${JSON.parse(readFileSync(path.join(repo, 'packages/core/packag
 // Some bundled CJS dependencies call require() at runtime; give the ESM output one.
 const banner = `import { createRequire as __antumiRequire } from 'node:module';\nconst require = __antumiRequire(import.meta.url);\n`
 
-// With --linux-backend, the two programs only a backend on another Linux machine has, which the app
-// runs there (docs/WSL.md, docs/REMOTE.md): the tunnel helper, and what tells it which of daemon
-// and core to start. No app's own backend carries them.
+// With --linux-backend, the two programs only a backend on another machine has, a Linux one or a
+// Mac, which the app runs there (docs/WSL.md, docs/REMOTE.md): the tunnel helper, and what tells it
+// which of daemon and core to start. No app's own backend carries them.
 const forLinuxBackend = process.argv.includes('--linux-backend')
   ? [['backend-tunnel', 'packages/core/src/backend-tunnel-main.ts'], ['backend-control', 'packages/core/src/backend-control-main.ts']]
   : []

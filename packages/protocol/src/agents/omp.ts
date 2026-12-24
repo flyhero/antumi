@@ -40,7 +40,7 @@ export const omp: AgentDescriptor = {
   environment: {
     role: '聊天界面以 `omp acp` 运行它；没装也可以使用其他 Agent。',
     install: 'curl -fsSL https://omp.sh/install | sh（或 brew install can1357/tap/omp）',
-    signIn: '在终端运行 omp，用 /login 登录模型服务商，或设置服务商的 API key',
+    signIn: '在终端运行 omp，用 /login 登录模型服务商，或设置模型服务商的 API key',
     outdated: { status: '需要 omp 18.12.6', hint: '，并使用 18.12.6 以上版本' }
   },
   usageWhere: '在所用模型服务商处查看'

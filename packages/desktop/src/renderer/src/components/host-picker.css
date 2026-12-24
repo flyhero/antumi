@@ -1,0 +1,17 @@
+.host-picker-state { display: inline-flex; margin: 0; margin-right: 6px; vertical-align: 1px; }
+.chat-picker-item .agent-status { margin-top: 1px; }
+.configuration-host { display: inline-flex; min-width: 0; }
+.hosted-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 4px; }
+.worktrees-heading .hosted-title h2 { margin: 0; }
+.configuration-mark { display: inline-flex; min-width: 0; max-width: 100%; color: var(--text-3); font-size: 12px; }
+.settings-heading .hosted-title { margin-bottom: 0; }
+.agents-page-header:has(> .agents-page-mark) .hosted-title { flex-wrap: nowrap; margin: 0; }
+.agents-page-header:has(> .agents-page-mark) .hosted-title > * { min-width: 0; }
+.modal-header .hosted-title { flex: 1; min-width: 0; margin: 0; }
+.editor-away { flex-shrink: 0; margin-bottom: 12px; padding: 8px 12px; border-radius: var(--radius); }
+.plugin-page-host { display: flex; flex-shrink: 0; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.worktrees-page > .host-away { margin-bottom: 16px; }
+.host-away .settings-row-control { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
+.new-work-host { margin-top: 24px; }
+.host-changed { min-width: 0; max-width: 220px; overflow: hidden; color: var(--warning-text); font-size: 12px; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
+.discussion-draft-changed { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-muted); font-size: 12px; }

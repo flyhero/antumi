@@ -1,0 +1,71 @@
+/* The composer's enhance button, left of the microphone and send. */
+.chat-enhance-button {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.chat-enhance-button svg { width: 16px; height: 16px; }
+.chat-enhance-button:hover:not(:disabled) { background: var(--surface-muted); color: var(--text); }
+.chat-enhance-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.chat-enhance-button:disabled { cursor: default; opacity: 0.45; }
+.chat-enhance-button[data-phase='enhanced'] { color: var(--accent); }
+
+/* Takes the row's free space itself where nothing before it has. */
+.chat-options > .chat-enhance-button { margin-left: auto; margin-right: 4px; }
+.chat-options > .chat-dock-spacer ~ .chat-enhance-button,
+.chat-options > .chat-suggestion-hint ~ .chat-enhance-button,
+.chat-options > .chat-schedule-anchor ~ .chat-enhance-button { margin-left: 4px; }
+.chat-options > .chat-enhance-button ~ .chat-voice-anchor,
+.chat-options > .chat-enhance-button ~ .chat-send-anchor,
+.chat-options > .chat-enhance-button ~ .chat-input-button,
+.chat-options > .chat-enhance-button ~ .chat-handoff-send { margin-left: 0; }
+
+.chat-enhance-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px 6px;
+  color: var(--text-muted);
+  font-size: var(--chat-font-small);
+}
+
+.chat-enhance-notice[data-tone='warning'] { color: var(--warning-text); }
+
+.chat-enhance-dismiss {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chat-enhance-dismiss:hover { background: var(--fill-2); color: var(--text); }
+.chat-enhance-dismiss:focus-visible { outline: 2px solid var(--focus); }
+.chat-enhance-dismiss svg { width: 13px; height: 13px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-enhance-button { transition: none; }
+}
+
+/* In settings the requirements take the row's width, under what they are for. */
+.settings .settings-row:has(.chat-enhance-requirements) { flex-wrap: wrap; }
+.settings .settings-row:has(.chat-enhance-requirements) .settings-row-text { flex-basis: 100%; }
+.settings .settings-row:has(.chat-enhance-requirements) .settings-row-control { flex: 1 1 100%; margin-left: 0; }
+.chat-enhance-requirements { width: 100%; min-height: 76px; resize: vertical; line-height: 1.5; }

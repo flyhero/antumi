@@ -6,11 +6,12 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanEnv } from '@antumi/protocol/node'
 import { CHANNEL_TOOL_NAMES } from '../../channel-tools'
 import type { ChatImageFile, ChatStageOptions } from '../../chat-driver'
 import type { AgentLaunch, AgentStage } from '../agent-adapter'
+import { codexAccounts } from './codex-account'
 import { CodexAppServer } from './codex-app-server'
 import { codexCommand } from './codex-command'
 import { codex } from './codex-adapter'
@@ -39,6 +40,7 @@ describe.skipIf(!live)('Codex channel isolation with the real CLI', () => {
   const children: ChildProcessWithoutNullStreams[] = []
   const servers: ReturnType<typeof createServer>[] = []
   afterEach(async () => {
+    vi.unstubAllEnvs()
     for (const child of children.splice(0)) {
       if (child.exitCode === null) {
         const exited = new Promise((resolve) => child.once('exit', resolve))
@@ -190,6 +192,31 @@ describe.skipIf(!live)('Codex channel isolation with the real CLI', () => {
     expect(readdirSync(shared)).not.toContain('sessions')
     expect(readdirSync(shared)).not.toContainEqual(expect.stringMatching(/\.sqlite$/))
     if (account) expect(realpathSync(path.join(home, 'auth.json'))).toBe(realpathSync(path.join(shared, 'auth.json')))
+  }, 60_000)
+
+  it('continues one thread across accounts, its databases only ever in the user’s folder', async () => {
+    const { repo, workspace } = await project()
+    const own = path.join(root, 'native-codex')
+    mkdirSync(own)
+    vi.stubEnv('CODEX_HOME', own)
+    vi.stubEnv('CODEX_SQLITE_HOME', undefined)
+    const { port, requests } = await model(() => null)
+    writeFileSync(path.join(own, 'config.toml'), [
+      'model = "gpt-6"', 'model_provider = "probe"', '[model_providers.probe]', 'name = "Probe"',
+      `base_url = "http://127.0.0.1:${port}/v1"`, 'wire_api = "responses"', 'experimental_bearer_token = "local-test"'
+    ].join('\n'))
+    const base: AgentLaunch = { ...channelLaunch(repo, port, 'gpt-6'), provider: undefined, lockdown: undefined, mcp: undefined }
+    const thread = await ask({ ...base, account: { id: 'default', env: { CODEX_HOME: own } } }, workspace, 'own', null, 'Shared history marker.')
+    for (const id of ['work', 'home']) {
+      const home = path.join(root, 'accounts', id)
+      await codexAccounts.prepare(home)
+      expect(await ask({ ...base, account: { id, env: codexAccounts.env(home) } }, workspace, id, thread, `Asked on ${id}.`)).toBe(thread)
+      expect(readdirSync(home).filter((name) => name.includes('.sqlite'))).toEqual([])
+    }
+    const input = JSON.stringify(requests.at(-1)?.input)
+    expect(input).toContain('Shared history marker.')
+    expect(input).toContain('Asked on work.')
+    expect(readdirSync(own)).toContainEqual(expect.stringMatching(/^state_.*\.sqlite$/))
   }, 60_000)
 
   it('keeps native tools and host instructions out, reads the project, refuses escapes, and resumes with images', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { HostKey } from '../../shared/backend-location'
 import { useSyncExternalStore } from 'react'
 import { ChatImage, ChatQueued, ChatReference } from '@antumi/protocol'
 import type { ChatQuote } from './chat-quotes'
@@ -49,6 +50,26 @@ function load(): Record<string, StoredDraft> {
 }
 
 let drafts = load()
+
+// The new-conversation page has a slot for each host: what is attached is in that host's core. This
+// machine has the one there was before there were several. A draft from then is of the only host there
+// is, so on a window without this machine it goes to the host it opens on, once.
+const SETTLED_KEY = 'antumi.composer-drafts.by-host'
+export function newConversationSlot(host: HostKey, hosts: readonly HostKey[]): string | null {
+  const slot = host === 'local' ? null : `new:${host}`
+  try {
+    if (localStorage.getItem(SETTLED_KEY)) return slot
+    localStorage.setItem(SETTLED_KEY, '1')
+  } catch {
+    return slot
+  }
+  if (slot !== null && !hosts.includes('local') && !drafts[keyOf(slot)]) {
+    const old = composerDraft(null)
+    saveComposerDraft(null, EMPTY_DRAFT)
+    saveComposerDraft(slot, old)
+  }
+  return slot
+}
 
 export function composerDraft(conversationId: string | null): ComposerDraft {
   return drafts[keyOf(conversationId)] ?? EMPTY_DRAFT

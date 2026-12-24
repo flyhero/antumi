@@ -340,6 +340,11 @@ export function disclosuresOfTools(blocks: readonly ChatBlock[]): Map<string, st
   return map
 }
 
+// The turn fold an entry stands in, by the entry's key; null when it stands in none.
+export function foldHolding(blocks: readonly ChatBlock[], key: string): string | null {
+  return blocks.find((block) => block.kind === 'fold' && block.blocks.some((inner) => inner.key === key))?.key ?? null
+}
+
 function toolsOf(block: ChatBlock): ToolItem[] {
   if (block.kind === 'tools' || block.kind === 'browser' || block.kind === 'edits' || block.kind === 'agents' || block.kind === 'previews') return block.tools
   if (block.kind === 'fold') return block.blocks.flatMap(toolsOf)

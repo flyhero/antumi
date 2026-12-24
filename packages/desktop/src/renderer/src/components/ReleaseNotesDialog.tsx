@@ -2,14 +2,16 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { PROJECT_GITHUB_URL } from '@antumi/protocol'
 import { releaseHighlights, shouldAnnounceRelease } from '../../../shared/release-notes'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { useCore } from '../core-store'
+import { useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { setPreference, usePreferences } from '../preferences'
 import { loadCurrentRelease, openReleaseNotes, useReleaseNotes } from '../release-notes-state'
 import { ChatMarkdown } from './ChatMarkdown'
 import { CloseIcon } from './icons'
+import { coreOf } from '../hosts'
 
 export function ReleaseNotesDialog() {
+  const host = useHostKey()
   const open = useReleaseNotes((s) => s.open)
   const ready = useReleaseNotes((s) => s.ready)
   const currentRelease = useReleaseNotes((s) => s.release)
@@ -29,7 +31,7 @@ export function ReleaseNotesDialog() {
     const input = () => { lastInput = Date.now() }
     const timer = setInterval(() => {
       if (!shouldAnnounceRelease(usePreferences.getState().releaseNotesVersion, currentRelease.version, existingInstallation.current)) { clearInterval(timer); return }
-      const state = useCore.getState()
+      const state = coreOf(host).getState()
       const setup = usePreferences.getState().setup.status
       const hasRequest = Object.values(state.conversations).some((conversation) => conversation.chat?.request)
       const focused = document.activeElement
@@ -46,7 +48,7 @@ export function ReleaseNotesDialog() {
       document.removeEventListener('input', input)
       document.removeEventListener('keydown', input)
     }
-  }, [ready, currentRelease])
+  }, [ready, currentRelease, host])
   return open ? <ReleaseDialog /> : null
 }
 

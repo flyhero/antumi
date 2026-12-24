@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import { describe, expect, it } from 'vitest'
 import { remarkPlugins } from './markdown-syntax'
+import { renderToStaticMarkup } from './test-host'
 
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins }, text))
 

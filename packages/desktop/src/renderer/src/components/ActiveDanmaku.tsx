@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { danmakuPersonaKey, MAX_DANMAKU_CORPUS_LINES } from '@antumi/protocol'
+import { useDanmakuSettings } from '../danmaku-settings'
 import { useBackgroundRest } from '../background-rest'
 import {
   generateDanmaku,
   loadDanmakuCorpus,
   openConversationTarget,
-  selectDiscussion,
   selectTask,
-  useCore,
   useDanmakuSupported,
-  type CoreState
+  type CoreState,
+  useHostKey
 } from '../core-store'
+import { selectDiscussion, useWindow, type WindowState } from '../window-store'
 import { danmakuBacklogSummary, holdDanmakuEvents, releaseDanmakuBacklog } from '../danmaku-backlog'
 import { DanmakuActivityTracker, type DanmakuActivity, type DanmakuEvent, type DanmakuJumpTarget } from '../danmaku-events'
 import { DanmakuScheduler, type AwaitingStageEffect, type DanmakuContext } from '../danmaku-scheduler'
@@ -19,6 +20,8 @@ import { hideReason } from '../pet-yield'
 import { usePreferences } from '../preferences'
 import { useReducedMotion } from '../reduced-motion'
 import { DanmakuStage, type DanmakuStageHandle } from './DanmakuStage'
+import { coreOf, followCores, hostKeys, hostOf } from '../hosts'
+import { mergedRecords } from '../merged-hosts'
 
 const DRAIN_MS = 300
 // Every conversations.changed would otherwise walk every task, chat and squad run again.
@@ -26,7 +29,7 @@ const OBSERVE_MS = 400
 
 function navigateToTarget(target: DanmakuJumpTarget): void {
   if (target.kind === 'task') {
-    const task = useCore.getState().tasks[target.id]
+    const task = coreOf(hostOf(target.id)).getState().tasks[target.id]
     selectTask(target.id, task?.conversationId ? 'chat' : 'detail')
     return
   }
@@ -37,19 +40,22 @@ function navigateToTarget(target: DanmakuJumpTarget): void {
   openConversationTarget(target.id)
 }
 
-const watched = (next: CoreState, prev: CoreState): boolean =>
+const saidMore = (next: CoreState, prev: CoreState): boolean =>
   next.tasks !== prev.tasks
   || next.conversations !== prev.conversations
   || next.squadRuns !== prev.squadRuns
   || next.discussions !== prev.discussions
-  || next.section !== prev.section
+
+const movedOn = (next: WindowState, prev: WindowState): boolean =>
+  next.section !== prev.section
   || next.selectedId !== prev.selectedId
   || next.selectedConversationId !== prev.selectedConversationId
   || next.selectedDiscussionId !== prev.selectedDiscussionId
 
 // Loaded only once danmaku is on, so none of it weighs on the app's first load.
 export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
-  const prefs = usePreferences((s) => s.danmaku)
+  const host = useHostKey()
+  const prefs = useDanmakuSettings()
   const locale = useLocale((s) => s.locale)
   const aiSupported = useDanmakuSupported()
   const reduced = useReducedMotion()
@@ -70,10 +76,13 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const kickRef = useRef<() => void>(() => {})
 
+  const hostRef = useRef(host)
+  hostRef.current = host
+
   const schedulerRef = useRef<DanmakuScheduler | null>(null)
   if (!schedulerRef.current) {
     schedulerRef.current = new DanmakuScheduler({
-      requestAi: (params) => generateDanmaku(params),
+      requestAi: (params) => generateDanmaku(hostRef.current, params),
       aiSupported: () => aiSupportedRef.current,
       onQueued: () => kickRef.current()
     })
@@ -161,17 +170,18 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
   kickRef.current = kick
 
   const observe = useCallback(() => {
-    const core = useCore.getState()
+    const every = <T,>(select: (state: CoreState) => Readonly<Record<string, T>>) => mergedRecords(hostKeys().map((host) => ({ host, value: select(coreOf(host).getState()) })))
+    const w = useWindow.getState()
     const { events, running, activities } = trackerRef.current.observe({
-      section: core.section,
-      selectedId: core.selectedId,
-      selectedConversationId: core.selectedConversationId,
-      selectedDiscussionId: core.selectedDiscussionId,
+      section: w.section,
+      selectedId: w.selectedId,
+      selectedConversationId: w.selectedConversationId,
+      selectedDiscussionId: w.selectedDiscussionId,
       splitPanes: usePreferences.getState().splitPanes,
-      tasks: core.tasks,
-      conversations: core.conversations,
-      squadRuns: core.squadRuns,
-      discussions: core.discussions
+      tasks: every((s) => s.tasks),
+      conversations: every((s) => s.conversations),
+      squadRuns: every((s) => s.squadRuns),
+      discussions: every((s) => s.discussions)
     }, ctxRef.current.prefs.scope)
     runningRef.current = running
     activitiesRef.current = activities
@@ -206,8 +216,11 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
       }, OBSERVE_MS)
     }
     observe()
-    const offCore = useCore.subscribe((next, prev) => {
-      if (watched(next, prev)) later()
+    const offCore = followCores((_host, next, prev) => {
+      if (saidMore(next, prev)) later()
+    }, later)
+    const offWindow = useWindow.subscribe((next, prev) => {
+      if (movedOn(next, prev)) later()
     })
     const offPrefs = usePreferences.subscribe((next, prev) => {
       if (next.splitPanes !== prev.splitPanes) later()
@@ -217,6 +230,7 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
     })
     return () => {
       offCore()
+      offWindow()
       offPrefs()
       offRest()
       if (pending !== null) clearTimeout(pending)
@@ -262,7 +276,7 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
     }
     let alive = true
     const timer = setTimeout(() => {
-      void loadDanmakuCorpus({ tone: prefs.tone, ...(persona ? { persona } : {}), limit: MAX_DANMAKU_CORPUS_LINES }).then((info) => {
+      void loadDanmakuCorpus(host, { tone: prefs.tone, ...(persona ? { persona } : {}), limit: MAX_DANMAKU_CORPUS_LINES }).then((info) => {
         if (alive && info) scheduler.hydrateCorpus(info.entries, true)
       })
     }, prefs.tone === 'custom' ? 800 : 0)
@@ -270,7 +284,7 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
       alive = false
       clearTimeout(timer)
     }
-  }, [aiSupported, persona, prefs.tone, scheduler])
+  }, [aiSupported, persona, prefs.tone, scheduler, host])
 
   return (
     <DanmakuStage

@@ -4,7 +4,7 @@ import type { PluginPageRef } from './plugin-pages'
 // A page's files, kept so that coming back to the page (from settings, say) frames it again without
 // asking core. Kept per connection, and only until the plugins change: a plugin removed and put back
 // at the same version may be other files.
-let bundles = new WeakMap<RpcConnection, Map<string, Promise<PluginPageFiles>>>()
+const bundles = new WeakMap<RpcConnection, Map<string, Promise<PluginPageFiles>>>()
 
 export function pluginPageFiles(rpc: RpcConnection, ref: PluginPageRef, version: string): Promise<PluginPageFiles> {
   const kept = bundles.get(rpc) ?? new Map<string, Promise<PluginPageFiles>>()
@@ -18,6 +18,6 @@ export function pluginPageFiles(rpc: RpcConnection, ref: PluginPageRef, version:
   return loading
 }
 
-export function forgetPluginPageFiles(): void {
-  bundles = new WeakMap()
+export function forgetPluginPageFiles(rpc: RpcConnection): void {
+  bundles.delete(rpc)
 }

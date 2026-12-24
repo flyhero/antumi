@@ -252,7 +252,7 @@ export class PiRpc implements ChatDriver {
   waitingPlans(): string[] { return this.turn ? [] : [...this.plans.keys()] }
 
   explainFailure(stderr: string): string | null {
-    if (/No API key found/i.test(stderr)) return '没有可用的模型：在终端运行 pi，用 /login 登录模型服务商，或设置服务商的 API key'
+    if (/No API key found/i.test(stderr)) return '没有可用的模型：在终端运行 pi，用 /login 登录模型服务商，或设置模型服务商的 API key'
     if (/unknown (option|flag)|--mode/i.test(stderr)) return `这个 Pi 版本不支持 Antumi 的启动参数，请升级 Pi`
     return null
   }
@@ -596,7 +596,7 @@ export class PiRpc implements ChatDriver {
       const error = response.error ?? `Pi 拒绝了 ${response.command}`
       if (id === HANDSHAKE.state || id === HANDSHAKE.models) { this.startError = `Pi ${response.command}: ${error}`; return }
       if (id === HANDSHAKE.commands) return
-      if (initial && request.type === 'set_model' && this.onProviderModel('model')) { this.startError = `Pi 没能切到服务商的模型：${error}`; return }
+      if (initial && request.type === 'set_model' && this.onProviderModel('model')) { this.startError = `Pi 没能切到模型服务商的模型：${error}`; return }
       if (initial) { this.items.notice('warning', `Pi 未采用保存的${request.type === 'set_model' ? '模型' : ' effort'}：${error}`, at); this.nextInitial(at); return }
       const mode = this.options.lockdown ? null : modeCommand(request)
       if (mode) {
@@ -693,7 +693,7 @@ export class PiRpc implements ChatDriver {
   private afterHandshake(at: number): void {
     if (!this.stateRead || !this.modelsRead || this.catalogOnly) return
     if (!this.model && this.models.length === 0) {
-      this.startError = '没有可用的模型：在终端运行 pi，用 /login 登录模型服务商，或设置服务商的 API key'
+      this.startError = '没有可用的模型：在终端运行 pi，用 /login 登录模型服务商，或设置模型服务商的 API key'
       return
     }
     const preferred = this.options.preferred ?? {}
@@ -718,7 +718,7 @@ export class PiRpc implements ChatDriver {
         this.initial.set(id, this.change(choice.option, choice.value, id))
         return
       } catch {
-        if (this.onProviderModel(choice.option)) { this.startError = `Pi 没有提供服务商的模型 ${choice.value}`; return }
+        if (this.onProviderModel(choice.option)) { this.startError = `Pi 没有提供模型服务商的模型 ${choice.value}`; return }
         this.items.notice('warning', `Pi 未采用保存的 ${choice.option === 'model' ? '模型' : 'effort'}: ${choice.value}`, at)
       }
     }

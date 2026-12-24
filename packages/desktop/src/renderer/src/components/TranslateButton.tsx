@@ -1,6 +1,7 @@
 import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useMemo, type RefObject } from 'react'
-import { useCore, useTranslateSupported } from '../core-store'
+import { useCore, useHostKey, useTranslateSupported } from '../core-store'
+import { useHostPreferences } from '../host-preferences'
 import { usePreferences } from '../preferences'
 import { needsTranslation, showOriginal, translate, translationKey, useTranslations, type TranslationState } from '../translation'
 import { TranslateIcon } from './icons'
@@ -22,11 +23,12 @@ export type Translated = {
 // conversation does not translate all of it. `key` names the passage within the conversation; the
 // same key shares one translation wherever the passage shows. `ready`: the passage is complete.
 export function useTranslated(conversationId: string | null, key: string, text: string, ready: boolean, box: RefObject<HTMLElement | null>): Translated {
+  const host = useHostKey()
   const supported = useTranslateSupported()
   const to = usePreferences((p) => p.translateTo)
   const auto = usePreferences((p) => p.autoTranslate)
   const agent = useCore((s) => (conversationId ? s.conversations[conversationId]?.agent : undefined))
-  const model = usePreferences((p) => (agent ? p.quickModels[agent] : undefined)) ?? ''
+  const model = useHostPreferences((p) => (agent ? p.quickModels[agent] : undefined)) ?? ''
   const foreign = useMemo(() => conversationId !== null && supported && ready && text !== '' && needsTranslation(text, to), [conversationId, supported, ready, text, to, getLanguage()])
   const id = conversationId ? translationKey(conversationId, key, to, model) : ''
   const result = useTranslations((s) => s.results[id])
@@ -37,11 +39,11 @@ export function useTranslated(conversationId: string | null, key: string, text: 
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return
       observer.disconnect()
-      void translate(conversationId, id, text, to, model)
+      void translate(host, conversationId, id, text, to, model)
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [foreign, auto, result, conversationId, id, text, to, model, box])
+  }, [foreign, auto, result, host, conversationId, id, text, to, model, box])
   return {
     foreign,
     result,
@@ -50,7 +52,7 @@ export function useTranslated(conversationId: string | null, key: string, text: 
     translate: () => {
       if (!conversationId) return
       showOriginal(id, false)
-      void translate(conversationId, id, text, to, model)
+      void translate(host, conversationId, id, text, to, model)
     },
     toggle: () => showOriginal(id, !original)
   }

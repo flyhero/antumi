@@ -3,6 +3,7 @@ import type { PluginInfo, RecommendedPlugin } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { contentText, t } from '../i18n'
 import { CloseIcon } from './icons'
+import { NamedTitle } from './HostPicker'
 import { PluginRepositoryLink } from './PluginRepositoryLink'
 
 // The recommended list of a core that has no market yet, as it always was: searchable rows, each
@@ -24,7 +25,7 @@ export function PluginRecommendedDialog({ entries, plugins, busy, onInstall, onC
   return <dialog ref={dialog} className="modal plugin-market-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose() }}>
     <header className="plugin-market-header">
       <div className="plugin-market-title-row">
-        <h2 id={titleId}>{t('PluginSettings.recommended')}</h2>
+        <NamedTitle id={titleId}>{t('PluginSettings.recommended')}</NamedTitle>
         <button type="button" className="icon-button plugin-market-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
       </div>
       <div className="plugin-market-tools">

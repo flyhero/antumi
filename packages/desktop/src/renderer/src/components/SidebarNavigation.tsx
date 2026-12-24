@@ -1,4 +1,6 @@
-import { useCore } from '../core-store'
+import { useHosts } from '../host-scope'
+import type { CoreState } from '../host-store'
+import { useWindow } from '../window-store'
 import { attentionSummaryMode } from '../attention-summaries'
 import { taskArchived } from '../conversation-list-items'
 import { t } from '../i18n'
@@ -18,7 +20,7 @@ import './sidebar-navigation.css'
 export function openSidebarConversations(): void {
   setPreference('sidebarHidden', false)
   // Return without clearing the selected chat, draft or split panes.
-  useCore.setState((s) => ({
+  useWindow.setState((s) => ({
     section: s.section === 'discussions' ? 'discussions' : 'conversations',
     settingsOpen: false, overviewOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false
   }))
@@ -26,7 +28,7 @@ export function openSidebarConversations(): void {
 
 // A task's chat is a chat too: its row is in the list, which stays beside it.
 export function useConversationsOpen(): boolean {
-  return useCore((s) => (s.section === 'conversations' || s.section === 'discussions' || (s.section === 'tasks' && s.selectedId !== null && s.view === 'chat'))
+  return useWindow((s) => (s.section === 'conversations' || s.section === 'discussions' || (s.section === 'tasks' && s.selectedId !== null && s.view === 'chat'))
     && !s.settingsOpen && !s.overviewOpen && !s.inboxOpen && !s.worktreesOpen && !s.routinesOpen)
 }
 
@@ -39,19 +41,21 @@ export function useConversationListHidden(): boolean {
   return collapsed && (hidden || !open)
 }
 
+function unreadListed({ unseen, conversations, tasks, rpc }: CoreState): number {
+  const tasksListed = rpc && attentionSummaryMode(rpc) === 'complete'
+  return Object.keys(unseen).filter((id) => {
+    const conversation = conversations[id]
+    if (!conversation || conversation.archivedAt != null) return false
+    if (isListedConversation(conversation)) return true
+    const task = tasksListed && conversation.taskId ? tasks[conversation.taskId] : undefined
+    return task?.conversationId === id && !taskArchived(task)
+  }).length
+}
+
 export function SidebarNavigation() {
   const open = useConversationsOpen()
   const hidden = useConversationListHidden()
-  const unread = useCore(({ unseen, conversations, tasks, rpc }) => {
-    const tasksListed = rpc && attentionSummaryMode(rpc) === 'complete'
-    return Object.keys(unseen).filter((id) => {
-      const conversation = conversations[id]
-      if (!conversation || conversation.archivedAt != null) return false
-      if (isListedConversation(conversation)) return true
-      const task = tasksListed && conversation.taskId ? tasks[conversation.taskId] : undefined
-      return task?.conversationId === id && !taskArchived(task)
-    }).length
-  })
+  const unread = useHosts(unreadListed).reduce((sum, { value }) => sum + value, 0)
   const conversationLabel = unread > 0 ? t('sidebar.conversationsUnread', { count: unread }) : t('sidebar.conversations')
   const listLabel = t(hidden ? 'Sidebar.showConversations' : 'Sidebar.hideConversations')
   const collapsed = usePreferences((s) => s.sidebarMenuCollapsed)

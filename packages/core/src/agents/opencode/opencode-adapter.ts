@@ -19,6 +19,7 @@ const MCP_WAIT_MS = 20_000
 const MCP_SETTLE_MS = 1500
 
 export const opencode: AgentAdapter = {
+  skipsProjectConfig: true,
   kind: 'opencode',
   // Its config folder's skill and skills, the Agent Skills folder, and Claude Code's unless it is
   // told to leave Claude Code alone (config/discovery.ts, server-process.ts in OpenCode 2.1).
@@ -61,6 +62,8 @@ export const opencode: AgentAdapter = {
     env: {
       OPENCODE_CONFIG_CONTENT: opencodeConfig(launch),
       OPENCODE_DISABLE_AUTOUPDATE: '1',
+      // The project's opencode.json and .opencode, whose plugins run as the session opens, and its AGENTS.md.
+      ...(launch.skipProjectConfig ? { OPENCODE_DISABLE_PROJECT_CONFIG: '1' } : {}),
       ...(launch.provider ? { [PROVIDER_KEY_ENV]: launch.provider.apiKey, [PROVIDER_MARK_ENV]: launch.provider.providerId } : {})
     }
   }),
@@ -107,7 +110,8 @@ export const opencode: AgentAdapter = {
     retryByRestart: true,
     // It ends the turn on a rejected request, whose answer carries no words: the user's reason
     // reaches it as the next message.
-    denialAsMessage: true
+    denialAsMessage: true,
+    questionDenialInReply: true
   },
   optionsFromState: true,
   discovery: { commands: ['opencode'], applications: { darwin: ['OpenCode.app'] } }

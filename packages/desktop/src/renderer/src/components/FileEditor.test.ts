@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { EMPTY_FILE_TABS, fileScopeKey, openedFile, useFileTabs } from '../file-tabs'
 import { FileEditor } from './FileEditor'
+import { TEST_HOST, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })
@@ -21,19 +21,19 @@ vi.mock('zustand', async (original) => {
 const SCOPE = { conversationId: 'chat', roots: ['/work/app'] }
 const KEY = fileScopeKey(SCOPE)
 const render = (tree: boolean) => {
-  useFileTabs.setState({ [KEY]: { ...EMPTY_FILE_TABS, tree } })
+  useFileTabs.of(TEST_HOST).setState({ [KEY]: { ...EMPTY_FILE_TABS, tree } })
   return renderToStaticMarkup(createElement(FileEditor, { scope: SCOPE, updatedAt: 0, editor: true }))
 }
 
-beforeEach(() => useFileTabs.setState({}, true))
+beforeEach(() => useFileTabs.of(TEST_HOST).setState({}, true))
 
 describe('file editor', () => {
   it('previews image files directly without offering text search or Markdown modes', () => {
     for (const name of ['shot.PNG', 'photo.jpeg', 'animation.gif', 'photo.webp', 'photo.avif', 'photo.bmp', 'favicon.ico']) {
-      useFileTabs.setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: `/work/app/My images/#${name}`, root: '/work/app', relative: `My images/#${name}`, kind: 'file' }, null) })
+      useFileTabs.of(TEST_HOST).setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: `/work/app/My images/#${name}`, root: '/work/app', relative: `My images/#${name}`, kind: 'file' }, null) })
       const html = renderToStaticMarkup(createElement(FileEditor, { scope: SCOPE, updatedAt: 0, editor: true }))
       expect(html).toContain('aria-label="图片预览"')
-      expect(html).toContain(`src="antumi-preview://file/work/app/My%20images/%23${name}?v=`)
+      expect(html).toContain(`src="antumi-preview://local/work/app/My%20images/%23${name}?v=`)
       expect(html).not.toContain('搜索文件内容')
       expect(html).not.toContain('Markdown 显示方式')
       expect(html).not.toContain('正在读取文件')
@@ -41,7 +41,7 @@ describe('file editor', () => {
   })
 
   it('defaults SVG to preview and keeps source editing available', () => {
-    useFileTabs.setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: '/work/app/icon.SVG', root: '/work/app', relative: 'icon.SVG', kind: 'file' }, null) })
+    useFileTabs.of(TEST_HOST).setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: '/work/app/icon.SVG', root: '/work/app', relative: 'icon.SVG', kind: 'file' }, null) })
     const html = renderToStaticMarkup(createElement(FileEditor, { scope: SCOPE, updatedAt: 0, editor: true }))
     expect(html).toContain('SVG 显示方式')
     expect(html).toContain('aria-checked="true" tabindex="0">预览</button>')
@@ -50,7 +50,7 @@ describe('file editor', () => {
 
   it('defaults Markdown to preview and keeps editing available in the file location bar', () => {
     for (const name of ['README.md', 'notes.MD', 'guide.markdown', 'notes.mdown', 'guide.mkd', 'app.ts']) {
-      useFileTabs.setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: `/work/app/${name}`, root: '/work/app', relative: name, kind: 'file' }, null) })
+      useFileTabs.of(TEST_HOST).setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: `/work/app/${name}`, root: '/work/app', relative: name, kind: 'file' }, null) })
       const html = renderToStaticMarkup(createElement(FileEditor, { scope: SCOPE, updatedAt: 0, editor: true }))
       expect(html.includes('Markdown 显示方式')).toBe(name !== 'app.ts')
       if (name !== 'app.ts') {

@@ -22,7 +22,7 @@ export type PluginCallContext = z.infer<typeof PluginCallContext>
 // 宿主 API). Core announces it with the handshake feature host-api.
 export const PLUGIN_HOST_FEATURE = 'host-api'
 // The calls of the plugin's backend during which it may use the host.
-export const PLUGIN_HOST_CALLS = ['page', 'event', 'schedule', 'command', 'view', 'mention', 'context'] as const
+export const PLUGIN_HOST_CALLS = ['page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota', 'checkinInspect', 'checkinClaim'] as const
 export const MAX_PLUGIN_HOST_IN_FLIGHT = 4
 export const MAX_PLUGIN_HOST_PER_CALL = 64
 // storage-full: a write would take the plugin's data past its limit. not-found: no task,
@@ -64,6 +64,16 @@ type PluginHostSchemas = { [M in PluginHostMethod]: { params: z.ZodType<z.output
 export const pluginHostSchemas: PluginHostSchemas = pluginHostMethods
 export type PluginHostParams<M extends PluginHostMethod> = z.input<(typeof pluginHostMethods)[M]['params']>
 export type PluginHostResult<M extends PluginHostMethod> = z.output<(typeof pluginHostMethods)[M]['result']>
+// What an Antumi had that offers the host but does not say which methods it has (hostMethods in the
+// handshake). Those releases are out, so this list never changes.
+export const PLUGIN_HOST_UNSAID_METHODS = [
+  'storage.get', 'storage.set', 'storage.delete', 'storage.keys',
+  'tasks.list', 'tasks.get', 'tasks.create', 'tasks.start', 'tasks.complete',
+  'conversations.list', 'conversations.get', 'conversations.items', 'conversations.create', 'conversations.send',
+  'workspace.changes', 'workspace.diff', 'workspace.pullRequest', 'sources.inbox', 'sources.item',
+  'agents.list', 'usage.summary', 'routines.run', 'model.ask', 'notify',
+  'ui.refresh', 'ui.setBadge', 'ui.clearBadge', 'chat.card'
+] as const satisfies readonly PluginHostMethod[]
 export function isPluginHostMethod(method: string): method is PluginHostMethod {
   return Object.hasOwn(pluginHostMethods, method)
 }

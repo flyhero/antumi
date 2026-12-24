@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { dismissError } from '../core-store'
+import { dismissError } from '../window-store'
 import { t } from '../i18n'
 import { briefError, useStartReportOffer } from '../start-report'
 import { CloseIcon, WarningIcon } from './icons'

@@ -15,7 +15,7 @@ function runHostCalls(id, method) {
   const sendNext = () => { send({ type: 'host', id: `h${next}`, ...calls[next] }); next += 1 }
   onHostResult = (answer) => {
     results.push(answer)
-    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : method === 'view' ? { title: JSON.stringify(results).slice(0, 120), children: [] } : method === 'mention' ? { items: [{ id: 'host', title: JSON.stringify(results).slice(0, 120) }] } : method === 'context' ? { text: JSON.stringify(results) } : {} })
+    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : method === 'view' ? { title: JSON.stringify(results).slice(0, 120), children: [] } : method === 'mention' ? { items: [{ id: 'host', title: JSON.stringify(results).slice(0, 120) }] } : method === 'context' || method === 'tool' ? { text: JSON.stringify(results) } : {} })
     else if (!behavior.hostAtOnce) sendNext()
   }
   if (behavior.hostAtOnce) calls.forEach(sendNext)
@@ -63,15 +63,26 @@ lines.on('line', (line) => {
     else reply()
     return
   }
-  // mention and context calls are logged too, then answered after replyDelay ms with behavior.mention
-  // or behavior.context (or what host calls answered), or fail with replyError.
-  if (method === 'mention' || method === 'context') {
+  // mention, context, quota, tool and beforeTool calls are logged too, then answered after replyDelay ms with behavior.mention,
+  // behavior.context, behavior.quota, behavior.tool or behavior.beforeTool (or what host calls answered), or fail with replyError.
+  if (method === 'mention' || method === 'context' || method === 'quota' || method === 'tool' || method === 'beforeTool') {
     appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
-    const answer = method === 'context' ? (behavior.context === undefined ? { title: 'ABC-1', text: 'The item says hello.' } : behavior.context)
+    const answer = method === 'beforeTool' ? behavior.beforeTool ?? null : method === 'tool' ? behavior.tool ?? { text: `${params.name}: ${JSON.stringify(params.args)}` }
+      : method === 'quota' ? behavior.quota ?? { wallet: { balance: '$1.00' } }
+      : method === 'context' ? (behavior.context === undefined ? { title: 'ABC-1', text: 'The item says hello.' } : behavior.context)
       : params.action === 'search' ? behavior.mention ?? { items: [{ id: 'abc-1', title: `Found ${params.query}` }] } : behavior.resolved ?? { title: 'ABC-1', text: `Text of ${params.item}`, url: 'https://tracker.test/ABC-1' }
     const reply = () => behavior.replyError ? send({ type: 'error', id, error: { code: 'request-failed', message: behavior.replyError } }) : runHostCalls(id, method) || send({ type: 'result', id, result: answer })
     if (behavior.replyDelay) setTimeout(reply, behavior.replyDelay)
     else reply()
+    return
+  }
+  // checkinInspect answers behavior.checkin; checkinClaim waits claimDelay ms, then answers behavior.claim,
+  // exits without an answer (claimMode crash) or never answers (hang). Both are logged as they arrive.
+  if (method === 'checkinInspect' || method === 'checkinClaim') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    if (method === 'checkinClaim' && behavior.claimMode === 'crash') process.exit(2)
+    if (method === 'checkinClaim' && behavior.claimMode === 'hang') return
+    setTimeout(() => send({ type: 'result', id, result: method === 'checkinClaim' ? behavior.claim : behavior.checkin }), method === 'checkinClaim' ? behavior.claimDelay ?? 0 : 0)
     return
   }
   if (method === 'event' || method === 'schedule') {

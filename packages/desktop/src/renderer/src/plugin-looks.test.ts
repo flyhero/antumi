@@ -47,6 +47,12 @@ describe('a saved theme or palette when plugins change', () => {
     expect(looksFallback(choice, [], looks)).toEqual(fallen)
   })
 
+  it('keeps the choice while every plugin is turned off, but not one whose own switch is off too', () => {
+    const none = { held: {}, themes: [], palettes: [] }
+    expect(looksFallback(choice, [plugin('acme.look', { enabled: false, ownEnabled: true })], none)).toEqual({})
+    expect(looksFallback(choice, [plugin('acme.look', { enabled: false, ownEnabled: false })], none)).toEqual({ markdownTheme: 'default', pluginPalette: null, palette: 'terracotta' })
+  })
+
   it('goes back when the enabled plugin no longer has the one chosen', () => {
     expect(looksFallback(choice, [plugin('acme.look')], { held: { 'acme.look': '2.0.0' }, themes: [], palettes: [] })).toEqual({ markdownTheme: 'default', pluginPalette: null, palette: 'terracotta' })
   })

@@ -2,10 +2,12 @@ import { SupportActions } from './ContactAuthor'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supportsDraftPullRequest, type PullRequestEligibility, type Task } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { perform, useCore } from '../core-store'
+import { useCore, useHostKey, usePerform } from '../core-store'
+import { useHostPlace } from '../host-place'
 import { t } from '../i18n'
 import { pullRequestBlockerText } from '../labels'
 import { openPullRequest, receivePullRequests } from '../pull-requests'
+import { NamedTitle } from './HostPicker'
 import { projectName } from './ProjectPicker'
 import { ChatPicker } from './ChatPicker'
 import { MenuItem } from './ContextMenu'
@@ -18,6 +20,9 @@ type Section = { eligibility: PullRequestEligibility; draft: Draft; branches: st
 // pull request gets a title and description drafted, which the user edits; one that cannot says
 // why. A start branch missing from the remote falls back to the default branch, said as much.
 export function CreatePullRequestDialog({ task, close }: { task: Task; close: () => void }) {
+  const host = useHostKey()
+  const at = useHostPlace()
+  const perform = usePerform()
   useOccludesBrowser()
   const rpc = useCore((s) => s.rpc)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -95,7 +100,7 @@ export function CreatePullRequestDialog({ task, close }: { task: Task; close: ()
       const link = await perform((rpc) => rpc.call('pullRequests.create', { taskId: task.id, repoPath: eligibility.repoPath, base: draft.base.trim(), title: draft.title.trim(), body: draft.body, draft: draftPr && draftsSupported, from }))
       if (!link) break
       created += 1
-      receivePullRequests(task.id, (await perform((rpc) => rpc.call('pullRequests.list', { taskId: task.id }))) ?? [link])
+      receivePullRequests(host, task.id, (await perform((rpc) => rpc.call('pullRequests.list', { taskId: task.id }))) ?? [link])
       if (creatable.length === 1) openPullRequest(link)
     }
     setBusy(false)
@@ -104,20 +109,20 @@ export function CreatePullRequestDialog({ task, close }: { task: Task; close: ()
 
   return <dialog ref={dialog} className="modal branch-dialog git-dialog pr-dialog" onCancel={(event) => { event.preventDefault(); if (!busy) close() }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); if (enabled) void create() }}>
-      <h2>{createLabel}</h2>
+      <NamedTitle>{createLabel}</NamedTitle>
       <p className="muted">{task.title}</p>
       {sections === null ? <p className="muted">{t('PullRequest.checking')}</p> : sections.map(({ eligibility, draft, branches, branchesFailed }) => {
         const blocked = eligibility.blocker !== null && eligibility.blocker !== 'base-missing'
         return (
           <section key={eligibility.repoPath} className="pr-section">
-            {sections.length > 1 && <h3>{projectName(eligibility.repoPath)}</h3>}
+            {sections.length > 1 && <h3>{projectName(host, eligibility.repoPath)}</h3>}
             {eligibility.blocker === 'existing-pr' && eligibility.existing ? (
-              <p className="pr-note">{pullRequestBlockerText(eligibility, { gitlab, cnb })}{' '}<button type="button" className="link-button" onClick={() => eligibility.existing && openPullRequest(eligibility.existing)}>{eligibility.existing.repo.host === 'gitlab' ? t('PullRequest.viewNumberMr', { number: eligibility.existing.number }) : t('PullRequest.viewNumber', { number: eligibility.existing.number })}</button></p>
+              <p className="pr-note">{pullRequestBlockerText(eligibility, { gitlab, cnb, at })}{' '}<button type="button" className="link-button" onClick={() => eligibility.existing && openPullRequest(eligibility.existing)}>{eligibility.existing.repo.host === 'gitlab' ? t('PullRequest.viewNumberMr', { number: eligibility.existing.number }) : t('PullRequest.viewNumber', { number: eligibility.existing.number })}</button></p>
             ) : blocked ? (
-              <p className="pr-note" role="alert">{pullRequestBlockerText(eligibility, { gitlab, cnb })}</p>
+              <p className="pr-note" role="alert">{pullRequestBlockerText(eligibility, { gitlab, cnb, at })}</p>
             ) : (
               <>
-                {eligibility.blocker === 'base-missing' && <p className="pr-note">{pullRequestBlockerText(eligibility, { gitlab, cnb })}</p>}
+                {eligibility.blocker === 'base-missing' && <p className="pr-note">{pullRequestBlockerText(eligibility, { gitlab, cnb, at })}</p>}
                 <div className="pr-route">
                   <span className="mono">{eligibility.headBranch}</span>
                   <span className="muted" aria-hidden="true">→</span>

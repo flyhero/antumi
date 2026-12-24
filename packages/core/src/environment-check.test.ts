@@ -424,4 +424,17 @@ describe('environment check', () => {
     await service.check(true)
     expect(changes).toEqual([[], ['gemini']])
   })
+
+  it('marks default-PATH agents with nativeAccountLogin when version check succeeds', async () => {
+    const doubaoBin = writeTestNodeCommand(bin, 'doubao', "console.log('doubao 2.41.1')")
+    const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: { doubao: async () => true } })
+    const result = await service.check()
+    expect(result.checks.find((check) => check.tool === 'doubao')).toMatchObject({
+      status: 'ok',
+      version: '2.41.1',
+      path: doubaoBin,
+      signedIn: true,
+      nativeAccountLogin: true
+    })
+  })
 })

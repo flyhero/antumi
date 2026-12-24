@@ -11,9 +11,16 @@ export struct FileCard {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @Prop name: string = '';
   @Prop bytes: number = 0;
+  // Says what it is in place of its size, '' for the size.
+  @Prop detail: string = '';
   @Prop cardWidth: number = 220;
   @Prop removable: boolean = false;
   onRemove: () => void = () => {};
+
+  private under(): string {
+    if (this.detail.length > 0) return this.detail;
+    return this.bytes >= 0 ? fileSizeLabel(this.bytes) : '';
+  }
 
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -34,7 +41,7 @@ export struct FileCard {
             .fontColor(this.colors.text)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.bytes >= 0 ? fileSizeLabel(this.bytes) : '')
+          Text(this.under())
             .fontSize(Type.meta.size)
             .fontColor(this.colors.textMuted)
         }
@@ -47,7 +54,7 @@ export struct FileCard {
       .border({ width: 0.5, color: this.colors.border })
       .backgroundColor(this.colors.raised)
       .accessibilityGroup(true)
-      .accessibilityText(this.bytes >= 0 ? `${this.name} ${fileSizeLabel(this.bytes)}` : this.name)
+      .accessibilityText(this.under().length > 0 ? `${this.name} ${this.under()}` : this.name)
       if (this.removable) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark'))

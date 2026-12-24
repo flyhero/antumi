@@ -1,34 +1,36 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { DaemonBuildState, StaleDaemonStop, type DaemonBuildState as DaemonBuild, type StaleDaemonStop as StaleStop } from '../../shared/daemon-build'
-import { showError } from './core-store'
+import type { HostKey } from '../../shared/backend-location'
+import { HostDaemonBuild, StaleDaemonStop, type DaemonBuildState as DaemonBuild, type StaleDaemonStop as StaleStop } from '../../shared/daemon-build'
+import { showError } from './window-store'
 import { t } from './i18n'
 
-export const useStaleDaemon = create<{ state: DaemonBuild | null }>()(() => ({ state: null }))
+// The daemon of each host whose build main can tell; none for a host that is off.
+export const useStaleDaemon = create<{ builds: readonly HostDaemonBuild[] }>()(() => ({ builds: [] }))
 
 function accept(value: unknown): void {
-  const parsed = DaemonBuildState.safeParse(value)
-  if (parsed.success) useStaleDaemon.setState({ state: parsed.data })
+  const parsed = HostDaemonBuild.array().safeParse(value)
+  if (parsed.success) useStaleDaemon.setState({ builds: parsed.data })
 }
 
 export function useStaleDaemonFeed(): void {
   useEffect(() => {
     const bridge = window.antumi
-    if (!bridge?.daemonBuild) return
-    const stop = bridge.onDaemonBuild?.(accept)
-    void bridge.daemonBuild().then(accept, () => {})
+    if (!bridge?.daemonBuilds) return
+    const stop = bridge.onDaemonBuilds?.(accept)
+    void bridge.daemonBuilds().then(accept, () => {})
     return () => { stop?.() }
   }, [])
 }
 
-export async function replaceStaleDaemon(confirmed?: string[]): Promise<StaleStop | null> {
-  const answer = await window.antumi?.replaceStaleDaemon?.(confirmed)
+export async function replaceStaleDaemon(host: HostKey, confirmed?: string[]): Promise<StaleStop | null> {
+  const answer = await window.antumi?.replaceStaleDaemon?.(host, confirmed)
   if (answer === undefined) {
     showError(t('StaleDaemon.replaceFailed'))
     return null
   }
   const parsed = StaleDaemonStop.safeParse(answer)
-  void window.antumi?.daemonBuild?.().then(accept, () => {})
+  void window.antumi?.daemonBuilds?.().then(accept, () => {})
   if (!parsed.success || !parsed.data.stopped) showError(t('StaleDaemon.replaceFailed'))
   return parsed.success ? parsed.data : null
 }

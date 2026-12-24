@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, RpcRequest, type RpcConnection } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { briefError, performStart, startReportText, useStartReportOffer } from './start-report'
+import { TEST_HOST, seedConversation, testCore } from './test-host'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -12,13 +13,16 @@ function connect(features: RpcConnection['features'] = ['chat-start-report']) {
   const rpc: RpcConnection = { ...client, features, close() {}, closed: Promise.resolve() }
   const reply = (result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: requests.at(-1)?.id, result }))
   const refuse = (reason: string, message: string) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: requests.at(-1)?.id, error: { code: -32000, message, data: { reason } } }))
-  useCore.setState({ rpc, error: null })
+  testCore.setState({ rpc })
+  seedConversation(id)
+  useWindow.setState({ error: null })
   return { rpc, requests, reply, refuse }
 }
 
 beforeEach(() => {
   vi.stubGlobal('window', {})
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   useStartReportOffer.setState(null, true)
 })
 
@@ -29,7 +33,7 @@ afterEach(() => {
 describe('a failed start\'s report', () => {
   it('is offered with the error shown when core holds one', async () => {
     const { requests, reply, refuse } = connect()
-    const starting = performStart(() => id, (rpc) => rpc.call('conversations.continue', { id }))
+    const starting = performStart(TEST_HOST, () => id, (rpc) => rpc.call('conversations.continue', { id }))
     await settle()
     refuse('chat-start-timeout', 'the agent did not start in time')
     expect(await starting).toBeNull()
@@ -37,13 +41,13 @@ describe('a failed start\'s report', () => {
     expect(requests.at(-1)).toMatchObject({ method: 'conversations.startReport', params: { id } })
     reply({ text: 'report' })
     await settle()
-    const error = useCore.getState().error ?? ''
+    const error = useWindow.getState().error ?? ''
     expect(useStartReportOffer.getState()).toEqual({ conversationId: id, error })
   })
 
   it('is not offered when core holds none, nor asked of an older core', async () => {
     const { requests, reply, refuse } = connect()
-    const starting = performStart(() => id, (rpc) => rpc.call('conversations.continue', { id }))
+    const starting = performStart(TEST_HOST, () => id, (rpc) => rpc.call('conversations.continue', { id }))
     await settle()
     refuse('agent-capacity', 'full')
     await starting
@@ -53,7 +57,7 @@ describe('a failed start\'s report', () => {
     expect(useStartReportOffer.getState()).toBeNull()
 
     const older = connect([])
-    const again = performStart(() => id, (rpc) => rpc.call('conversations.continue', { id }))
+    const again = performStart(TEST_HOST, () => id, (rpc) => rpc.call('conversations.continue', { id }))
     await settle()
     older.refuse('chat-start-failed', 'exited')
     await again

@@ -2,7 +2,7 @@ import { localized, t, tr } from '../i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type { BrowserTab, BrowserViewport } from '@antumi/protocol'
 import { openUserBrowserTab, selectBrowserTab, useConversationAgents, useConversationNames, useConversationProfiles } from '../browser-state'
-import { perform, useCore } from '../core-store'
+import { useCore, useHostKey, usePerform } from '../core-store'
 import { canShowNativeBrowser, onBrowserFocused, reportBrowserBounds, showNativeBrowserTab } from '../desktop-bridge'
 import { useBrowserBackdrop } from '../browser-occlusion'
 import { BookmarksButton, BookmarkStar } from './BrowserBookmarks'
@@ -32,6 +32,8 @@ function tabName(tab: BrowserTab): string {
 type BrowserPanelTabs = { scope: string; tabs: readonly BrowserTab[]; selectedId: string | null }
 
 export function BrowserTabStrip({ scope, tabs, selectedId }: BrowserPanelTabs) {
+  const host = useHostKey()
+  const perform = usePerform()
   const ownerName = useConversationNames()
   const ownerAgent = useConversationAgents()
   const ownerProfile = useConversationProfiles()
@@ -50,7 +52,7 @@ export function BrowserTabStrip({ scope, tabs, selectedId }: BrowserPanelTabs) {
         const profile = ownerProfile(each.conversationId)
         return (
         <div key={each.id} className="browser-tab" data-tab-id={each.id} data-active={each.id === selectedId || undefined} data-loading={each.loading || undefined}>
-          <button type="button" role="tab" aria-selected={each.id === selectedId} aria-label={owner ? t('BrowserPanel.tabOfConversation', { value1: tabName(each), value2: owner }) : undefined} title={owner ? t('BrowserPanel.tabOwnerTooltip', { value1: owner, value2: each.url }) : each.url} onClick={() => selectBrowserTab(scope, each.id)}>
+          <button type="button" role="tab" aria-selected={each.id === selectedId} aria-label={owner ? t('BrowserPanel.tabOfConversation', { value1: tabName(each), value2: owner }) : undefined} title={owner ? t('BrowserPanel.tabOwnerTooltip', { value1: owner, value2: each.url }) : each.url} onClick={() => selectBrowserTab(host, scope, each.id)}>
             <span className="browser-tab-icon" aria-hidden="true">{profile ? <ProfileAvatar profile={profile} /> : agent ? <AgentIcon agent={agent} /> : <GlobeIcon />}</span>
             <span className="browser-tab-name">{tabName(each)}</span>
           </button>
@@ -61,7 +63,7 @@ export function BrowserTabStrip({ scope, tabs, selectedId }: BrowserPanelTabs) {
         )
       })}
     </div>
-    <button type="button" className="tool-button browser-tab-add" aria-label={t('BrowserPanel.newTab')} data-tooltip={t('BrowserPanel.newTab')} onClick={() => void openUserBrowserTab(scope)}><PlusIcon /></button>
+    <button type="button" className="tool-button browser-tab-add" aria-label={t('BrowserPanel.newTab')} data-tooltip={t('BrowserPanel.newTab')} onClick={() => void openUserBrowserTab(host, scope)}><PlusIcon /></button>
     </div>
   )
 }
@@ -87,6 +89,7 @@ const FOLLOW = 'panel'
 const keyOf = (viewport: BrowserViewport | null) => (viewport ? `${viewport.width}x${viewport.height}` : FOLLOW)
 
 function ViewportPicker({ tab }: { tab: BrowserTab }) {
+  const perform = usePerform()
   const current = keyOf(tab.viewport)
   const options = [
     { value: FOLLOW, label: t('BrowserPanel.matchPanel'), description: t('BrowserPanel.pageMatchesPanelSize'), icon: <FitPanelIcon /> },
@@ -178,6 +181,8 @@ function NativeStage({ tab }: { tab: BrowserTab }) {
 }
 
 export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
+  const host = useHostKey()
+  const perform = usePerform()
   const status = useCore((s) => s.browser)
   const collaboration = useCore((state) => state.rpc?.features.includes('browser-collaboration') ?? false)
   const downloads = useBrowserDownloads()
@@ -271,7 +276,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
               <BookmarkStar tab={tab} />
               {suggesting && <AddressSuggestions entries={suggestions} picked={picked} onPick={(entry) => navigate(entry.url)} />}
             </div>
-            <BookmarksButton tab={tab} />
+            <BookmarksButton tab={tab} scope={scope} />
             <BrowserDownloadsButton downloads={downloads} />
             <div className="browser-page-actions">
             <ViewportPicker tab={tab} />
@@ -301,8 +306,8 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
           {/* Downloads outlive the tabs that made them, so the list stays reachable, but only once there is one. */}
           {downloads.length > 0 && <div className="browser-empty-actions"><BrowserDownloadsButton downloads={downloads} /></div>}
           <p>{t(tabs.length > 0 ? 'BrowserPanel.noPagesInThisChat' : 'BrowserPanel.noTabsOpenYet')}</p>
-          <button type="button" className="button" onClick={() => void openUserBrowserTab(scope)}>{t('BrowserPanel.newTab')}</button>
-          <FrequentPages />
+          <button type="button" className="button" onClick={() => void openUserBrowserTab(host, scope)}>{t('BrowserPanel.newTab')}</button>
+          <FrequentPages scope={scope} />
         </div>
       )}
     </div>

@@ -126,15 +126,29 @@ describe('WslLink', () => {
     await until(() => existsSync(join(where.home, '.antumi/browser/host.json')))
   })
 
+  it('offers the built-in browser no proxy, its helper connecting to core alone', async () => {
+    const { host } = windows()
+    const link = new WslLink(place(), { host, log: () => {} })
+    cleanups.push(() => link.stop())
+    await link.connect({ corePort: await named('core'), browserHost: null })
+    expect(await link.socksPort()).toBeNull()
+  })
+
   it('starts the helper again when it goes', async () => {
     const { host, spawned } = windows()
-    const link = new WslLink(place(), { host, log: () => {}, retryMs: 10 })
+    const told: boolean[] = []
+    const link = new WslLink(place(), { host, log: () => {}, retryMs: 10, onLink: (up) => told.push(up) })
     cleanups.push(() => link.stop())
     const core = await named('core')
     await link.connect({ corePort: core, browserHost: null })
-    spawned[0]?.child.kill()
-    await until(() => spawned.length === 2 && link.corePort() !== null)
+    // One replaced on purpose never went.
+    await link.connect({ corePort: core, browserHost: { port: core, token: 't' } })
+    expect(told).toEqual([true, true])
+    await link.connect({ corePort: core, browserHost: null })
+    spawned[2]?.child.kill()
+    await until(() => spawned.length === 4 && link.corePort() !== null)
     expect(await ask(link.corePort() ?? 0, 'again')).toBe('core:again')
+    expect(told).toEqual([true, true, true, false, true])
   })
 
   it('stays stopped', async () => {

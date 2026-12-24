@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { applicableWriteback, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, WRITEBACK_STAGES, type SourceWritebackConfig, type WritebackLane, type WritebackOptions, type WritebackPerson, type WritebackRuleHints, type WritebackStage, type WritebackType } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t, translated } from '../i18n'
 import { ChatPicker } from './ChatPicker'
 import { rebaseWritebackDraft, type WritebackDraft } from '../source-writeback-draft'
@@ -81,6 +81,7 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
   provider: string; instance: string; config: SourceWritebackConfig | undefined; hints?: WritebackRuleHints | undefined; comments?: boolean | undefined
   lanes?: readonly WritebackLane[] | undefined; options?: WritebackOptions | undefined; types?: readonly LaneType[] | undefined
 }) {
+  const perform = usePerform()
   const id = useId()
   const supported = useCore((state) => state.rpc?.features.includes('source-writeback-per-type') ?? false)
   const questions = useCore((state) => state.rpc?.features.includes('source-tracker-questions') ?? false)
@@ -135,6 +136,7 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
           const key = laneKey(entry)
           const lane = draft.lanes.find((each) => laneKey(each) === key)
           const type = typeOf(entry.typeId)
+          const laneHints = type?.rules ?? hints
           const label = typeLabel(entry)
           const blank: WritebackLane = { ...entry, mode: 'on', ...rulesOf({ ...entry, mode: 'on' }) }
           const copies = draft.lanes.filter((each) => each.mode === 'on' && laneKey(each) !== key)
@@ -159,8 +161,8 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
                     if (from) setLane(key, { ...lane, ...rulesOf(from) })
                   }} />
                 </label>}
-                <StageFields rules={rulesOf(lane)} hints={type?.rules ?? hints} comments={comments} onChange={(rules) => setLane(key, { ...lane, ...rules })} />
-                <p className="settings-field-hint">{t('SourceWriteback.namesHint')}</p>
+                <StageFields rules={rulesOf(lane)} hints={laneHints} comments={comments} onChange={(rules) => setLane(key, { ...lane, ...rules })} />
+                {allowsCustomStatus(laneHints) && <p className="settings-field-hint">{t('SourceWriteback.namesHint')}</p>}
               </>}
             </div>
           </details>
@@ -222,6 +224,17 @@ function Responders({ people, onChange }: { people: readonly WritebackPerson[]; 
     </div>}
     <p className="settings-field-hint">{t('SourceWriteback.respondersHint')}</p>
   </div>
+}
+
+// Whether any active writeback stage in this lane can take a user-typed status
+// name. A plugin whose stages are all disabled or fixed presets gets no
+// "type the status name" hint under its fields.
+export function allowsCustomStatus(hints: WritebackRuleHints | undefined): boolean {
+  return WRITEBACK_STAGES.some((stage) => {
+    const hint = hints?.[stage]
+    if (hint === false) return false
+    return (hint?.custom ?? true) || !(hint?.presets?.length)
+  })
 }
 
 // Stages whose saved name is none of the presets, so they open on the text box.

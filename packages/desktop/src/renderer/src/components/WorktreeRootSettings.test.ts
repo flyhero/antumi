@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, type ChatSettings, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { WorktreeRootSettings } from './WorktreeRootSettings'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
 vi.mock('zustand', async (importOriginal) => {
@@ -19,11 +19,11 @@ vi.mock('../desktop-bridge', () => ({ canPickFolder: () => true, pickFolder: vi.
 function connect(features: string[], settings: Partial<ChatSettings>): void {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, worktreesDefault: '/home/me/.antumi/worktrees', close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ connection: 'connected', rpc, chatSettings: { promptSuggestions: true, ...settings } })
+  testCore.setState({ connection: 'connected', rpc, chatSettings: { promptSuggestions: true, ...settings } })
 }
 
 const render = () => renderToStaticMarkup(createElement(WorktreeRootSettings))
-beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+beforeEach(() => { testCore.setState(testCore.getInitialState(), true); useWindow.setState(useWindow.getInitialState(), true) })
 
 describe('worktree location settings', () => {
   it('shows the default folder as the default, with nothing to restore', () => {

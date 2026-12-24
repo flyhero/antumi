@@ -1,27 +1,17 @@
-import { z } from 'zod'
-import { create } from 'zustand'
 import type { SourceDescriptor, SourceInbox } from '@antumi/protocol'
 import type { Notice } from './attention'
-import { useCore } from './core-store'
+import { setHostPreference, useHostPreferences, type HostPreferences } from './host-preferences'
+import { useWindow } from './window-store'
 import { t } from './i18n'
 import { activeInboxes, inboxTab, type ActiveInbox } from './source-inboxes'
+import { coreOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 // The issues each inbox listed while the user had it in front of them, so the sidebar can tell
 // what arrived since from what they already looked over. Kept locally: without storage, every
 // launch starts with nothing new.
-const SEEN_KEY = 'antumi.inbox-seen'
-const Seen = z.record(z.string(), z.array(z.string()))
-export type InboxSeen = Readonly<Record<string, readonly string[]>>
-
-function loadSeen(): InboxSeen {
-  try {
-    return Seen.safeParse(JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}')).data ?? {}
-  } catch {
-    return {}
-  }
-}
-
-export const useInboxSeen = create<{ seen: InboxSeen }>()(() => ({ seen: loadSeen() }))
+// Each host's own (HostPreferences.inboxSeen): two may have the same tracker set up.
+export type InboxSeen = HostPreferences['inboxSeen']
 
 // Whether an active inbox lists an issue the user has not had in front of them.
 export function hasFreshIssues(inboxes: Readonly<Record<string, SourceInbox>>, seen: InboxSeen): boolean {
@@ -42,7 +32,7 @@ export function shownInboxes(active: readonly ActiveInbox[], wanted: string | nu
 // as seen, so an upgrade does not light up with what it already held. Kept to what each inbox
 // still lists, dismissed included, so it does not grow.
 export function seenAfter(seen: InboxSeen, active: readonly ActiveInbox[], shown: ReadonlySet<string>): InboxSeen {
-  let next: Record<string, readonly string[]> | null = null
+  let next: Record<string, string[]> | null = null
   for (const { key, inbox } of active) {
     const listed = [...inbox.items, ...inbox.dismissed].map((issue) => issue.key)
     const known = seen[key]
@@ -71,23 +61,23 @@ export function inboxNoticesBetween(prev: Readonly<Record<string, SourceInbox>>,
 
 // Marks what is on screen as seen while the window is in front, as the inbox fills and when the
 // user comes back to it.
-export function startInboxSeen(): void {
-  const update = (s: { sources: readonly SourceDescriptor[] | null; inboxes: Readonly<Record<string, SourceInbox>>; inboxOpen: boolean; inboxTab: string | null }) => {
-    const active = activeInboxes(s.sources, s.inboxes)
-    const looking = s.inboxOpen && !document.hidden && document.hasFocus()
-    const seen = useInboxSeen.getState().seen
-    const next = seenAfter(seen, active, new Set(looking ? shownInboxes(active, s.inboxTab) : []))
-    if (next === seen) return
-    useInboxSeen.setState({ seen: next })
-    try {
-      localStorage.setItem(SEEN_KEY, JSON.stringify(next))
-    } catch {
-      // Storage full or blocked: this window still remembers.
-    }
+export function startInboxSeen(host: HostKey): () => void {
+  const update = () => {
+    const { sources, inboxes } = coreOf(host).getState()
+    const { inboxOpen, inboxTab } = useWindow.getState()
+    const active = activeInboxes(sources, inboxes)
+    const looking = inboxOpen && (inboxTab === null || inboxTab.host === host) && !document.hidden && document.hasFocus()
+    const seen = useHostPreferences.of(host).getState().inboxSeen
+    const next = seenAfter(seen, active, new Set(looking ? shownInboxes(active, inboxTab?.key ?? null) : []))
+    if (next !== seen) setHostPreference(host, 'inboxSeen', next)
   }
-  update(useCore.getState())
-  useCore.subscribe((next, prev) => {
-    if (next.inboxes !== prev.inboxes || next.sources !== prev.sources || next.inboxOpen !== prev.inboxOpen || next.inboxTab !== prev.inboxTab) update(next)
+  update()
+  const offCore = coreOf(host).subscribe((next, prev) => {
+    if (next.inboxes !== prev.inboxes || next.sources !== prev.sources) update()
   })
-  window.addEventListener('focus', () => update(useCore.getState()))
+  const offWindow = useWindow.subscribe((next, prev) => {
+    if (next.inboxOpen !== prev.inboxOpen || next.inboxTab !== prev.inboxTab) update()
+  })
+  window.addEventListener('focus', update)
+  return () => { offCore(); offWindow(); window.removeEventListener('focus', update) }
 }

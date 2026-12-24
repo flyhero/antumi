@@ -23,7 +23,7 @@ export interface MessageValues {
   "ProviderPicker.switchConfirm": NoValues
   "ProviderPicker.inherited": NoValues
   "ProviderPicker.provider": NoValues
-  "ProviderPicker.ownAccount": NoValues
+  "ProviderPicker.ownAccount": { place: string; host: unknown }
   "ProviderPicker.ownAccountDescription": { value1: unknown }
   "ProviderPicker.manage": NoValues
   "ProjectTrustDialog.skipOnce": NoValues
@@ -378,6 +378,7 @@ export interface MessageValues {
   "labels.noTurnIsCurrentlyRunning": NoValues
   "labels.thisRequestIsNoLongerAwaitingAnAnswer": NoValues
   "labels.browserIsNotRunning": NoValues
+  "labels.tabOfAnotherComputerOpensOnlyWebPages": NoValues
   "labels.theBrowserRunsInTheAntumiAppOpen": NoValues
   "labels.antumiAppAndCoreVersionsDifferUpdateThem": NoValues
   "labels.tabHasBeenClosed": NoValues
@@ -517,8 +518,8 @@ export interface MessageValues {
   "labels.clauseSeparator": NoValues
   "labels.semicolonSeparator": NoValues
   "labels.parenthesized": { text: unknown }
-  "AgentCoordinator.workMode": NoValues
-  "AgentCoordinator.hands": NoValues
+  "labels.holdsOtherWorktrees": NoValues
+  "labels.channelNotConnected": NoValues
   "AgentCoordinator.coordinates": NoValues
   "AgentCoordinator.coordinatesHint": NoValues
   "AgentCoordinator.unattendedHint": NoValues
@@ -538,6 +539,7 @@ export interface MessageValues {
   "Squads.developmentSquads": NoValues
   "Squads.search": NoValues
   "Squads.noSearchMatches": { query: unknown }
+  "Squads.dragToReorder": NoValues
   "Squads.inUse": { value1: unknown }
   "Squads.archived": { value1: unknown }
   "Squads.noArchivedSquads": NoValues
@@ -579,6 +581,7 @@ export interface MessageValues {
   "Squads.whatThisSquadDoesShownInTheSquad": NoValues
   "Squads.backToSquad": { name: unknown }
   "Squads.needTwoMembers": NoValues
+  "Squads.discardUnsaved": { name: unknown; host: unknown }
   "Squads.autosaved": NoValues
   "Squads.notSaved": { message: unknown }
   "Squads.pickSeatToEdit": NoValues
@@ -599,6 +602,8 @@ export interface MessageValues {
   "TaskExecutorPicker.developmentSquadMembers": { value1: number | string; value2: unknown }
   "TaskExecutorPicker.archived": NoValues
   "TaskExecutorPicker.taskAssignee": NoValues
+  "TaskExecutorPicker.search": NoValues
+  "TaskExecutorPicker.noMatches": NoValues
   "TaskLaunchDialog.runsAsAgent": { name: unknown }
   "TaskLaunchDialog.startTask": NoValues
   "TaskLaunchDialog.mode": NoValues
@@ -610,14 +615,14 @@ export interface MessageValues {
   "AgentChannels.taskProfileNoneHint": NoValues
   "AgentChannels.taskProfileGone": NoValues
   "AgentChannels.projectsHintOpen": NoValues
-  "AgentChannels.hintDetailEach": NoValues
+  "AgentChannels.hintDetailEach": { place: string; host: unknown }
   "AgentChannels.eachLine": { how: unknown }
   "AgentChannels.lockedChip": NoValues
   "AgentChannels.openChip": NoValues
   "AgentChannels.stepRun": NoValues
   "AgentChannels.stepRunHint": NoValues
   "AgentChannels.runLocked": NoValues
-  "AgentChannels.runLockedHint": NoValues
+  "AgentChannels.runLockedHint": { place: string; host: unknown }
   "AgentChannels.runOpen": NoValues
   "AgentChannels.runOpenHint": { how: unknown }
   "AgentChannels.runRequired": NoValues
@@ -629,8 +634,8 @@ export interface MessageValues {
   "AgentChannels.openTimeoutNone": NoValues
   "AgentChannels.openTimeoutMinutes": NoValues
   "AgentChannels.openTimeoutHint": NoValues
-  "AgentChannels.hintDetail": NoValues
-  "AgentChannels.daemonOutdated": { pid: unknown }
+  "AgentChannels.hintDetail": { place: string; host: unknown }
+  "AgentChannels.daemonOutdated": { place: string; host: unknown; pid: unknown }
   "AgentChannels.saveFirst": NoValues
   "AgentChannels.quotaHint": { agent: unknown }
   "AgentChannels.add": { platform: unknown }
@@ -714,10 +719,12 @@ export interface MessageValues {
   "AgentChannels.cardsSetup": NoValues
   "AgentChannels.cardsChip": NoValues
   "AgentChannels.stepTasks": NoValues
-  "AgentChannels.stepTasksHint": NoValues
+  "AgentChannels.stepTasksHint": { place: string; host: unknown }
   "AgentChannels.taskCreationChip": NoValues
   "AgentChannels.ownersHint": NoValues
-  "AgentChannels.cardStartHint": NoValues
+  "AgentChannels.showExecutionStats": NoValues
+  "AgentChannels.showExecutionStatsHint": NoValues
+  "AgentChannels.cardStartHint": { place: string; host: unknown }
   "AgentChannels.cardReviewOwnerOrAskerHint": NoValues
   "AgentChannels.cardReviewOwnerHint": NoValues
   "AgentChannels.cardReviewNoneHint": NoValues
@@ -758,7 +765,7 @@ export interface MessageValues {
   "AgentChannels.maxConcurrent": NoValues
   "AgentChannels.turnTimeout": NoValues
   "AgentChannels.instructionsHint": NoValues
-  "AgentChannels.offlineHint": NoValues
+  "AgentChannels.offlineHint": { place: string; host: unknown }
   "AgentChannels.invalid": { field: unknown }
   "AgentChannels.save": NoValues
   "AgentChannels.cancel": NoValues
@@ -797,6 +804,33 @@ export interface MessageValues {
   "AgentChannels.scopeAskers": { count: unknown }
   "AgentChannels.scopeDaily": { count: unknown }
   "AgentChannels.none": NoValues
+  "AgentChannels.stepRunHintOwner": NoValues
+  "AgentChannels.runOwner": NoValues
+  "AgentChannels.runOthers": NoValues
+  "AgentChannels.runOwnerOpenHint": { how: unknown }
+  "AgentChannels.runOwnerUnpaired": NoValues
+  "AgentChannels.eachLineOwner": { how: unknown }
+  "AgentChannels.ownerChip": { run: unknown }
+  "AgentChannels.othersChip": { run: unknown }
+  "AgentChannels.usersOthers": NoValues
+  "AgentChannels.ownerMayAsk": NoValues
+  "AgentChannels.cardHandlers": NoValues
+  "AgentChannels.cardHandlersHint": NoValues
+  "AgentChannels.cardHandlersMissing": NoValues
+  "AgentChannels.ownerPaired": NoValues
+  "AgentChannels.ownerUnpaired": NoValues
+  "AgentChannels.ownerUnpairedHint": NoValues
+  "AgentChannels.ownerConnectFirst": NoValues
+  "AgentChannels.ownerPair": NoValues
+  "AgentChannels.ownerRepair": NoValues
+  "AgentChannels.ownerUnpair": NoValues
+  "AgentChannels.ownerUnpairConfirm": NoValues
+  "AgentChannels.pairSend": { platform: unknown }
+  "AgentChannels.pairLeft": { time: unknown }
+  "AgentChannels.pairOpens": { how: unknown }
+  "AgentChannels.pairLocked": NoValues
+  "AgentChannels.pairExpired": NoValues
+  "AgentChannels.pairAgain": NoValues
   "ProfileEditor.work": NoValues
   "ProfileEditor.workIdle": NoValues
   "ProfileEditor.none": NoValues
@@ -814,12 +848,11 @@ export interface MessageValues {
   "ProfileEditor.platformUnattendedUnsupported": NoValues
   "ProfileEditor.channels": NoValues
   "ProfileEditor.navigation": NoValues
-  "ProfileEditor.notEnabled": NoValues
   "ProfileEditor.connectionCount": { count: number | string }
-  "ProfileEditor.localAvailable": NoValues
   "ProfileEditor.platformOnly": NoValues
   "ProfileEditor.unsaved": NoValues
   "ProfileEditor.rerollAvatar": NoValues
+  "ProfileEditor.rerollFace": NoValues
   "ProfileEditor.rerollAvatarHint": NoValues
   "ProfileEditor.saved": NoValues
   "ProfileEditor.savedConfiguration": NoValues
@@ -857,9 +890,6 @@ export interface MessageValues {
   "ProfileEditor.defaultModel": NoValues
   "ProfileEditor.askFollows": NoValues
   "ProfileEditor.askMode": { mode: unknown }
-  "ProfileEditor.groupRunner": NoValues
-  "ProfileEditor.groupOthers": NoValues
-  "ProfileEditor.groupRules": NoValues
   "ProfileEditor.engineRoute": NoValues
   "ProfileEditor.engineRouteHint": NoValues
   "ProfileEditor.route": NoValues
@@ -868,15 +898,21 @@ export interface MessageValues {
   "ProfileEditor.workModeHint": NoValues
   "ProfileEditor.dispatchOnly": NoValues
   "ProfileEditor.dispatchNobody": NoValues
-  "ProfileEditor.pickCallable": NoValues
   "ProfileEditor.when": NoValues
   "ProfileEditor.whenHint": NoValues
+  "ProfileEditor.help": NoValues
+  "ProfileEditor.helpHint": NoValues
+  "ProfileEditor.helpNone": NoValues
+  "ProfileEditor.helpSet": { who: unknown }
+  "ProfileEditor.helpAgents": { count: number | string }
+  "ProfileEditor.helpTeams": { count: number | string }
+  "ProfileEditor.helpNobody": NoValues
+  "ProfileEditor.helpAway": NoValues
+  "ProfileEditor.rulesOff": NoValues
   "ProfileEditor.unattended": NoValues
   "ProfileEditor.unattendedHint": NoValues
   "ProfileEditor.callable": NoValues
-  "ProfileEditor.callableHint": NoValues
   "ProfileEditor.callableTeams": NoValues
-  "ProfileEditor.callableTeamsHint": NoValues
   "ProfileEditor.codingRulesHint": NoValues
   "ProfileEditor.skillsHint": NoValues
   "ProfileEditor.mcpHint": NoValues
@@ -889,12 +925,18 @@ export interface MessageValues {
   "ProfileEditor.createHint": NoValues
   "ProfileEditor.tryPrompt": NoValues
   "ProfileEditor.goTo": { section: unknown }
-  "ProfileEditor.platformOffNote": NoValues
   "ProfileEditor.memory": NoValues
   "ProfileEditor.memoryOff": NoValues
   "ProfileEditor.memoryCount": { count: number | string }
   "ProfileEditor.memoryCountWaiting": { count: unknown; waiting: unknown }
   "ProfileEditor.memorySaveHint": NoValues
+  "ProfileEditor.selectAllTargets": NoValues
+  "ProfileEditor.selectNoTargets": NoValues
+  "ProfileEditor.selectGroup": NoValues
+  "ProfileEditor.clearGroup": NoValues
+  "ProfileEditor.targetLimit": { count: unknown }
+  "ProfileEditor.onlyChannels": NoValues
+  "ProfileEditor.onlyChannelsHint": NoValues
   "AgentRoutines.hint": NoValues
   "AgentRoutines.none": NoValues
   "AgentRoutines.create": NoValues
@@ -970,7 +1012,6 @@ export interface MessageValues {
   "ConversationHandoff.hint": NoValues
   "ConversationHandoff.submit": NoValues
   "AgentProfiles.archiveWithRoutines": { name: unknown; count: number | string }
-  "AgentProfiles.audienceChannelsOpenDetail": NoValues
   "AgentProfiles.archiveSelectedQuestion": { count: unknown }
   "AgentProfiles.createSubtitle": NoValues
   "AgentProfiles.restart": NoValues
@@ -983,6 +1024,7 @@ export interface MessageValues {
   "AgentProfiles.waitingForCapacity": NoValues
   "AgentProfiles.needsAttention": NoValues
   "AgentProfiles.questionWaiting": NoValues
+  "AgentProfiles.silenceHint": { time: unknown }
   "AgentProfiles.workingHint": NoValues
   "AgentProfiles.noResult": NoValues
   "AgentProfiles.details": NoValues
@@ -1017,7 +1059,6 @@ export interface MessageValues {
   "AgentProfiles.role": NoValues
   "AgentProfiles.speed": NoValues
   "AgentProfiles.defaultSpeed": NoValues
-  "AgentProfiles.configure": NoValues
   "AgentProfiles.create": NoValues
   "AgentProfiles.noArchived": NoValues
   "AgentProfiles.chat": NoValues
@@ -1095,15 +1136,12 @@ export interface MessageValues {
   "AgentProfiles.summaryAwaiting": { count: unknown }
   "AgentProfiles.summaryDone": { count: unknown }
   "AgentProfiles.summaryFailed": { count: unknown }
-  "AgentProfiles.audience": NoValues
-  "AgentProfiles.audienceUser": NoValues
-  "AgentProfiles.audienceChannels": NoValues
-  "AgentProfiles.audienceUserHint": NoValues
-  "AgentProfiles.audienceChannelsHint": NoValues
-  "AgentProfiles.audienceChannelsDetail": NoValues
-  "AgentProfiles.audienceLocked": NoValues
   "AgentProfiles.channelsRunHint": NoValues
   "AgentProfiles.discussions": NoValues
+  "AgentProfiles.deleteSelected": NoValues
+  "AgentProfiles.deleteSelectedQuestion": { count: number }
+  "AgentProfiles.deleteSelectedDescription": NoValues
+  "AgentProfiles.deleteSelectedBlocked": { count: number }
   "SchedulePicker.schedule": NoValues
   "SchedulePicker.waitsIfQuotaOrRunSlotsAreUnavailable": NoValues
   "SchedulePicker.whenQuotaResets": NoValues
@@ -1226,6 +1264,19 @@ export interface MessageValues {
   "DelegationDelivery.waitingForDirectoryCard": NoValues
   "DelegationDelivery.waitingForOwnWriterCard": NoValues
   "DelegationDelivery.writerEditing": { name: unknown; dirs: unknown }
+  "PromptEnhance.settingDescription": NoValues
+  "PromptEnhance.requirements": NoValues
+  "PromptEnhance.requirementsDescription": NoValues
+  "PromptEnhance.requirementsPlaceholder": NoValues
+  "PromptEnhance.tooLong": { max: unknown }
+  "PromptEnhance.enhance": NoValues
+  "PromptEnhance.hint": NoValues
+  "PromptEnhance.enhancing": NoValues
+  "PromptEnhance.undo": NoValues
+  "PromptEnhance.unchanged": NoValues
+  "PromptEnhance.failed": { detail: unknown }
+  "PromptEnhance.unsupported": { place: string; host: unknown }
+  "PromptEnhance.dismiss": NoValues
   "ChatDelivery.sending": NoValues
   "ChatDelivery.failedSummary": NoValues
   "ChatDelivery.unconfirmed": NoValues
@@ -1248,6 +1299,22 @@ export interface MessageValues {
   "ChatDelivery.taskRetryUpgrade": NoValues
   "ChatDelivery.taskRetrySyncUpgrade": NoValues
   "SourceAutomation.flow": NoValues
+  "SourceAutomation.filter": NoValues
+  "SourceAutomation.filterRowHint": NoValues
+  "SourceAutomation.filterAny": NoValues
+  "SourceAutomation.filterConfigure": NoValues
+  "SourceAutomation.filterHint": NoValues
+  "SourceAutomation.filterClear": NoValues
+  "SourceAutomation.filterTypes": NoValues
+  "SourceAutomation.filterTypesHint": NoValues
+  "SourceAutomation.filterPriorities": NoValues
+  "SourceAutomation.filterPrioritiesHint": NoValues
+  "SourceAutomation.filterStatuses": NoValues
+  "SourceAutomation.filterStatusesHint": NoValues
+  "SourceAutomation.filterTitleIncludes": NoValues
+  "SourceAutomation.filterTitleIncludesHint": NoValues
+  "SourceAutomation.filterTitleExcludes": NoValues
+  "SourceAutomation.filterTitleExcludesHint": NoValues
   "SourceAutomation.analyze": NoValues
   "SourceAutomation.task": NoValues
   "SourceAutomation.check": NoValues
@@ -1294,6 +1361,8 @@ export interface MessageValues {
   "SourceSettingsSection.saveSettings": NoValues
   "SourceFix.autoStart": NoValues
   "SourceFix.autoStartHint": NoValues
+  "SourceFix.confirmAutoStart": NoValues
+  "SourceFix.turnOn": NoValues
   "SourceFix.enable": NoValues
   "SourceFix.enableHint": NoValues
   "SourceFix.coordinatorHint": NoValues
@@ -1458,6 +1527,8 @@ export interface MessageValues {
   "ConversationChat.workedForS": { value1: unknown }
   "ConversationChat.copyReply": NoValues
   "ConversationChat.thisReply": NoValues
+  "ConversationChat.quoteThisReply": NoValues
+  "ConversationChat.originalNotFound": NoValues
   "ConversationChat.quoteInMainConversation": NoValues
   "ConversationChat.model": { model: unknown }
   "ConversationChat.reasoningEffort": { value1: unknown }
@@ -1953,10 +2024,10 @@ export interface MessageValues {
   "SkillsSettingsSection.folderHint": NoValues
   "SkillsSettingsSection.folderUnreadable": NoValues
   "SkillsSettingsSection.invalidFolder": NoValues
-  "SkillsSettingsSection.localTab": NoValues
+  "SkillsSettingsSection.localTab": { place: string; host: unknown }
   "SkillsSettingsSection.localIntro": NoValues
   "SkillsSettingsSection.localRefresh": NoValues
-  "SkillsSettingsSection.localLoading": NoValues
+  "SkillsSettingsSection.localLoading": { place: string; host: unknown }
   "SkillsSettingsSection.localEmpty": NoValues
   "SkillsSettingsSection.localCount": { count: unknown }
   "SkillsSettingsSection.localLoadedBy": { value1: unknown }
@@ -2043,6 +2114,7 @@ export interface MessageValues {
   "McpSettingsSection.agentToolNamesIncludeThisNameEG": NoValues
   "McpSettingsSection.type": NoValues
   "McpSettingsSection.localCommand": NoValues
+  "McpSettingsSection.pluginTools": NoValues
   "McpSettingsSection.remoteUrl": NoValues
   "McpSettingsSection.onePerLinePassedDirectlyWithoutAShell": NoValues
   "McpSettingsSection.workingDirectory": NoValues
@@ -2053,7 +2125,7 @@ export interface MessageValues {
   "McpSettingsSection.value": NoValues
   "McpSettingsSection.valueFor": { value1: unknown }
   "McpSettingsSection.add": { kind: string }
-  "McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal": NoValues
+  "McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal": { place: string; host: unknown }
   "McpSettingsSection.shareWithAgents": NoValues
   "McpSettingsSection.saving": NoValues
   "McpSettingsSection.saveAndTest": NoValues
@@ -2077,11 +2149,21 @@ export interface MessageValues {
   "McpSettingsSection.agentConfigurationsStayUntouchedAndTheirExistingServers": NoValues
   "McpSettingsSection.importFromClaudeCodexCursor": NoValues
   "McpSettingsSection.addServer": NoValues
+  "McpSettingsSection.signIn": NoValues
+  "McpSettingsSection.signOut": NoValues
+  "McpSettingsSection.signedIn": NoValues
+  "McpSettingsSection.signInRequired": NoValues
+  "McpSettingsSection.signInDone": NoValues
+  "McpSettingsSection.clientId": NoValues
+  "McpSettingsSection.clientIdOptional": NoValues
+  "McpSettingsSection.clientIdHint": NoValues
   "SettingsPage.quotaAuthExpired": NoValues
   "SettingsPage.quotaRefreshFailed": NoValues
   "SettingsPage.quotaKeyRejected": NoValues
   "SettingsPage.quotaDisplay": NoValues
   "SettingsPage.quotaAgents": NoValues
+  "SettingsPage.raccoonLoginPoints": NoValues
+  "SettingsPage.raccoonLoginPointsHint": NoValues
   "SettingsPage.quotaAgentsHint": NoValues
   "SettingsPage.quotaBarHidden": NoValues
   "SettingsPage.quotaEmptyHint": NoValues
@@ -2093,6 +2175,7 @@ export interface MessageValues {
   "SettingsPage.accountEmptyHint": NoValues
   "SettingsPage.noAccountAgents": NoValues
   "SettingsPage.noAccountAgentsHint": NoValues
+  "SettingsPage.disabledAccountsHidden": { agents: unknown }
   "SettingsPage.viewAgents": NoValues
   "SettingsPage.accountSwitchingHelp": NoValues
   "SettingsPage.backToProviders": NoValues
@@ -2102,7 +2185,7 @@ export interface MessageValues {
   "SettingsPage.providerCustomAdd": NoValues
   "SettingsPage.providerChoosePlan": NoValues
   "SettingsPage.providerAccountAlternative": NoValues
-  "SettingsPage.providerAccountHint": NoValues
+  "SettingsPage.providerAccountHint": { place: string; host: unknown }
   "SettingsPage.automationLoadFailed": NoValues
   "SettingsPage.automationLoading": NoValues
   "SettingsPage.automationNoAccounts": NoValues
@@ -2274,6 +2357,7 @@ export interface MessageValues {
   "SettingsPage.original": NoValues
   "SettingsPage.translation": NoValues
   "SettingsPage.usageQuota": NoValues
+  "SettingsPage.usageKeyword": NoValues
   "SettingsPage.agentSubscriptionQuotaInTheStatusBar": NoValues
   "SettingsPage.statusBar": NoValues
   "SettingsPage.quota": NoValues
@@ -2375,12 +2459,14 @@ export interface MessageValues {
   "SettingsPage.modelProvidersDescription": NoValues
   "SettingsPage.sessionImport": NoValues
   "SettingsPage.sessionImportDescription": NoValues
+  "SettingsPage.sessionImportDescriptionThere": { host: unknown }
   "SettingsPage.configTransfer": NoValues
   "SettingsPage.configTransferDescription": NoValues
   "SettingsPage.general": NoValues
   "SettingsPage.generalDescription": NoValues
   "SettingsPage.pauseBackgroundAnimations": NoValues
   "SettingsPage.pauseBackgroundAnimationsDescription": NoValues
+  "SettingsPage.awakeUnavailable": { host: unknown }
   "ChatActivityStep.done": NoValues
   "ChatActivityStep.awaiting": NoValues
   "AgentTemplates.chooseHint": NoValues
@@ -2461,8 +2547,8 @@ export interface MessageValues {
   "AgentMarkdown.fromFile": { name: unknown }
   "AgentMarkdown.fromMarkdown": NoValues
   "AgentMarkdown.warningTruncated": { field: unknown; limit: unknown }
-  "AgentMarkdown.warningUnmatchedSkills": { names: unknown }
-  "AgentMarkdown.warningUnmatchedMcp": { names: unknown }
+  "AgentMarkdown.warningUnmatchedSkills": { place: string; host: unknown; names: unknown }
+  "AgentMarkdown.warningUnmatchedMcp": { place: string; host: unknown; names: unknown }
   "AgentMarkdown.pickFolder": NoValues
   "AgentMarkdown.reading": { done: unknown; total: unknown }
   "AgentMarkdown.folderInvalid": NoValues
@@ -2481,7 +2567,7 @@ export interface MessageValues {
   "AgentMarkdown.batchExists": NoValues
   "AgentMarkdown.batchReadOnly": NoValues
   "AgentMarkdown.batchDevelop": NoValues
-  "AgentMarkdown.batchSkippedResources": NoValues
+  "AgentMarkdown.batchSkippedResources": { place: string; host: unknown }
   "AgentMarkdown.batchGroup": NoValues
   "AgentMarkdown.batchNewGroup": { name: unknown }
   "AgentMarkdown.batchNoGroup": NoValues
@@ -2499,7 +2585,7 @@ export interface MessageValues {
   "AgentDraft.note": NoValues
   "AgentDraft.generatingNote": NoValues
   "AgentDraft.failed": { detail: unknown }
-  "AgentDraft.unsupported": NoValues
+  "AgentDraft.unsupported": { place: string; host: unknown }
   "AgentDraft.retry": NoValues
   "AgentDraft.blankInstead": NoValues
   "AgentsPageHeader.openNewConversation": NoValues
@@ -2602,6 +2688,7 @@ export interface MessageValues {
   "WechatRemote.error.rejected": NoValues
   "MobileSettings.title": NoValues
   "MobileSettings.description": NoValues
+  "MobileSettings.descriptionThere": { host: unknown }
   "MobileSettings.loading": NoValues
   "MobileSettings.allow": NoValues
   "MobileSettings.allowDescription": NoValues
@@ -2616,21 +2703,21 @@ export interface MessageValues {
   "MobileSettings.port": NoValues
   "MobileSettings.portDescription": { port: unknown }
   "MobileSettings.extraHosts": NoValues
-  "MobileSettings.extraHostsDescription": NoValues
+  "MobileSettings.extraHostsDescription": { place: string; host: unknown }
   "MobileSettings.extraHostsInvalid": { host: unknown }
   "MobileSettings.extraHostsTooMany": { max: unknown }
   "MobileSettings.ways": NoValues
   "MobileSettings.wifiTab": NoValues
   "MobileSettings.bridgeTab": NoValues
   "MobileSettings.wifi": NoValues
-  "MobileSettings.wifiDescription": NoValues
+  "MobileSettings.wifiDescription": { place: string; host: unknown }
   "MobileSettings.wifiNone": NoValues
   "MobileSettings.tailscale": NoValues
-  "MobileSettings.tailscaleDescription": NoValues
+  "MobileSettings.tailscaleDescription": { place: string; host: unknown }
   "MobileSettings.tailscaleReady": { name: unknown }
   "MobileSettings.tailscaleDownload": NoValues
   "MobileSettings.relay": NoValues
-  "MobileSettings.relayDescription": NoValues
+  "MobileSettings.relayDescription": { place: string; host: unknown }
   "MobileSettings.relaySetUp": NoValues
   "MobileSettings.relayShow": NoValues
   "MobileSettings.relayHide": NoValues
@@ -2643,7 +2730,7 @@ export interface MessageValues {
   "MobileSettings.relayStep1": { server: unknown }
   "MobileSettings.relayStep1Description": { port: unknown }
   "MobileSettings.relayCopyScript": NoValues
-  "MobileSettings.relayStep2": NoValues
+  "MobileSettings.relayStep2": { place: string; host: unknown }
   "MobileSettings.relayOff": NoValues
   "MobileSettings.relayDownloading": NoValues
   "MobileSettings.relayConnected": { ago: unknown }
@@ -2659,14 +2746,31 @@ export interface MessageValues {
   "MobileSettings.relayShowConfig": NoValues
   "MobileSettings.relayChangeServer": NoValues
   "MobileSettings.relayRemove": NoValues
-  "MobileSettings.relayRemoveConfirm": NoValues
-  "MobileSettings.bridge": NoValues
+  "MobileSettings.relayRemoveConfirm": { place: string; host: unknown }
+  "MobileSettings.bridgeInstall": NoValues
+  "MobileSettings.bridgeLead": { place: string; host: unknown }
+  "MobileSettings.bridgeOfficial": NoValues
+  "MobileSettings.bridgeRecommended": NoValues
+  "MobileSettings.bridgeOfficialDescription": NoValues
+  "MobileSettings.bridgeOfficialUpkeep": NoValues
+  "MobileSettings.bridgeOfficialCost": NoValues
+  "MobileSettings.bridgeOfficialLimit": NoValues
+  "MobileSettings.bridgeSelf": NoValues
+  "MobileSettings.bridgeSelfDescription": NoValues
+  "MobileSettings.bridgeInvitation": NoValues
+  "MobileSettings.bridgeInvitationDescription": NoValues
+  "MobileSettings.bridgeInvitationMissing": NoValues
+  "MobileSettings.bridgeStep1": NoValues
+  "MobileSettings.bridgeSelfAddress": NoValues
   "MobileSettings.bridgeAuthor": NoValues
   "MobileSettings.bridgeAuthorDescription": { wechat: unknown; note: unknown }
   "MobileSettings.bridgeCopyWechat": NoValues
   "MobileSettings.bridgeSponsor": NoValues
   "MobileSettings.bridgeSuccess": NoValues
   "MobileSettings.bridgeSuccessSponsor": NoValues
+  "MobileSettings.bridgeSponsorTitle": NoValues
+  "MobileSettings.bridgeContinue": NoValues
+  "MobileSettings.bridgeThanks": NoValues
   "MobileSettings.bridgeSponsorDescription": NoValues
   "MobileSettings.bridgeStep1Description": { port: unknown }
   "MobileSettings.bridgeCopyScript": NoValues
@@ -2674,11 +2778,11 @@ export interface MessageValues {
   "MobileSettings.bridgeStep2Description": { port: unknown }
   "MobileSettings.bridgeInvalid": { address: unknown }
   "MobileSettings.bridgeStep3": NoValues
-  "MobileSettings.bridgeStep3Description": NoValues
+  "MobileSettings.bridgeStep3Description": { place: string; host: unknown }
   "MobileSettings.bridgeOff": NoValues
   "MobileSettings.bridgeConnecting": NoValues
   "MobileSettings.bridgeConnected": { address: unknown }
-  "MobileSettings.bridgeWrongSecret": NoValues
+  "MobileSettings.bridgeWrongSecret": { place: string; host: unknown }
   "MobileSettings.bridgeFailed": { error: unknown }
   "MobileSettings.bridgeConnectedAs": { address: unknown; label: unknown }
   "MobileSettings.bridgeDraining": { address: unknown }
@@ -2687,13 +2791,13 @@ export interface MessageValues {
   "MobileSettings.bridgeTokenExpired": NoValues
   "MobileSettings.bridgeCodeRequired": NoValues
   "MobileSettings.bridgeCodeInvalid": NoValues
-  "MobileSettings.bridgeRemoved": NoValues
-  "MobileSettings.bridgeKeyMismatch": NoValues
+  "MobileSettings.bridgeRemoved": { place: string; host: unknown }
+  "MobileSettings.bridgeKeyMismatch": { place: string; host: unknown }
   "MobileSettings.bridgeFull": NoValues
   "MobileSettings.bridgeDrained": NoValues
   "MobileSettings.bridgeInvalidToken": NoValues
   "MobileSettings.bridgeInvalidCode": NoValues
-  "MobileSettings.bridgeRemoveConfirm": NoValues
+  "MobileSettings.bridgeRemoveConfirm": { place: string; host: unknown }
   "MobileSettings.projectRoot": NoValues
   "MobileSettings.projectRootDescription": NoValues
   "MobileSettings.stopSharing": NoValues
@@ -2726,7 +2830,7 @@ export interface MessageValues {
   "MobileSettings.view": NoValues
   "MobileSettings.operate": NoValues
   "MobileSettings.revoke": NoValues
-  "MobileSettings.revokeConfirm": { name: unknown }
+  "MobileSettings.revokeConfirm": { name: unknown; place: string; host: unknown }
   "MobileSettings.web": NoValues
   "MobileSettings.otherPlatform": NoValues
   "MobileSettings.push": NoValues
@@ -2799,7 +2903,7 @@ export interface MessageValues {
   "Readiness.state.needs-provider": NoValues
   "Readiness.state.unknown-auth": NoValues
   "Readiness.state.authorize-on-use": NoValues
-  "Readiness.nativeProviderReady": NoValues
+  "Readiness.nativeProviderReady": { place: string; host: unknown }
   "Readiness.signedInReady": NoValues
   "Readiness.accountReady": NoValues
   "Readiness.providerReady": NoValues
@@ -2833,32 +2937,32 @@ export interface MessageValues {
   "SetupGuide.sourceConfigured": { names: unknown }
   "SetupGuide.sourceSkipped": NoValues
   "SetupGuide.sourceProblem": { reason: unknown }
-  "SetupGuide.findingSessions": NoValues
+  "SetupGuide.findingSessions": { place: string; host: unknown }
   "SetupGuide.sessionsFound": { count: number | string }
   "SetupGuide.skipSessions": NoValues
   "SetupGuide.finish": NoValues
   "SetupGuide.noSupportedAgent": NoValues
   "ResumableSessions.title": NoValues
-  "ResumableSessions.found": { count: number | string; agents: unknown }
+  "ResumableSessions.found": { count: number | string; agents: unknown; place: string; host: unknown }
   "ResumableSessions.resume": NoValues
   "ResumableSessions.resumeLabel": { title: unknown }
   "ResumableSessions.resuming": NoValues
   "ResumableSessions.viewAll": NoValues
-  "InstalledAgentsSettings.nativeProviderHint": NoValues
-  "InstalledAgentsSettings.nativeModelsUnchecked": NoValues
-  "InstalledAgentsSettings.nativeModelsChecking": NoValues
-  "InstalledAgentsSettings.nativeModelsListed": { count: unknown }
-  "InstalledAgentsSettings.nativeModelsUnavailable": NoValues
-  "InstalledAgentsSettings.verifyNativeModels": NoValues
+  "InstalledAgentsSettings.nativeProviderHint": { place: string; host: unknown }
+  "InstalledAgentsSettings.nativeModelsUnchecked": { place: string; host: unknown }
+  "InstalledAgentsSettings.nativeModelsChecking": { place: string; host: unknown }
+  "InstalledAgentsSettings.nativeModelsListed": { place: string; host: unknown; count: unknown }
+  "InstalledAgentsSettings.nativeModelsUnavailable": { place: string; host: unknown }
+  "InstalledAgentsSettings.verifyNativeModels": { place: string; host: unknown }
   "InstalledAgentsSettings.verifyNativeModelsAgain": NoValues
   "InstalledAgentsSettings.nativeModelsHint": NoValues
-  "InstalledAgentsSettings.nativeModelsHelp": { agent: unknown }
+  "InstalledAgentsSettings.nativeModelsHelp": { place: string; host: unknown; agent: unknown }
   "InstalledAgentsSettings.backend": NoValues
   "InstalledAgentsSettings.backendAuto": NoValues
   "InstalledAgentsSettings.backendActive": { active: unknown }
   "InstalledAgentsSettings.backendHint": NoValues
-  "InstalledAgentsSettings.backendUpgradeHint": { preferred: unknown }
-  "InstalledAgentsSettings.backendUpgradeHintRow": { preferred: unknown }
+  "InstalledAgentsSettings.backendUpgradeHint": { preferred: unknown; place: string; host: unknown }
+  "InstalledAgentsSettings.backendUpgradeHintRow": { preferred: unknown; place: string; host: unknown }
   "InstalledAgentsSettings.defaultModel": NoValues
   "InstalledAgentsSettings.defaultModelFollow": NoValues
   "InstalledAgentsSettings.defaultModelFollowHint": NoValues
@@ -2911,7 +3015,7 @@ export interface MessageValues {
   "InstalledAgentsSettings.commandFoundVersionNotVerified": NoValues
   "InstalledAgentsSettings.notSupportedYet": NoValues
   "InstalledAgentsSettings.app": NoValues
-  "InstalledAgentsSettings.agentsOnThisComputer": NoValues
+  "InstalledAgentsSettings.agentsOnThisComputer": { place: string; host: unknown }
   "InstalledAgentsSettings.scanAgainAfterInstallingOrSigningIn": NoValues
   "InstalledAgentsSettings.scanning": NoValues
   "InstalledAgentsSettings.scanAgain": NoValues
@@ -2923,9 +3027,13 @@ export interface MessageValues {
   "InstalledAgentsSettings.zcodeJunctionHelp": NoValues
   "InstalledAgentsSettings.zcodeJunctionCommand": NoValues
   "InstalledAgentsSettings.availableToInstall": NoValues
-  "InstalledAgentsSettings.foundOnThisComputerButCannotRunIn": NoValues
+  "InstalledAgentsSettings.foundOnThisComputerButCannotRunIn": { place: string; host: unknown }
   "InstalledAgentsSettings.antumiSearchesTheseDirectoriesForCommands": { value1: unknown }
   "InstalledAgentsSettings.pathUsedByCoreAndAgentsPlusCommon": NoValues
+  "InstalledAgentsSettings.startupTimeout": NoValues
+  "InstalledAgentsSettings.startupTimeoutHint": { place: string; host: unknown }
+  "InstalledAgentsSettings.startupTimeoutDefault": NoValues
+  "InstalledAgentsSettings.startupTimeoutSeconds": NoValues
   "ModelsUnavailable.text": { reason: unknown }
   "ModelsUnavailable.openSettings": NoValues
   "ProblemDetail.view": NoValues
@@ -3052,10 +3160,10 @@ export interface MessageValues {
   "Pet.importDescription": NoValues
   "Pet.importZip": NoValues
   "Pet.importFolder": NoValues
-  "Pet.scanCodex": NoValues
+  "Pet.scanCodex": { place: string; host: unknown }
   "Pet.scanningCodex": NoValues
-  "Pet.scanEmpty": NoValues
-  "Pet.scanFoundCount": { count: number | string }
+  "Pet.scanEmpty": { place: string; host: unknown }
+  "Pet.scanFoundCount": { place: string; count: number | string; host: unknown }
   "Pet.importOneClick": NoValues
   "Pet.importing": NoValues
   "Pet.reimportReplace": NoValues
@@ -3232,6 +3340,7 @@ export interface MessageValues {
   "squad.leaderReadOnly": NoValues
   "squad.developerRequired": NoValues
   "squad.memberDuplicate": NoValues
+  "squad.memberModeUnsupported": NoValues
   "common.off": NoValues
   "language.interfaceLanguage": NoValues
   "language.description": NoValues
@@ -3276,19 +3385,6 @@ export interface MessageValues {
   "attention.credentialsInvalid": NoValues
   "attention.teamDeliveredForReview": NoValues
   "attention.agentFinishedThisTurn": NoValues
-  "WatchedNotifications.needsAttention": { name: unknown }
-  "WatchedNotifications.finishedAsking": { name: unknown }
-  "WatchedNotifications.finished": { name: unknown }
-  "WatchedNotifications.exited": { name: unknown; code: unknown }
-  "WatchedNotifications.unknownCode": NoValues
-  "WatchedNotifications.deliveredForReview": { name: unknown }
-  "WatchedNotifications.failure": { name: unknown; what: unknown; why: unknown }
-  "WatchedNotifications.memberFailed": NoValues
-  "WatchedNotifications.agentFailed": NoValues
-  "WatchedNotifications.modelUnavailable": NoValues
-  "WatchedNotifications.credentialsInvalid": NoValues
-  "WatchedNotifications.untitled": NoValues
-  "WatchedNotifications.clickToSwitch": NoValues
   "browserActivity.openingPage": NoValues
   "browserActivity.readingPage": NoValues
   "browserActivity.interactingWithPage": NoValues
@@ -3377,6 +3473,7 @@ export interface MessageValues {
   "BrowserActions.captureRegion": NoValues
   "BrowserActions.captureSelection": NoValues
   "BrowserActions.captureElement": NoValues
+  "BrowserActions.includeStyles": NoValues
   "BrowserActions.pickElementHint": NoValues
   "BrowserActions.pickRegionHint": NoValues
   "BrowserActions.share": NoValues
@@ -3599,6 +3696,10 @@ export interface MessageValues {
   "ChatHandoff.stopTheCurrentAndHandOffTo": { value1: unknown; value2: unknown }
   "ChatHandoff.permissionMode": NoValues
   "ChatHandoff.thisCoreCannotHandOffImagesYet": NoValues
+  "ChatHandoff.memberWorking": NoValues
+  "ChatHandoff.memberImages": NoValues
+  "ChatHandoff.memberQueued": NoValues
+  "ChatHandoff.memberDone": NoValues
   "ChatHandoff.keepsProvider": { value1: unknown }
   "ChatHandoff.ownAccountInstead": { value1: unknown }
   "ChatImages.upToImagesPerMessage": { MAX_CHAT_IMAGES: number | string }
@@ -3661,6 +3762,8 @@ export interface MessageValues {
   "ChatPicker.reasoningEffort_373": NoValues
   "ChatPicker.searchModels": NoValues
   "ChatPicker.noMatchingModels": NoValues
+  "ChatPicker.searchAgents": NoValues
+  "ChatPicker.noMatchingAgents": NoValues
   "ChatPlan.scheduleApproval": NoValues
   "ChatPlan.scheduleApprovalOfThisPlan": NoValues
   "ChatPlan.approveAndStartWhenDueWithoutWaitingFor": NoValues
@@ -3776,6 +3879,8 @@ export interface MessageValues {
   "ChatRequestCards.agentWantsToRunInTheTerminal": { value1: unknown }
   "ChatRequestCards.approvalNeeded": { value1: unknown }
   "ChatRequestCards.whyAgentIsAsking": { value1: unknown }
+  "ChatRequestCards.pluginRefused": { name: unknown; reason: unknown }
+  "ChatRequestCards.pluginNote": { name: unknown; text: unknown }
   "ChatRequestCards.runInATabInAntumiSTerminal": { value1: unknown }
   "ChatRequestCards.directory": { value1: unknown }
   "ChatRequestCards.denyWithAReason": NoValues
@@ -3897,7 +4002,7 @@ export interface MessageValues {
   "CommitMessageButton.generating": NoValues
   "CommitMessageButton.generateCommitMessage": NoValues
   "ConversationActions.savedAgentUnavailable": NoValues
-  "ConversationActions.onlyWasFoundOnThisComputerInstallAnother": { value1: unknown }
+  "ConversationActions.onlyWasFoundOnThisComputerInstallAnother": { value1: unknown; place: string; host: unknown }
   "ConversationActions.deleteThisConversationAndItsChatHistoryProject": NoValues
   "ConversationActions.actionsForConversation": { value1: unknown }
   "ConversationActions.openInRightSplitPane": NoValues
@@ -3944,6 +4049,7 @@ export interface MessageValues {
   "ConversationList.noGrouping": NoValues
   "ConversationList.agent": NoValues
   "ConversationList.runStatus": NoValues
+  "ConversationList.month": NoValues
   "ConversationList.recentActivity": NoValues
   "ConversationList.created": NoValues
   "ConversationList.manualOrder": NoValues
@@ -4065,8 +4171,8 @@ export interface MessageValues {
   "ConversationDraft.creatingWorktreeAndStarting": { value1: unknown }
   "ConversationDraft.investigateEnter": NoValues
   "ConversationDraft.permissionSettingsLoading": NoValues
-  "ConversationDraft.permissionBackendLoading": NoValues
-  "ConversationDraft.permissionBackendFailed": NoValues
+  "ConversationDraft.permissionBackendLoading": { place: string; host: unknown }
+  "ConversationDraft.permissionBackendFailed": { place: string; host: unknown }
   "ConversationDraft.catalogFailed": NoValues
   "ConversationDraft.permissionCatalogFailed": NoValues
   "ConversationDraft.catalogSlow": NoValues
@@ -4116,6 +4222,31 @@ export interface MessageValues {
   "ProductHelp.placeholder": NoValues
   "ProductHelp.instruction": { skill: unknown }
   "ProductHelp.introduction": NoValues
+  "FeatureTour.title": NoValues
+  "FeatureTour.stepOf": { current: unknown; total: unknown }
+  "FeatureTour.back": NoValues
+  "FeatureTour.next": NoValues
+  "FeatureTour.finish": NoValues
+  "FeatureTour.skip": NoValues
+  "FeatureTour.escapeHint": NoValues
+  "FeatureTour.overviewTitle": NoValues
+  "FeatureTour.overviewBody": NoValues
+  "FeatureTour.conversationsTitle": NoValues
+  "FeatureTour.conversationsBody": NoValues
+  "FeatureTour.composerTitle": NoValues
+  "FeatureTour.composerBody": NoValues
+  "FeatureTour.groupChatTitle": NoValues
+  "FeatureTour.groupChatBody": NoValues
+  "FeatureTour.tasksTitle": NoValues
+  "FeatureTour.tasksBody": NoValues
+  "FeatureTour.routinesTitle": NoValues
+  "FeatureTour.routinesBody": NoValues
+  "FeatureTour.agentsTitle": NoValues
+  "FeatureTour.agentsBody": NoValues
+  "FeatureTour.panelsTitle": NoValues
+  "FeatureTour.panelsBody": NoValues
+  "FeatureTour.helpTitle": NoValues
+  "FeatureTour.helpBody": NoValues
   "GuideView.guide": NoValues
   "GuideView.backToOverview": NoValues
   "ConversationSplit.rightPane": NoValues
@@ -4416,6 +4547,7 @@ export interface MessageValues {
   "DiscussionView.startAnotherGroupChatWithTheseMembersProjects": NoValues
   "DiscussionView.waitUntilThisRoundEndsToChangeProjects": NoValues
   "DiscussionView.theFirstProjectIsFixedOtherProjectsCan": NoValues
+  "DiscussionView.bindProjectsForAllMembers": NoValues
   "DiscussionView.loadingPosts": { value1: unknown }
   "DiscussionView.groupChat_910": NoValues
   "DiscussionView.posts": NoValues
@@ -4534,6 +4666,7 @@ export interface MessageValues {
   "FileEditor.source": NoValues
   "FileEditor.selectAFileOnTheLeft": NoValues
   "FileEditor.openTheFileTreeToSelectAFile": NoValues
+  "FileEditor.openWith": NoValues
   "FileImage.imagePreview": NoValues
   "FileImage.cannotPreviewImageItMayHaveBeenMoved": NoValues
   "FileImage.viewFullImage": { name: unknown }
@@ -4559,6 +4692,10 @@ export interface MessageValues {
   "FileSource.renderingMarkdown": NoValues
   "FileSource.fileContent": NoValues
   "FileSource.copyAllContent": NoValues
+  "FileViewer.tooLarge": NoValues
+  "FileViewer.changing": NoValues
+  "FileViewer.install": { name: unknown }
+  "FileViewer.noBackend": NoValues
   "FileTree.filterOrTypeToSearchTheEntireProject": NoValues
   "FileTree.filterFiles": NoValues
   "FileTree.projectFiles": NoValues
@@ -4928,11 +5065,11 @@ export interface MessageValues {
   "PluginSettings.fullPathToPluginDirectoryOrZip": NoValues
   "PluginSettings.chooseDirectory": NoValues
   "PluginSettings.chooseZip": NoValues
-  "PluginSettings.pluginsRunLocalCodeAndReceiveCredentialsFor": NoValues
+  "PluginSettings.pluginsRunLocalCodeAndReceiveCredentialsFor": { place: string; host: unknown }
   "PluginSettings.iTrustThisPluginAndItsSource": { value1: unknown }
   "PluginSettings.processing": NoValues
   "PluginSettings.installPlugin": NoValues
-  "PluginSettings.notAgentPlugins": NoValues
+  "PluginSettings.notAgentPlugins": { place: string; host: unknown }
   "PluginSettings.loadingPlugins": NoValues
   "PluginSettings.noPluginsInstalledYet": NoValues
   "PluginSettings.failedToStart": NoValues
@@ -4962,6 +5099,11 @@ export interface MessageValues {
   "PluginSettings.searchInstalled": NoValues
   "PluginSettings.moreActions": { name: unknown }
   "PluginSettings.openRepository": NoValues
+  "PluginSettings.allOff": NoValues
+  "PluginSettings.allOffDescription": NoValues
+  "PluginSettings.allTurnedOff": NoValues
+  "PluginSettings.allTurnedOn": NoValues
+  "PluginSettings.refusedAllOff": NoValues
   "PortsPanel.listening": NoValues
   "PortsPanel.openPage": { value1: unknown }
   "PortsPanel.terminal": { value1: unknown }
@@ -5271,6 +5413,7 @@ export interface MessageValues {
   "StatusBar.scanCommunityQr": NoValues
   "StatusBar.communityQr": NoValues
   "StatusBar.settings": NoValues
+  "StatusBar.stats": NoValues
   "StatusBar.manageDevelopmentServicePorts": NoValues
   "StatusBar.agentsWorking": { value1: unknown }
   "StatusBar.schedulesPending": { value1: number | string }
@@ -5284,6 +5427,7 @@ export interface MessageValues {
   "StatusBar.failedToStart": { failed: unknown }
   "StatusBar.uncommittedFiles": { count: number | string }
   "StatusBar.filesWithUncommitted": { count: number | string }
+  "StatusBar.awakeFailed": NoValues
   "StatusIcon.waitingForTasksToFinish": { waiting: number | string }
   "TaskActions.waitingFor": { value1: unknown }
   "TaskActions.waitingForTask": { title: unknown; until: string }
@@ -5549,6 +5693,7 @@ export interface MessageValues {
   "UsageBar.grantedBalance": NoValues
   "UsageBar.signInCredentialsExpiredRunToRefresh": { value1: unknown }
   "UsageBar.providerKeyRejected": NoValues
+  "UsageBar.accountUnconfirmed": NoValues
   "UsageBar.failedToLoadRetriesAutomatically": NoValues
   "UsageBar.noExpirationDate": NoValues
   "UsageBar.expired": NoValues
@@ -5654,6 +5799,16 @@ export interface MessageValues {
   "WorktreeManager.cleanedRow": NoValues
   "WorktreeManager.notCleaned": { reason: unknown }
   "WorktreeManager.freed": { size: unknown }
+  "WorktreeManager.elsewhere": NoValues
+  "WorktreeManager.elsewhereNote": NoValues
+  "WorktreeManager.storage": NoValues
+  "WorktreeManager.storageNote": NoValues
+  "WorktreeManager.agentFolder": NoValues
+  "WorktreeManager.agentFolderNote": NoValues
+  "WorktreeManager.temp": NoValues
+  "WorktreeManager.tempNote": NoValues
+  "WorktreeManager.othersTotal": { count: unknown; size: unknown; counting: string }
+  "WorktreeManager.externalCaution": { count: number | string; recent: number }
   "chatSurface.uncommittedProjectChangesMayIncludeYourOwnClick": NoValues
   "markdownLivePreview.clickToOpen": { PRIMARY_KEY_LABEL: unknown }
   "conversationState.justNow": NoValues
@@ -5686,6 +5841,7 @@ export interface MessageValues {
   "desktopBridge.thisClientCannotOpenFilesWithTheSystem": NoValues
   "desktopBridge.thisClientCannotOpenFilesWithOtherApps": NoValues
   "desktopBridge.putDroppedFailed": NoValues
+  "desktopBridge.folderNeedsDesktop": NoValues
   "environmentText.installGitWithYourSystemPackageManager": NoValues
   "environmentText.or": { value1: unknown; value2: unknown }
   "environmentText.foundVersionUnknown": NoValues
@@ -5861,6 +6017,7 @@ export interface MessageValues {
   "worktreeGroups.sameTree": { commit: unknown; into: unknown }
   "worktreeGroups.commitsNotMergedInto": { count: number | string; into: unknown }
   "worktreeGroups.mergedInto": { into: unknown }
+  "worktreeGroups.holdsOtherWorktrees": { count: number }
   "InboxIssueDetail.view": NoValues
   "InboxIssueDetail.original": NoValues
   "InboxIssueDetail.previous": NoValues
@@ -5929,7 +6086,7 @@ export interface MessageValues {
   "AppUpdate.errorAgentsRunning": NoValues
   "ModelProviderSettings.plan": NoValues
   "ModelProviderSettings.custom": NoValues
-  "ModelProviderSettings.cliProxyHint": NoValues
+  "ModelProviderSettings.cliProxyHint": { place: string; host: unknown }
   "ModelProviderSettings.cliProxyNote": NoValues
   "ModelProviderSettings.customHint": NoValues
   "ModelProviderSettings.verified": NoValues
@@ -5942,7 +6099,7 @@ export interface MessageValues {
   "ModelProviderSettings.refreshQuotaTitle": NoValues
   "ModelProviderSettings.refreshQuotaAria": { value1: unknown }
   "ModelProviderSettings.refreshingQuotaAria": { value1: unknown }
-  "ModelProviderSettings.keyHint": NoValues
+  "ModelProviderSettings.keyHint": { place: string; host: unknown }
   "ModelProviderSettings.smallJobs": NoValues
   "ModelProviderSettings.smallJobsProvider": NoValues
   "ModelProviderSettings.smallJobsAccount": NoValues
@@ -5963,6 +6120,7 @@ export interface MessageValues {
   "ModelProviderSettings.modelId": NoValues
   "ModelProviderSettings.modelLabel": NoValues
   "ModelProviderSettings.efforts": NoValues
+  "ModelProviderSettings.webSocketHint": NoValues
   "ModelProviderSettings.fastHint": NoValues
   "ModelProviderSettings.images": NoValues
   "ModelProviderSettings.newModel": NoValues
@@ -6000,12 +6158,12 @@ export interface MessageValues {
   "ModelProviderSettings.keyHeader": NoValues
   "ModelProviderSettings.responsesUrl": NoValues
   "ModelProviderSettings.geminiUrl": NoValues
-  "ModelProviderSettings.geminiUrlHint": NoValues
+  "ModelProviderSettings.geminiUrlHint": { place: string; host: unknown }
   "ModelProviderSettings.geminiProxy": NoValues
   "ModelProviderSettings.geminiProxyFollow": NoValues
   "ModelProviderSettings.geminiProxyDirect": NoValues
   "ModelProviderSettings.geminiProxyHint": NoValues
-  "ModelProviderSettings.antigravityModelHint": { value1: unknown }
+  "ModelProviderSettings.antigravityModelHint": { place: string; host: unknown; value1: unknown }
   "ModelProviderSettings.chatUrl": NoValues
   "ModelProviderSettings.openaiUrlHint": NoValues
   "ModelProviderSettings.badUrl": NoValues
@@ -6029,7 +6187,7 @@ export interface MessageValues {
   "ModelProviderSettings.remove": NoValues
   "ModelProviderSettings.console": NoValues
   "ModelProviderSettings.removeWarning": NoValues
-  "ModelProviderSettings.intro": NoValues
+  "ModelProviderSettings.intro": { place: string; host: unknown }
   "ModelProviderSettings.add": NoValues
   "CcSwitchImport.notFound": NoValues
   "CcSwitchImport.readFailed": NoValues
@@ -6038,7 +6196,7 @@ export interface MessageValues {
   "CcSwitchImport.title": NoValues
   "CcSwitchImport.entryHint": NoValues
   "CcSwitchImport.back": NoValues
-  "CcSwitchImport.hint": NoValues
+  "CcSwitchImport.hint": { place: string; host: unknown }
   "CcSwitchImport.directory": NoValues
   "CcSwitchImport.locationHint": NoValues
   "CcSwitchImport.read": NoValues
@@ -6052,7 +6210,7 @@ export interface MessageValues {
   "CcSwitchImport.imported": NoValues
   "CcSwitchImport.summary": { imported: unknown; skipped: unknown; failed: unknown }
   "CcSwitchImport.issue.unsupported": NoValues
-  "CcSwitchImport.issue.managed-account": NoValues
+  "CcSwitchImport.issue.managed-account": { place: string; host: unknown }
   "CcSwitchImport.issue.missing-key": NoValues
   "CcSwitchImport.issue.missing-endpoint": NoValues
   "CcSwitchImport.issue.invalid-config": NoValues
@@ -6060,15 +6218,15 @@ export interface MessageValues {
   "CcSwitchImport.issue.models-unavailable": NoValues
   "CcSwitchImport.issue.save-failed": NoValues
   "RouteBadge.onProvider": { value1: unknown }
-  "RouteBadge.ownAccount": { value2: unknown; value1: unknown }
-  "RouteBadge.ownAccountShort": NoValues
+  "RouteBadge.ownAccount": { value2: unknown; value1: unknown; place: string; host: unknown }
+  "RouteBadge.ownAccountShort": { place: string; host: unknown }
   "RouteBadge.unavailable": { value1: unknown }
   "RouteBadge.removedProvider": NoValues
   "AgentAccounts.title": NoValues
   "AgentAccounts.onServer": NoValues
   "AgentAccounts.description": NoValues
-  "AgentAccounts.intro": NoValues
-  "AgentAccounts.own": NoValues
+  "AgentAccounts.intro": { place: string }
+  "AgentAccounts.own": { place: string }
   "AgentAccounts.unnamed": { value1: unknown }
   "AgentAccounts.active": NoValues
   "AgentAccounts.makeActive": NoValues
@@ -6081,7 +6239,11 @@ export interface MessageValues {
   "AgentAccounts.addAndSignIn": NoValues
   "AgentAccounts.signInHint": NoValues
   "AgentAccounts.rename": NoValues
-  "AgentAccounts.removeWarning": NoValues
+  "AgentAccounts.signOut": NoValues
+  "AgentAccounts.signOutWarning": NoValues
+  "AgentAccounts.signOutConfirm": NoValues
+  "AgentAccounts.signOutOtherSignIn": { cli: unknown; place: string; host: unknown }
+  "AgentAccounts.removeWarning": { place: string }
   "AgentAccounts.autoSwitch": NoValues
   "AgentAccounts.autoSwitchDescription": NoValues
   "AgentAccounts.manage": NoValues
@@ -6106,7 +6268,7 @@ export interface MessageValues {
   "AgentAccounts.creditsGive": NoValues
   "AgentAccounts.creditsChange": NoValues
   "AgentAccounts.creditsRemove": NoValues
-  "AgentAccounts.creditsHint": NoValues
+  "AgentAccounts.creditsHint": { place: string; host: unknown }
   "AgentAccounts.creditsCheckin": NoValues
   "AgentAccounts.creditsCheckinHint": NoValues
   "AgentAccounts.checkinStatus": NoValues
@@ -6130,11 +6292,14 @@ export interface MessageValues {
   "AgentAccounts.checkinSucceeded": NoValues
   "AgentAccounts.checkinSucceededCredit": { value1: unknown }
   "AgentAccounts.checkinAlready": NoValues
-  "AgentAccounts.checkinDeviceMissing": NoValues
-  "AgentAccounts.checkinDeviceUsed": NoValues
+  "AgentAccounts.checkinDeviceMissing": { place: string; host: unknown }
+  "AgentAccounts.checkinDeviceUsed": { place: string; host: unknown }
   "AgentAccounts.checkinSignInMissing": NoValues
   "AgentAccounts.checkinSignInExpired": NoValues
   "AgentAccounts.checkinSignInClaimExpired": NoValues
+  "AgentAccounts.checkinOpenApp": { value1: unknown }
+  "AgentAccounts.checkinOpenAppFailed": { value1: unknown }
+  "AgentAccounts.checkinReadOnlyHint": { value1: unknown }
   "AgentAccounts.browserSignIn": NoValues
   "AgentAccounts.browserSignInAgain": NoValues
   "AgentAccounts.browserOpen": NoValues
@@ -6142,6 +6307,7 @@ export interface MessageValues {
   "AgentAccounts.browserWaiting": NoValues
   "AgentAccounts.browserDone": NoValues
   "AgentAccounts.browserFailed": { value1: unknown }
+  "AgentAccounts.signInUnreadable": { value1: unknown; place: string; host: unknown }
   "AgentAccounts.loginEnded": NoValues
   "AgentAccounts.loginRenewFailed": { value1: unknown }
   "AgentAccounts.browserClose": NoValues
@@ -6162,9 +6328,9 @@ export interface MessageValues {
   "AgentAccounts.subscriptionEnds": { value1: unknown }
   "AgentAccounts.keyAccount": { value1: unknown }
   "AgentAccounts.onAccount": { value1: unknown }
+  "AgentAccounts.onWeb": NoValues
   "WorkbuddyPlugins.title": NoValues
   "WorkbuddyPlugins.intro": NoValues
-  "WorkbuddyPlugins.warning": NoValues
   "WorkbuddyPlugins.load": NoValues
   "WorkbuddyPlugins.loading": NoValues
   "WorkbuddyPlugins.search": NoValues
@@ -6175,6 +6341,9 @@ export interface MessageValues {
   "WorkbuddyPlugins.unknownAuthor": NoValues
   "WorkbuddyPlugins.none": NoValues
   "WorkbuddyPlugins.failed": NoValues
+  "WorkbuddyPlugins.manage": NoValues
+  "WorkbuddyPlugins.signIn": NoValues
+  "WorkbuddyPlugins.signInHint": NoValues
   "WorkbuddyPlugins.confirm": { value1: unknown; value2: unknown }
   "WorkbuddyPlugins.confirmUnknownAuthor": { value1: unknown }
   "AccountPicker.label": NoValues
@@ -6293,7 +6462,7 @@ export interface MessageValues {
   "ConfigTransfer.exporting": NoValues
   "ConfigTransfer.exported": NoValues
   "ConfigTransfer.importTitle": NoValues
-  "ConfigTransfer.importHint": NoValues
+  "ConfigTransfer.importHint": { place: string; host: unknown }
   "ConfigTransfer.chooseFile": NoValues
   "ConfigTransfer.reading": NoValues
   "ConfigTransfer.tooLarge": NoValues
@@ -6304,15 +6473,15 @@ export interface MessageValues {
   "ConfigTransfer.actionUpdate": NoValues
   "ConfigTransfer.actionConflict": NoValues
   "ConfigTransfer.actionSkip": NoValues
-  "ConfigTransfer.skipConflictKept": NoValues
+  "ConfigTransfer.skipConflictKept": { place: string; host: unknown }
   "ConfigTransfer.skipPathMissing": NoValues
   "ConfigTransfer.skipOther": NoValues
-  "ConfigTransfer.keepLocal": NoValues
+  "ConfigTransfer.keepLocal": { place: string; host: unknown }
   "ConfigTransfer.overwrite": NoValues
-  "ConfigTransfer.pathsTitle": NoValues
-  "ConfigTransfer.pathKnown": NoValues
-  "ConfigTransfer.pathUnknown": NoValues
-  "ConfigTransfer.pathPlaceholder": NoValues
+  "ConfigTransfer.pathsTitle": { place: string; host: unknown }
+  "ConfigTransfer.pathKnown": { place: string; host: unknown }
+  "ConfigTransfer.pathUnknown": { place: string; host: unknown }
+  "ConfigTransfer.pathPlaceholder": { place: string; host: unknown }
   "ConfigTransfer.readFailed": NoValues
   "ConfigTransfer.refreshPreview": NoValues
   "ConfigTransfer.refreshPathHint": NoValues
@@ -6351,6 +6520,30 @@ export interface MessageValues {
   "SessionImportSettings.importing": NoValues
   "SessionImportSettings.importSelected": { count: unknown }
   "SessionImportSettings.imported": { count: number | string }
+  "WorkbenchImport.title": NoValues
+  "WorkbenchImport.description": NoValues
+  "WorkbenchImport.back": NoValues
+  "WorkbenchImport.note": NoValues
+  "WorkbenchImport.none": NoValues
+  "WorkbenchImport.read": NoValues
+  "WorkbenchImport.readAgain": NoValues
+  "WorkbenchImport.unread": { name: unknown; files: unknown }
+  "WorkbenchImport.remote": { count: number }
+  "WorkbenchImport.noProjects": { name: unknown }
+  "WorkbenchImport.summary": { name: unknown; projects: number; sessions: number }
+  "WorkbenchImport.selectAllSessions": NoValues
+  "WorkbenchImport.allSessions": NoValues
+  "WorkbenchImport.selectProject": { name: unknown }
+  "WorkbenchImport.selectSetup": { name: unknown }
+  "WorkbenchImport.added": NoValues
+  "WorkbenchImport.setup": NoValues
+  "WorkbenchImport.setupHint": NoValues
+  "WorkbenchImport.setupVariables": { names: unknown }
+  "WorkbenchImport.selected": { projects: number; setups: number; sessions: number }
+  "WorkbenchImport.done": { projects: number; setups: number; sessions: number }
+  "WorkbenchImport.import": NoValues
+  "WorkbenchImport.setupProblem.configured": NoValues
+  "WorkbenchImport.setupProblem.too-long": NoValues
   "UsageRings.tokenMix": NoValues
   "UsageRings.requests": { count: number | string }
   "UsageRings.total": NoValues
@@ -6365,10 +6558,56 @@ export interface MessageValues {
   "UsageDays.title": { range: number | string }
   "UsageDays.dayTooltip": { day: unknown; tokens: unknown; cost: unknown }
   "UsageDays.pricedCost": NoValues
+  "Poster.title": NoValues
+  "Poster.make": NoValues
+  "Poster.size": NoValues
+  "Poster.portrait": NoValues
+  "Poster.story": NoValues
+  "Poster.portraitHint": NoValues
+  "Poster.storyHint": NoValues
+  "Poster.showDescription": NoValues
+  "Poster.showModels": NoValues
+  "Poster.privacy": NoValues
+  "Poster.finishedCalls": { count: number }
+  "Poster.memberFinished": { count: number }
+  "Poster.finishedTogether": { count: number }
+  "Poster.teamOf": { count: number }
+  "Poster.moreMembers": { count: number }
+  "UsageShare.title": NoValues
+  "UsageShare.content": NoValues
+  "UsageShare.appearance": NoValues
+  "UsageShare.showCost": NoValues
+  "UsageShare.privacy": NoValues
+  "UsageShare.save": NoValues
+  "UsageShare.failed": NoValues
+  "UsageShare.overviewTitle": NoValues
+  "UsageShare.modelsTitle": NoValues
+  "UsageShare.agentsTitle": NoValues
+  "UsageShare.activityTitle": NoValues
+  "UsageShare.lastDays": { range: number }
+  "UsageShare.pastYear": NoValues
+  "UsageShare.tokens": NoValues
+  "UsageShare.estimatedCost": NoValues
+  "UsageShare.busiestDay": { day: unknown; tokens: unknown }
+  "UsageShare.shareOfTokens": { share: unknown; tokens: unknown }
+  "UsageShare.others": { count: unknown }
+  "UsageShare.activeDays": { count: number }
+  "UsageShare.longestStreak": NoValues
+  "UsageShare.oneAccount": NoValues
+  "UsageShare.insideAntumi": NoValues
+  "UsageShare.outsideAntumi": NoValues
+  "UsageShare.tagline": NoValues
+  "UsageShare.projectsTitle": NoValues
+  "UsageShare.projects": { count: number }
+  "UsageShare.projectNumber": { number: unknown }
+  "UsageShare.oneProject": NoValues
+  "UsageShare.showProjectNames": NoValues
   "UsageTables.byTokens": NoValues
   "UsageTables.requests": NoValues
   "UsageTables.allModels": { count: unknown }
   "UsageTables.fewerModels": NoValues
+  "UsageTables.projects": NoValues
+  "UsageTables.allProjects": { count: unknown }
   "FilesPanel.files": NoValues
   "FilesPanel.hideFiles": NoValues
   "FilesPanel.whichFolders": NoValues
@@ -6387,11 +6626,18 @@ export interface MessageValues {
   "ConfirmDialog.removeMember": NoValues
   "ClaudeAutoCompactSettings.runtime": NoValues
   "ClaudeAutoCompactSettings.window": NoValues
-  "ClaudeAutoCompactSettings.description": NoValues
+  "ClaudeAutoCompactSettings.description": { place: string; host: unknown }
+  "CodexContextSettings.window": NoValues
+  "CodexContextSettings.windowDescription": NoValues
+  "CodexContextSettings.limit": NoValues
+  "CodexContextSettings.limitDescription": NoValues
   "WorktreeCleanSettings.cleanUpUnusedWorktrees": NoValues
   "WorktreeCleanSettings.description": NoValues
   "WorktreeCleanSettings.after": NoValues
   "WorktreeCleanSettings.days": { each: number | string }
+  "WorktreeCleanSettings.all": NoValues
+  "WorktreeCleanSettings.allDescription": NoValues
+  "WorktreeCleanSettings.open": NoValues
   "WorktreeRootSettings.label": NoValues
   "WorktreeRootSettings.description": NoValues
   "WorktreeRootSettings.default": NoValues
@@ -6432,12 +6678,12 @@ export interface MessageValues {
   "PullRequest.blocker.notGithub": NoValues
   "PullRequest.blocker.notHosted": NoValues
   "PullRequest.blocker.detachedHead": NoValues
-  "PullRequest.blocker.auth": NoValues
+  "PullRequest.blocker.auth": { place: string; host: unknown }
   "PullRequest.blocker.notHostedCnb": NoValues
   "PullRequest.blocker.authCnb": NoValues
   "PullRequest.draftUnsupportedCnb": NoValues
   "PullRequest.mergeOnCnb": NoValues
-  "PullRequest.blocker.authGitlab": NoValues
+  "PullRequest.blocker.authGitlab": { place: string; host: unknown }
   "PullRequest.blocker.existingMr": NoValues
   "PullRequest.blocker.headIsDefault": NoValues
   "PullRequest.blocker.existingPr": NoValues
@@ -6580,39 +6826,34 @@ export interface MessageValues {
   "SshConnection.connect": NoValues
   "SshConnection.reconnecting": NoValues
   "SshConnection.failed": NoValues
-  "SshConnection.fellBack": NoValues
-  "SshConnection.localTasks": NoValues
   "SshConnection.elapsed": { seconds: unknown }
+  "BackendAutostart.label": NoValues
+  "BackendAutostart.description": NoValues
+  "BackendAutostart.unsupported": NoValues
+  "BackendAutostart.denied": NoValues
+  "BackendAutostart.notLingering": NoValues
+  "BackendAutostart.turnedOff": NoValues
+  "BackendAutostart.failed": NoValues
+  "HostNotice.sameComputer": { host: unknown }
+  "HostNotice.sameComputerDetails": { host: unknown }
+  "HostNotice.noBrowser": NoValues
+  "HostNotice.noBrowserDetails": { detail: unknown }
+  "HostNotice.stillOutOfReach": NoValues
   "BackendLocation.title": NoValues
   "BackendLocation.description": NoValues
-  "BackendLocation.choose": NoValues
-  "BackendLocation.manageServers": NoValues
-  "BackendLocation.chooseDescription": NoValues
+  "BackendLocation.descriptionServers": NoValues
+  "BackendLocation.descriptionWsl": NoValues
   "BackendLocation.local": NoValues
-  "BackendLocation.localDescription": NoValues
   "BackendLocation.wsl": { distro: unknown }
   "BackendLocation.distroDefault": NoValues
   "BackendLocation.distroWsl1": NoValues
   "BackendLocation.distroMissing": NoValues
-  "BackendLocation.running": NoValues
-  "BackendLocation.fellBack": { distro: unknown }
   "BackendLocation.unlisted": NoValues
   "BackendLocation.noDistros": NoValues
   "BackendLocation.recheck": NoValues
   "BackendLocation.rechecking": NoValues
-  "BackendLocation.confirmLocal": NoValues
-  "BackendLocation.confirmWsl": { distro: unknown }
-  "BackendLocation.doNotAskAgain": NoValues
-  "BackendLocation.confirmBody": NoValues
-  "BackendLocation.confirmAction": NoValues
-  "BackendLocation.restarting": NoValues
-  "BackendLocation.switchingOverlay": NoValues
-  "BackendLocation.switchFailed": NoValues
   "BackendLocation.notYet": NoValues
-  "BackendLocation.restart": NoValues
   "BackendLocation.newerBackend": { version: unknown }
-  "BackendLocation.notice": { distro: unknown }
-  "BackendLocation.dismiss": NoValues
   "BackendLocation.problemWslUnavailable": NoValues
   "BackendLocation.problemWslUnavailableFix": NoValues
   "BackendLocation.problemWslUnknown": { distro: unknown }
@@ -6640,22 +6881,16 @@ export interface MessageValues {
   "BackendLocation.problemPtyLoadFix": NoValues
   "BackendLocation.problemStart": { distro: unknown }
   "BackendLocation.problemStartFix": { log: unknown }
-  "BackendLocation.chooseDescriptionSsh": NoValues
   "BackendLocation.ssh": { host: unknown }
-  "BackendLocation.sshOption": NoValues
-  "BackendLocation.sshOptionDescription": NoValues
   "BackendLocation.sshHost": NoValues
   "BackendLocation.sshHostDescription": NoValues
   "BackendLocation.sshHostInvalid": NoValues
-  "BackendLocation.sshConnect": NoValues
   "BackendLocation.cancel": NoValues
-  "BackendLocation.confirmSsh": { host: unknown }
-  "BackendLocation.fellBackSsh": { host: unknown }
-  "BackendLocation.noticeSsh": { host: unknown }
-  "BackendLocation.notYetSsh": NoValues
   "BackendLocation.problemSshUnavailable": NoValues
   "BackendLocation.problemSshUnavailableFix": NoValues
   "BackendLocation.problemSshHostKey": { host: unknown }
+  "BackendLocation.problemSshHostKeyChanged": { host: unknown }
+  "BackendLocation.problemSshHostKeyChangedFix": NoValues
   "BackendLocation.problemSshHostKeyFix": NoValues
   "BackendLocation.problemSshAuth": { host: unknown }
   "BackendLocation.problemSshAuthFix": NoValues
@@ -6664,28 +6899,12 @@ export interface MessageValues {
   "BackendLocation.problemSshSharedStorage": { host: unknown; filesystem: unknown }
   "BackendLocation.problemSshSharedStorageFix": NoValues
   "BackendLocation.acceptSharedStorage": NoValues
-  "BackendLocation.saveServer": NoValues
-  "BackendLocation.saveServerDescription": NoValues
   "BackendLocation.serverName": NoValues
   "BackendLocation.serverNameDescription": NoValues
-  "BackendLocation.saveServerFailed": NoValues
-  "BackendLocation.savedServer": NoValues
-  "BackendLocation.unsavedServer": NoValues
-  "BackendLocation.deleteServerLabel": { host: unknown }
-  "BackendLocation.confirmDeleteServer": { host: unknown }
-  "BackendLocation.deleteServer": NoValues
-  "BackendLocation.deleteServerFailed": NoValues
   "BackendLocation.save": NoValues
-  "BackendLocation.saveCurrentServerDescription": NoValues
-  "BackendLocation.renameServerLabel": { host: unknown }
-  "BackendLocation.renameServerFailed": NoValues
-  "BackendLocation.switchConfirmOff": NoValues
-  "BackendLocation.switchConfirmOffDescription": NoValues
-  "BackendLocation.restoreSwitchConfirm": NoValues
   "BackendLocation.allowSharedStorage": NoValues
   "BackendLocation.allowSharedStorageDescription": { host: unknown }
   "BackendLocation.confirmSharedStorage": { host: unknown }
-  "BackendLocation.confirmSharedStorageAction": NoValues
   "BackendLocation.problemOs": { host: unknown; os: unknown }
   "BackendLocation.problemArchSsh": { host: unknown; arch: unknown }
   "BackendLocation.problemLinger": { host: unknown }
@@ -6701,6 +6920,34 @@ export interface MessageValues {
   "BackendLocation.problemPtyLoadSsh": { host: unknown }
   "BackendLocation.problemStartSsh": { host: unknown }
   "BackendLocation.problemStartSshFix": { log: unknown }
+  "BackendLocation.manage": NoValues
+  "BackendLocation.requirementsWsl": NoValues
+  "BackendLocation.requirementsSsh": NoValues
+  "BackendLocation.stateOff": NoValues
+  "BackendLocation.stateStarting": NoValues
+  "BackendLocation.stateUp": NoValues
+  "BackendLocation.stateInterrupted": NoValues
+  "BackendLocation.stateFailed": NoValues
+  "BackendLocation.stateMismatch": NoValues
+  "BackendLocation.connectedCount": { up: unknown; on: unknown }
+  "BackendLocation.details": { host: unknown }
+  "BackendLocation.keepOneOn": NoValues
+  "BackendLocation.serversFull": NoValues
+  "BackendLocation.unavailable": NoValues
+  "BackendLocation.changeFailed": NoValues
+  "BackendLocation.retry": NoValues
+  "BackendLocation.see": NoValues
+  "BackendLocation.waiting": NoValues
+  "BackendLocation.noneUp": NoValues
+  "BackendLocation.addServer": NoValues
+  "BackendLocation.connect": NoValues
+  "BackendLocation.removeServer": NoValues
+  "BackendLocation.confirmRemoveServer": { host: unknown }
+  "BackendLocation.mismatchApp": NoValues
+  "BackendLocation.mismatchBackend": NoValues
+  "BackendLocation.problemStartLocal": NoValues
+  "BackendLocation.problemStartLocalFix": { log: unknown }
+  "BackendLocation.connectDoes": NoValues
   "StaleDaemon.notice": { bundle: unknown }
   "StaleDaemon.noticeVersion": { version: unknown; current: unknown }
   "StaleDaemon.noticeUnknown": NoValues
@@ -7398,6 +7645,7 @@ export interface MessageValues {
   "PluginAccess.kindSkill": NoValues
   "PluginAccess.kindChatCommand": NoValues
   "PluginAccess.kindMcpServer": NoValues
+  "PluginAccess.kindTool": NoValues
   "PluginAccess.kindPet": NoValues
   "PluginAccess.installTitle": { name: unknown }
   "PluginAccess.installBody": { version: unknown; code: unknown }
@@ -7420,14 +7668,17 @@ export interface MessageValues {
   "PluginAccess.addedCode": NoValues
   "PluginAccess.addedMcpRemote": { name: unknown; url: unknown }
   "PluginAccess.addedMcpScript": { name: unknown }
+  "PluginAccess.addedTools": { name: unknown }
   "PluginAccess.kindMarkdownTheme": NoValues
   "PluginAccess.kindPalette": NoValues
   "PluginMarket.title": NoValues
   "PluginMarket.kindSources": NoValues
   "PluginMarket.kindPages": NoValues
+  "PluginMarket.kindFileViewers": NoValues
   "PluginMarket.kindSkills": NoValues
   "PluginMarket.kindChatCommands": NoValues
   "PluginMarket.kindMcpServers": NoValues
+  "PluginMarket.kindTools": NoValues
   "PluginMarket.kindPets": NoValues
   "PluginMarket.scanned": { version: unknown }
   "PluginMarket.unscanned": NoValues
@@ -7454,6 +7705,11 @@ export interface MessageValues {
   "PluginMarket.back": NoValues
   "PluginMarket.repository": NoValues
   "PluginMarket.updatedOn": { date: unknown }
+  "PluginMarket.downloads": { count: number }
+  "PluginMarket.sort": NoValues
+  "PluginMarket.sortName": NoValues
+  "PluginMarket.sortUpdated": NoValues
+  "PluginMarket.feedback": NoValues
   "PluginMarket.contributes": { kinds: unknown }
   "PluginMarket.accessHeading": NoValues
   "PluginMarket.noAccessList": NoValues
@@ -7500,6 +7756,8 @@ export interface MessageValues {
   "PluginEvents.sourceItemArrived": NoValues
   "PluginEvents.sourceCommentArrived": NoValues
   "PluginEvents.quotaAlert": NoValues
+  "PluginEvents.quotas": { titles: unknown }
+  "PluginEvents.checkins": { titles: unknown }
   "PluginEvents.installed": NoValues
   "PluginEvents.updated": NoValues
   "PluginEvents.uninstalling": NoValues
@@ -7512,11 +7770,86 @@ export interface MessageValues {
   "PluginEvents.paused": { error: unknown }
   "PluginEvents.resume": NoValues
   "PluginEvents.resumed": NoValues
+  "PluginRuns.menu": NoValues
+  "PluginRuns.title": { name: unknown }
+  "PluginRuns.refresh": NoValues
+  "PluginRuns.loading": NoValues
+  "PluginRuns.loadFailed": NoValues
+  "PluginRuns.none": NoValues
+  "PluginRuns.totals": { runs: number; failures: unknown; time: unknown }
+  "PluginRuns.kept": NoValues
+  "PluginRuns.waited": { time: unknown }
+  "PluginRuns.output": NoValues
+  "PluginRuns.failed": NoValues
+  "PluginRuns.timeout": NoValues
+  "PluginRuns.cancelled": NoValues
+  "PluginRuns.page": NoValues
+  "PluginRuns.event": NoValues
+  "PluginRuns.schedule": NoValues
+  "PluginRuns.command": NoValues
+  "PluginRuns.view": NoValues
+  "PluginRuns.mention": NoValues
+  "PluginRuns.tool": NoValues
+  "PluginRuns.beforeTool": NoValues
+  "PluginRuns.quota": NoValues
+  "PluginRuns.checkinInspect": NoValues
+  "PluginRuns.checkinClaim": NoValues
+  "PluginRuns.context": NoValues
+  "PluginRuns.handshake": NoValues
+  "PluginRuns.login": NoValues
+  "PluginRuns.list": NoValues
+  "PluginRuns.fetch": NoValues
+  "PluginRuns.comments": NoValues
+  "PluginRuns.image": NoValues
+  "PluginRuns.transitions": NoValues
+  "PluginRuns.transition": NoValues
+  "PluginRuns.comment": NoValues
+  "PluginRuns.normalizeSettings": NoValues
+  "PluginRuns.normalizeKey": NoValues
+  "PluginRuns.envCredential": NoValues
+  "PluginCheckin.title": NoValues
+  "PluginCheckin.of": { name: unknown }
+  "PluginCheckin.enable": NoValues
+  "PluginCheckin.enableNote": { plugin: unknown; quota: unknown }
+  "PluginCheckin.claim": NoValues
+  "PluginCheckin.inspect": NoValues
+  "PluginCheckin.manage": NoValues
+  "PluginCheckin.turnOff": NoValues
+  "PluginCheckin.off": NoValues
+  "PluginCheckin.changedAccount": NoValues
+  "PluginCheckin.changedDeclaration": NoValues
+  "PluginCheckin.identity": NoValues
+  "PluginCheckin.unchecked": NoValues
+  "PluginCheckin.available": NoValues
+  "PluginCheckin.done": NoValues
+  "PluginCheckin.inactive": NoValues
+  "PluginCheckin.ineligible": NoValues
+  "PluginCheckin.needsAction": NoValues
+  "PluginCheckin.unknown": NoValues
+  "PluginCheckin.pending": NoValues
+  "PluginCheckin.failed": NoValues
+  "PluginCheckin.inspecting": NoValues
+  "PluginCheckin.claiming": NoValues
+  "PluginCheckin.streak": { count: number }
+  "PluginCheckin.reward": { amount: unknown; unit: unknown }
+  "PluginCheckin.requestFailed": NoValues
+  "PluginCheckin.notSent": NoValues
+  "PluginCheckin.dayEnd": NoValues
+  "PluginCheckin.clock": { place: string; host: unknown }
+  "PluginCheckin.records": NoValues
+  "PluginCheckin.stale": NoValues
+  "PluginCheckin.turnedOff": NoValues
+  "PluginCheckin.gone": NoValues
   "PluginUninstall.dataQuestion": NoValues
   "PluginUninstall.keep": NoValues
   "PluginUninstall.keepHint": NoValues
   "PluginUninstall.delete": NoValues
   "PluginUninstall.deleteHint": NoValues
+  "PluginButtons.group": NoValues
+  "PluginButtons.of": { title: unknown; plugin: unknown }
+  "PluginButtons.all": NoValues
+  "PluginButtons.hide": NoValues
+  "PluginButtons.show": NoValues
   "PluginCommands.ran": { title: unknown }
   "PluginCommands.failed": { plugin: unknown; title: unknown; message: unknown }
   "PluginCommands.running": { title: unknown }
@@ -7560,6 +7893,19 @@ export interface MessageValues {
   "PluginPromptContext.when": { condition: unknown; label: unknown }
   "PluginPromptContext.paused": { error: unknown }
   "PluginPromptContext.resumed": NoValues
+  "PluginBeforeTool.when": { actions: unknown; label: unknown }
+  "PluginBeforeTool.whenMatching": { actions: unknown; condition: unknown; label: unknown }
+  "PluginBeforeTool.command": NoValues
+  "PluginBeforeTool.edit": NoValues
+  "PluginBeforeTool.other": NoValues
+  "PluginBeforeTool.or": NoValues
+  "PluginBeforeTool.paused": { error: unknown }
+  "PluginBeforeTool.resumed": NoValues
+  "PluginRecords.title": NoValues
+  "PluginRecords.broken": NoValues
+  "PluginRecords.newer": NoValues
+  "PluginRecords.kept": NoValues
+  "PluginRecords.refused": NoValues
   "Native.about": NoValues
   "Native.services": NoValues
   "Native.hide": NoValues
@@ -7608,6 +7954,7 @@ export interface MessageValues {
   "Native.couldNotPut": { detail: unknown }
   "Native.otherMachineCannotReach": NoValues
   "Native.wslCannotReach": NoValues
+  "Native.stopPageDialogs": NoValues
   "Native.leave": NoValues
   "Native.stay": NoValues
   "Native.leaveSite": NoValues
@@ -7622,6 +7969,7 @@ export interface MessageValues {
   "Native.chooseExportedBookmarks": NoValues
   "Native.bookmarksPage": NoValues
   "Native.serverFolderCannotOpen": NoValues
+  "Native.serverFileOtherType": { file: unknown; real: unknown }
   "Native.serverFileTooLarge": NoValues
   "Native.cannotOpenFile": { file: unknown }
   "Native.fileCannotBeOpened": NoValues
@@ -7634,6 +7982,11 @@ export interface MessageValues {
   "Native.back": NoValues
   "Native.forward": NoValues
   "Native.copyPageAddress": NoValues
+  "Native.openDownload": NoValues
+  "Native.openDownloadFrom": { file: unknown; host: unknown }
+  "Native.openDownloadRisk": NoValues
+  "Native.openCopyFrom": { file: unknown; host: unknown }
+  "Native.openCopyRisk": NoValues
   "Webhook.tab": NoValues
   "Webhook.add": NoValues
   "Webhook.editTitle": NoValues
@@ -7685,4 +8038,109 @@ export interface MessageValues {
   "Webhook.invalid": NoValues
   "Webhook.invalidSecret": NoValues
   "Webhook.missing": NoValues
+  "WebAccess.title": NoValues
+  "WebAccess.description": NoValues
+  "WebAccess.descriptionThere": { host: unknown }
+  "WebAccess.loading": NoValues
+  "WebAccess.allow": NoValues
+  "WebAccess.allowDescription": { place: string; host: unknown }
+  "WebAccess.warning": NoValues
+  "WebAccess.running": { port: unknown }
+  "WebAccess.starting": NoValues
+  "WebAccess.missingFiles": NoValues
+  "WebAccess.missingFilesHere": NoValues
+  "WebAccess.sendingFiles": NoValues
+  "WebAccess.sendFiles": NoValues
+  "WebAccess.filesOtherVersion": NoValues
+  "WebAccess.portDescription": { port: unknown }
+  "WebAccess.origins": NoValues
+  "WebAccess.originsDescription": NoValues
+  "WebAccess.originInvalid": { address: unknown }
+  "WebAccess.originsTooMany": { max: unknown }
+  "WebAccess.lanProxy": NoValues
+  "WebAccess.lanProxyDescription": { place: string; host: unknown }
+  "WebAccess.lanProxyWarning": { place: string; host: unknown }
+  "WebAccess.browsers": NoValues
+  "WebAccess.noBrowsers": NoValues
+  "WebAccess.addBrowser": NoValues
+  "WebAccess.addBrowserDescription": NoValues
+  "WebAccess.createLink": NoValues
+  "WebAccess.newLink": NoValues
+  "WebAccess.linkExpires": { minutes: unknown; seconds: unknown }
+  "WebAccess.linkExpired": NoValues
+  "WebAccess.copyLink": NoValues
+  "WebAccess.open": NoValues
+  "WebAccess.tunnel": NoValues
+  "WebAccess.copyCommand": NoValues
+  "WebAccess.signedInAgo": { ago: unknown }
+  "WebAccess.revokeConfirm": { name: unknown }
+  "WebAccess.thisBrowser": NoValues
+  "WebAccess.signOut": NoValues
+  "WebAccess.signOutConfirm": NoValues
+  "WebAccess.notifications": NoValues
+  "WebAccess.notificationsAsk": NoValues
+  "WebAccess.notificationsAllowed": NoValues
+  "WebAccess.notificationsBlocked": NoValues
+  "WebAccess.allowNotifications": NoValues
+  "WebAccess.approvedBy": { phone: unknown }
+  "WebPage.title": NoValues
+  "WebPage.howTo": NoValues
+  "WebPage.linkOrCode": NoValues
+  "WebPage.signIn": NoValues
+  "WebPage.signingIn": NoValues
+  "WebPage.refused": NoValues
+  "WebPage.unreachable": NoValues
+  "WebPage.ended": NoValues
+  "WebPage.invalid": NoValues
+  "WebPage.updated": NoValues
+  "WebPage.reload": NoValues
+  "WebPage.later": NoValues
+  "WebPage.dropTooLarge": NoValues
+  "WebPage.dropFailed": NoValues
+  "WebPage.scanHowTo": NoValues
+  "WebPage.scanLabel": NoValues
+  "WebPage.scanDigits": { code: unknown }
+  "WebPage.scanRefused": NoValues
+  "WebPage.scanExpired": NoValues
+  "WebPage.scanAgain": NoValues
+  "WebPage.orLink": NoValues
+  "HostMark.thisComputer": NoValues
+  "HostMark.onlyThisComputer": NoValues
+  "HostMark.of": { text: unknown; host: unknown }
+  "HostMark.interrupted": NoValues
+  "HostMark.computer": NoValues
+  "HostMark.allComputers": NoValues
+  "HostMark.showAllComputers": NoValues
+  "HostMark.gaveUp": { host: unknown }
+  "HostMark.outOfReach": { host: unknown }
+  "HostMark.outOfReachBlank": { host: unknown }
+  "HostMark.gaveUpBlank": { host: unknown }
+  "HostFilter.some": { shown: unknown; total: unknown }
+  "LaterHosts.groupByComputer": NoValues
+  "HostChoice.viewing": NoValues
+  "HostChoice.automatic": NoValues
+  "HostChoice.awayStarting": { host: unknown }
+  "HostChoice.away": { host: unknown }
+  "HostChoice.awayMismatch": { host: unknown }
+  "HostChoice.editorAway": { host: unknown }
+  "HostChoice.newWorkOn": NoValues
+  "HostChoice.newWorkOnDescription": NoValues
+  "HostChoice.changedTo": { value: unknown }
+  "HostChoice.changedBecause": { host: unknown; was: unknown; value: unknown }
+  "HostChoice.chooseProject": NoValues
+  "HostChoice.projectGone": { was: unknown; host: unknown }
+  "HostChoice.projectsPartly": { was: unknown }
+  "HostChoice.defaultAccount": NoValues
+  "HostChoice.defaultEffort": NoValues
+  "HostChoice.defaultSpeed": NoValues
+  "HostChoice.defaultRules": NoValues
+  "HostChoice.currentBranch": NoValues
+  "HostChoice.later": NoValues
+  "HostChoice.theseRules": NoValues
+  "HostChoice.dependenciesGone": { host: unknown }
+  "HostChoice.left": { names: unknown; host: unknown }
+  "HostChoice.imagesNotMoved": { host: unknown }
+  "HostChoice.fixedByIssue": { host: unknown }
+  "HostChoice.noHandoff": NoValues
+  "HostChoice.modeThere": { host: unknown; was: unknown }
 }

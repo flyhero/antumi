@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginManifest, Task } from '@antumi/protocol'
-import { PluginProcess, type PluginHostCall } from './plugin-process'
+import { PluginProcess, type PluginHostAccess } from './plugin-process'
 import { backendService, pluginFixture } from './plugin-fixtures'
 import { PluginHost, PluginHostError } from './plugin-host'
 import { PluginData } from './plugin-data'
@@ -27,7 +27,7 @@ describe('plugin host channel', () => {
   })
   afterEach(async () => { vi.restoreAllMocks(); await rm(directory, { recursive: true, force: true }) })
 
-  const bound = (manifest: PluginManifest): PluginHostCall => (method, params, signal) => host.call({ manifest, signal }, method, params)
+  const bound = (manifest: PluginManifest): PluginHostAccess => ({ methods: host.methods, call: (method, params, signal) => host.call({ manifest, signal }, method, params) })
   // A plugin built on this SDK: pages, an event, a schedule and a command that use the host.
   const sdkPlugin = async (extra: Record<string, unknown> = declared) => {
     const manifest = await pluginFixture(path.join(directory, 'plugin'), { source: null, pages: [{ id: 'demo', label: 'Demo', entry: 'page/index.html' }], extra })
@@ -36,6 +36,7 @@ const tryHost = async (run) => { try { return await run() } catch (error) { retu
 runPlugin({ manifest: ${JSON.stringify(manifest)},
   pages: { demo: {
     roundTrip: async (params, { host }) => { await host.storage.set(params.key, params.value); return { value: await host.storage.get(params.key), keys: await host.storage.keys() } },
+    has: (methods, { host }) => methods.map((method) => host.has(method)),
     raw: (params, { host }) => tryHost(() => host.call(params.method, params.params)),
     many: async (count, { host }) => {
       const settled = await Promise.allSettled(Array.from({ length: count }, (_, index) => host.storage.set('k' + index, index)))
@@ -61,6 +62,14 @@ runPlugin({ manifest: ${JSON.stringify(manifest)},
     expect(await data.keys(manifest.id)).toEqual(['a', 'args', 'installed', 'synced'])
     expect(await data.get(manifest.id, 'args')).toEqual({ taskId: 't1' })
     expect(await data.get(manifest.id, 'installed')).toEqual({ previous: null })
+  })
+
+  it('tells the plugin which methods it has, only during a call that may use them', async () => {
+    const { manifest, runtime } = await sdkPlugin()
+    const has = (via?: PluginHostAccess) => runtime.call('page', { page: 'demo', method: 'has', params: ['storage.get', 'tasks.list', 'tasks.update'], context: context(directory) }, undefined, undefined, undefined, via)
+    // In the table, but nothing registered them here.
+    await expect(has(bound(manifest))).resolves.toEqual({ result: [true, false, false] })
+    await expect(has()).resolves.toEqual({ result: [false, false, false] })
   })
 
   it('hands a page its context, and a fallback under a core that sends none', async () => {
@@ -122,7 +131,7 @@ runPlugin({ manifest: ${JSON.stringify(manifest)},
     const main = path.join(directory, 'main.mjs')
     const runtime = new PluginProcess(manifest, main)
     // Slow enough that every call of a burst is still in flight when the next arrives.
-    const slow: PluginHostCall = async (method, params, signal) => { await new Promise((resolve) => setTimeout(resolve, 100)); return host.call({ manifest, signal }, method, params) }
+    const slow: PluginHostAccess = { methods: host.methods, call: async (method, params, signal) => { await new Promise((resolve) => setTimeout(resolve, 100)); return host.call({ manifest, signal }, method, params) } }
     const call = bound(manifest)
     const page = (via = call) => runtime.call('page', { page: 'demo', method: 'x', params: null, context: context(directory) }, undefined, undefined, undefined, via)
     const get = { method: 'storage.get', params: { key: 'a' } }
@@ -172,7 +181,7 @@ describe('plugin host data methods through a plugin\'s backend', () => {
 
   it('serves a read and a write during a page call, each only under its scope', async () => {
     const create = vi.fn((fields: { title: string }, plugin: string) => ({ ...task, id: 't2', title: fields.title, plugin }))
-    backend.host.register(pluginTaskMethods({ list: () => [task], find: () => task, profileName: () => null, profileAgent: () => null, disabledAgents: () => [], recentProjects: () => [], create, start: async () => task, complete: async () => task, limits: new PluginRateLimits() }))
+    backend.host.register(pluginTaskMethods({ list: () => [task], find: () => task, profileName: () => null, profileAgent: () => null, disabledAgents: () => [], recentProjects: () => [], create, start: async () => task, complete: async () => task, update: async () => task, started: () => false, limits: new PluginRateLimits() }))
     const reader = await install(['tasks:read'])
     expect(await backend.plugins.pageCall(reader.id, 'demo', 'x', null)).toMatchObject({ result: [
       { type: 'hostResult', result: { total: 1, tasks: [{ id: 't1', title: 'Fix' }] } },

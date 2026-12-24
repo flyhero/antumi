@@ -1,13 +1,14 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Conversation, createRpcClient, type ChatItem, type RpcConnection } from '@antumi/protocol'
 import { itemKey } from '../chat-state'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { usePreferences } from '../preferences'
 import { translationKey, useTranslations } from '../translation'
 import { ChatPlanView } from './ChatPlan'
+import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
+import { useHostPreferences } from '../host-preferences'
 
 // The chat's markdown reaches modules that read the window as they load.
 vi.hoisted(() => {
@@ -34,15 +35,17 @@ const render = () => renderToStaticMarkup(createElement(ChatPlanView, { conversa
 function connect(features: string[]): void {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ connection: 'connected', rpc, conversations: { [id]: Conversation.parse({
+  testCore.setState({ connection: 'connected', rpc, conversations: { [id]: Conversation.parse({
     id, title: '会话', titleLocked: false, agent: 'claude', workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0
   }) } })
 }
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   useTranslations.setState({ results: {}, original: {} })
-  usePreferences.setState({ translateTo: 'zh-CN', autoTranslate: false, quickModels: {} })
+  usePreferences.setState({ translateTo: 'zh-CN', autoTranslate: false })
+  useHostPreferences.of(TEST_HOST).setState({ quickModels: {} })
 })
 
 describe('translating a plan', () => {

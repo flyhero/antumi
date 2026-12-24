@@ -9,8 +9,8 @@ import { adminRequest, bridgeAdminHandler, parseBridgeArgs, runBridgeCli, serveB
 import { BRIDGE_CLOSE, bridgePhoneUrl } from './bridge-protocol'
 import { BridgeServer } from './bridge-server'
 import { until } from './fake-connection'
-import { bridgeIdentity, signedHello } from './fake-bridge-computer'
-import { signInvitation, signPass } from './bridge-pass'
+import { bridgeIdentity, bridgeInvitation, signedHello } from './fake-bridge-computer'
+import { signInvitation } from './bridge-invitation'
 
 describe.skipIf(process.platform === 'win32')('the bridge\'s admin socket', () => {
   const stops: (() => unknown)[] = []
@@ -134,26 +134,24 @@ describe.skipIf(process.platform === 'win32')('the bridge\'s admin socket', () =
     expect(await ask({ op: 'list', removed: true })).toMatchObject({ ok: true, computers: [{ id: who.id, removed: expect.any(Number) }] })
   })
 
-  it('trusts issuers, lists the computers their passes let in, and cuts them off when one is removed', async () => {
+  it('trusts issuers to invite, and leaves the computers they let in when one is removed', async () => {
     const { ask, cli, address } = await admin()
     const issuer = bridgeIdentity()
     expect(await ask({ op: 'issuer' })).toEqual({ ok: true, issuers: [] })
-    expect(await ask({ op: 'issuer', add: 'short' })).toMatchObject({ ok: false, error: 'invalid' })
-    expect(await cli('issuer', 'add', issuer.key, '--name', 'owner')).toEqual({ code: 0, out: expect.stringMatching(new RegExp(`^KEY +NAME +INVITES\n${issuer.key}  owner  no$`)) })
-    expect((await cli('issuer', 'add', issuer.key, '--invites')).out).toMatch(new RegExp(`\n${issuer.key}  owner  yes$`))
+    expect(await ask({ op: 'issuer', add: 'short', invites: true })).toMatchObject({ ok: false, error: 'invalid' })
+    expect(await cli('issuer', 'add', issuer.key, '--name', 'owner')).toEqual({ code: 1, out: 'error: this bridge takes only invitations from an issuer: add it with --invites' })
+    expect(await cli('issuer', 'add', issuer.key, '--name', 'owner', '--invites')).toEqual({ code: 0, out: expect.stringMatching(new RegExp(`^KEY +NAME +INVITES\n${issuer.key}  owner  yes$`)) })
     expect(await ask({ op: 'issuer' })).toEqual({ ok: true, issuers: [{ key: issuer.key, name: 'owner', invites: true }] })
     expect((await cli('issuer', 'add', issuer.key, '--no-invites')).out).toMatch(new RegExp(`\n${issuer.key}  owner  no$`))
+    expect((await cli('issuer', 'add', issuer.key, '--invites')).out).toMatch(new RegExp(`\n${issuer.key}  owner  yes$`))
     expect((await cli('issuer', 'add', issuer.key, '--invites', '--no-invites')).code).toBe(64)
     expect(await ask({ op: 'status' })).toMatchObject({ ok: true, issuers: 1 })
-    const who = bridgeIdentity()
-    const seconds = Math.floor(Date.now() / 1000)
-    const control = await signedHello(address, who, { pass: signPass({ key: who.key, name: 'u-abcdef', iat: seconds, exp: seconds + 3600 }, issuer.privateKey) })
-    const closed = new Promise<number>((resolve) => control.socket.on('close', (code) => resolve(code)))
-    expect(await ask({ op: 'list' })).toMatchObject({ ok: true, computers: [{ id: who.id, label: 'u-abcdef', source: 'pass', passExp: (seconds + 3600) * 1000, issuer: issuer.key }] })
+    const control = await signedHello(address, bridgeIdentity(), { token: bridgeInvitation(issuer, 'alice') })
+    stops.push(() => control.socket.close())
     expect(await cli('issuer', 'remove', 'nobody')).toEqual({ code: 1, out: 'error: no issuer "nobody"' })
     expect((await cli('issuer', 'drop', 'owner')).code).toBe(64)
     expect(await cli('issuer', 'remove', 'owner')).toEqual({ code: 0, out: 'No issuers.' })
-    expect(await closed).toBe(BRIDGE_CLOSE.passInvalid.code)
+    expect(await ask({ op: 'list' })).toMatchObject({ ok: true, computers: [{ label: 'alice', source: 'token', online: true }] })
   })
 
   it('hands out the script that installs this same bridge, when it runs from its bundle', async () => {
@@ -162,29 +160,6 @@ describe.skipIf(process.platform === 'win32')('the bridge\'s admin socket', () =
     expect(await bundled.cli('install-script')).toEqual({ code: 0, out: "bash <<'ANTUMI_BRIDGE'\necho hi\nANTUMI_BRIDGE" })
     const fromSource = await admin()
     expect(await fromSource.ask({ op: 'install-script' })).toMatchObject({ ok: false, error: 'unavailable' })
-  })
-
-  it('grants a computer a pass and nodes, lists grants without their passes, and withdraws one', async () => {
-    const { ask, cli, address } = await admin()
-    const who = bridgeIdentity()
-    const control = await signedHello(address, who)
-    stops.push(() => control.socket.close())
-    await ask({ op: 'rename', target: who.id, label: 'laptop' })
-    const exp = Date.now() + 3_600_000
-    expect(await ask({ op: 'grant', target: 'nobody', pass: 'p.s', exp, nodes: [{ address: 'a.example' }] })).toMatchObject({ ok: false, error: 'not-found' })
-    expect(await ask({ op: 'grant', target: 'laptop', pass: 'p.s', exp, nodes: [{ address: 'not an address' }] })).toMatchObject({ ok: false, error: 'invalid' })
-    expect(await cli('grant', 'laptop', '--pass', 'p.s', '--exp', String(exp), '--node', 'a.example:7830', '--node', 'b.example')).toEqual({
-      code: 0, out: expect.stringMatching(new RegExp(`^Granted ${who.id} until .* UTC\\.$`))
-    })
-    await until(() => control.messages[1])
-    expect(control.messages[1]).toEqual({ type: 'grant', pass: 'p.s', exp, nodes: [{ address: 'a.example:7830' }, { address: 'b.example' }] })
-    expect(await ask({ op: 'grants' })).toEqual({ ok: true, grants: [{ id: who.id, exp, nodes: 2 }] })
-    expect((await cli('grants')).out).toMatch(new RegExp(`^ID +EXPIRES \\(UTC\\) +NODES\n${who.id} +.* +2$`))
-    expect((await cli('grant', 'laptop', '--pass', 'p.s')).code).toBe(64)
-    expect(await cli('grant', 'laptop', '--clear')).toEqual({ code: 0, out: `Withdrew the grant of ${who.id}.` })
-    await until(() => control.messages[2])
-    expect(control.messages[2]).toEqual({ type: 'grant', nodes: [] })
-    expect(await cli('grants')).toEqual({ code: 0, out: 'No grants.' })
   })
 
   it('answers each line of a connection, and says what it did not understand', async () => {

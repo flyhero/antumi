@@ -1,12 +1,16 @@
 import { create } from 'zustand'
-import { translationFor, type PluginCommand, type PluginCommandArgs, type PluginCommandResult, type PluginCommandTarget, type PluginInfo } from '@antumi/protocol'
-import { showError, useCore } from './core-store'
+import { translationFor, type PluginCommand, type PluginCommandArgs, type PluginCommandResult, type PluginCommandTarget, type PluginIcon, type PluginInfo, type PluginMenus } from '@antumi/protocol'
+import { showError } from './window-store'
 import { getLanguage, getLocale, t } from './i18n'
 import { openWebPage } from './browser-state'
 import { pluginOwnerName } from './plugin-owner-name'
+import { coreOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 export const PLUGIN_COMMANDS_FEATURE = 'plugin-commands'
 export const commandKey = (pluginId: string, command: string): string => `${pluginId}/${command}`
+// What `running` lists one by: each host runs its own.
+export const runningKey = (host: HostKey, pluginId: string, command: string): string => `${host}/${commandKey(pluginId, command)}`
 
 export function commandTitle(command: PluginCommand, language = getLanguage()): string {
   return translationFor(command.translations, language)?.title ?? command.title
@@ -34,15 +38,15 @@ export type CommandRef = { pluginId: string; command: string; title: string }
 // the built-in browser, a refusal as the usual error. A command already running is not started twice.
 // It returns what the plugin answered, for a caller that acts on more than the notice (a view's
 // action fetches the view again when it says refresh); null when nothing ran.
-export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs): Promise<PluginCommandResult | null> {
-  const key = commandKey(ref.pluginId, ref.command)
+export async function runPluginCommand(host: HostKey, ref: CommandRef, args?: PluginCommandArgs): Promise<PluginCommandResult | null> {
+  const key = runningKey(host, ref.pluginId, ref.command)
   if (usePluginCommandRuns.getState().running[key]) return null
   usePluginCommandRuns.setState((state) => ({ running: { ...state.running, [key]: ref.title }, notice: null }))
-  const plugin = pluginOwnerName(useCore.getState().plugins, ref.pluginId)
+  const plugin = pluginOwnerName(coreOf(host).getState().plugins, ref.pluginId)
   try {
     // Not through perform: it words a source failure as "can't connect", which would hide what the
     // plugin said.
-    const rpc = useCore.getState().rpc
+    const rpc = coreOf(host).getState().rpc
     if (!rpc) { showError(t('coreStore.notConnectedToAntumiCore')); return null }
     const result = await rpc.call('plugins.command', { id: ref.pluginId, command: ref.command, ...(args ? { args } : {}), locale: getLocale(), language: getLanguage() }).catch((error: unknown) => {
       showError(t('PluginCommands.failed', { plugin, title: ref.title, message: error instanceof Error ? error.message : String(error) }))
@@ -51,7 +55,7 @@ export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs
     if (!result) return null
     const outcome = commandOutcome(result, ref.title)
     usePluginCommandRuns.setState({ notice: { id: ++noticeId, text: outcome.notice } })
-    if (outcome.open) void openWebPage(outcome.open)
+    if (outcome.open) void openWebPage(host, outcome.open)
     return result
   } finally {
     usePluginCommandRuns.setState((state) => {
@@ -61,10 +65,10 @@ export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs
   }
 }
 
-export const pluginCommandsOn = (): boolean => useCore.getState().rpc?.features.includes(PLUGIN_COMMANDS_FEATURE) ?? false
+export const pluginCommandsOn = (host: HostKey): boolean => coreOf(host).getState().rpc?.features.includes(PLUGIN_COMMANDS_FEATURE) ?? false
 
-export type PluginCommandPlace = 'task' | 'conversation' | 'message' | 'file'
-export type PluginCommandGroup = { pluginId: string; plugin: string; items: { id: string; title: string }[] }
+export type PluginCommandPlace = keyof PluginMenus
+export type PluginCommandGroup = { pluginId: string; plugin: string; items: { id: string; title: string; icon?: PluginIcon }[] }
 
 // The commands enabled plugins list for a place, grouped by plugin, in the plugin's own order.
 export function menuGroups(plugins: readonly PluginInfo[] | null, place: PluginCommandPlace, supported: boolean): PluginCommandGroup[] {
@@ -73,7 +77,7 @@ export function menuGroups(plugins: readonly PluginInfo[] | null, place: PluginC
     if (!plugin.enabled || plugin.problem) return []
     const items = (plugin.menus?.[place] ?? []).flatMap((id) => {
       const command = plugin.commands?.find((each) => each.id === id)
-      return command ? [{ id, title: commandTitle(command) }] : []
+      return command ? [{ id, title: commandTitle(command), ...(command.icon ? { icon: command.icon } : {}) }] : []
     })
     return items.length > 0 ? [{ pluginId: plugin.id, plugin: pluginOwnerName(plugins, plugin.id), items }] : []
   })

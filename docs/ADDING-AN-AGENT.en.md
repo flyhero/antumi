@@ -2,7 +2,7 @@
 
 [中文](ADDING-AN-AGENT.md)
 
-This guide walks contributors through making Antumi support a new Agent (a coding CLI), step by step. Adding an Agent means changing Antumi's source code. Task sources are different: they are plugins and need no source changes, see [Task source plugins](PLUGINS.md).
+This guide walks contributors through making Antumi support a new Agent (a coding CLI), step by step. Adding an Agent means changing Antumi's source code. Task sources are different: they are plugins and need no source changes, see [Writing a plugin](PLUGIN-DEVELOPMENT.en.md).
 
 Before you start, open an issue on GitHub (Settings → External agents → Open an issue prefills the template). Say which Agent you want and how its CLI can be driven by a program, so nobody duplicates the work and the approach can be agreed first. The full reference for every registry is in [Architecture → 新增 Agent](ARCHITECTURE.md#新增-agent) (Chinese).
 
@@ -86,7 +86,7 @@ Add a one-colour icon in three places, with a comment saying where it came from 
 
 - Desktop: in `packages/desktop/src/renderer/src/components/icons.tsx`, write a `<Name>Mark` component (`fill="currentColor"`) and register it in `AGENT_MARKS`.
 - Phone: in `MARKS` in `packages/mobile/src/components/agent-mark.tsx`, add a `viewBox` and paths.
-- README: `docs/assets/agents/<id>.svg`.
+- README: put the vendor's own logo, unmodified, in `docs/assets/agents/official/`. Only when it is unreadable on a dark background or no reliable original exists, use `docs/assets/agents/<id>.svg` (one colour, dark rounded tile).
 
 By now `pnpm typecheck` should pass: the three registries are all typed `satisfies Record<AgentKind, …>`, so missing one fails to compile.
 
@@ -142,7 +142,7 @@ pnpm typecheck && pnpm test && pnpm build
 ## Step 6: docs and the PR
 
 - Create `docs/<AGENT>.md` following [Kimi Code](KIMI.md): requirements, permissions and boundaries, references and verification (which CLI version was tested, how fixtures were recorded).
-- `README.md` and `README.en.md`: add it to the icon row and the Supported Agents table, and link its doc in the Using row.
+- `README.md` and `README.en.md`: add its icon to the Supported agents section and link its doc in the Using row; add a row to the Common permission modes table in `docs/GETTING-STARTED.md` and `docs/GETTING-STARTED.en.md`.
 - `docs/ARCHITECTURE.md`: at the end of 新增 Agent, add a paragraph on anything special about it (if there is).
 - `CHANGELOG.md`: one sentence under `## 未发布` → `### 新功能` on what users can now see or do.
 - Commit messages follow [CONTRIBUTING.md](../CONTRIBUTING.md#commit-messages), e.g. `feat: add CodeBuddy as an agent`, with a body on the protocol used and how it was tested.

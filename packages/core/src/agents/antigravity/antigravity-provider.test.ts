@@ -76,7 +76,7 @@ it('maps prefixed gateway model IDs to native agy model IDs, deduplicating colli
 })
 
 it('reports unsupported endpoints rather than using a normal account', () => {
-  expect(() => antigravityProviderCommand({ ...launch, provider: { ...provider, endpoint: { wire: 'anthropic', baseUrl: 'https://example.com', anthropic: null } } })).toThrow('本机 agy 需要 Gemini API 服务商')
+  expect(() => antigravityProviderCommand({ ...launch, provider: { ...provider, endpoint: { wire: 'anthropic', baseUrl: 'https://example.com', anthropic: null } } })).toThrow('本机 agy 需要 Gemini API 模型服务商')
 })
 
 it('omits auto mode when running Antigravity on a model provider', () => {

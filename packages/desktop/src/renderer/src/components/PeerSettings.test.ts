@@ -64,6 +64,17 @@ function connection(): RpcConnection {
   return { ...client, features: ['federated-squads'], close() {}, closed: new Promise(() => {}) }
 }
 
+// A core whose peers.list answers with real records: the page asks again when the store holds
+// nothing, and what it answers must show.
+function listingConnection(records: Peer[]): RpcConnection {
+  const client = createRpcClient((frame) => {
+    const request = JSON.parse(frame) as { id: number; method: string }
+    if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: records }))
+    else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
+  })
+  return { ...client, features: ['federated-squads'], close() {}, closed: new Promise(() => {}) }
+}
+
 const peer = (overrides: Partial<Peer> = {}): Peer => ({
   id: '11111111-1111-4111-8111-111111111111',
   name: '开发机',
@@ -164,6 +175,16 @@ describe('the nodes settings page', () => {
   it('follows the store, which core-store keeps current with peers.changed', async () => {
     expect(await renderSettled()).not.toContain('已配对节点')
     useCore.setState({ peers: [peer({ name: '已配对节点', status: 'paired' })] })
+    expect(await renderSettled()).toContain('已配对节点')
+  })
+
+  it('asks for the listing again when the store still holds nothing, so a missed startup read is not an empty page', async () => {
+    // The startup listing fails silently and peers.changed only fires on a change; a pairing made
+    // before such a miss must still show once the page opens.
+    useCore.setState({
+      rpc: listingConnection([peer({ name: '已配对节点', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() })]),
+      peers: null
+    })
     expect(await renderSettled()).toContain('已配对节点')
   })
 

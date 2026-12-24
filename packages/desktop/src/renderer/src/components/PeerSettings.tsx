@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PeerTarget, type Peer } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { perform, setNodeActivityOpen, useCore } from '../core-store'
+import { loadPeers, perform, setNodeActivityOpen, useCore } from '../core-store'
 import { t } from '../i18n'
 import { agoText } from '../labels'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
@@ -22,6 +22,18 @@ export function PeerSettings() {
   const peers = useCore((s) => s.peers) ?? []
   const [adding, setAdding] = useState(false)
   const [connecting, setConnecting] = useState<string | null>(null)
+
+  // The startup listing is asked once per connection and its failure is silent; when this page
+  // opens while the store still holds nothing, ask again so a missed read does not read as
+  // "no nodes" while the pairing itself stands (the add check looks the record up directly).
+  // A change arriving while the read runs wins: it is newer than what the listing answers with.
+  useEffect(() => {
+    if (!rpc?.features.includes('federated-squads') || useCore.getState().peers !== null) return
+    let listed = false
+    const off = rpc.on('peers.changed', () => { listed = true })
+    loadPeers(rpc, () => listed)
+    return () => { off() }
+  }, [rpc])
 
   const add = async (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string; password?: string }) => {
     // The password, typed once, only installs this machine's public key on the far node — it is

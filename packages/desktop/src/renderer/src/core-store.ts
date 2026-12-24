@@ -2469,6 +2469,17 @@ function optionalStartupRead<T>(request: Promise<T>): Promise<T | undefined> {
   return startupDeadline(request).catch(() => undefined)
 }
 
+// The node records, asked once per connection at startup. That one read is silent when it misses
+// (a restart window, a slow core), and peers.changed only fires on a change, so a lost listing
+// would otherwise hold null until some record happens to move — reading as an empty node list.
+// A page that opens to nothing held asks again through this.
+export function loadPeers(rpc: RpcConnection, superseded?: () => boolean): void {
+  void optionalStartupRead(rpc.call('peers.list', {})).then((list) => {
+    if (!list) return
+    useCore.setState((s) => s.rpc === rpc && !(superseded?.() ?? false) ? { peers: list } : s)
+  })
+}
+
 const readingAgentProfiles = new WeakSet<RpcConnection>()
 
 export async function loadAgentProfiles(rpc: RpcConnection): Promise<boolean> {
@@ -2903,10 +2914,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           // the listing asked for earlier does not have.
           let peersListed = false
           rpc.on('peers.changed', ({ peers }) => { peersListed = true; useCore.setState({ peers }) })
-          void optionalStartupRead(rpc.call('peers.list', {})).then((list) => {
-            if (!list) return
-            useCore.setState((s) => s.rpc === rpc && !peersListed ? { peers: list } : s)
-          })
+          loadPeers(rpc, () => peersListed)
           const workChanges = new Map<string, RemoteWork | null>()
           const auditChanges = new Map<string, PeerAuditEvent | null>()
           rpc.on('remoteWorks.changed', ({ work }) => {

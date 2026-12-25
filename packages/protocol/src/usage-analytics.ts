@@ -88,9 +88,11 @@ export function forecastUsage(usage: AgentUsage, window: z.infer<typeof UsageWin
   return { ...base, basis, percentPerHour: rate * 3600_000, runsOutAt, beforeReset: runsOutAt < resetAt }
 }
 
+export const DEFAULT_EXPIRING_RESET_HOURS = 24
 export const UsageAutomationPolicy = z.object({
   agent: AgentKind, account: z.string(), daily: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).max(12),
-  timeZone: UsageFilter.shape.timeZone, afterReset: z.boolean(), weekReset: z.boolean(), expiringReset: z.boolean()
+  timeZone: UsageFilter.shape.timeZone, afterReset: z.boolean(), weekReset: z.boolean(), expiringReset: z.boolean(),
+  expiringResetHours: z.number().min(0.1).multipleOf(0.1).optional()
 })
 export type UsageAutomationPolicy = z.infer<typeof UsageAutomationPolicy>
 export const UsageAutomationEntry = z.object({

@@ -83,7 +83,7 @@ export function modelMeta(model: Pick<ChatModel, 'contextWindow' | 'costRate'>):
 // A choice in the composer's toolbar: its value as a small button as wide as its words, and a menu
 // above it. A native select is as wide as its longest option, which left most values far from their
 // arrow.
-export function PickerShell({ id, kind, label, spoken, tone, flash = false, disabled, title, align, placement = 'above', size, iconOnly = false, lead, trail, menuWidth, value, onClose, children }: {
+export function PickerShell({ id, kind, label, spoken, tone, flash = false, disabled, title, align, placement = 'above', size, iconOnly = false, lead, trail, menuWidth, value, onOpen, onClose, children }: {
   id?: string
   // What the picker sets, for a style of its own: 'route' names several things and takes more room.
   kind?: string
@@ -110,6 +110,8 @@ export function PickerShell({ id, kind, label, spoken, tone, flash = false, disa
   // A field's menu is as wide as the field, or this when it needs more room, as one with columns.
   menuWidth?: number
   value: ReactNode
+  // Fires when the menu is about to open, so a caller can re-read data the list is drawn from.
+  onOpen?: () => void
   onClose?: () => void
   children: (close: () => void) => ReactNode
 }) {
@@ -143,6 +145,7 @@ export function PickerShell({ id, kind, label, spoken, tone, flash = false, disa
   const open = () => {
     const box = button.current?.getBoundingClientRect()
     if (box) setAt({ x: align === 'end' ? box.right : box.left, y: placement === 'above' ? box.top : box.bottom + 4 })
+    onOpen?.()
   }
   return (
     <>
@@ -218,7 +221,7 @@ export function PickerItem({ option, checked, onSelect, onAction, checkAtStart =
 }
 
 // One setting: its options listed with what each means, the current one checked.
-export function ChatPicker({ id, label, value, placeholder, options, onChange, disabled = false, title, tone, align = 'start', placement, size, iconOnly = false, lead, buttonIcon, search, checkAtStart = false, footer }: {
+export function ChatPicker({ id, label, value, placeholder, options, onChange, disabled = false, title, tone, align = 'start', placement, size, iconOnly = false, lead, buttonIcon, search, checkAtStart = false, footer, onOpen }: {
   id?: string
   lead?: ReactNode
   label: string
@@ -242,13 +245,15 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
   checkAtStart?: boolean
   // What else the menu offers below the choices, as a folder picker beside recent projects.
   footer?: (close: () => void) => ReactNode
+  // Fires when the menu is about to open, so a caller can re-read data the list is drawn from.
+  onOpen?: () => void
 }) {
   const picked = options.find((option) => option.value === value)
   const current = picked?.label ?? placeholder
   const icon = buttonIcon ?? picked?.icon
   const shown = iconOnly ? picked?.icon : buttonIcon ? <span className="chat-picker-button-icon-value"><span aria-hidden="true">{buttonIcon}</span><span>{current}</span></span> : icon ? <><span className="chat-picker-icon" aria-hidden="true">{icon}</span>{current}</> : current
   return (
-    <PickerShell id={id} label={label} spoken={labelValue(label, current)} tone={tone} disabled={disabled} title={title} align={align} placement={placement} size={size} iconOnly={iconOnly} lead={lead} value={shown}>
+    <PickerShell id={id} label={label} spoken={labelValue(label, current)} tone={tone} disabled={disabled} title={title} align={align} placement={placement} size={size} iconOnly={iconOnly} lead={lead} value={shown} onOpen={onOpen}>
       {(close) => (
         <>
           {!search && <div className="chat-picker-heading">{label}</div>}

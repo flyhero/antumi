@@ -151,24 +151,29 @@ function useRemoteEditPermissions(): RemoteConfigPermission[] {
 // FR-03/HC-02: the project paths a paired node declares via `projects.list`, used to pick the
 // remote member's `repoPath` instead of sending the initiator's own checkout path. A cold dial
 // (fresh SSH + bridge) is slow and can fail once, so a miss is retried before it is called final.
-function usePeerProjects(peerId: string | null): { paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed'; retry(): void } {
+function usePeerProjects(peerId: string | null): { paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed'; retry(): void; refresh(): void } {
   const rpc = useCore((state) => state.rpc)
   const [result, setResult] = useState<{ paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed' }>({ paths: [], state: 'idle' })
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads') || !peerId) { setResult({ paths: [], state: 'idle' }); return }
     let live = true
-    setResult({ paths: [], state: 'loading' })
+    // A refresh (dropdown opened again) keeps the last list on screen while re-reading, so an open
+    // dropdown never blanks; only a first load or a node change shows the loading state.
+    setResult((current) => current.state === 'ready' ? current : { paths: [], state: 'loading' })
+    // A refresh keeps a stale list rather than blanking when the node cannot be reached either.
+    const fail = () => setResult((current) => current.state === 'ready' ? { ...current, state: 'failed' } : { paths: [], state: 'failed' })
     void perform<string[]>(async (rpc) => {
       for (let attempt = 0; attempt < 3; attempt++) {
         try { return await rpc.call('peers.projects', { peerId }) } catch { if (attempt === 2 || !live) throw new Error('peer projects unreachable') ; await new Promise((done) => setTimeout(done, 1500)) }
       }
       throw new Error('peer projects unreachable')
-    }, () => {}).then((next) => { if (live) setResult(next ? { paths: next, state: 'ready' } : { paths: [], state: 'failed' }) })
-      .catch(() => { if (live) setResult({ paths: [], state: 'failed' }) })
+    }, () => {}).then((next) => { if (live) { if (next) setResult({ paths: next, state: 'ready' }); else fail() } })
+      .catch(() => { if (live) fail() })
     return () => { live = false }
   }, [rpc, peerId, attempt])
-  return { ...result, retry: () => setAttempt((value) => value + 1) }
+  const bump = () => setAttempt((value) => value + 1)
+  return { ...result, retry: bump, refresh: bump }
 }
 
 // FR-03: the agent CLIs a paired node runs, asked over `peers.environment` while a member is bound
@@ -637,7 +642,7 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
                 {prepareError && <p className="modal-error" role="alert">{prepareError}</p>}
                 <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: editingCustomRepo
                   ? <input className="input" value={member.repoPath ?? ''} maxLength={2000} placeholder={t('Squads.remoteRepoCustomPlaceholder')} disabled={agentConfigReadOnly} onChange={(event) => onChange({ ...member, repoPath: event.target.value || null })} />
-                  : <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"
+                  : <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below" onOpen={remoteProjects.refresh}
                     search={remoteProjects.paths.length > 3 ? { label: t('Squads.remoteRepoSearch'), empty: t('Squads.remoteRepoNoMatch') } : undefined}
                     options={[
                       { value: '', label: remoteProjects.state === 'loading' ? t('Squads.remoteRepoLoading') : t('Squads.remoteRepoAuto') },

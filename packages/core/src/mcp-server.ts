@@ -11,6 +11,7 @@ import { todoToolsOverCore } from './mcp-todo-tools'
 import { conversationMemory, memoryToolsOverCore } from './mcp-memory-tools'
 import { sourceToolsOverCore } from './mcp-source-tools'
 import { pullRequestToolsOverCore } from './mcp-pull-request-tools'
+import { deviceToolsOverCore } from './mcp-device-tools'
 import { managementToolsOverCore } from './mcp-management-tools'
 import { askOwnsProcess, processGate } from './mcp-process-gate'
 import { compactSchema } from './mcp-schema'
@@ -120,6 +121,8 @@ export type McpTools = {
   pullRequests?: ReturnType<typeof pullRequestToolsOverCore>
   // The issue summary, there when the conversation came from an issue that can be written back to.
   source?: ReturnType<typeof sourceToolsOverCore>
+  // This computer's phone emulators, there where the user turned both them and their tools on.
+  devices?: ReturnType<typeof deviceToolsOverCore>
   // Before each call: why no tool may be called at all, or null (see processGate).
   gate?: () => Promise<string | null>
 }
@@ -178,7 +181,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, work, tasks, askCaller, teams, management, stepProgress, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, work, tasks, askCaller, teams, management, stepProgress, todo, memory, pullRequests, source, devices, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       // The directory goes in the description: not every host shows a server's instructions.
@@ -226,6 +229,7 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
     }
   }
   if (bookmarks) entries.push(...bookmarks)
+  if (devices) entries.push(...devices.filter((entry) => !planOnly || entry.spec.annotations.readOnlyHint))
   if (images && !planOnly) entries.push(...images)
   if (videos && !planOnly) entries.push(...videos)
   if (terminal) {
@@ -433,6 +437,10 @@ export async function serveMcp(home: string | undefined, conversationId?: string
   const previewDirectory = conversationId && scope?.features.includes('scoped-agent-previews')
     ? await withCore((rpc) => rpc.call('previews.directory', { conversationId }))
     : null
+  // Asked only where the tools are on: asking is what starts core's device process.
+  const emulators = conversationId && !off.includes('devices') && scope?.features.includes('devices')
+    ? await withCore((rpc) => rpc.call('devices.status', {})).then((status) => status.enabled, () => false)
+    : false
   // Managing Antumi goes by kind (saved agents, teams, routines…); with every kind off, core is not even asked.
   const managementOff = managementToolsOff(off)
   const manages = MANAGEMENT_TOOL_GROUPS.some((group) => !off.includes(group))
@@ -454,6 +462,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(conversationId ? {
       // Bookmarks are addresses for the browser, so they go with it.
       ...(off.includes('browser') ? {} : { browser: browserToolsOverCore(withCore, conversationId, attachments), bookmarks: bookmarkToolsOverCore(withCore) }),
+      ...(emulators ? { devices: deviceToolsOverCore(withCore, conversationId) } : {}),
       ...(drawsWithWorkbuddy(scope) ? { images: imageToolsOverCore(withCore, conversationId, attachments) } : {}),
       ...(filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),
       ...(off.includes('terminal') ? {} : { terminal: terminalToolsOverCore(withCore, conversationId) }),

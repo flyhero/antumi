@@ -5,6 +5,8 @@ import type { PluginOrigins } from './plugin-origins'
 import { pluginPageEventMethods } from './plugin-page-events'
 import type { PluginCheckins } from './plugin-checkins'
 import type { PluginBeforeTool } from './plugin-before-tool'
+import type { MessageAdditions } from './message-additions'
+import type { PluginMemory } from './plugin-memory'
 import type { PluginPromptContext } from './plugin-prompt-context'
 import type { PluginQuotas } from './plugin-quotas'
 import type { PluginService } from './plugin-service'
@@ -28,6 +30,10 @@ export type PluginRpcParts = {
   pages?: Pick<PluginEvents, 'subscribePage' | 'unsubscribePage' | 'dropClient'>
   // Context plugins add to a message a person sends (feature plugin-prompt-context).
   promptContext?: Pick<PluginPromptContext, 'prepare'>
+  // The plugin that is the memory store (feature plugin-memory).
+  memory?: Pick<PluginMemory, 'recall' | 'said' | 'active' | 'servesOthers'>
+  // What both put after a message, in one line per conversation with what services send agents.
+  additions?: MessageAdditions
   // Plugins asked before an agent acts (feature plugin-before-tool), which ConversationService does.
   beforeTool?: PluginBeforeTool
   // The tools plugins give agents (feature plugin-tools).
@@ -38,7 +44,7 @@ export type PluginRpcMethod = Extract<keyof RpcHandlers, `plugins.${string}` | `
 
 // Whether hello offers a plugin feature; true for every feature that is not one.
 export function pluginFeatureReady(feature: string, plugins: PluginService | undefined, parts: PluginRpcParts | undefined): boolean {
-  return (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages', 'plugin-packs', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect', 'plugin-state', 'plugin-all-off', 'plugin-runs'].includes(feature) || Boolean(plugins)) &&
+  return (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages', 'plugin-packs', 'plugin-file-viewers', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect', 'plugin-state', 'plugin-all-off', 'plugin-runs'].includes(feature) || Boolean(plugins)) &&
     (!['plugin-host', 'plugin-settings', 'plugin-events', 'plugin-commands', 'plugin-views', 'plugin-chat-cards'].includes(feature) || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-page-events' || Boolean(plugins?.hostReady() && parts?.pages)) &&
     (feature !== 'plugin-badges' || Boolean(plugins?.hostReady() && parts?.badges)) &&
@@ -47,6 +53,7 @@ export function pluginFeatureReady(feature: string, plugins: PluginService | und
     (feature !== 'plugin-mentions' || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-tools' || Boolean(plugins?.hostReady() && parts?.tools)) &&
     (feature !== 'plugin-before-tool' || Boolean(plugins?.hostReady() && parts?.beforeTool)) &&
+    (feature !== 'plugin-memory' || Boolean(plugins?.hostReady() && parts?.memory)) &&
     (feature !== 'plugin-prompt-context' || Boolean(plugins?.hostReady() && parts?.promptContext))
 }
 
@@ -75,21 +82,29 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.recommended': () => pluginService().recommended(),
     'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
     'plugins.market': ({ refresh }) => pluginService().market(refresh),
-    'plugins.installMarket': ({ id, acceptAccess, approval }) => pluginService().installMarket(id, acceptAccess, approval),
-    'plugins.list': (_params, connection) => pluginService().list().map((info) => pluginInfoFor(connection, info)),
+    'plugins.installMarket': ({ id, acceptAccess, approval, keptData }) => pluginService().installMarket(id, acceptAccess, approval, keptData),
+    'plugins.list': ({ language }, connection) => {
+      const listed = pluginService().list()
+      pluginService().rememberLanguage(language)
+      return listed.map((info) => pluginInfoFor(connection, info))
+    },
     'plugins.state': () => pluginService().state(),
     'plugins.runs': ({ id }) => pluginService().runs(id),
     'plugins.setAllOff': ({ off }) => pluginService().setAllOff(off),
     'plugins.checkUpdates': async ({ refresh }, connection) => (await pluginService().checkUpdates(refresh)).map((info) => pluginInfoFor(connection, info)),
-    'plugins.install': ({ source, acceptAccess, approval }) => pluginService().install(source, acceptAccess, approval),
+    'plugins.install': ({ source, acceptAccess, approval, keptData }) => pluginService().install(source, acceptAccess, approval, keptData),
     'plugins.inspect': ({ source }) => pluginService().inspect(source),
     'plugins.githubPackages': ({ repository }) => pluginService().githubPackages(repository),
     'plugins.update': ({ id, acceptAccess, approval }) => pluginService().update(id, acceptAccess, approval),
-    'plugins.setEnabled': async ({ id, enabled }, connection) => pluginInfoFor(connection, await pluginService().setEnabled(id, enabled)),
-    'plugins.installDev': ({ path }) => pluginService().installDev(path),
+    'plugins.setEnabled': async ({ id, enabled }, connection) => {
+      const { turnedOff, ...info } = await pluginService().setEnabled(id, enabled)
+      return { ...pluginInfoFor(connection, info), ...(turnedOff ? { turnedOff } : {}) }
+    },
+    'plugins.installDev': ({ path, keptData }) => pluginService().installDev(path, keptData),
     'plugins.inspectDev': ({ path }) => pluginService().inspectDev(path),
     'plugins.resumeEvents': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeEvents(id)),
     'plugins.resumePromptContext': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumePromptContext(id)),
+    'plugins.resumeMemory': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeMemory(id)),
     'plugins.resumeBeforeTool': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeBeforeTool(id)),
     'plugins.reloadDev': ({ id }) => pluginService().reloadDev(id),
     'plugins.inspectVersion': ({ id, version }) => pluginService().inspectVersion(id, version),

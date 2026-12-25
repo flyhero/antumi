@@ -1,6 +1,7 @@
 import { projectColor, projectColorKey, type ProjectColor } from './project-colors'
+import type { HostKey } from '../../shared/backend-location'
 import { projectFolderName } from './project-names'
-import { setPreference, usePreferences, type ProjectMark } from './preferences'
+import { type ProjectMark, setHostPreference, useHostPreferences } from './host-preferences'
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const VOWEL = /[AEIOUY]/
@@ -32,8 +33,8 @@ export function suggestProjectMonogram(name: string, taken: ReadonlySet<string> 
 
 // Letters are handed out once and kept, oldest project first, so a project added later never
 // relabels the ones the user already knows. Renaming one redraws its letters.
-export function assignProjectMarks(paths: readonly string[]): void {
-  const { projectMarks, projectNames } = usePreferences.getState()
+export function assignProjectMarks(host: HostKey, paths: readonly string[]): void {
+  const { projectMarks, projectNames } = useHostPreferences.of(host).getState()
   const next: Record<string, ProjectMark> = { ...projectMarks }
   let changed = false
   for (const path of paths) {
@@ -46,14 +47,14 @@ export function assignProjectMarks(paths: readonly string[]): void {
     next[key] = { name, text: suggestProjectMonogram(name, taken) }
     changed = true
   }
-  if (changed) setPreference('projectMarks', next)
+  if (changed) setHostPreference(host, 'projectMarks', next)
 }
 
 // The colour is the one phones show too: the user's pick, else the project's default.
 export function useProjectMark(path: string): { text: string; color: ProjectColor } {
   const key = projectColorKey(path)
-  const mark = usePreferences((state) => state.projectMarks[key])
-  const color = usePreferences((state) => projectColor(path, state.projectColors))
-  const name = usePreferences((state) => state.projectNames[key] ?? projectFolderName(path))
+  const mark = useHostPreferences((state) => state.projectMarks[key])
+  const color = useHostPreferences((state) => projectColor(path, state.projectColors))
+  const name = useHostPreferences((state) => state.projectNames[key] ?? projectFolderName(path))
   return { text: mark?.text ?? suggestProjectMonogram(name), color }
 }

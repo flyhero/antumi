@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { MAX_AGENT_GROUP_NAME, agentGroupNameTaken } from '@antumi/protocol'
 import { MAX_BATCH_FILES, existingNameSet, filterRows, isExistingName, runLimited, type BatchRow } from '../agent-markdown-batch'
-import { perform, useAgentGroupsSupported, useCore } from '../core-store'
+import { useAgentGroupsSupported, useCore, useHostKey, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { saveAgentGroup } from './AgentGroups'
+import { coreOf } from '../hosts'
+import { useHostPlace } from '../host-place'
 
 export type BatchImportResult = { count: number; groupId: string | null }
 
@@ -27,6 +29,9 @@ export function AgentMarkdownBatch({ source, onBack, onFinished, onClose }: {
   onFinished: (result: BatchImportResult) => void
   onClose: () => void
 }) {
+  const at = useHostPlace()
+  const host = useHostKey()
+  const perform = usePerform()
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
   const groupsSupported = useAgentGroupsSupported()
@@ -62,7 +67,7 @@ export function AgentMarkdownBatch({ source, onBack, onFinished, onClose }: {
     const name = (source.groupName ?? '').slice(0, MAX_AGENT_GROUP_NAME)
     const same = agentGroupNameTaken(groups, name) ? groups.find((each) => each.name.trim().toLowerCase() === name.toLowerCase()) : undefined
     if (same) return { ok: true, id: same.id }
-    const made = await saveAgentGroup(name)
+    const made = await saveAgentGroup(host, name)
     return { ok: made !== null, id: made?.id ?? null }
   }
 
@@ -83,7 +88,7 @@ export function AgentMarkdownBatch({ source, onBack, onFinished, onClose }: {
       )
       if (profile) {
         done.push(row.id)
-        useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [profile.id]: profile } }))
+        coreOf(host).setState((state) => ({ agentProfiles: { ...state.agentProfiles, [profile.id]: profile } }))
       } else {
         failed.push({ id: row.id, name: row.name, reason })
       }
@@ -115,7 +120,7 @@ export function AgentMarkdownBatch({ source, onBack, onFinished, onClose }: {
                 {isExistingName(existing, row.name) && <span className="squad-card-member">{t('AgentMarkdown.batchExists')}</span>}
               </span>
               {row.description && <span className="agent-batch-description muted">{row.description}</span>}
-              {row.skippedResources && <span className="agent-batch-note muted">{t('AgentMarkdown.batchSkippedResources')}</span>}
+              {row.skippedResources && <span className="agent-batch-note muted">{t('AgentMarkdown.batchSkippedResources', at)}</span>}
             </span>
           </label>
         </li>)}</ul>}

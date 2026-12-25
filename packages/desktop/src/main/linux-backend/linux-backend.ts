@@ -6,6 +6,7 @@ import type { RemotePlatform } from './bundled-archive'
 import type { LinuxResult, LinuxTarget } from './linux-target'
 import { findLinuxExecutable, loginEnvironment } from './login-environment'
 import { ensureManagedNode, MANAGED_NODE, type FetchNode } from './managed-node'
+import { throwIfStopped } from './stoppable-target'
 
 // Daemon and core running on another Linux machine, for this app to be their client
 // (docs/WSL.md 安装和启动, docs/REMOTE.md): the Node it must have, the backend's files put there,
@@ -115,6 +116,8 @@ export type FindNodeOptions = {
   platform?: RemotePlatform
   // This app's way to that Node when the machine cannot download it.
   fetchNode?: FetchNode | null
+  // Aborted once the machine is let go of; the target itself begins nothing more then.
+  stop?: AbortSignal
   report?: (stage: 'managed-node' | 'local-node' | 'send-node') => void
 }
 
@@ -130,7 +133,12 @@ export async function findLinuxBackendPlace(target: LinuxTarget, folder: string,
   const place = (found: string) => ({ ok: true as const, place: { node: found, dir: `${login.home}/.antumi/backend/${folder}`, home: login.home, path: login.path } })
   if (node.status === 'found' && version !== null && nodeIsNewEnough(version)) return place(node.path)
   if (options.platform) {
-    const managed = await ensureManagedNode(target, login.home, options.platform, options.fetchNode ?? null, options.report)
+    const { fetchNode } = options
+    const fetch: FetchNode | null = fetchNode ? async (platform) => {
+      throwIfStopped(options.stop)
+      return fetchNode(platform)
+    } : null
+    const managed = await ensureManagedNode(target, login.home, options.platform, fetch, options.report)
     return managed.ok ? place(managed.node) : problem({ kind: 'node-download', detail: managed.detail })
   }
   return problem(node.status === 'found' ? { kind: 'node-old', version: version ?? '', path: node.path } : { kind: 'node-missing' })

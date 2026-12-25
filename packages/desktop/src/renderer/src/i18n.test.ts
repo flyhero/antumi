@@ -1,5 +1,4 @@
 import { createElement, isValidElement, type ReactNode } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageFormatter } from '../../shared/message-format'
 import { addCatalog, contentText, getLanguage, getLocale, languageReady, localized, messageSearchText, setLanguage, setLocale, t, tr, useLocale } from './i18n'
@@ -7,6 +6,7 @@ import { STATUS_LABEL, chatDayAndTime, dayWithWeekday, reasonText } from './labe
 import { compact, finePercent } from './stat-format'
 import { mentionedMembers } from './discussions'
 import { ROUTINE_TEMPLATES } from './routine-templates'
+import { renderToStaticMarkup } from './test-host'
 
 afterEach(() => setLocale('zh-CN'))
 // A few Portuguese strings that do not ship, so the tests never depend on a real translation.

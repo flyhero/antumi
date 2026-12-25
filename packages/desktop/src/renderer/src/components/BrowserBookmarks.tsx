@@ -1,9 +1,9 @@
 import { t } from '../i18n'
 import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { matchBookmarks, type Bookmark, type BookmarkFields, type BrowserTab } from '@antumi/protocol'
-import { addBookmark, deleteBookmark, importBookmarks, perform, useBookmarksSupported, useCore } from '../core-store'
+import { addBookmark, deleteBookmark, importBookmarks, useBookmarksSupported, useCore, useHostKey, usePerform } from '../core-store'
 import { bookmarkSources, canImportBookmarks, pickBookmarksFile, readBookmarks, type BookmarkSource } from '../desktop-bridge'
-import { focusBrowserTab } from '../browser-state'
+import { openUserBrowserTab } from '../browser-state'
 import { hasPrimaryModifier } from '../shortcut-keys'
 import { BookmarkIcon, DownloadIcon, StarIcon } from './icons'
 import { Popover } from './Popover'
@@ -21,6 +21,7 @@ function hostOf(url: string): string {
 
 // The star in the address bar: fills when the page is kept, and a click keeps or lets it go.
 export function BookmarkStar({ tab }: { tab: BrowserTab }) {
+  const host = useHostKey()
   const supported = useBookmarksSupported()
   const kept = useCore((s) => s.bookmarks.find((bookmark) => bookmark.url === tab.url))
   if (!supported || !/^https?:\/\//i.test(tab.url)) return null
@@ -33,7 +34,7 @@ export function BookmarkStar({ tab }: { tab: BrowserTab }) {
       aria-pressed={Boolean(kept)}
       aria-label={label}
       data-tooltip={label}
-      onClick={() => (kept ? deleteBookmark(kept.id) : addBookmark({ title: tab.title, url: tab.url, folder: null }))}
+      onClick={() => (kept ? deleteBookmark(host, kept.id) : addBookmark(host, { title: tab.title, url: tab.url, folder: null }))}
     >
       <StarIcon />
     </button>
@@ -53,6 +54,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 function BookmarkRow({ bookmark, onOpen }: { bookmark: Bookmark; onOpen: (event: MouseEvent) => void }) {
+  const host = useHostKey()
   const title = bookmark.title || hostOf(bookmark.url)
   return (
     <li className="menu-row browser-bookmark-row">
@@ -62,7 +64,7 @@ function BookmarkRow({ bookmark, onOpen }: { bookmark: Bookmark; onOpen: (event:
           <span className="browser-bookmark-where">{bookmark.folder ? `${bookmark.folder} · ${hostOf(bookmark.url)}` : hostOf(bookmark.url)}</span>
         </span>
       </button>
-      <button type="button" className="icon-button" aria-label={t('BrowserBookmarks.deleteBookmark', { title })} title={t('BrowserBookmarks.deleteBookmark', { title })} onClick={() => deleteBookmark(bookmark.id)}>
+      <button type="button" className="icon-button" aria-label={t('BrowserBookmarks.deleteBookmark', { title })} title={t('BrowserBookmarks.deleteBookmark', { title })} onClick={() => deleteBookmark(host, bookmark.id)}>
         ×
       </button>
     </li>
@@ -73,6 +75,7 @@ type Imported = { added: number; skipped: number } | { error: string }
 
 // Other browsers' bookmarks on this machine, and an exported page, brought in at a click.
 function ImportView({ onBack }: { onBack: () => void }) {
+  const host = useHostKey()
   const [sources, setSources] = useState<BookmarkSource[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Imported | null>(null)
@@ -85,7 +88,7 @@ function ImportView({ onBack }: { onBack: () => void }) {
     try {
       const found = await read()
       if (found === null) return
-      const result = await importBookmarks(found)
+      const result = await importBookmarks(host, found)
       if (result) setOutcome(result)
     } catch {
       setOutcome({ error: t('BrowserBookmarks.couldNotReadBookmarks') })
@@ -125,7 +128,9 @@ function ImportView({ onBack }: { onBack: () => void }) {
   )
 }
 
-function BookmarksMenu({ tab, onClose }: { tab: BrowserTab; onClose: () => void }) {
+function BookmarksMenu({ tab, scope, onClose }: { tab: BrowserTab; scope: string; onClose: () => void }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const bookmarks = useCore((s) => s.bookmarks)
   const [query, setQuery] = useState('')
   const [importing, setImporting] = useState(() => bookmarks.length === 0 && canImportBookmarks())
@@ -138,8 +143,7 @@ function BookmarksMenu({ tab, onClose }: { tab: BrowserTab; onClose: () => void 
       void perform((rpc) => rpc.call('browser.userNavigate', { tabId: tab.id, to: { url: bookmark.url } }))
       return
     }
-    const opened = await perform((rpc) => rpc.call('browser.newTab', { url: bookmark.url }))
-    if (opened) focusBrowserTab(opened.id)
+    await openUserBrowserTab(host, scope, bookmark.url)
   }
 
   return (
@@ -187,7 +191,7 @@ function BookmarksMenu({ tab, onClose }: { tab: BrowserTab; onClose: () => void 
 }
 
 // The address bar's bookmarks: the list to open from, and the import.
-export function BookmarksButton({ tab }: { tab: BrowserTab }) {
+export function BookmarksButton({ tab, scope }: { tab: BrowserTab; scope: string }) {
   const supported = useBookmarksSupported()
   const [open, setOpen] = useState(false)
   if (!supported) return null
@@ -204,7 +208,7 @@ export function BookmarksButton({ tab }: { tab: BrowserTab }) {
       >
         <BookmarkIcon />
       </button>
-      {open && <BookmarksMenu tab={tab} onClose={() => setOpen(false)} />}
+      {open && <BookmarksMenu tab={tab} scope={scope} onClose={() => setOpen(false)} />}
     </span>
   )
 }

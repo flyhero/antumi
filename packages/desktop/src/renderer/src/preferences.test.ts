@@ -21,30 +21,12 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('preserves the pinned agents and their order after restarting', async () => {
-  const ids = ['22222222-2222-4222-8222-222222222222', '11111111-1111-4111-8111-111111111111']
-  const { setPreference } = await import('./preferences')
-  setPreference('pinnedAgentIds', ids)
-  vi.resetModules()
-  const { usePreferences } = await import('./preferences')
-  expect(usePreferences.getState().pinnedAgentIds).toEqual(ids)
-})
-
 it('remembers the release already introduced after restarting', async () => {
   const { setPreference } = await import('./preferences')
   setPreference('releaseNotesVersion', '0.22.0-beta.3')
   vi.resetModules()
   const { usePreferences } = await import('./preferences')
   expect(usePreferences.getState().releaseNotesVersion).toBe('0.22.0-beta.3')
-})
-
-it('remembers ignored Agent releases by backend after restarting', async () => {
-  const ignored = { local: { codex: '0.173.0' }, 'ssh:dev@box': { pi: '1.7.0' } }
-  const { setPreference } = await import('./preferences')
-  setPreference('ignoredAgentUpdates', ignored)
-  vi.resetModules()
-  const { usePreferences } = await import('./preferences')
-  expect(usePreferences.getState().ignoredAgentUpdates).toEqual(ignored)
 })
 
 it('remembers monthly conversation grouping after restarting', async () => {
@@ -64,32 +46,6 @@ it('defaults browserCaptureStyles to false and remembers opting in after restart
   vi.resetModules()
   const { usePreferences: reloaded } = await import('./preferences')
   expect(reloaded.getState().browserCaptureStyles).toBe(true)
-})
-
-it('remembers a provider per agent, including native configuration and unavailable provider IDs', async () => {
-  storage.set('antumi.preferences', JSON.stringify({ defaultProviders: { claude: 'gateway-123', codex: null } }))
-  const { usePreferences, setPreference } = await import('./preferences')
-  expect(usePreferences.getState().defaultProviders).toEqual({ claude: 'gateway-123', codex: null })
-  setPreference('defaultProviders', { claude: 'another-gateway', codex: null })
-  expect(JSON.parse(storage.get('antumi.preferences') ?? '{}').defaultProviders).toEqual({ claude: 'another-gateway', codex: null })
-})
-
-describe('project color preferences', () => {
-  it('persists color choices and loads them after a restart', async () => {
-    const { setPreference } = await import('./preferences')
-    setPreference('projectColors', { '/projects/antumi': 'purple' })
-    expect(JSON.parse(storage.get('antumi.preferences') ?? '{}').projectColors).toEqual({ '/projects/antumi': 'purple' })
-    vi.resetModules()
-    const { usePreferences } = await import('./preferences')
-    expect(usePreferences.getState().projectColors).toEqual({ '/projects/antumi': 'purple' })
-  })
-
-  it('defaults old preferences and discards invalid colors without losing the theme', async () => {
-    storage.set('antumi.preferences', JSON.stringify({ theme: 'dark', projectColors: { '/projects/app': 'invalid' } }))
-    const { usePreferences } = await import('./preferences')
-    expect(usePreferences.getState().projectColors).toEqual({})
-    expect(usePreferences.getState().theme).toBe('dark')
-  })
 })
 
 describe('island preference defaults', () => {
@@ -289,7 +245,7 @@ describe('backdrop preferences', () => {
   })
   it('retains the existing migrations alongside backdrop migration', async () => {
     const { parsePreferences } = await import('./preferences')
-    expect(parsePreferences({ backdrop: 'funky-fresh', translateModels: { codex: 'small' }, requestPopup: false, sidebarDiscussions: false, showArchivedDiscussions: true, sidebarHidden: true, sidebarWidth: 400 })).toMatchObject({ backdropMode: 'preset', backdropPreset: 'funky-fresh', quickModels: { codex: 'small' }, island: 'off', conversationKinds: 'conversations', showArchivedConversations: true, sidebarMenuCollapsed: true, conversationListWidth: 344 })
+    expect(parsePreferences({ backdrop: 'funky-fresh', requestPopup: false, sidebarDiscussions: false, showArchivedDiscussions: true, sidebarHidden: true, sidebarWidth: 400 })).toMatchObject({ backdropMode: 'preset', backdropPreset: 'funky-fresh', island: 'off', conversationKinds: 'conversations', showArchivedConversations: true, sidebarMenuCollapsed: true, conversationListWidth: 344 })
   })
 })
 

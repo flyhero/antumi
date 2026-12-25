@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { ChannelRequest, ChannelToolCall } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { usePerform } from '../core-store'
+import { useWindow } from '../window-store'
 import { t } from '../i18n'
 import { channelProblemText, reasonText } from '../labels'
 
 type Detail = { answer: string; reads: ChannelToolCall[] }
 
 export function ChannelRequestDetail({ request }: { request: ChannelRequest }) {
+  const perform = usePerform()
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -22,10 +24,10 @@ export function ChannelRequestDetail({ request }: { request: ChannelRequest }) {
     }).then((loaded) => {
       if (!live) return
       if (loaded) setDetail(loaded)
-      else setError(useCore.getState().error ?? t('AgentChannels.detailLoadFailed'))
+      else setError(useWindow.getState().error ?? t('AgentChannels.detailLoadFailed'))
     })
     return () => { live = false }
-  }, [request.id, request.conversationId, request.state])
+  }, [request.id, request.conversationId, request.state, perform])
   return <ChannelRequestDetailContent request={request} detail={detail} error={error} />
 }
 

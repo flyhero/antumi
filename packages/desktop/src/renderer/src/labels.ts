@@ -1,3 +1,4 @@
+import { HERE, type HostPlace } from './host-place'
 import { getLanguage, getLocale, localized, t } from './i18n'
 import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type ChannelProfileBlocker, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestHostKind, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
 import { labelValue, parenthesized } from './text-punctuation'
@@ -87,10 +88,9 @@ export function pullRequestProblemText(problem: PullRequestProblem, host?: PullR
   return problem.code === 'forbidden' || problem.code === 'request-failed' ? `${text}${parenthesized(problem.message)}` : text
 }
 
-const PULL_REQUEST_BLOCKER_TEXT: Record<Exclude<PullRequestBlocker, 'base-missing'>, string> = localized(() => ({
+const PULL_REQUEST_BLOCKER_TEXT: Record<Exclude<PullRequestBlocker, 'base-missing' | 'auth'>, string> = localized(() => ({
   'not-github': t('PullRequest.blocker.notGithub'),
   'detached-head': t('PullRequest.blocker.detachedHead'),
-  auth: t('PullRequest.blocker.auth'),
   'head-is-default': t('PullRequest.blocker.headIsDefault'),
   'existing-pr': t('PullRequest.blocker.existingPr'),
   dirty: t('PullRequest.blocker.dirty'),
@@ -100,14 +100,14 @@ const PULL_REQUEST_BLOCKER_TEXT: Record<Exclude<PullRequestBlocker, 'base-missin
 // Why the branch cannot have a pull request opened, or what is done instead: a start branch
 // missing from the remote names the default branch taken in its place. gitlab: core opens merge
 // requests on GitLab too (pull-requests-gitlab), so "not on GitHub" is not the whole of it.
-export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility, 'blocker' | 'base' | 'baseFallback'> & Partial<Pick<PullRequestEligibility, 'repo'>>, { gitlab = false, cnb = false }: { gitlab?: boolean; cnb?: boolean } = {}): string {
+export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility, 'blocker' | 'base' | 'baseFallback'> & Partial<Pick<PullRequestEligibility, 'repo'>>, { gitlab = false, cnb = false, at = HERE }: { gitlab?: boolean; cnb?: boolean; at?: HostPlace } = {}): string {
   if (eligibility.blocker === null) return ''
   if (eligibility.blocker === 'base-missing') return t('PullRequest.blocker.baseMissing', { base: eligibility.base ?? '', fallback: eligibility.baseFallback ?? '' })
   const onGitLab = eligibility.repo?.host === 'gitlab'
   if (eligibility.blocker === 'not-github' && cnb) return t('PullRequest.blocker.notHostedCnb')
   if (eligibility.blocker === 'auth' && eligibility.repo?.host === 'cnb') return t('PullRequest.blocker.authCnb')
   if (eligibility.blocker === 'not-github' && gitlab) return t('PullRequest.blocker.notHosted')
-  if (eligibility.blocker === 'auth' && onGitLab) return t('PullRequest.blocker.authGitlab')
+  if (eligibility.blocker === 'auth') return onGitLab ? t('PullRequest.blocker.authGitlab', at) : t('PullRequest.blocker.auth', at)
   if (eligibility.blocker === 'existing-pr' && onGitLab) return t('PullRequest.blocker.existingMr')
   return PULL_REQUEST_BLOCKER_TEXT[eligibility.blocker]
 }
@@ -243,6 +243,9 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'daemon-unavailable': t('labels.terminalDaemonIsNotRunningPnpmDevDaemon'),
   'port-process-changed': t('labels.serviceStoppedOrPortOwnershipChangedRefreshAnd'),
   'port-process-protected': t('PortsPanel.thisIsAnAgentProcessAndCannotBe'),
+  'devices-off': t('DevicePanel.off'),
+  'device-not-found': t('DevicePanel.notFound'),
+  'device-component-needed': t('DevicePanel.componentNeeded'),
   'command-not-found': t('labels.agentCommandClaudeOrCodexNotFoundInstall'),
   'command-needs-shell': t('labels.thisWindowsCommandRequiresCmdAntumiStartsAgents'),
   'opencode-upgrade-required': t('labels.openCodeUpgradeRequired'),
@@ -289,6 +292,19 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'skills-bad-commit': t('labels.commitNotFoundInRepositoryCheckForUpdates'),
   'skills-name-conflict': t('labels.twoRepositoriesContainSkillsWithTheSameName'),
   'skills-too-large': t('labels.skillFileIsTooLarge'),
+  // What a skill written out of this conversation must pass before the library takes it in.
+  'skills-no-frontmatter': t('labels.skillNeedsFrontmatter'),
+  'skills-invalid-frontmatter': t('labels.skillFrontmatterInvalid'),
+  'skills-invalid-name': t('labels.skillNameInvalid'),
+  'skills-invalid-description': t('labels.skillDescriptionInvalid'),
+  'skills-empty-body': t('labels.skillBodyEmpty'),
+  'skills-unsafe-command': t('labels.skillCommandUnsafe'),
+  'skills-unclosed-code': t('labels.skillCodeFenceOpen'),
+  'skills-secret': t('labels.skillSecret'),
+  'skills-learned-managed': t('labels.skillLearnedManaged'),
+  'skills-not-learned': t('labels.skillNotLearned'),
+  'skills-summarize-unavailable': t('labels.skillSummarizeUnavailable'),
+  'skills-corrupt': t('labels.skillCorrupt'),
   'mcp-unavailable': t('labels.thisCoreCannotManageMcpServers'),
   'mcp-unknown': t('labels.mcpServerNotFound'),
   'mcp-name-taken': t('labels.anMcpServerWithThisNameAlreadyExists'),
@@ -310,6 +326,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'browser-tab-not-found': t('labels.tabHasBeenClosed'),
   'browser-not-watching': t('labels.openThisConversationSBrowserPanelFirst'),
   'browser-user-driving': t('labels.youAreControllingThisTab'),
+  'browser-web-pages-only': t('labels.tabOfAnotherComputerOpensOnlyWebPages'),
   'browser-ref-not-found': t('labels.elementIsNoLongerOnThePage'),
   'chat-not-running': t('labels.thisConversationSAgentIsNotRunningIn'),
   'chat-session': t('labels.thisIsNotATerminalPanelShellAnd'),
@@ -414,11 +431,14 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
 // Reasons whose message says what went wrong in the agent's own words, kept after the summary.
 const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'markdown-url-failed': t('AgentMarkdown.urlFailed'),
+  'device-failed': t('DevicePanel.failed'),
   'channel-project-not-recent': t('labels.channelProjectNotRecent'),
   'channel-wecom-duplicate': t('labels.channelWecomDuplicate'),
   'channel-not-connected': t('labels.channelNotConnected'),
   'channel-credential-invalid': t('labels.channelCredentialInvalid'),
   'pull-request-cut-loose-open': t('PullRequest.cutLooseOpen'),
+  // core's own words name the member.
+  'squad-member-mode-unsupported': t('squad.memberModeUnsupported'),
   'skills-none-found': t('labels.noUsableSkillsFoundSkillsNameSkillMd'),
   'skills-name-conflict': t('labels.twoRepositoriesContainSkillsWithTheSameName'),
   'skills-invalid-selection': t('labels.skillSelectionInvalid'),
@@ -427,6 +447,8 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'worktree-root-not-directory': t('labels.worktreeRootNotDirectory'),
   'worktree-root-in-home': t('labels.worktreeRootInHome'),
   'worktree-root-in-git': t('labels.worktreeRootInGit'),
+  'worktree-root-not-ignored': t('labels.worktreeRootNotIgnored'),
+  'worktree-root-in-worktree': t('labels.worktreeRootInWorktree'),
   'worktree-root-unwritable': t('labels.worktreeRootUnwritable'),
   'chat-start-failed': t('labels.agentCouldNotStartInChatMode'),
   // The agent's or squad's own words name the member, the mode or the option that cannot run.

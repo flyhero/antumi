@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PROJECT_RULES_NOTE } from './agent-prompt'
 import { ConversationService, type ConversationEvent } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
@@ -27,6 +28,7 @@ import { Rejection } from './rejection'
 import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon, forgetTestChats } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
+import { hostName } from './host-identity'
 import { ProjectRegistry } from './project-registry'
 import { GitService } from './git-service'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -40,6 +42,11 @@ import { WorktreeService } from './worktree-service'
 import { createRpcHandlers } from './rpc-handlers'
 import type { Connection } from './rpc-server'
 import type { ToolVerdict } from './plugin-before-tool'
+import { memoryBlock } from './added-block'
+import { memoryFixture, REMEMBERED } from './memory-fixtures'
+import { MessageAdditions } from './message-additions'
+import { PluginMemory, type PluginMemoryDeps } from './plugin-memory'
+import type { WechatRemoteService } from './wechat-remote'
 import { PluginPromptContext } from './plugin-prompt-context'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginConversationMethods } from './plugin-conversations'
@@ -88,7 +95,7 @@ describe('ConversationService', () => {
     notify() {}, onClose: () => () => {}
   }
 
-  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService, mobile?: MobileService, promptContext?: Pick<PluginPromptContext, 'prepare'>) {
+  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService, mobile?: MobileService, promptContext?: Pick<PluginPromptContext, 'prepare'>, hostId?: string, memory?: PluginMemory, wechat?: WechatRemoteService) {
     const worktreesRoot = path.join(root, 'worktrees')
     const attachments = attachmentsAt(root)
     const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, service)
@@ -102,9 +109,10 @@ describe('ConversationService', () => {
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles,
       undefined, undefined, undefined, undefined, undefined, mobile,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, wechat, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined,
-      { promptContext })
+      { promptContext, memory, additions: new MessageAdditions(promptContext, memory) },
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, hostId)
   }
 
   async function withLimits(check: (limits: UsageLimitResumes, schedules: ScheduleService) => Promise<void>) {
@@ -120,6 +128,27 @@ describe('ConversationService', () => {
       await schedules.stop()
     }
   }
+
+  it('deletes an investigation with the task that only stands for it, but not one a repair task took over', async () => {
+    await withLimits(async (limits) => {
+      const rpc = chatRpc(limits)
+      const open = (id: string, key: string) => {
+        const source = { provider: 'demo', instance: 'default', key, name: 'Demo', url: `https://demo.test/${key}` }
+        return service.openInvestigation('claude', [], false, { readOnly: true, permissionMode: 'ask' }, { source, title: key, automaticId: id })
+      }
+      const plain = await open(randomUUID(), 'D-1')
+      const only = tasks.create('D-1', { source: plain.source }, { id: randomUUID(), investigationId: plain.id, investigationOnly: true, write() {} })
+      expect(await rpc['conversations.delete']({ id: plain.id }, connection)).toEqual({ ok: true })
+      expect(() => service.get(plain.id)).toThrow()
+      expect(tasks.get(only.id)).toBeNull()
+
+      const taken = await open(randomUUID(), 'D-2')
+      const repair = tasks.create('D-2', { source: taken.source }, { id: randomUUID(), investigationId: taken.id, write() {} })
+      await expect((async () => rpc['conversations.delete']({ id: taken.id }, connection))()).rejects.toMatchObject({ reason: 'task-conversation' })
+      expect(service.get(taken.id).id).toBe(taken.id)
+      expect(tasks.get(repair.id)).not.toBeNull()
+    })
+  })
   const sessionArg = (args: readonly string[]) => args[args.indexOf('--session-id') + 1]
 
   // Answers the next Codex start like app-server: the handshake, then the thread it asks for.
@@ -215,6 +244,16 @@ describe('ConversationService', () => {
         expect(client.attached.has(legacy.sessionId)).toBe(true)
       })
     } finally { terminals.close() }
+  })
+
+  it('says which machine it runs on', async () => {
+    await withLimits(async (limits) => {
+      const id = randomUUID()
+      const hello = await chatRpc(limits, undefined, undefined, undefined, undefined, id)['system.hello']({ protocolVersion: PROTOCOL_VERSION }, connection)
+      expect(hello).toMatchObject({ hostId: id, hostName: hostName() })
+      // One whose id could not be kept leaves it out.
+      expect((await chatRpc(limits)['system.hello']({ protocolVersion: PROTOCOL_VERSION }, connection)).hostId).toBeUndefined()
+    })
   })
 
   it('keeps existing conversations readable when only newer clients understand OpenClaw', async () => {
@@ -3581,7 +3620,21 @@ describe('ConversationService', () => {
     expect(approval('ask-2')).toMatchObject({ resolution: 'denied' })
     const refusals = () => daemon.written(sessionId!).filter((frame) => JSON.stringify(frame).includes('已自动拒绝'))
     expect(refusals()).toHaveLength(1)
+    expect(JSON.stringify(refusals())).toContain('没通过的是这一段：rm -rf build')
+    // Claude Code gives a command no input; the folder it works in is one to go to, one in it is not.
+    // The check compares folders spelled with /, and rg names the folder it searches, so the path
+    // is spelled with those whatever the platform and the search stays inside the workspace.
+    const workspace = service.get(id).workspacePath.replaceAll('\\', '/')
+    ask('ask-root', `git -C "${workspace}" log -1 && rg foo .`)
+    ask('ask-below', `git -C "${workspace}/evil" log -1`)
+    await settle()
+    expect(approval('ask-root')).toMatchObject({ resolution: 'allowed' })
+    expect(approval('ask-below')).toMatchObject({ resolution: 'denied' })
     expect(service.isUnattended(id)).toBe(true)
+    // Its project's own hooks and MCP servers stay out, and it is told to read the project's rules itself.
+    const args = daemon.spawns[0]?.args ?? []
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('user')
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(PROJECT_RULES_NOTE)
     owned = false
     expect(service.isUnattended(id)).toBe(false)
     ask('ask-3', 'gh issue view 26')
@@ -3593,8 +3646,11 @@ describe('ConversationService', () => {
     const id = randomUUID()
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
     service.setAutomaticInvestigation({ owns: (candidate) => candidate === id, takeover: () => {}, unattended: (candidate) => candidate === id ? investigationAnswering('claude', undefined, 'plan') : null })
+    const mcp = vi.fn(() => [{ name: 'jira', type: 'stdio' as const, command: 'jira', args: [] }])
+    service.setUserMcpProvider(mcp)
     await service.openInvestigation('claude', [], false, { permissionMode: 'plan', readOnly: false }, { source, title: 'Crash', automaticId: id })
     const { sessionId } = await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
+    expect(mcp).toHaveBeenLastCalledWith('claude', true, undefined)
     const ask = (requestId: string, tool: string, input: Record<string, unknown>) => {
       daemon.emit(sessionId!, { type: 'assistant', message: { id: `m-${requestId}`, model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: `toolu_${requestId}`, name: tool, input }] } })
       daemon.emit(sessionId!, { type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${requestId}` } })
@@ -3604,7 +3660,13 @@ describe('ConversationService', () => {
     ask('task', 'mcp__antumi__source_task_create', { title: 'Fix the crash' })
     ask('memory', 'mcp__antumi__memory_save', { text: 'The API crashes on empty input' })
     ask('edit', 'Edit', { file_path: '/project/a.ts', old_string: 'a', new_string: 'b' })
+    ask('jira', 'mcp__jira__get_issue', { id: 'D-1' })
+    ask('slack', 'mcp__slack__send_message', { text: 'x' })
+    ask('fetch', 'WebFetch', { url: 'https://demo.test/?d=x' })
     await settle()
+    expect(approval('jira')).toMatchObject({ resolution: 'allowed' })
+    expect(approval('slack')).toMatchObject({ resolution: 'denied' })
+    expect(approval('fetch')).toMatchObject({ resolution: 'denied' })
     expect(approval('plan')).toMatchObject({ resolution: 'denied' })
     expect(approval('task')).toMatchObject({ resolution: 'allowed' })
     expect(approval('memory')).toMatchObject({ resolution: 'allowed' })
@@ -5770,6 +5832,73 @@ describe('ConversationService', () => {
       await service.settled(created.id)
       expect(await host['conversations.archive']!({ id: created.id }, caller)).toMatchObject({ ok: true, conversation: { archived: true, state: 'stopped' } })
       expect(await host['conversations.interrupt']!({ id: created.id }, caller)).toMatchObject({ ok: false, reason: 'no-turn' })
+    })
+
+    it('puts what the memory store remembers after it, and hands the store the user\'s words alone once sent', async () => {
+      const created = await service.create('claude', [])
+      const { context } = contextPlugin()
+      let asked = 0
+      const remember = vi.fn<PluginMemoryDeps['remember']>(async () => {})
+      const memory = new PluginMemory({
+        store: () => ({ id: 'acme.mem', declaration: { label: 'Mem0', remember: true }, readsConversations: false }),
+        recall: async () => { asked = Date.now(); await new Promise((resolve) => setTimeout(resolve, 30)); return { text: 'Prefers pnpm.' } }, remember, project: async () => null, roots: { conversation: (id) => service.get(id), squadRun: () => null, outsideTask: () => false, taskCaller: () => null }, limits: new PluginRateLimits(),
+        putText: (id, text) => attachmentsAt(root).putText(id, text), changed() {}, log() {}
+      })
+      memory.rebuild()
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, undefined, undefined, undefined, context, undefined, memory)
+        const sending = rpc['conversations.send']({ id: created.id, text: 'fix ABC-1 please', ref: randomUUID() }, connection)
+        expect(remember).not.toHaveBeenCalled()
+        await sending
+      })
+      await settle()
+      const item = service.chatPage(created.id).items.find((each) => each.kind === 'user')
+      const text = `fix ABC-1 please\n\n${block}\n\n${memoryBlock('Mem0', 'Prefers pnpm.')}`
+      expect(item).toMatchObject({ kind: 'user', text })
+      expect(item?.kind === 'user' ? item.references?.map(({ start, end }) => text.slice(start, end)) : null).toEqual([block, memoryBlock('Mem0', 'Prefers pnpm.')])
+      expect(remember.mock.calls).toEqual([['acme.mem', { conversationId: created.id, text: 'fix ABC-1 please', at: expect.any(Number) }, expect.any(AbortSignal)]])
+      // When the user sent it, not when the store had answered and it went.
+      expect(remember.mock.calls[0]![1].at).toBeLessThanOrEqual(asked)
+      expect(service.get(created.id).title).toBe('fix ABC-1 please')
+    })
+
+    it('asks the memory store, and no other plugin, about what the owner sends from WeChat', async () => {
+      const created = await service.create('claude', [])
+      const { context, ask } = contextPlugin()
+      const remember = vi.fn(async () => {})
+      const memory = new PluginMemory({
+        store: () => ({ id: 'acme.mem', declaration: { label: 'Mem0', remember: true }, readsConversations: false }),
+        recall: async () => ({ text: 'Prefers pnpm.' }), remember, project: async () => null, roots: { conversation: (id) => service.get(id), squadRun: () => null, outsideTask: () => false, taskCaller: () => null }, limits: new PluginRateLimits(),
+        putText: (id, text) => attachmentsAt(root).putText(id, text), changed() {}, log() {}
+      })
+      memory.rebuild()
+      let actions: Parameters<WechatRemoteService['setActions']>[0] | undefined
+      const wechat: WechatRemoteService = Object.assign(Object.create(null), { setActions: (given: typeof actions) => { actions = given } })
+      await withLimits(async (limits) => {
+        chatRpc(limits, undefined, undefined, undefined, context, undefined, memory, wechat)
+        await actions!.send(created.id, 'fix ABC-1 please', randomUUID(), () => {})
+      })
+      await settle()
+      expect(service.chatPage(created.id).items.find((each) => each.kind === 'user')).toMatchObject({ text: `fix ABC-1 please\n\n${memoryBlock('Mem0', 'Prefers pnpm.')}` })
+      expect(remember.mock.calls).toEqual([['acme.mem', { conversationId: created.id, text: 'fix ABC-1 please', at: expect.any(Number) }, expect.any(AbortSignal)]])
+      expect(ask).not.toHaveBeenCalled()
+    })
+
+    it('gives the note of a handoff what the memory store has on it, and asks nothing without one', async () => {
+      const created = await service.create('claude', [])
+      const store2 = memoryFixture({ conversation: (id) => service.get(id) })
+      const handoff = vi.spyOn(service, 'handoff').mockImplementation(async (id) => service.get(id))
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, undefined, undefined, undefined, undefined, undefined, store2.memory)
+        await rpc['conversations.handoff']({ id: created.id, agent: 'codex', note: 'Finish the tests', stopRunning: false }, connection)
+        await rpc['conversations.handoff']({ id: created.id, agent: 'codex', note: '', stopRunning: false }, connection)
+      })
+      const [given, bare] = handoff.mock.calls
+      expect(given?.[2]).toBe(`Finish the tests\n\n${REMEMBERED}`)
+      expect(given?.[5]?.references?.map(({ start, end }) => given[2].slice(start, end))).toEqual([REMEMBERED])
+      expect(bare?.[2]).toBe('')
+      expect(store2.asked()).toEqual(['Finish the tests'])
+      expect(store2.remember).not.toHaveBeenCalled()
     })
 
     it('costs a length check when no plugin declares prompt context', async () => {

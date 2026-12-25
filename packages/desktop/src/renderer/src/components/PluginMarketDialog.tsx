@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { marketRows, type MarketSort } from '../plugin-market-view'
 import { ArrowLeftIcon, CloseIcon, RefreshIcon } from './icons'
 import { PluginMarketCard } from './PluginMarketCard'
+import { NamedTitle } from './HostPicker'
 import { PluginMarketDetail } from './PluginMarketDetail'
 
 // Where an author lists a plugin (the index repository's issue form) and learns to write one.
@@ -13,7 +14,9 @@ const GUIDE_URL = `${PROJECT_GITHUB_URL}/blob/main/docs/PLUGINS.md`
 
 // The market as a large view inside the window. It asks for the index when it opens and when the
 // user refreshes it, never on a timer; a card opens the entry in full, within the same view.
-export function PluginMarketDialog({ market, loading, installedIds, ready, busy, installing, status, onLoad, onInstall, onClose }: {
+export function PluginMarketDialog({ initialId = null, market, loading, installedIds, ready, busy, installing, status, onLoad, onInstall, onClose }: {
+  // The entry to open first, in full.
+  initialId?: string | null
   market: PluginMarket | null
   loading: boolean
   installedIds: ReadonlySet<string>
@@ -32,7 +35,7 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
   const [query, setQuery] = useState('')
   const [installedOnly, setInstalledOnly] = useState(false)
   const [sort, setSort] = useState<MarketSort>('name')
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openId, setOpenId] = useState(initialId)
   // The card whose install was pressed last, which shows it is working while the install runs.
   const [installingId, setInstallingId] = useState<string | null>(null)
   const load = useRef(onLoad)
@@ -47,7 +50,7 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
     <header className="plugin-market-header">
       <div className="plugin-market-title-row">
         {open && <button type="button" className="icon-button" aria-label={t('PluginMarket.back')} data-tooltip={t('PluginMarket.back')} onClick={back}><ArrowLeftIcon /></button>}
-        <h2 id={titleId}>{t('PluginMarket.title')}</h2>
+        <NamedTitle id={titleId}>{t('PluginMarket.title')}</NamedTitle>
         {!open && <button type="button" className="icon-button" aria-label={loading ? t('PluginMarket.refreshing') : t('PluginMarket.refresh')} data-tooltip={loading ? t('PluginMarket.refreshing') : t('PluginMarket.refresh')} disabled={loading} aria-busy={loading} onClick={() => onLoad(true)}><RefreshIcon /></button>}
         <button type="button" className="icon-button plugin-market-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
       </div>

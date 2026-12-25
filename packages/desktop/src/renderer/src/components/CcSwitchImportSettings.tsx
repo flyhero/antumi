@@ -1,9 +1,10 @@
 import { SupportActions } from './ContactAuthor'
 import { useState } from 'react'
 import { AgentKind, type ProviderImportPreview, type ProviderImportResult } from '@antumi/protocol'
-import { perform } from '../core-store'
+import { usePerform } from '../core-store'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
+import { useHostPlace } from '../host-place'
 import { ArrowLeftIcon } from './icons'
 
 function appLabel(app: string): string {
@@ -12,6 +13,8 @@ function appLabel(app: string): string {
 }
 
 export function CcSwitchImportSettings({ onDone }: { onDone: () => void }) {
+  const at = useHostPlace()
+  const perform = usePerform()
   const [directory, setDirectory] = useState('')
   const [preview, setPreview] = useState<ProviderImportPreview | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -44,7 +47,7 @@ export function CcSwitchImportSettings({ onDone }: { onDone: () => void }) {
       <button type="button" className="button ghost" disabled={busy !== null} onClick={onDone}><ArrowLeftIcon />{t('CcSwitchImport.back')}</button>
       <h3>{t('CcSwitchImport.title')}</h3>
     </div>
-    <p className="settings-note">{t('CcSwitchImport.hint')}</p>
+    <p className="settings-note">{t('CcSwitchImport.hint', at)}</p>
     <form onSubmit={(event) => { event.preventDefault(); void scan() }}>
       <label className="settings-field">{t('CcSwitchImport.directory')}<input className="input" value={directory} placeholder="~/.cc-switch" disabled={busy !== null} onChange={(event) => setDirectory(event.target.value)} /></label>
       <p className="settings-note">{t('CcSwitchImport.locationHint')}</p>
@@ -59,7 +62,7 @@ export function CcSwitchImportSettings({ onDone }: { onDone: () => void }) {
         <div className="settings-row-text">
           <span className="settings-row-label">{entry.name} · {appLabel(entry.app)}</span>
           {entry.endpoint && <p className="settings-row-description mono">{entry.endpoint}</p>}
-          <p className="settings-row-description">{entry.issue ? t(`CcSwitchImport.issue.${entry.issue}`) : entry.models.length ? entry.models.join(' · ') : t('CcSwitchImport.fetchModels')}</p>
+          <p className="settings-row-description">{entry.issue ? t(`CcSwitchImport.issue.${entry.issue}`, at) : entry.models.length ? entry.models.join(' · ') : t('CcSwitchImport.fetchModels')}</p>
         </div>
         <input type="checkbox" aria-label={entry.name} disabled={busy !== null || Boolean(entry.issue)} checked={selected.has(entry.id)} onChange={(event) => {
           const checked = event.target.checked
@@ -73,7 +76,7 @@ export function CcSwitchImportSettings({ onDone }: { onDone: () => void }) {
     </>}
     {result && <>
       <p role="status">{t('CcSwitchImport.summary', { imported: result.items.filter((entry) => entry.status === 'imported').length, skipped: result.items.filter((entry) => entry.status === 'skipped').length, failed: result.items.filter((entry) => entry.status === 'failed').length })}</p>
-      {result.items.map((entry) => <div key={entry.id} className="settings-row"><div className="settings-row-text"><span className="settings-row-label">{entry.name}</span><p className="settings-row-description">{entry.issue ? t(`CcSwitchImport.issue.${entry.issue}`) : t('CcSwitchImport.imported')}</p></div></div>)}
+      {result.items.map((entry) => <div key={entry.id} className="settings-row"><div className="settings-row-text"><span className="settings-row-label">{entry.name}</span><p className="settings-row-description">{entry.issue ? t(`CcSwitchImport.issue.${entry.issue}`, at) : t('CcSwitchImport.imported')}</p></div></div>)}
       <button type="button" className="button" onClick={onDone}>{t('CcSwitchImport.back')}</button>
     </>}
   </div>

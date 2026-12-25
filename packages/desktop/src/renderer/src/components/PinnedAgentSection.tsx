@@ -1,6 +1,6 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentProfile, Conversation } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { getLanguage, t } from '../i18n'
 import { shortTimeAgo } from '../conversation-state'
 import { conversationItem } from '../conversation-list-items'
@@ -8,13 +8,23 @@ import { usePinnedAgentSummary } from '../pinned-agent-status'
 import type { PinnedAgentEntry } from '../pinned-agent-items'
 import { resetAgentHome, useAgentHomeSupported } from '../agent-home'
 import { newAgentConversation, openPinnedAgent, pinAgent } from '../pinned-agents'
-import { setPreference, usePreferences } from '../preferences'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { AgentAvatar } from './AgentAvatar'
 import { createAgentProfile, openAgentProfile } from './AgentProfiles'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { AgentsIcon, ChevronDownIcon, PencilIcon, PinIcon, PlusIcon, RefreshIcon } from './icons'
 import './pinned-agent-section.css'
+import type { HostKey } from '../../../shared/backend-location'
+import { foldGroup, useGroupFolds } from '../conversation-group-folds'
+import { hostForNew } from '../front-host'
+import type { RowMark } from '../host-marks'
+import { HostScope, useHostKey } from '../host-scope'
+import { Mark, ShortMark } from './HostMark'
+import { OutOfReachMenu } from './OutOfReach'
+
+// home: the conversation kept for it, where it has one.
+export type HostAgentEntry = PinnedAgentEntry & { host: HostKey; home: Conversation | null }
 
 // Its fold is kept beside the groups', whatever they are grouped by.
 const SECTION_FOLD = 'pinnedAgents'
@@ -22,31 +32,24 @@ const SECTION_FOLD = 'pinnedAgents'
 // The 智能体 section atop the conversation list: each pinned agent a row that opens its home, with
 // all that runs as it folded under it. agents: as pinned-agent-items arranged them; current: the
 // conversation in front; rows: an agent's rows as the list draws them, nested as in its groups.
-export function PinnedAgentSection({ agents, homes, searching, current, now, rows }: {
-  agents: readonly PinnedAgentEntry[]
-  homes: ReadonlyMap<string, Conversation>
+export function PinnedAgentSection<Entry extends HostAgentEntry>({ agents, searching, current, now, markOf = () => null, interrupted = () => false, rows }: {
+  agents: readonly Entry[]
   searching: boolean
   current: string | null
   now: number
-  rows: (entry: PinnedAgentEntry) => ReactNode
+  markOf?: (host: HostKey) => RowMark
+  interrupted?: (host: HostKey) => boolean
+  rows: (entry: Entry) => ReactNode
 }) {
-  const groups = usePreferences((p) => p.foldedConversationGroups)
-  const foldedAgents = usePreferences((p) => p.foldedPinnedAgents)
-  const draft = useCore((s) => s.section === 'conversations' && s.conversationDraft ? s.draftProfileId : null)
-  const [menu, setMenu] = useState<{ profile: AgentProfile; at: MenuPoint } | null>(null)
+  const foldedIn = useGroupFolds()
+  const draft = useWindow((s) => s.section === 'conversations' && s.conversationDraft ? s.draftProfileId : null)
+  const [menu, setMenu] = useState<{ entry: Entry; at: MenuPoint } | null>(null)
   if (agents.length === 0) return null
   // A search opens everything, so nothing it found is folded away.
-  const folded = !searching && groups.includes(SECTION_FOLD)
-  const toggle = () => setPreference('foldedConversationGroups', folded ? groups.filter((key) => key !== SECTION_FOLD) : [...groups, SECTION_FOLD])
-  const toggleAgent = (id: string) => setPreference('foldedPinnedAgents', foldedAgents.includes(id) ? foldedAgents.filter((each) => each !== id) : [...foldedAgents, id])
-  const everything = [...agents.flatMap((entry) => entry.items), ...agents.flatMap(({ profile }) => {
-    const home = homes.get(profile.id)
-    return home ? [conversationItem(home)] : []
-  })]
-  const openMenu = (profile: AgentProfile, event: MouseEvent<HTMLElement>) => {
-    event.preventDefault()
-    setMenu({ profile, at: menuPoint(event) })
-  }
+  const hosts = [...new Set(agents.map((entry) => entry.host))]
+  const folded = !searching && foldedIn(SECTION_FOLD, hosts)
+  const toggle = () => foldGroup(SECTION_FOLD, hosts, !folded)
+  const everything = [...agents.flatMap((entry) => entry.items), ...agents.flatMap(({ home }) => home ? [conversationItem(home)] : [])]
   return <section className="conversation-group pinned-agent-section" data-tree="" aria-label={t('AgentProfiles.title')}>
     <h3 className="conversation-group-title">
       <button type="button" className="conversation-group-fold" aria-expanded={!folded} onClick={toggle}>
@@ -56,15 +59,16 @@ export function PinnedAgentSection({ agents, homes, searching, current, now, row
         {folded && <ConversationGroupActivity items={everything} />}
         <ChevronDownIcon />
       </button>
-      <button type="button" className="icon-button conversation-group-new sidebar-add" aria-label={t('AgentProfiles.create')} title={t('AgentProfiles.create')} onClick={createAgentProfile}><PlusIcon /></button>
+      <button type="button" className="icon-button conversation-group-new sidebar-add" aria-label={t('AgentProfiles.create')} title={t('AgentProfiles.create')} onClick={() => createAgentProfile(hostForNew())}><PlusIcon /></button>
     </h3>
     {!folded && <ul>
-      {agents.map((entry) => <PinnedAgentRow key={entry.profile.id} entry={entry} home={homes.get(entry.profile.id) ?? null} now={now}
-        active={(current !== null && homes.get(entry.profile.id)?.id === current) || draft === entry.profile.id}
-        open={searching || !foldedAgents.includes(entry.profile.id)} menuOpen={menu?.profile.id === entry.profile.id}
-        onToggle={() => toggleAgent(entry.profile.id)} onMenu={openMenu} rows={rows} />)}
+      {agents.map((entry) => <HostScope key={`${entry.host} ${entry.profile.id}`} host={entry.host}>
+        <PinnedAgentRow entry={entry} now={now} searching={searching} mark={markOf(entry.host)} interrupted={interrupted(entry.host)}
+          active={(current !== null && entry.home?.id === current) || draft === entry.profile.id} menuOpen={menu?.entry.profile.id === entry.profile.id}
+          onMenu={(event) => { event.preventDefault(); setMenu({ entry, at: menuPoint(event) }) }}>{rows(entry)}</PinnedAgentRow>
+      </HostScope>)}
     </ul>}
-    {menu && <PinnedAgentMenu profile={menu.profile} home={homes.get(menu.profile.id) ?? null} at={menu.at} onClose={() => setMenu(null)} />}
+    {menu && <HostScope host={menu.entry.host}>{interrupted(menu.entry.host) ? <OutOfReachMenu at={menu.at} onClose={() => setMenu(null)} /> : <PinnedAgentMenu profile={menu.entry.profile} home={menu.entry.home} at={menu.at} onClose={() => setMenu(null)} />}</HostScope>}
   </section>
 }
 
@@ -72,11 +76,15 @@ const STATE_LABEL = { awaiting: 'PinnedAgentSection.awaiting', running: 'PinnedA
 
 // One pinned agent: its face ringed by how all it has going stands, that in words below its name,
 // when anything of its last moved, a dot for what is unread, and what runs as it under it.
-function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, onMenu, rows }: {
-  entry: PinnedAgentEntry; home: Conversation | null; now: number; active: boolean; open: boolean; menuOpen: boolean
-  onToggle: () => void; onMenu: (profile: AgentProfile, event: MouseEvent<HTMLElement>) => void; rows: (entry: PinnedAgentEntry) => ReactNode
+function PinnedAgentRow({ entry, now, searching, mark, interrupted, active, menuOpen, onMenu, children }: {
+  entry: HostAgentEntry; now: number; searching: boolean; mark: RowMark; interrupted: boolean; active: boolean; menuOpen: boolean
+  onMenu: (event: MouseEvent<HTMLElement>) => void; children: ReactNode
 }) {
-  const { profile, items } = entry
+  const host = useHostKey()
+  const { profile, items, home } = entry
+  const foldedAgents = useHostPreferences((p) => p.foldedPinnedAgents)
+  const open = searching || !foldedAgents.includes(profile.id)
+  const onToggle = () => setHostPreference(host, 'foldedPinnedAgents', foldedAgents.includes(profile.id) ? foldedAgents.filter((each) => each !== profile.id) : [...foldedAgents, profile.id])
   const summary = usePinnedAgentSummary(profile)
   const label = [t(STATE_LABEL[summary.state]), ...(summary.unread ? [t('PinnedAgentSection.unread')] : [])].join(' · ')
   const folds = items.length > 0
@@ -85,7 +93,7 @@ function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, on
   // stepping in under it with the family's elbows.
   return <li className={folds ? 'pinned-agent conversation-family' : 'pinned-agent'} data-menu-open={menuOpen || undefined}>
     <button type="button" className="task-row conversation-row pinned-agent-row" aria-current={active} title={home && home.title !== profile.name ? `${profile.name} · ${home.title}` : profile.name}
-      data-menu-open={menuOpen || undefined} onClick={() => openPinnedAgent(profile.id)} onContextMenu={(event) => onMenu(profile, event)}>
+      data-menu-open={menuOpen || undefined} onClick={() => openPinnedAgent(host, profile.id)} onContextMenu={onMenu} data-interrupted={interrupted || undefined}>
       <span className="agent-status-mark" data-glyph={summary.state} role="img" aria-label={label} title={label}>
         <AgentAvatar id={profile.id} />
         {summary.state !== 'idle' && <span className="agent-status-ring" aria-hidden="true" />}
@@ -93,28 +101,30 @@ function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, on
       <span className="conversation-row-title"><span className="task-row-title">{profile.name}</span></span>
       <span className="conversation-trailing">
         <span className="conversation-trailing-top">
+          <ShortMark mark={mark} interrupted={interrupted} />
           <span className="conversation-age" title={summary.latest !== null ? new Date(summary.latest).toLocaleString(getLanguage()) : undefined}>{summary.latest !== null ? shortTimeAgo(summary.latest, now) : ''}</span>
           {folds && <span className="conversation-family-fold" data-expanded={open || undefined} title={open ? t('ChatVisualization.collapse') : t('ChatVisualization.expand')}
             onClick={(event) => { event.stopPropagation(); event.preventDefault(); onToggle() }}><ChevronDownIcon /></span>}
         </span>
         {summary.unread && <span className="pinned-agent-unread" aria-hidden="true" />}
       </span>
-      <span className="task-row-meta"><span className="conversation-live" data-state={summary.state}>{summary.text}</span></span>
+      <span className="task-row-meta"><Mark mark={mark} interrupted={interrupted} /><span className="conversation-live" data-state={summary.state}>{summary.text}</span></span>
     </button>
     {folds && <button type="button" className="conversation-family-toggle" aria-expanded={open} aria-label={foldLabel} onClick={onToggle} />}
-    {open && folds && <ul className="pinned-agent-items" aria-label={foldLabel}>{rows(entry)}</ul>}
+    {open && folds && <ul className="pinned-agent-items" aria-label={foldLabel}>{children}</ul>}
   </li>
 }
 
 // As the agent's card offers: talk to it anew, start its home over, edit it, or unpin it.
 function PinnedAgentMenu({ profile, home, at, onClose }: { profile: AgentProfile; home: Conversation | null; at: MenuPoint; onClose: () => void }) {
+  const host = useHostKey()
   const homes = useAgentHomeSupported()
   const pick = (action: () => void) => () => { onClose(); action() }
   return <ContextMenu at={at} label={t('AgentProfiles.agentActions', { name: profile.name })} onClose={onClose}>
-    <MenuItem label={t('AgentProfiles.chat')} icon={<PlusIcon />} onSelect={pick(() => newAgentConversation(profile.id))} />
-    {homes && home && <MenuItem label={t('AgentHome.reset')} icon={<RefreshIcon />} onSelect={pick(() => void resetAgentHome(profile.id))} />}
-    <MenuItem label={t('AgentProfiles.editAgent')} icon={<PencilIcon />} onSelect={pick(() => openAgentProfile(profile.id))} />
+    <MenuItem label={t('AgentProfiles.chat')} icon={<PlusIcon />} onSelect={pick(() => newAgentConversation(host, profile.id))} />
+    {homes && home && <MenuItem label={t('AgentHome.reset')} icon={<RefreshIcon />} onSelect={pick(() => void resetAgentHome(host, profile.id))} />}
+    <MenuItem label={t('AgentProfiles.editAgent')} icon={<PencilIcon />} onSelect={pick(() => openAgentProfile(host, profile.id))} />
     <div className="menu-separator" role="separator" />
-    <MenuItem label={t('AgentProfiles.unpinFromSidebar')} icon={<PinIcon />} onSelect={pick(() => pinAgent(profile.id, false))} />
+    <MenuItem label={t('AgentProfiles.unpinFromSidebar')} icon={<PinIcon />} onSelect={pick(() => pinAgent(host, profile.id, false))} />
   </ContextMenu>
 }

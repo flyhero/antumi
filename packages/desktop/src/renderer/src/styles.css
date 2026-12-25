@@ -66,6 +66,9 @@
   --shadow: 0 1px 2px light-dark(rgb(0 0 0 / 6%), transparent);
   /* Something floating over other apps' windows (the card of waiting requests). */
   --shadow-float: 0 6px 20px light-dark(rgb(0 0 0 / 16%), transparent);
+  /* Menus and cards over the page, and dialogs over all of it. */
+  --shadow-menu: 0 8px 24px light-dark(rgb(0 0 0 / 14%), transparent);
+  --shadow-dialog: 0 24px 64px light-dark(rgb(0 0 0 / 28%), transparent);
   /* Latin fonts before Chinese ones: Microsoft YaHei has Latin letters of its own, and ahead of
      Segoe UI it would set Windows' English in them. */
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -388,6 +391,9 @@ textarea {
   flex: 1;
   display: flex;
   min-height: 0;
+  /* A panel slides in from beyond the right edge: unclipped, the window has a scrollbar meanwhile,
+     and everything in it is that much shorter. */
+  overflow-x: clip;
 }
 
 /* A maximized utility hides the ordinary workspace but keeps its dock alive. */
@@ -404,27 +410,22 @@ textarea {
   min-height: 0;
 }
 
-/* Flush with the window's top, its right edge and the status bar, as the chat beside it is: square
-   there, and no border of its own to double the status bar's. Docked rather than floating, it
-   casts no shadow, which would fall across the status bar. */
+/* Flush with the window's top, its right edge and the status bar, as the chat beside it is: square,
+   and no border of its own to double the status bar's. */
 :root:not([data-backdrop][data-backdrop-scope='frame']) .utility-panel-dock > .side-panel {
-  border-right: 0;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-  box-shadow: none;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
 }
 
-:root:not([data-backdrop][data-backdrop-scope='frame']) .utility-panel-dock > .side-panel:first-child {
-  border-top: 0;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-:root:not([data-backdrop][data-backdrop-scope='frame']) .utility-panel-dock > .side-panel:last-child {
-  border-bottom: 0;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
+/* Two stacked meet at one line, the lower one's top border. The separator straddles it, taller to
+   grab than it looks, coloured only to drag; drawn from the line down, as the built-in browser's
+   page paints over whatever reaches up into it. */
+:root:not([data-backdrop][data-backdrop-scope='frame']) .utility-panel-dock { --stacked-panel-separator-size: 0px; }
+:root:not([data-backdrop][data-backdrop-scope='frame']) .stacked-panel-separator + .side-panel { border-top-width: 1px; }
+:root:not([data-backdrop][data-backdrop-scope='frame']) .stacked-panel-separator { z-index: 3; }
+:root:not([data-backdrop][data-backdrop-scope='frame']) .stacked-panel-separator::before { content: ''; position: absolute; inset: -4px 0; }
+:root:not([data-backdrop][data-backdrop-scope='frame']) .stacked-panel-separator::after { top: 0; right: 0; left: 0; height: 2px; transform: none; }
+:root:not([data-backdrop][data-backdrop-scope='frame']) .stacked-panel-separator:not(:hover, :focus-visible, [data-dragging='true'])::after { background: transparent; }
 
 /* No gap before the dock either: the panel's own left border is the line, and the grip straddles
    it, wider than it looks, coloured only to drag. Split panes and the inspector keep their gaps. */
@@ -443,7 +444,6 @@ textarea {
 
 :root:not([data-backdrop][data-backdrop-scope='frame']) .utility-panel-dock[data-maximized] > .side-panel {
   border-left: 0;
-  border-radius: 0;
 }
 
 .utility-panel-dock[data-maximized] {
@@ -457,7 +457,6 @@ textarea {
   margin: 8px;
   min-width: 0;
   animation: none;
-  box-shadow: none;
 }
 
 .utility-panel-dock > .side-panel {
@@ -595,12 +594,18 @@ body.stacked-panel-resizing * {
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 6px;
 }
 
+/* The panel is the frame here; the rows start under the first tab's name. */
 .terminal-panel-body .terminal-frame {
   min-width: 0;
+  padding: 8px 6px 8px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
+
+.terminal-panel-body > .inspector-empty { margin: 12px 16px; }
 
 .terminal-commands {
   width: 360px;
@@ -778,6 +783,8 @@ body.stacked-panel-resizing * {
 .conversation-list [data-sidebar-drop="after"]::after { bottom: 0; }
 /* A row held over another project's group: the whole group takes it, as a split pane does. */
 .conversation-list .conversation-group[data-project-drop] { border-radius: var(--radius-sm); outline: 1.5px dashed var(--text-3); outline-offset: -1px; background: var(--fill-2); }
+/* What is held there is on another computer, and nothing moves between them. */
+.conversation-list [data-drop-refused] { border-radius: var(--radius-sm); outline: 1.5px dashed var(--danger); outline-offset: -1px; opacity: 0.55; }
 .conversation-group-title svg { width: 12px; height: 12px; flex-shrink: 0; transition: transform 0.15s; }
 .conversation-group-fold[aria-expanded='false'] > svg { transform: rotate(-90deg); }
 /* A group as a folder: its mark in the rows' icon column, its name as large as theirs and lighter,
@@ -1015,8 +1022,9 @@ button.pane-chip:focus-visible { outline: 2px solid var(--focus); outline-offset
 .copy-button.chat-translate[data-failed] { color: var(--danger); }
 span.chat-translate .spinner { width: 12px; height: 12px; }
 /* One line per agent: its mark and name, then the model it does small jobs with. */
-.quick-models { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.quick-model { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+.quick-models { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+/* One column of names and one of picks, so the agents read down and the models line up. */
+.quick-model { display: grid; grid-template-columns: 14px 144px minmax(0, 1fr); justify-items: start; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
 .quick-model .agent-mark { width: 14px; height: 14px; }
 .quick-model .chat-picker { max-width: 360px; }
 .settings-note { margin: 0; padding: 4px 0 14px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
@@ -1276,7 +1284,6 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
   white-space: nowrap;
   font-size: 12px;
   color: var(--text-muted);
-  font-family: var(--mono);
 }
 
 /* The agent's mark at the head of a conversation's line, the size of the text beside it. */
@@ -1311,7 +1318,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  box-shadow: var(--shadow-menu);
   color: var(--text);
   font-size: 12px;
   line-height: 1.5;
@@ -2432,7 +2439,7 @@ button.task-tag:hover {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  box-shadow: var(--shadow-menu);
 }
 
 .menu.menu-end {
@@ -2532,6 +2539,12 @@ button.task-tag:hover {
   z-index: 60;
   min-width: 180px;
   color: var(--text);
+}
+
+/* A menu of actions is as tall as its rows, as a native one is: it scrolls only in a window too
+   short for them. A list of choices keeps the cap of .menu. */
+.context-menu:not(:has(.chat-picker-item)) {
+  max-height: calc(100dvh - 16px);
 }
 
 .submenu {
@@ -2719,6 +2732,9 @@ button.task-tag:hover {
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
+
+/* A link drawn as a button is not underlined as a link. */
+a.button { text-decoration: none; }
 
 .button:hover:not(:disabled) {
   background: var(--fill);
@@ -3101,7 +3117,6 @@ body.side-panel-resizing * {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 8%);
   animation: panel-in 0.22s ease-out;
 }
 
@@ -3254,10 +3269,28 @@ body.side-panel-resizing * {
 /* The task inspector: what the agent changed, next to its chat. */
 .inspector-panel { container: inspector / inline-size; }
 
+/* Flush beside its chat as the utility dock is: one line between them, its own left border, and no
+   corners. The separator straddles that line, wider to grab than it looks, coloured only to drag. */
+.inspector-panel, .side-panel-separator:has(+ .inspector-panel) { --side-panel-separator-size: 0px; }
+.inspector-panel { border-width: 0 0 0 1px; border-radius: 0; }
+.inspector-panel[data-maximized] { border-left: 0; }
+/* Above the chat's sticky header (2), which would hide the half of the line over the chat. */
+.side-panel-separator:has(+ .inspector-panel) { z-index: 3; }
+.side-panel-separator:has(+ .inspector-panel)::before { content: ''; position: absolute; inset: 0 -4px; }
+.side-panel-separator:has(+ .inspector-panel)::after { top: 0; bottom: 0; width: 2px; }
+.side-panel-separator:has(+ .inspector-panel):not(:hover, :focus-visible, [data-dragging='true'])::after { background: transparent; }
+/* A task's inspector sits under the task's header, inside the pane's padding: the body reaches the
+   pane's edges for it, the chat keeping the padding, and a line closes it off from the header. */
+.terminal-body:has(> .inspector-panel) { margin: 0 -20px -12px 0; }
+.terminal-body:has(> .inspector-panel) > .chat-view { margin: 0 20px 12px 0; }
+.terminal-body > .inspector-panel { border-top-width: 1px; }
+
 .inspector-header {
   display: flex;
   align-items: center;
   gap: 4px;
+  /* As tall as the conversation's header beside it. */
+  min-height: 44px;
   padding: 6px 6px 6px 10px;
   border-bottom: 1px solid var(--border);
 }
@@ -3982,6 +4015,16 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* What a mouse selection offers, floating by where it ended. */
 .terminal-frame { position: relative; }
 .terminal-frame[hidden] { display: none; }
+.terminal-away {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 12px;
+}
 .terminal-selection-action {
   position: absolute;
   z-index: 2;
@@ -4111,7 +4154,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .update-notes .chat-markdown > :first-child { margin-top: 0; }
 .update-notes .chat-markdown > :last-child { margin-bottom: 0; }
 .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.update-actions a.button { text-decoration: none; }
 .update-actions .update-skip { margin-left: auto; }
 .update-hint, .update-error { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
 .update-error { color: var(--danger); }
@@ -4151,18 +4193,18 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .feedback-community-description { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
 .feedback-community-qr { display: block; width: min(100%, 330px); max-height: calc(100dvh - 180px); margin: 0 auto; border-radius: var(--radius-sm); object-fit: contain; }
 
-.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help) {
+.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help, .statusbar-market) {
   width: 24px;
   height: 24px;
   margin-right: 2px;
 }
 
-.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help) svg {
+.statusbar :is(.statusbar-settings, .statusbar-stats, .statusbar-help, .statusbar-market) svg {
   width: 15px;
   height: 15px;
 }
 
-.statusbar-settings[aria-pressed='true'], .statusbar-stats[aria-pressed='true'], .statusbar-help[aria-expanded='true'] {
+.statusbar-settings[aria-pressed='true'], .statusbar-stats[aria-pressed='true'], .statusbar :is(.statusbar-help, .statusbar-market)[aria-expanded='true'] {
   background: var(--surface-muted);
   color: var(--text);
 }
@@ -4430,7 +4472,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  box-shadow: var(--shadow-menu);
   font-size: 12px;
   line-height: 1.4;
   white-space: normal;
@@ -4796,7 +4838,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-radius: 14px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 28%);
+  box-shadow: var(--shadow-dialog);
   /* Popovers inside must be able to hang past the edge. */
   overflow: visible;
 }
@@ -5481,6 +5523,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   max-width: 100%;
 }
 
+/* A switch alone is not on a line of text, which would seat it above the middle. */
+.settings-row-control:has(> .switch:only-child) { display: flex; }
+
 /* Longer translations and swatches wrap before squeezing the description. */
 .settings-row:has(.palette-picker, .segmented) { flex-wrap: wrap; }
 .settings-row:has(.palette-picker, .segmented) .settings-row-text { flex: 1 1 32ch; }
@@ -5529,7 +5574,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   color: var(--text);
 }
 
-.segmented button[aria-checked='true'] {
+.segmented button[aria-checked='true'],
+.segmented button[aria-selected='true'] {
   background: var(--surface);
   color: var(--text);
   font-weight: 500;
@@ -5778,6 +5824,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-top: 1px solid var(--border);
 }
 
+.settings-row + .settings-project-list { border-top: 1px solid var(--border); }
+
 .settings-project-name {
   flex-shrink: 0;
   font-weight: 600;
@@ -5918,7 +5966,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A logo stands on its own, with no tile behind it, wherever it shows. */
 .provider-mark { flex-shrink: 0; display: grid; place-items: center; width: 20px; height: 20px; color: var(--text); font-size: 11px; font-weight: 600; line-height: 1; }
 .provider-logo, .provider-mark > svg, .provider-mark > .plugin-icon-image { display: block; width: 100%; height: 100%; }
-.provider-mark[data-vendor='custom'] { color: var(--text-muted); font-size: 14px; font-weight: 400; }
+.provider-mark[data-vendor='custom'] { color: var(--text-muted); }
+.provider-mark[data-vendor='custom'] > svg { width: 16px; height: 16px; }
 .provider-preset:hover { border-color: var(--border-2); }
 .provider-preset[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .provider-preset-name { display: flex; align-items: center; gap: 6px; font-weight: 500; }
@@ -6148,8 +6197,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 8px 4px;
-  padding: 8px 12px;
+  margin: 0 8px var(--entry-gap, 2px);
+  padding: 6px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -6159,8 +6208,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   cursor: pointer;
 }
 
-/* The entries above the lists stand 4px apart; the first keeps a little air above. */
-.overview-entry { margin-top: 8px; gap: 8px; }
+/* The first of the entries above the lists keeps a little air above. */
+.overview-entry { margin-top: 8px; }
 .inbox-entry.overview-entry[aria-current='true'] { box-shadow: none; }
 
 .inbox-entry svg {
@@ -6743,6 +6792,20 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .source-automation-number .input { width: 56px; min-width: 0; min-height: 32px; height: 32px; padding-inline: 8px; text-align: center; font-variant-numeric: tabular-nums; }
 .source-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; margin-top: 12px; }
 .source-filter-fields > .modal-field { min-width: 0; }
+.source-filter-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.source-filter-choice { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border: 1px solid var(--border-2); border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.source-filter-choice > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-filter-choice:hover { background: var(--fill); color: var(--text); }
+.source-filter-choice[aria-pressed='true'] { border-color: transparent; background: var(--accent-bg); color: var(--accent); }
+.source-filter-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.source-filter-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.source-filter-problem { margin: 0; color: var(--warning-text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.source-filter-problem:empty { display: none; }
+.source-filter-preview { margin-top: 16px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.source-filter-preview p { margin: 0; }
+.source-filter-preview [data-none] { color: var(--warning-text); }
+.source-filter-preview ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.source-filter-preview li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-filter-footer > :first-child { margin-right: auto; }
 .source-automation-prompt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .source-automation-settings > .settings-field + .settings-field { margin-top: 20px; }
@@ -7016,12 +7079,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .image-viewer {
   width: min(1100px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
+  overflow: hidden;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 30%);
+  box-shadow: var(--shadow-dialog);
 }
 
 /* A fixed frame the image is fitted to, zoomed and turned in. */
@@ -7056,6 +7120,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .image-viewer-name-static {
   flex: 1;
+}
+
+.image-viewer-name-static,
+.image-viewer-note {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7063,14 +7131,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .image-viewer-note {
-  flex-shrink: 0;
   font-size: 12px;
 }
 
 .image-viewer-stage {
   position: relative;
   flex: 1;
-  min-height: 200px;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7227,11 +7294,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A scrollbar that takes room would shift the centred messages off the composer: reserve its room
    on both sides, once there is room to spare. Full width has nothing to centre. */
 @container (min-width: 832px) {
-  .chat-view:not([data-width]) > .chat-list,
-  .chat-view[data-width='narrow'] > .chat-list { scrollbar-gutter: stable both-edges; }
+  .chat-view:not([data-width]) .chat-list,
+  .chat-view[data-width='narrow'] .chat-list { scrollbar-gutter: stable both-edges; }
 }
 @container (min-width: 1232px) {
-  .chat-view[data-width='medium'] > .chat-list { scrollbar-gutter: stable both-edges; }
+  .chat-view[data-width='medium'] .chat-list { scrollbar-gutter: stable both-edges; }
 }
 
 .chat-entry {
@@ -8634,7 +8701,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface) 90%, transparent);
   backdrop-filter: blur(6px);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  box-shadow: var(--shadow);
   color: var(--text);
   font: inherit;
   font-size: 12px;
@@ -9285,7 +9352,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border: 1px solid var(--border-2);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-menu);
   transform: translateX(-50%);
 }
 
@@ -9764,6 +9831,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-picker-item-suffix { margin-left: auto; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .chat-picker-item-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-muted); font-size: 11px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.chat-picker-item-status { color: var(--text-muted); font-size: 11px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-picker-item-status:is([data-level='warning'], [data-level='critical']) { color: var(--level-color); }
 .chat-picker-item .menu-check { align-self: center; }
 /* A kept server carries its rename and remove actions beside it, visible without hovering. */
 .chat-picker-row { gap: 2px; }
@@ -10920,9 +10989,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .backend-location-notice-open > span:first-of-type { flex: 1; min-width: 0; }
 .backend-location-notice svg { width: 16px; height: 16px; flex-shrink: 0; }
 .backend-location-notice-open > svg { margin-top: 1px; }
-.backend-location-notice-dismiss { display: grid; place-items: center; width: 24px; height: 24px; margin: 4px 4px 0 0; padding: 0; border-radius: var(--radius-xs); opacity: 0.8; }
-.backend-location-notice-dismiss:hover { opacity: 1; background: color-mix(in srgb, var(--warning) 14%, transparent); }
-.backend-location-notice-dismiss svg { width: 12px; height: 12px; }
 
 .environment-pill {
   padding: 0 6px;
@@ -11914,7 +11980,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .board-crumb-sep { color: var(--text-3); }
 
 /* The sidebar's way to the board, with what is running and waiting counted on it. */
-.sidebar-tasks { flex: 0 0 auto; margin-bottom: 4px; }
+.sidebar-tasks { flex: 0 0 auto; margin-bottom: var(--entry-gap, 2px); }
 .sidebar-tasks-entry { position: relative; display: flex; }
 .sidebar-tasks-entry .inbox-entry { margin: 0 8px; padding-right: 40px; }
 .sidebar-tasks-add { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); }
@@ -12050,6 +12116,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .request-popup-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .request-popup-agent { flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); }
 .request-popup-agent .agent-mark, .request-popup-agent .agent-avatar { width: 16px; height: 16px; }
+.request-popup-header .host-mark { flex-shrink: 0; color: var(--text-3); }
 .request-popup-spacer { flex: 1; }
 .request-popup-pager { display: flex; flex-shrink: 0; align-items: center; gap: 4px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .request-popup-step,
@@ -12564,8 +12631,12 @@ button.squad-member-main { cursor: pointer; }
 .plugin-updating { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
 .plugin-updating .chat-spinner { width: 14px; height: 14px; border-color: color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; }
 .plugin-trust { display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
-.plugin-installed-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
-.plugin-installed-head .settings-subsection-title { margin: 0; }
+.plugin-installed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; }
+.settings .plugin-installed-head .settings-subsection-title { margin: 0; padding-bottom: 0; }
+.plugin-installed-summary { font-size: 12px; }
+.plugin-agent-note { padding-top: 12px; }
+.plugin-installed-head > :is(.input, .button) { margin-left: auto; }
+.plugin-installed-head > .input + .button { margin-left: 0; }
 .plugin-installed-head .input { width: min(240px, 60%); }
 .plugin-unreadable { padding: 12px 14px; border-radius: var(--radius); background: var(--fill); font-size: 13px; line-height: 1.6; }
 .plugin-unreadable p { margin: 6px 0 0; overflow-wrap: anywhere; }
@@ -12695,10 +12766,12 @@ summary.plugin-run:focus-visible { outline: 2px solid var(--focus); outline-offs
 .plugin-secret { display: flex; align-items: center; gap: 8px; }
 .plugin-secret-input { flex: 1; min-width: 0; }
 .plugin-secret-state { flex: 1; min-width: 0; color: var(--text-muted); }
-.plugin-secret-state[data-cleared] { color: var(--warning); }
+.plugin-secret-state[data-cleared], .plugin-secret-rebound { color: var(--warning); }
 .plugin-tag-button { border: 0; font-family: inherit; cursor: pointer; }
 .plugin-tag-button:hover { background: color-mix(in srgb, var(--fill-2), currentColor 10%); }
 .plugin-tag-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* What a plugin's row says of its state that is nothing wrong. */
+.plugin-note { margin: 8px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .plugin-paused { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12px; }
 .plugin-paused .update-error { flex: 1 1 24ch; min-width: 0; overflow-wrap: anywhere; }
 .plugin-data-choice { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 0; border: 0; font-size: 13px; }

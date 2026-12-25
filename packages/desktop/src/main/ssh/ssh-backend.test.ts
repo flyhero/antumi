@@ -217,7 +217,8 @@ describe('SSH startup progress', () => {
 
 describe('connectionProblem', () => {
   it('tells a changed host key from a missing login', () => {
-    expect(connectionProblem({ code: 255, stdout: '', stderr: '@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@', timedOut: false }).kind).toBe('ssh-host-key')
+    expect(connectionProblem({ code: 255, stdout: '', stderr: '@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@', timedOut: false })).toMatchObject({ kind: 'ssh-host-key', changed: { name: null, file: null } })
+    expect(connectionProblem({ code: 255, stdout: '', stderr: 'Host key verification failed.', timedOut: false })).toEqual({ kind: 'ssh-host-key', detail: 'Host key verification failed.' })
     expect(connectionProblem({ code: 255, stdout: '', stderr: 'Too many authentication failures', timedOut: false }).kind).toBe('ssh-auth')
     expect(connectionProblem({ code: null, stdout: '', stderr: '', timedOut: true })).toMatchObject({ kind: 'ssh-unreachable', detail: expect.stringContaining('timed out') })
   })

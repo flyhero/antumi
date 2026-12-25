@@ -12,6 +12,7 @@ import { AgentRunStore } from './agent-run-store'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { codex } from './agents/codex/codex-adapter'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -116,6 +117,21 @@ describe('TaskService', () => {
       expect(git(repo, 'branch', '--show-current')).toBe(branch)
       expect(git(repo, 'status', '--porcelain')).toBe('')
     } finally { fixes.close() }
+  })
+
+  it.each([
+    ['one the user or a schedule starts', true, false, [[REMEMBERED]]],
+    ['a start nobody asked it for', false, false, [[]]],
+    ['a task whose outcome goes to others', true, true, [[]]]
+  ])('opens %s with what the memory store has on the task, where it should', async (_name, recall, outside, expected) => {
+    const store2 = memoryFixture({ conversation: (id) => conversations.get(id), outsideTask: () => outside })
+    service.setMemory(store2.additions)
+    const task = service.create({ title: 'Dark mode', details: 'Follow the system', repos: [initRepo(`memory-${String(recall)}-${String(outside)}`)], agent: 'claude' })
+    const started = await service.start(task.id, true, undefined, { permissionMode: 'bypass', recall })
+    expect(memoriesIn(conversations.chatPage(started.conversationId!).items)).toEqual(expected)
+    expect(store2.asked()).toEqual(expected[0]!.length ? ['Dark mode\n\nFollow the system'] : [])
+    // How it was started is not part of how it launches.
+    expect(service.get(task.id).launch).not.toHaveProperty('recall')
   })
 
   it('writes a creation link with the task, and makes no task when the link refuses', () => {
@@ -1179,6 +1195,17 @@ describe('TaskService', () => {
       expect(resumed.repos.map((repo) => repo.worktreePath)).toEqual(['api', 'web'].map((name) => path.join(dir, 'worktrees', before.id.slice(0, 8), name)))
       const after = await service.start(readyTask('After', [api]).id)
       expect(after.repos[0]?.worktreePath).toBe(path.join(elsewhere, after.id.slice(0, 8), 'api'))
+    })
+
+    it('lays a task out under its project\'s own root when the project has one', async () => {
+      const repo = initRepo('web')
+      const own = path.join(dir, 'project-picked')
+      mkdirSync(own)
+      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { picked: () => picked, projectRoots: () => ({ [repo]: own }) })
+      service = new TaskService(store, projects, roots, (event) => events.push(event), attachments, conversations, runs)
+      const task = readyTask('Per project', [repo])
+      const started = await service.start(task.id)
+      expect(started.repos[0]?.worktreePath).toBe(path.join(own, task.id.slice(0, 8), 'web'))
     })
 
     it('refuses to lay a task out under a root that is not there, making nothing', async () => {

@@ -29,6 +29,7 @@
 .delegation-status[data-state='completed'] { color: var(--status-done); }
 .delegation-status[data-state='running'], .delegation-status[data-state='starting'] { color: var(--status-running); }
 .delegation-status[data-state='awaiting'] { color: var(--warning); }
+.delegation-status[data-state='review'] { color: var(--status-review); }
 .delegation-status[data-state='failed'] { color: var(--danger); }
 .delegation-record p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .delegation-instruction { margin: 12px 0; }

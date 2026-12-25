@@ -2,7 +2,7 @@ import { EditorState } from '@codemirror/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { composeMessage, parseQuotes, setQuotes } from './chat-quotes'
 import { fileQuoteText, quoteFileInChat, selectedFilePassage } from './file-quotes'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 
 vi.mock('./helper-conversations', () => ({ focusChatInput: vi.fn() }))
 const { addQuote } = vi.hoisted(() => ({ addQuote: vi.fn() }))
@@ -12,7 +12,7 @@ beforeEach(() => {
   vi.stubGlobal('location', { hash: '' })
   vi.stubGlobal('window', { antumi: undefined })
   addQuote.mockReset().mockReturnValue('q1')
-  useCore.setState({ error: null })
+  useWindow.setState({ error: null })
 })
 afterEach(() => { setQuotes('chat', []); vi.unstubAllGlobals() })
 
@@ -67,7 +67,7 @@ describe('delivering files to the conversation', () => {
     vi.stubGlobal('location', { hash: '#panel-files' })
     vi.stubGlobal('window', { antumi: { sendPanelQuote: vi.fn().mockResolvedValue(false) } })
     expect(await quoteFileInChat('chat', '/repo/a.ts', 'Keep this')).toBe(false)
-    expect(useCore.getState().error).toBeTruthy()
+    expect(useWindow.getState().error).toBeTruthy()
     expect(addQuote).not.toHaveBeenCalled()
   })
 })

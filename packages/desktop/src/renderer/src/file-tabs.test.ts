@@ -1,9 +1,11 @@
 import { afterEach, expect, it } from 'vitest'
 import type { ResolvedFile } from '@antumi/protocol'
-import { closedFile, EMPTY_FILE_TABS, expandedFolders, exportFileTabs, fileDraft, fileScopeKey, fileScopeParams, forgetFileTabs, hasUnsavedFiles, importFileTabs, keepFileDraft, markedDirty, openedFile, registerFileDraft, revealedFile, revealedFolder, saveFileScroll, toggledFolder, updateFileTabs, useFileTabs } from './file-tabs'
+import { FilesSnapshot } from '../../shared/panel-window'
+import { closedFile, EMPTY_FILE_TABS, expandedFolders, exportFileTabs, fileDraft, fileScopeKey, fileScopeParams, fileViewerState, forgetFileTabs, hasUnsavedFiles, importFileTabs, keepFileDraft, keptViewerState, markedDirty, openedFile, pickedViewer, registerFileDraft, revealedFile, revealedFolder, saveFileScroll, toggledFolder, updateFileTabs, useFileTabs } from './file-tabs'
+import { TEST_HOST } from './test-host'
 
 const file: ResolvedFile = { path: '/project/a.ts', root: '/project', relative: 'a.ts', kind: 'file' }
-afterEach(() => importFileTabs({ tabs: {}, drafts: [] }))
+afterEach(() => importFileTabs(TEST_HOST, { tabs: {}, drafts: [] }))
 
 it('deduplicates file tabs while honoring another request to reveal a line', () => {
   const first = openedFile(EMPTY_FILE_TABS, file, 10)
@@ -30,13 +32,13 @@ it('keys open files by their folders, so chats on one checkout share them', () =
 })
 
 it('isolates selections and scroll positions between conversations and cleans deleted ones', () => {
-  for (const id of ['first', 'second']) updateFileTabs(id, (state) => openedFile(state, file, null))
-  saveFileScroll('first', file.path, 100, 20)
-  expect(useFileTabs.getState().first?.tabs[0]?.scrollTop).toBe(100)
-  expect(useFileTabs.getState().second?.tabs[0]?.scrollTop).toBe(0)
-  forgetFileTabs('first')
-  expect(useFileTabs.getState().first).toBeUndefined()
-  expect(useFileTabs.getState().second).toBeDefined()
+  for (const id of ['first', 'second']) updateFileTabs(TEST_HOST, id, (state) => openedFile(state, file, null))
+  saveFileScroll(TEST_HOST, 'first', file.path, 100, 20)
+  expect(useFileTabs.of(TEST_HOST).getState().first?.tabs[0]?.scrollTop).toBe(100)
+  expect(useFileTabs.of(TEST_HOST).getState().second?.tabs[0]?.scrollTop).toBe(0)
+  forgetFileTabs(TEST_HOST, 'first')
+  expect(useFileTabs.of(TEST_HOST).getState().first).toBeUndefined()
+  expect(useFileTabs.of(TEST_HOST).getState().second).toBeDefined()
 })
 
 it('marks a tab dirty and keeps it so when the file is opened again', () => {
@@ -70,37 +72,37 @@ it('opens SVG in preview, remembers a source choice, and honors source line navi
 })
 
 it('moves open files and unsaved text with a snapshot', () => {
-  updateFileTabs('scope', (state) => openedFile(state, file, 4))
-  keepFileDraft('scope', file.path, { text: 'next', base: 'was', mtimeMs: 10 })
-  const snapshot = exportFileTabs()
-  useFileTabs.setState({}, true)
-  importFileTabs(snapshot)
-  expect(useFileTabs.getState().scope?.tabs[0]?.file.path).toBe(file.path)
-  expect(useFileTabs.getState().scope?.tabs[0]?.line).toBe(4)
-  const again = exportFileTabs()
+  updateFileTabs(TEST_HOST, 'scope', (state) => openedFile(state, file, 4))
+  keepFileDraft(TEST_HOST, 'scope', file.path, { text: 'next', base: 'was', mtimeMs: 10 })
+  const snapshot = exportFileTabs(TEST_HOST)
+  useFileTabs.of(TEST_HOST).setState({}, true)
+  importFileTabs(TEST_HOST, snapshot)
+  expect(useFileTabs.of(TEST_HOST).getState().scope?.tabs[0]?.file.path).toBe(file.path)
+  expect(useFileTabs.of(TEST_HOST).getState().scope?.tabs[0]?.line).toBe(4)
+  const again = exportFileTabs(TEST_HOST)
   expect(again.drafts).toEqual([{ id: 'scope', path: file.path, text: 'next', base: 'was', mtimeMs: 10 }])
 })
 
 it('captures the live editor before it unmounts and preserves a multi-project scope', () => {
   const key = fileScopeKey({ conversationId: 'chat', roots: ['/one', '/two'] })
-  updateFileTabs(key, (state) => openedFile(state, file, null))
-  keepFileDraft(key, file.path, { text: 'old draft', base: 'disk', mtimeMs: 1 })
+  updateFileTabs(TEST_HOST, key, (state) => openedFile(state, file, null))
+  keepFileDraft(TEST_HOST, key, file.path, { text: 'old draft', base: 'disk', mtimeMs: 1 })
   let text = 'still mounted'
-  const release = registerFileDraft(key, file.path, () => ({ text, base: 'disk', mtimeMs: 1 }))
+  const release = registerFileDraft(TEST_HOST, key, file.path, () => ({ text, base: 'disk', mtimeMs: 1 }))
   try {
-    expect(exportFileTabs().drafts).toEqual([{ id: key, path: file.path, text, base: 'disk', mtimeMs: 1 }])
+    expect(exportFileTabs(TEST_HOST).drafts).toEqual([{ id: key, path: file.path, text, base: 'disk', mtimeMs: 1 }])
     text = 'latest keystroke'
-    const snapshot = exportFileTabs()
-    importFileTabs({ tabs: {}, drafts: [] })
-    importFileTabs(snapshot)
-    expect(fileDraft(key, file.path)?.text).toBe('latest keystroke')
+    const snapshot = exportFileTabs(TEST_HOST)
+    importFileTabs(TEST_HOST, { tabs: {}, drafts: [] })
+    importFileTabs(TEST_HOST, snapshot)
+    expect(fileDraft(TEST_HOST, key, file.path)?.text).toBe('latest keystroke')
   } finally { release() }
 })
 
 it('does not transfer a cached draft after the live editor saved or undid its edits', () => {
-  keepFileDraft('scope', file.path, { text: 'stale', base: 'disk', mtimeMs: 1 })
-  const release = registerFileDraft('scope', file.path, () => null)
-  try { expect(exportFileTabs().drafts).toEqual([]) } finally { release() }
+  keepFileDraft(TEST_HOST, 'scope', file.path, { text: 'stale', base: 'disk', mtimeMs: 1 })
+  const release = registerFileDraft(TEST_HOST, 'scope', file.path, () => null)
+  try { expect(exportFileTabs(TEST_HOST).drafts).toEqual([]) } finally { release() }
 })
 
 it('opens every project until a folder is folded, and reveals a file by opening its folders', () => {
@@ -118,9 +120,21 @@ it('opens every project until a folder is folded, and reveals a file by opening 
 })
 
 it('knows of unsaved edits in any conversation', () => {
-  updateFileTabs('first', (state) => openedFile(state, file, null))
+  updateFileTabs(TEST_HOST, 'first', (state) => openedFile(state, file, null))
   expect(hasUnsavedFiles()).toBe(false)
-  updateFileTabs('first', (state) => markedDirty(state, file.path, true))
-  updateFileTabs('second', (state) => openedFile(state, file, null))
+  updateFileTabs(TEST_HOST, 'first', (state) => markedDirty(state, file.path, true))
+  updateFileTabs(TEST_HOST, 'second', (state) => openedFile(state, file, null))
   expect(hasUnsavedFiles()).toBe(true)
+})
+
+it('keeps a viewer and what it remembers with the open file, across windows and until it closes', () => {
+  const viewer = { plugin: 'demo.office', viewer: 'word' }
+  updateFileTabs(TEST_HOST, 'scope', () => keptViewerState(pickedViewer(openedFile(EMPTY_FILE_TABS, file, null), file.path, viewer), file.path, viewer, { page: 3 }))
+  updateFileTabs(TEST_HOST, 'scope', (state) => openedFile(state, file, null))
+  importFileTabs(TEST_HOST, FilesSnapshot.parse({ ...exportFileTabs(TEST_HOST), filesFolders: null }))
+  expect(useFileTabs.of(TEST_HOST).getState().scope?.tabs[0]?.viewer).toEqual(viewer)
+  expect(fileViewerState(TEST_HOST, 'scope', file.path, viewer)).toEqual({ page: 3 })
+  expect(fileViewerState(TEST_HOST, 'scope', file.path, { ...viewer, viewer: 'excel' })).toBeNull()
+  updateFileTabs(TEST_HOST, 'scope', (state) => openedFile(closedFile(state, file.path), file, null))
+  expect(fileViewerState(TEST_HOST, 'scope', file.path, viewer)).toBeNull()
 })

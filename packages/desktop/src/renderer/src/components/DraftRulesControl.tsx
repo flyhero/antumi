@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentKind, AgentProfile, CodingRulesPreview } from '@antumi/protocol'
 import {
-  openCodingRulesSettings,
   previewCodingRules,
   useCodingRulesEnabled,
   useCore,
-  watchCodingRules
+  watchCodingRules,
+  useHostKey
 } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { deliveryLabel, precedenceLabel, scopeLabel } from '../coding-rules-presentation'
 import { t } from '../i18n'
 import { Popover } from './Popover'
@@ -42,6 +43,7 @@ export function DraftRulesControl({
   selection: DraftCodingRulesSelection
   onChange: (next: DraftCodingRulesSelection) => void
 }) {
+  const host = useHostKey()
   const enabled = useCodingRulesEnabled()
   const rules = useCore((s) => s.codingRules)
   const [open, setOpen] = useState(false)
@@ -54,8 +56,8 @@ export function DraftRulesControl({
   const ruleIdsKey = selection.ruleIds ? selection.ruleIds.join('\0') : null
 
   useEffect(() => {
-    if (enabled) watchCodingRules()
-  }, [enabled])
+    if (enabled) watchCodingRules(host)
+  }, [enabled, host])
 
   useEffect(() => {
     if (!enabled || !agent || profileOptedOut) {
@@ -63,11 +65,11 @@ export function DraftRulesControl({
       return
     }
     let active = true
-    void previewCodingRules({ agent, projectPaths: [...projectPaths], workMode }).then((result) => {
+    void previewCodingRules(host, { agent, projectPaths: [...projectPaths], workMode }).then((result) => {
       if (active) setBaselinePreview(result)
     })
     return () => { active = false }
-  }, [enabled, agent, projectKey, workMode, profileOptedOut, rules])
+  }, [enabled, agent, projectKey, workMode, profileOptedOut, rules, host])
 
   useEffect(() => {
     if (!enabled || !agent || profileOptedOut || selection.ruleIds === null) {
@@ -75,7 +77,7 @@ export function DraftRulesControl({
       return
     }
     let active = true
-    void previewCodingRules({
+    void previewCodingRules(host, {
       agent,
       projectPaths: [...projectPaths],
       workMode,
@@ -84,7 +86,7 @@ export function DraftRulesControl({
       if (active) setCustomPreview(result)
     })
     return () => { active = false }
-  }, [enabled, agent, projectKey, workMode, profileOptedOut, ruleIdsKey, rules])
+  }, [enabled, agent, projectKey, workMode, profileOptedOut, ruleIdsKey, rules, host])
 
   const defaultMatchedIds = useMemo(() => {
     if (!baselinePreview) return []
@@ -174,7 +176,7 @@ export function DraftRulesControl({
           <div className="draft-rules-popover">
             <div className="draft-rules-popover-head">
               <strong>{t('CodingRules.draftPopoverTitle')}</strong>
-              <button type="button" className="link-button" onClick={() => { close(); openCodingRulesSettings() }}>
+              <button type="button" className="link-button" onClick={() => { close(); openHostSettings(host, 'coding-rules') }}>
                 {t('CodingRules.inspectorManage')}
               </button>
             </div>

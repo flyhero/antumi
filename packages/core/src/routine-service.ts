@@ -10,6 +10,7 @@ import {
   pausesForFailures,
   rankAgents,
   ROUTINE_PAUSED_BY_FAILURES,
+  handedOnResult,
   routineRunVerdict,
   routineProfileRun,
   Routine,
@@ -240,7 +241,11 @@ export class RoutineService {
     const waits = this.waits(routine)
     if (this.previousRunning(routine)) throw new Rejection('previous-running', 'the last run of this routine has not ended')
     if (waits && this.deps.schedules.hasBlockingRun(id, true)) throw new Rejection('previous-awaiting', 'the last run of this routine still waits for the user')
-    const run = this.deps.schedules.insertRoutineRun(routine, this.now(), this.agentFor(routine))
+    // A reused chat can be handed to an agent that cannot run with nobody watching. Say so here
+    // rather than letting insertRoutineRun throw out of the scheduler.
+    const agent = this.agentFor(routine)
+    checkUnattended(agent)
+    const run = this.deps.schedules.insertRoutineRun(routine, this.now(), agent)
     if (!run) throw new Rejection('schedule-busy', 'a run for this moment already exists')
     this.write(id, { last_fired_at: this.now() })
     return this.deps.schedules.runNow(run.id)
@@ -294,8 +299,13 @@ export class RoutineService {
       const described = this.describe(routine)
       const agent = this.agentFor(described)
       // Its agent gone, or no longer one a routine can run: noted once, and the routine paused
-      // rather than failing at every occurrence until the user looks.
-      const blocker = routine.target.kind === 'profile' ? checkRoutineProfile(this.profile(routine.target.profileId), routine.target, this.deps.profiles?.home) : null
+      // rather than failing at every occurrence until the user looks. A reused chat follows its
+      // current agent, so handing that chat to Cursor (or another agent that cannot run unattended)
+      // is the same kind of stop: skip this occurrence and pause, instead of throwing out of the
+      // scheduler and taking core down with it.
+      const blocker = routine.target.kind === 'profile'
+        ? checkRoutineProfile(this.profile(routine.target.profileId), routine.target, this.deps.profiles?.home)
+        : agentDescriptor(agent).capabilities.unattended ? null : 'agent-unattended-unsupported'
       if (blocker) {
         this.deps.schedules.recordSkippedRun(described, dueAt, blocker, agent)
         this.write(routine.id, { enabled: 0, next_run_at: null, last_fired_at: now, paused_reason: blocker })
@@ -476,8 +486,7 @@ export class RoutineService {
       const name = routine.title.length > 200 - suffix.length ? routine.title.slice(0, 200 - suffix.length) : routine.title
       const task = tasks.create({
         title: `${name}${suffix}`,
-        details: [handoff.instruction?.trim(), run.result ?? '', `—— 来自定时任务「${routine.title}」的运行结果`]
-          .filter((part) => part !== undefined && part !== '').join('\n\n'),
+        details: [handedOnResult(handoff.instruction, run.result ?? ''), `—— 来自定时任务「${routine.title}」的运行结果`].filter(Boolean).join('\n\n'),
         repos,
         ...(handoff.kind === 'agent' ? { agent: handoff.agent } : handoff.kind === 'profile' ? { profileId: handoff.profileId } : { squadId: handoff.squadId })
       }, this.deps.schedules.handoffLink(run.id))

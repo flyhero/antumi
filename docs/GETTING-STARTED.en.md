@@ -110,7 +110,7 @@ Entries from top to bottom:
 
 ### The status bar at the bottom
 
-- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), Usage statistics (bar chart, opens **Overview → Statistics** directly), and “N updates available”.
+- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), Usage statistics (bar chart, opens **Overview → Statistics** directly), Plugin market (shop front, opens over the current page), and “N updates available”.
 - Middle: the current account's quota, for example the 5-hour and weekly windows, so you see how long it can still run; accounts can be switched here.
 - Right: entries for the Files, Git, Browser, Terminal and Ports panels (Files, Terminal and Browser can each be dragged into their own window); the coffee cup is **Keep computer awake**; “N schedules” opens the list to view, reschedule or cancel.
 
@@ -187,12 +187,12 @@ Without Git, Antumi keeps no copy of a file from before it was changed: to be ab
 
 ### Projects and agents live in WSL (Windows)
 
-If you work inside WSL and your agents are installed only in the distro, run Antumi's backend there too: open [**Settings → Runtime location**](antumi:settings/backend-location) (under the Workspace group of the settings sidebar; the WSL choice is there only in the installed app on Windows), choose that distro under Switch location, and Antumi restarts. From then on, choosing a project shows the distro's folders, and Antumi uses the git and agents inside it.
+If you work inside WSL and your agents are installed only in the distro, run Antumi's backend there too: open [**Settings → Runtime location**](antumi:settings/backend-location) (under the Workspace group of the settings sidebar; the WSL choice is there only in the installed app on Windows), and turn on that distro's switch. It connects without a restart, and this machine can stay connected too. Choosing a project there shows the distro's folders, and Antumi uses the git and agents inside it.
 
-- The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says what and how to fix it, and this machine's backend is used for the time being.
-- Each place has its own tasks, conversations and settings, separate from the other's; switching back brings the earlier ones back.
+- The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says in the distro's row what it is and how to fix it.
+- Each place has its own tasks, conversations and settings, separate from the other's. Turning a switch off only disconnects: everything there is kept, and running agents go on.
 - Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake.
-- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. To have Antumi start again after the server restarts, turn on Start with the server on the same page (Linux only). See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
+- The same Runtime location page (on every system) can also connect to a Linux server or a Mac over SSH (click Connect a new server); Antumi installs Node there if it is missing, and the interface stays on your machine. To have Antumi start again after the server restarts, turn on Start with the server in that server's details (Linux only). See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
 
 ## Model providers
 

@@ -106,6 +106,72 @@ describe('plugin data through the plugin service', () => {
     await expect(stat(path.join(root, 'plugin-data', info.id))).rejects.toThrow()
   })
 
+  it('leaves data a plugin from elsewhere left to the user, whichever way the next one is installed', async () => {
+    const pointer = path.join(root, 'plugins/active.json')
+    const elsewhere = { kind: 'github', repository: 'acme/plugins' }
+    const id = (await install()).id
+    const kept = () => backend.data.get(id, 'kept')
+    // Uninstalled with its data kept, as if it had come from there; from null, by a core that kept no origin.
+    const leave = async (from: typeof elsewhere | null) => {
+      await backend.data.set(id, 'kept', true)
+      await backend.plugins.uninstall(id)
+      await backend.close()
+      const { departed: _, ...saved } = JSON.parse(await readFile(pointer, 'utf8'))
+      await writeFile(pointer, JSON.stringify({ ...saved, ...(from ? { departed: { [id]: from } } : {}) }))
+      backend = await backendService(root)
+      backend.plugins.setDeveloperMode(true)
+    }
+    const again = (keptData?: 'use' | 'delete') => backend.plugins.install({ kind: 'local', path: path.join(root, 'input-1.0.0') }, false, undefined, keptData)
+    const develop = (keptData?: 'use' | 'delete') => backend.plugins.installDev(path.join(root, 'input-1.0.0'), keptData)
+
+    for (const installAgain of [again, develop]) {
+      await leave(elsewhere)
+      await expect(installAgain()).rejects.toMatchObject({ reason: 'plugin-kept-data', payload: { from: elsewhere } })
+      expect(backend.plugins.list()).toEqual([])
+      expect(await kept()).toBe(true)
+      await installAgain('use')
+      expect(await kept()).toBe(true)
+
+      await leave(null)
+      await expect(installAgain()).rejects.toMatchObject({ reason: 'plugin-kept-data', payload: { from: null } })
+      await installAgain('delete')
+      expect(await kept()).toBeUndefined()
+    }
+
+    // Its own data is never deleted by a choice nobody was asked for, and none is asked for without data.
+    await backend.data.set(id, 'kept', true)
+    await backend.plugins.uninstall(id)
+    await again('delete')
+    expect(await kept()).toBe(true)
+    await leave(elsewhere)
+    await backend.data.remove(id)
+    await again()
+  })
+
+  it('keeps the data when the package that was to replace it cannot be installed', async () => {
+    const { id } = await install()
+    await backend.data.set(id, 'kept', true)
+    await backend.plugins.uninstall(id)
+    const pointer = path.join(root, 'plugins/active.json')
+    await backend.close()
+    const saved = JSON.parse(await readFile(pointer, 'utf8'))
+    await writeFile(pointer, JSON.stringify({ ...saved, departed: { [id]: { kind: 'github', repository: 'acme/plugins' } } }))
+    backend = await backendService(root)
+    const from = path.join(root, 'broken')
+    await pluginFixture(from, { source: null, pages: [page], behavior: { badHandshake: true } })
+    await expect(backend.plugins.install({ kind: 'local', path: from }, false, undefined, 'delete')).rejects.toThrow()
+    expect(await backend.data.get(id, 'kept')).toBe(true)
+  })
+
+  it('knows of the data an earlier install left, after a restart too', async () => {
+    const { id } = await install()
+    await backend.data.set(id, 'kept', true)
+    await backend.plugins.uninstall(id)
+    await backend.close()
+    backend = await backendService(root)
+    expect((await install()).hasData).toBe(true)
+  })
+
   it('gives a plugin under development the same data directory', async () => {
     backend.plugins.setDeveloperMode(true)
     const directory = path.join(root, 'dev')

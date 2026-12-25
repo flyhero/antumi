@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { useChatTypeface } from '../chat-typeface'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { CjkFontPicker } from './CjkFontPicker'
 import { Resettable } from './SettingsControls'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })

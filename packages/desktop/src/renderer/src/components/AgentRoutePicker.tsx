@@ -1,14 +1,17 @@
 import { agentDescriptor, type AgentKind, type ChatCatalog } from '@antumi/protocol'
+import { useHostKey } from '../host-scope'
 import { t } from '../i18n'
 import { resolveModel, type ModelChoice } from '../agent-models'
-import { setSettingsOpen, useCore } from '../core-store'
+import { useCore } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { servingProviders } from '../model-provider-choice'
-import { setPreference, usePreferences } from '../preferences'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { effortLabel } from './ChatOptionsBar'
 import { modelMeta } from './ChatPicker'
 import { ModelRoutePicker, type RouteModel } from './ModelRoutePicker'
 import { providerOptions } from './ProviderPicker'
 import { agentLabel } from '../labels'
+import { useHostPlace } from '../host-place'
 import { AgentIcon, RefreshIcon } from './icons'
 
 // Settings' one field for where an agent runs: provider, model, reasoning effort and speed, for the
@@ -52,6 +55,8 @@ export function AgentRoutePicker({ agent, agents, onAgent, agentBlocker, catalog
   refreshing?: boolean
   refreshFailed?: boolean
 }) {
+  const at = useHostPlace()
+  const host = useHostKey()
   const providers = servingProviders(useCore((s) => s.modelProviders), agent)
   // With only the agent's own account to pick, the column would list one entry: left out, as the composer does.
   const takesProviders = Boolean(onProvider) && agentDescriptor(agent).capabilities.modelProviders.length > 0 && (providers.length > 0 || Boolean(modelProvider))
@@ -90,14 +95,14 @@ export function AgentRoutePicker({ agent, agents, onAgent, agentBlocker, catalog
       agents={agentOptions}
       agent={agent}
       onAgent={(next) => { const picked = offered.find((each) => each === next); if (picked) onAgent?.(picked) }}
-      providers={takesProviders ? providerOptions(agent, providers, modelProvider) : []}
+      providers={takesProviders ? providerOptions(agent, providers, modelProvider, at) : []}
       provider={modelProvider ?? ''}
       onProvider={(next) => {
         const provider = next || null
-        if (remember) setPreference('defaultProviders', { ...usePreferences.getState().defaultProviders, [agent]: provider })
+        if (remember) setHostPreference(host, 'defaultProviders', { ...useHostPreferences.of(host).getState().defaultProviders, [agent]: provider })
         onProvider?.(provider)
       }}
-      onManage={takesProviders ? () => setSettingsOpen(true, 'model-providers') : undefined}
+      onManage={takesProviders ? () => openHostSettings(host, 'model-providers') : undefined}
       providersLocked={providerLocked}
       placeholder={catalog === undefined || refreshing ? t('AgentModelPicker.loadingModels') : t('AgentModelPicker.agentDefaultModel')}
       models={models}

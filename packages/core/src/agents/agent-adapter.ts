@@ -68,6 +68,10 @@ export type AgentLaunch = {
   // reads nor adds to it. Project files (CLAUDE.md, AGENTS.md) still load. An adapter whose CLI
   // has no switch for it ignores this.
   nativeMemory?: 'off'
+  // Without the project's own configuration of its CLI (hooks, MCP servers, plugins, allow rules): a
+  // run that only reads and that nobody watches, where one of them would run a program unasked. The
+  // user's own configuration still loads. Set only for an adapter that has skipsProjectConfig.
+  skipProjectConfig?: boolean
   isolatedHistory?: boolean
 }
 
@@ -132,6 +136,11 @@ export type AccountSupport = {
   // site: for an agent with several (accountSites), the one the sign-in is at, where its file says; shown for an account with no
   // site saved, never used to sign it in or read it.
   checkIdentity?(home: string | undefined, options?: { fresh?: boolean; initial?: boolean }): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null; site?: string | null }>
+  // Whose sign-in is in `home` (the user's own where undefined), in a value that a renewed token keeps and another account
+  // changes: a process still running on the one before is started again. Null where it cannot tell. Kept in memory only.
+  signInOwner?(home: string | undefined): Promise<string | null>
+  // Whether its sign-in file is there but cannot be read as one: signedIn then says null, and the user is told why.
+  signInUnreadable?(home: string | undefined): Promise<boolean>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
@@ -203,6 +212,10 @@ export type TurnRequestContext = {
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
 // writing one and registering it (agents/index.ts).
 export interface AgentAdapter {
+  // Its CLI can start without the project's own configuration (AgentLaunch.skipProjectConfig).
+  skipsProjectConfig?: true
+  // Its commands read /dev/null as their input, so one that reads it (rg with no path) never waits.
+  nullCommandInput?: true
   readonly maintenance?: {
     // The adapter detects its app-managed runtime and already knows its pinned version.
     managedRuntime?: boolean
@@ -378,6 +391,8 @@ export interface AgentAdapter {
     retryByRestart?: boolean
     // The message that goes with a denial reaches it only as a message of its own.
     denialAsMessage?: boolean
+    // But for a question, whose skip carries it.
+    questionDenialInReply?: boolean
     // It goes in the denial itself. With neither, the agent is only told no.
     denialInReply?: boolean
   }

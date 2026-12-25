@@ -58,7 +58,7 @@ plugin.storage.get('lastRun')          // host.storage 存下的内容，测试�
 
 - `answers` 按宿主方法写回答，类型来自协议的方法表，参数和结果都按真实的 schema 检查。抛出 `PluginHostError` 表示拒绝。插件用到却没有回答的方法，会让这次调用失败并指出方法名。
 - manifest 没有声明的范围、不存在的方法、一次调用里过多的请求，以和 Antumi 相同的 `PluginHostError` 拒绝；`storage.*` 自带内存实现，大小限制相同。
-- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`、`quota`。
+- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`、`recall`、`remember`、`beforeTool`、`tool`、`quota`。
 
 完整说明，包括它不检查什么，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「测试后台」。
 
@@ -112,6 +112,69 @@ runPlugin({
 - **`PluginError`**：给用户看的错误。`new PluginError('webhook 返回了 404，请检查地址')`，可选第二个参数是 `SourceFailure` 的代码（默认 `request-failed`）。它是 `SourceError` 的子类，来源方法里和各种处理函数里都照 `SourceError` 的方式把消息原样送到用户面前，`SourceError` 继续可用。消息会被用户看到，所以绝不能包含密钥或第三方的原始响应；处理函数里捕获底层错误后，抛一个自己写的 `PluginError` 比直接抛出去更稳妥。
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
+
+## 0.22.0：改写还没发出的消息
+
+manifest 的命令可以写 `draft: true`（要范围 `composer:draft`）：从输入框的按钮运行时，处理函数的 `args.draft` 是用户还没发出的文字，返回 `{ draft }` 就把它换掉，由用户看过再发。原有的不变，旧插件不用改。
+
+```ts
+commands: {
+  async polish(args, { host }) {
+    if (!args?.draft) return { notice: '请从输入框的按钮运行' }
+    const { text } = await host.call('model.ask', { prompt: rewrite(args.draft.text), maxTokens: 8192, ...args.draft.agents[0] })
+    return { draft: text }
+  }
+}
+```
+
+- `model.ask` 多了 `modelProvider`（和 `agent` 一起写）和 `maxTokens`；指定的智能体不支持一次性提问时，`PluginHostError` 的 `code` 是 `agent-unsupported`。
+- 多导出类型 `PluginCommandArgs` 和 `PluginDraft`。
+- `engines.antumi` 从 `>=0.23.4-beta.4` 写起。完整说明见 Antumi 的 docs/PLUGINS.md「改写还没发出的消息」。
+
+## 0.21.0：记忆库
+
+manifest 的 `contributes.memory` 让插件充当外部记忆库，`runPlugin` 多了可选参数 `memory`，原有的不变，旧插件不用改。
+
+```ts
+runPlugin({
+  manifest, // contributes.memory: { "label": "Mem0", "remember": true }
+  memory: {
+    recall: async ({ text }, { secrets, signal }) => ({ title: '2 条记忆', text: await search(text, secrets.apiKey, signal) }),
+    remember: async ({ text }, { secrets, signal }) => { await add(text, secrets.apiKey, signal) }
+  }
+})
+```
+
+- `recall`：用户的消息交给智能体之前调用，最多 5 秒，`signal` 在 4.5 秒时触发。返回 `{ title?, text }`（`text` 最多 4000 字符），没有相关的就返回 `null`。
+- `remember`：用户的消息发出之后调用，最多 15 秒，不重试。只有 manifest 写了 `remember: true` 时才能给，也必须给。
+- 两者都收到 `{ text, conversationId, at, project }`。`at` 是消息发出的时间（毫秒时间戳）；`conversationId` 和 `project`（项目的绝对路径，仓库的主检出）只有插件有 `conversations:read` 时才给，也可能没有。manifest 要有 `conversations:content` 和 `conversations:send` 两个范围。
+- 声明了 `memory`，或插件设置里用了 `bindsCredential`、`requiredUnless` 的 manifest，`engines.antumi` 要从 `>=0.23.4-beta.4` 或更高写起，否则 `PluginManifest` 校验不通过。
+- 测试用 `testPlugin(…).recall({ text })` 和 `.remember({ text })`。
+
+什么时候会问、只有一个记忆库、失败后的暂停，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「记忆库」。
+
+## 0.20.0：文件查看器
+
+`@antumi/plugin-sdk/page` 多了 `host.onFile` 和 `pageWorker`，给 manifest 的 `contributes.fileViewers` 用。原有的不变，旧插件不用改。只有查看器的插件不需要后台，也就不用 `runPlugin`。
+
+```ts
+import { connect, pageWorker, type PageFile } from '@antumi/plugin-sdk/page'
+
+const host = await connect()
+const worker = pageWorker('sheet.worker.js')
+worker.onmessage = (event) => draw(event.data)
+host.onFile((file: PageFile | null) => {
+  if (!file) { showDeleted(); return }
+  worker.postMessage(file.bytes, [file.bytes])
+})
+```
+
+- `onFile(listener)`：文件已经到了就立刻调用一次，以后每次在磁盘上变了再调用一次，参数是 `{ name, extension, size, modifiedAt, bytes }`；文件被删时是 `null`，恢复后又是新的文件。大文件要读一会儿，第一次调用之前请显示加载中。返回取消监听的函数。普通页面和视图里永远不会被调用。
+- `bytes` 是一个 `ArrayBuffer`，几个监听函数拿到的是同一个。用 transfer 交给 Worker 后，页面自己就读不到了。
+- `pageWorker(path)`：用页面目录里的脚本启动 Worker，`path` 相对页面的 HTML。框架没有自己的 origin，直接 `new Worker(url)` 会抛 `SecurityError`。脚本要打包成经典脚本（IIFE），不能是 ES module。
+- 查看器里 `host.call` 一律失败，`host.on` 的状态是 `unsupported`；`host.open` 只在用户刚点击或按键后有效；`host.setState` 只保留到文件的标签关闭。
+
+完整规则见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「文件查看器」。
 
 ## 0.19.0：额度的窗口名称和读取间隔
 
@@ -252,6 +315,8 @@ if (!archived.ok) return { notice: archived.message }
 
 manifest 的 `contributes.menus` 多了 `titlebar` 和 `composer`，把命令放成标题栏和输入框的按钮；命令多了可选的 `icon`，写法同页面的图标。`commands` 的处理函数不变：从输入框按钮运行时 `args.target` 是那个会话，从标题栏按钮运行时没有目标。旧 Antumi 忽略这些。
 
+后来加的 `composerActions`（输入框工具栏右侧）和 `composerHeader`（输入框上方）不用升级 SDK，目标同 `composer`，见 Antumi 的 docs/PLUGINS.md。
+
 ## 0.16.0：`host.has`
 
 `host.has('方法名')` 说这个 Antumi 有没有某个宿主方法，不用真的调用。Antumi 在握手里报它有哪些；不报的旧版本，SDK 按它们都有的那些方法回答；没有宿主接口时一律是 `false`。它不管范围：没声明范围的方法也可能是 `true`，调用时仍以 `access-denied` 拒绝。
@@ -334,7 +399,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.19.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.21.0.tgz
 pnpm verify:plugin-sdk
 ```
 

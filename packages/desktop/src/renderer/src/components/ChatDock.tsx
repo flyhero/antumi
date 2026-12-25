@@ -1,7 +1,8 @@
 import { holdsSquadResult } from '../attention'
 import { t, tr } from '../i18n'
 import { useContext, useState, type ReactNode } from 'react'
-import { focusPaneInput, setSchedulesOpen, useCore } from '../core-store'
+import { focusPaneInput, useCore, useHostKey } from '../core-store'
+import { setSchedulesOpen } from '../window-store'
 import { composerDraft } from '../composer-drafts'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { approvesPlan, cancelSchedule, openRunsForConversation, runAction, scheduleState } from '../schedules'
@@ -15,8 +16,8 @@ import type { RepairPermission } from './ChatOptionsBar'
 import { ManagedComposer } from './ManagedComposer'
 import { managedInput } from '../managed-input'
 import { archiveConversation } from './ConversationActions'
-import { ChatMessageList, type SentMessage } from './ChatMessageList'
 import { ChatPinnedCommands } from './ChatPinnedCommands'
+import { PluginButtons } from './PluginButtons'
 import { ChatPlanCard } from './ChatPlan'
 import { ChatProjects } from './ChatProjects'
 import { ChatApprovalCard, ChatQuestionCard, type RequestItem } from './ChatRequestCards'
@@ -24,6 +25,7 @@ import { ChatPaths } from './ChatToolCard'
 import { ChatTodosChip } from './ChatTodos'
 import { useConversationPane, type ConversationPane } from './conversation-pane'
 import { ArrowUpIcon, ClockIcon, CloseIcon } from './icons'
+import { useOutOfReach } from '../host-links'
 import { changeLineTotals, useChangedFiles } from './Inspector'
 import { SourceUpdatesButton } from './SourceUpdatesPanel'
 import { DelegationDeliveryWaiting } from './DelegationDelivery'
@@ -108,6 +110,7 @@ export function PendingRequests({ conversation, pending, tools, modes, escapeToS
 // What is scheduled to go on in this chat later, above the composer, each to manage or cancel. A
 // run that is to approve the waiting plan stands in for the plan card, so it offers the way back.
 function ChatSchedules({ runs, planWaiting }: { runs: readonly ScheduledRun[]; planWaiting: boolean }) {
+  const host = useHostKey()
   if (runs.length === 0) return null
   const now = Date.now()
   return (
@@ -118,10 +121,10 @@ function ChatSchedules({ runs, planWaiting }: { runs: readonly ScheduledRun[]; p
           <span className="chat-queued-text" title={runAction(run)}>{runAction(run)}</span>
           <span className="chat-queued-actions">
             {planWaiting && approvesPlan(run) && (
-              <button type="button" className="link-button" title={t('ChatDock.handlePlanNowHint')} onClick={() => void cancelSchedule(run.id)}>{t('ChatDock.handlePlanNow')}</button>
+              <button type="button" className="link-button" title={t('ChatDock.handlePlanNowHint')} onClick={() => void cancelSchedule(host, run.id)}>{t('ChatDock.handlePlanNow')}</button>
             )}
             <button type="button" className="chat-queued-action" aria-label={t('ChatDock.manageSchedule')} data-tooltip={t('ChatDock.manageSchedule')} data-tooltip-side="top-end" onClick={() => setSchedulesOpen(true)}><ClockIcon /></button>
-            <button type="button" className="chat-queued-action" aria-label={t('ChatDock.cancelSchedule')} data-tooltip={t('ChatDock.cancelSchedule')} data-tooltip-side="top-end" onClick={() => void cancelSchedule(run.id)}><CloseIcon /></button>
+            <button type="button" className="chat-queued-action" aria-label={t('ChatDock.cancelSchedule')} data-tooltip={t('ChatDock.cancelSchedule')} data-tooltip-side="top-end" onClick={() => void cancelSchedule(host, run.id)}><CloseIcon /></button>
           </span>
         </div>
       ))}
@@ -143,7 +146,7 @@ function PaneReply({ conversationId, pane }: { conversationId: string; pane: Con
 }
 
 // Everything that waits on the user sits here, above the composer, so it cannot scroll out of view.
-export function ChatDock({ conversation, state, pending, tools, finishedCalls, onPrevious, sent, onJump, onSendNow, repairPermission, compact = false, waiting: others = null }: {
+export function ChatDock({ conversation, state, pending, tools, finishedCalls, onPrevious, onSendNow, repairPermission, compact = false, waiting: others = null }: {
   compact?: boolean
   // What agents working for this chat wait on, answered here (AgentRequests).
   waiting?: ReactNode
@@ -154,12 +157,11 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
   tools: ReadonlyMap<string, ToolItem>
   finishedCalls: number
   onPrevious: () => void
-  sent: readonly SentMessage[]
-  onJump: (key: string) => void
   onSendNow: () => void
   repairPermission?: RepairPermission
 }) {
   const surface = useChatSurface()
+  const outOfReach = useOutOfReach() !== null
   const inspectable = surface.changes !== null
   const runs = openRunsForConversation(useCore((s) => s.schedules), conversation.id)
   const running = conversation.sessionId !== null
@@ -175,20 +177,22 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
   // A member at work for another conversation takes a message into its turn, or an interruption
   // to go on from, and nothing else.
   const managed = managedInput(conversation, Boolean(state?.steerable), useCore((s) => s.rpc?.features) ?? [])
+  // What the header offers to do with the chat goes with the composer.
+  const commandsShown = !waiting && !archived && !resting && !delegated
   const composerHidden = waiting || archived || resting || managed !== null
   // Locked down for a chat platform's asker: core speaks in it, the user only reads it.
   if (isLocked(conversation)) return <div className="chat-dock">
     <p className="chat-dock-note muted">{t('ChannelConversation.readOnly')}</p>
   </div>
   return (
-    <div className="chat-dock">
+    <div className="chat-dock" inert={outOfReach || undefined}>
       {!compact && <div className="chat-dock-header">
         <ChatProjects conversation={conversation} />
         {running && state && <ChatTodosChip todos={state.todos} />}
         {inspectable && <ChangesChip conversation={conversation} finishedCalls={finishedCalls} />}
-        <ChatPinnedCommands conversation={conversation} shown={!waiting && !archived && !resting && !delegated} />
+        <ChatPinnedCommands conversation={conversation} shown={commandsShown} />
+        {commandsShown && <PluginButtons place="composerHeader" target={{ kind: 'conversation', id: conversation.id }} composer={conversation.id} side="top-end" />}
         {surface.sourceUpdates && <SourceUpdatesButton target={surface.sourceUpdates} />}
-        <ChatMessageList messages={sent} onJump={onJump} />
         <button type="button" className="tool-button" aria-label={t('ChatDock.previousMessage')} data-tooltip={t('ChatDock.previousMessage')} onClick={onPrevious}>
           <ArrowUpIcon />
         </button>

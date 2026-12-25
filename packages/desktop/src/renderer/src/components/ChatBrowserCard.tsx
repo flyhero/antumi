@@ -7,6 +7,7 @@ import { ChatFindExpansion, useDisclosure } from '../chat-disclosure'
 import { itemKey } from '../chat-state'
 import { toolLabel } from '../chat-tools'
 import { ChatPaths, ChevronRightIcon, ToolStatus, clipped } from './chat-tool-parts'
+import { useHostKey } from '../core-store'
 import { previewUrl } from '../file-links'
 import { LocalImageViewer } from './ChatMarkdown'
 import { ImageViewer } from './ImageViewer'
@@ -50,10 +51,11 @@ function BrowserShot({ image, onOpen }: { image: NonNullable<ToolItem['images']>
 // A picture the call looked at on disk, read from where it is (main's preview protocol): what it
 // shows is the file as it is now, which a later shot under the same name replaces.
 function FileShot({ path }: { path: string }) {
+  const host = useHostKey()
   const [viewing, setViewing] = useState(false)
   const [missing, setMissing] = useState(false)
   if (missing) return <p className="chat-tool-io chat-file-shot-missing muted">{tr('ChatBrowserCard.imageIsNoLongerAvailable', { path: path })}</p>
-  const src = previewUrl(path)
+  const src = previewUrl(host, path)
   return (
     <>
       <button type="button" className="chat-browser-shot chat-file-shot" aria-label={t('ChatBrowserCard.viewImage', { path: path })} onClick={() => setViewing(true)}>

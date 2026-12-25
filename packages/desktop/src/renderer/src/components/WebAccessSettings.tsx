@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { WEB_DEFAULT_PORT, WEB_ORIGINS_MAX, WebPort, type WebAccessStatus, type WebDevice, type WebSignIn } from '@antumi/protocol'
 import type { RemoteBackend } from '../../../shared/backend-location'
 import { askConfirm } from '../confirm-dialog'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform, useHostKey } from '../core-store'
 import { backendAccess } from '../desktop-bridge'
 import { t } from '../i18n'
 import { agoText } from '../labels'
@@ -12,6 +12,8 @@ import type { NotificationAccess } from '../web/web-client'
 import { CopyButton } from './CopyButton'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { GlobeIcon, MonitorIcon } from './icons'
+import { coreOf } from '../hosts'
+import { useHostPlace } from '../host-place'
 
 // 设置 → 网页访问 (docs/WEB.md). The desktop decides who may sign in; a browser sees only its own sign-in.
 
@@ -22,6 +24,7 @@ export function useWebAccessSupported(): boolean {
 }
 
 function useWebAccessStatus(): [WebAccessStatus | null, SetStatus] {
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const [status, setStatus] = useState<WebAccessStatus | null>(null)
   useEffect(() => {
@@ -30,7 +33,7 @@ function useWebAccessStatus(): [WebAccessStatus | null, SetStatus] {
     const off = rpc.on('web.changed', ({ status: next }) => { if (live) setStatus(next) })
     void perform((client) => client.call('web.status', {})).then((next) => { if (live && next) setStatus(next) })
     return () => { live = false; off() }
-  }, [rpc])
+  }, [rpc, perform])
   return [status, (next) => { if (next) setStatus(next) }]
 }
 
@@ -51,14 +54,17 @@ export function webStateText(status: WebAccessStatus, sending: boolean): string 
 }
 
 export function WebAccessPanel({ status, onStatus }: { status: WebAccessStatus; onStatus: SetStatus }) {
+  const at = useHostPlace()
+  const perform = usePerform()
+  const host = useHostKey()
   const [where, setWhere] = useState<RemoteBackend | null>(null)
-  useEffect(() => { void backendAccess().then((access) => setWhere(access.where)) }, [])
+  useEffect(() => { void backendAccess(host).then((access) => setWhere(access.where)) }, [host])
   return (
     <>
       <SettingsGroup title={t('WebAccess.title')} icon={<GlobeIcon />}>
         <SettingsRow
           label={t('WebAccess.allow')}
-          description={<>{t('WebAccess.allowDescription')}<span className="web-access-warning">{t('WebAccess.warning')}</span></>}
+          description={<>{t('WebAccess.allowDescription', at)}<span className="web-access-warning">{t('WebAccess.warning')}</span></>}
           control={(labelId) => <Toggle labelId={labelId} checked={status.enabled} onChange={(enabled) => void perform((rpc) => rpc.call('web.setEnabled', { enabled })).then(onStatus)} />}
         />
         {status.enabled && <StateRow status={status} elsewhere={where !== null} />}
@@ -67,7 +73,7 @@ export function WebAccessPanel({ status, onStatus }: { status: WebAccessStatus; 
         {status.lanProxy !== undefined && (
           <SettingsRow
             label={t('WebAccess.lanProxy')}
-            description={<>{t('WebAccess.lanProxyDescription')}<span className="web-access-warning">{t('WebAccess.lanProxyWarning')}</span></>}
+            description={<>{t('WebAccess.lanProxyDescription', at)}<span className="web-access-warning">{t('WebAccess.lanProxyWarning', at)}</span></>}
             control={(labelId) => <Toggle labelId={labelId} checked={status.lanProxy === true} onChange={(enabled) => void perform((rpc) => rpc.call('web.setLanProxy', { enabled })).then(onStatus)} />}
           />
         )}
@@ -84,6 +90,7 @@ export function WebAccessPanel({ status, onStatus }: { status: WebAccessStatus; 
 }
 
 function StateRow({ status, elsewhere }: { status: WebAccessStatus; elsewhere: boolean }) {
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const { sending, error } = useWebFiles()
   const missing = lacksFiles(status)
@@ -95,7 +102,7 @@ function StateRow({ status, elsewhere }: { status: WebAccessStatus; elsewhere: b
       control={() => (
         <span className="mobile-device-controls">
           <span className={bad ? 'mobile-state-failed' : 'muted'} role="status">{webStateText(status, sending)}</span>
-          {missing && elsewhere && !sending && <button type="button" className="button small" onClick={() => { if (rpc) void sendWebFiles(rpc) }}>{t('WebAccess.sendFiles')}</button>}
+          {missing && elsewhere && !sending && <button type="button" className="button small" onClick={() => { if (rpc) void sendWebFiles(host, rpc) }}>{t('WebAccess.sendFiles')}</button>}
         </span>
       )}
     />
@@ -103,6 +110,7 @@ function StateRow({ status, elsewhere }: { status: WebAccessStatus; elsewhere: b
 }
 
 function PortRow({ status, onStatus }: { status: WebAccessStatus; onStatus: SetStatus }) {
+  const perform = usePerform()
   const [draft, setDraft] = useState(String(status.port))
   useEffect(() => setDraft(String(status.port)), [status.port])
   const port = WebPort.safeParse(Number(draft))
@@ -125,6 +133,7 @@ function PortRow({ status, onStatus }: { status: WebAccessStatus; onStatus: SetS
 }
 
 function OriginsRow({ saved, onStatus }: { saved: readonly string[]; onStatus: SetStatus }) {
+  const perform = usePerform()
   const joined = saved.join(', ')
   const [draft, setDraft] = useState(joined)
   useEffect(() => setDraft(joined), [joined])
@@ -150,6 +159,7 @@ function OriginsRow({ saved, onStatus }: { saved: readonly string[]; onStatus: S
 }
 
 function SignInRow({ status, host }: { status: WebAccessStatus; host: string | null }) {
+  const perform = usePerform()
   const [made, setMade] = useState<{ link: WebSignIn; before: string[] } | null>(null)
   const running = status.state === 'running'
   const shown = made && running && !linkUsed(made.before, status) ? made.link : null
@@ -212,6 +222,7 @@ function deviceText(device: WebDevice): string {
 }
 
 function BrowserRow({ device, onStatus }: { device: WebDevice; onStatus: SetStatus }) {
+  const perform = usePerform()
   const revoke = async () => {
     const confirmed = await askConfirm({ message: t('WebAccess.revokeConfirm', { name: device.name }), confirm: t('MobileSettings.revoke'), danger: true })
     if (confirmed) onStatus(await perform((rpc) => rpc.call('web.revoke', { deviceId: device.id })))
@@ -226,13 +237,14 @@ function BrowserRow({ device, onStatus }: { device: WebDevice; onStatus: SetStat
 }
 
 export function ThisBrowser({ status }: { status: WebAccessStatus }) {
+  const host = useHostKey()
   const web = window.antumi?.web
   const device = status.devices.find((each) => each.id === web?.deviceId())
   const signOut = async () => {
     const id = web?.deviceId()
     if (!web || !await askConfirm({ message: t('WebAccess.signOutConfirm'), confirm: t('WebAccess.signOut'), danger: true })) return
     // Core drops this connection as it revokes, so the answer may never come.
-    if (id) await useCore.getState().rpc?.call('web.revoke', { deviceId: id }).catch(() => {})
+    if (id) await coreOf(host).getState().rpc?.call('web.revoke', { deviceId: id }).catch(() => {})
     web.signedOut()
   }
   return (

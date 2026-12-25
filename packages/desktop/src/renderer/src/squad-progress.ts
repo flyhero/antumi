@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { squadTeamModes, squadWorkActive, squadWorkOpen, type ChatPermissionMode, type Conversation, type ConversationDoing, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { ChatPermissionMode, restorePermissionMode, squadTakesMode, squadWorkActive, squadWorkOpen, type Conversation, type ConversationDoing, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { toolLabel } from './chat-tools'
 
 // How a squad's run reads at a glance: who works now and at what, and its work in the order the
@@ -70,11 +70,10 @@ export function memberProgress(run: SquadRun, conversations: Readonly<Record<str
 // to bypass, say) finishes it in the mode it had.
 export function membersOffMode(run: SquadRun, conversations: Readonly<Record<string, Conversation>>): { member: SquadMember; mode: ChatPermissionMode }[] {
   if (run.state !== 'running' && run.state !== 'paused') return []
-  const modes = squadTeamModes(true)
   return run.works.filter((work) => work.capability === 'develop' && squadWorkActive(work)).flatMap((work) => {
-    const mode = modes.find((each) => each === conversations[work.conversationId ?? '']?.chatOptions?.permissionMode)
+    const { data: mode } = ChatPermissionMode.safeParse(conversations[work.conversationId ?? '']?.chatOptions?.permissionMode)
     const member = run.squad.members.find((each) => each.id === work.memberId)
-    return mode && member && mode !== (run.memberModes?.[member.id] ?? run.permissionMode) ? [{ member, mode }] : []
+    return mode && member && squadTakesMode(mode, true) && restorePermissionMode(member.agent, mode) !== restorePermissionMode(member.agent, run.memberModes?.[member.id] ?? run.permissionMode) ? [{ member, mode }] : []
   })
 }
 

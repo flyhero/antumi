@@ -7,7 +7,8 @@ import {
 import { setChannels, useChannelFollowUpsSupported, useChannelOpenSupported, useChannelOwnerSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
 import { askConfirm } from '../confirm-dialog'
 import { timeAgo } from '../conversation-state'
-import { perform, selectConversation, useCore } from '../core-store'
+import { selectConversation, useCore, usePerform, useHostKey } from '../core-store'
+import { useWindow } from '../window-store'
 import { t, useLocale } from '../i18n'
 import { agentLabel, channelBlockerText, channelProblemText } from '../labels'
 import { opensConnection } from '../agent-permission-fields'
@@ -21,8 +22,10 @@ import { ChannelPlatformIcon, ChatIcon, CloseIcon, InfoIcon, PlusIcon } from './
 import { InfoTip } from './InfoTip'
 import { Segmented, Toggle } from './SettingsControls'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
+import { NamedTitle } from './HostPicker'
 import './agent-channels.css'
 import { parenthesized } from '../text-punctuation'
+import { useHostPlace } from '../host-place'
 
 // The whole chat, loaded when a question's conversation is opened: the agent page does without it.
 const ChannelConversationDialog = lazy(() => import('./ChannelConversationDialog').then((module) => ({ default: module.ChannelConversationDialog })))
@@ -47,6 +50,9 @@ export function channelStateText(channel: Pick<Channel, 'state' | 'error' | 'ten
 // this core reads it. how: how it runs on a connection the user opened, in words. connects: whether
 // the agent is set to answer on platforms; onUse sets it so with its first connection, and back with its last gone.
 export function AgentChannels({ profileId, connects, onUse, agent, capability, hasProvider, blocker, how }: { profileId: string | null; connects: boolean; onUse: (audience: 'user' | 'both') => Promise<boolean>; agent: AgentKind; capability: Capability; hasProvider: boolean; blocker: ChannelProfileBlocker | null; how: string }) {
+  const at = useHostPlace()
+  const host = useHostKey()
+  const perform = usePerform()
   const supported = useChannelsSupported()
   const openSupported = useChannelOpenSupported()
   const ownerSupported = useChannelOwnerSupported()
@@ -61,20 +67,20 @@ export function AgentChannels({ profileId, connects, onUse, agent, capability, h
     const left = await perform((rpc) => rpc.call('channels.remove', { id: channel.id }))
     setOpen(null)
     if (!left) return
-    setChannels(left)
+    setChannels(host, left)
     if (!left.some((each) => each.profileId === profileId)) await onUse('user')
   }
   const toggle = async (channel: Channel, enabled: boolean) => {
     const { id, profileId: owner, platform, projectPaths, allowedUsers, allowedPlaces, allowDirect, allowTaskCreation, dailyPerUser, dailyTotal, maxConcurrent, turnTimeoutSec } = channel
     const saved = await perform((rpc) => rpc.call('channels.save', { id, profileId: owner, platform, enabled, projectPaths, allowedUsers, allowedPlaces, allowDirect, allowTaskCreation, dailyPerUser, dailyTotal, maxConcurrent, turnTimeoutSec }))
-    if (saved) setChannels(all.map((each) => (each.id === saved.id ? saved : each)))
+    if (saved) setChannels(host, all.map((each) => (each.id === saved.id ? saved : each)))
   }
   const missing = CHANNEL_PLATFORMS.filter((platform) => !channels.some((each) => each.platform === platform))
   return <section className="agent-card agent-channels" aria-label={t('ProfileEditor.channels')}>
     <header className="agent-card-head">
       <span className="agent-card-icon"><ChatIcon /></span>
       <div>
-        <h3 className="agent-profile-resource-heading">{t('ProfileEditor.channels')}<span className="agent-profile-info" tabIndex={0} aria-label={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
+        <h3 className="agent-profile-resource-heading">{t('ProfileEditor.channels')}<span className="agent-profile-info" tabIndex={0} aria-label={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail', at)} data-tooltip={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail', at)} data-tooltip-side="top"><InfoIcon /></span></h3>
         {openSupported && able && <p>{t(ownerSupported ? 'AgentChannels.eachLineOwner' : 'AgentChannels.eachLine', { how })}</p>}
       </div>
     </header>
@@ -82,7 +88,7 @@ export function AgentChannels({ profileId, connects, onUse, agent, capability, h
     {able && profileId && missing.length > 0 && <div className="agent-channel-adds">{missing.map((platform) =>
       <button key={platform} type="button" className="button" onClick={() => setOpen({ id: null, platform, view: 'edit' })}><PlusIcon />{t('AgentChannels.add', { platform: channelPlatform(platform).label })}</button>)}</div>}
     {blocker && <p className="agent-channel-warning" role="alert">{channelBlockerText(blocker, openSupported)}</p>}
-    {able && readiness?.daemon === 'outdated' && <p className="agent-channel-warning" role="alert">{t('AgentChannels.daemonOutdated', { pid: readiness.pid ?? '?' })}</p>}
+    {able && readiness?.daemon === 'outdated' && <p className="agent-channel-warning" role="alert">{t('AgentChannels.daemonOutdated', { ...at, pid: readiness.pid ?? '?' })}</p>}
     {able && !profileId && <p className="agent-channel-empty">{t('AgentChannels.saveFirst')}</p>}
     {able && profileId && channels.length === 0 && <p className="agent-channel-empty">{t('AgentChannels.none')}</p>}
     {/* Kept in view though its agent kind no longer suits one of them, so that one can be changed or taken off. */}
@@ -151,6 +157,7 @@ function Option({ checked, onChange, label, info }: { checked: boolean; onChange
 // How it runs for one kind of asker: the choice on the right, what it means underneath. A way its
 // agent kind cannot run says why once picked, and is not kept.
 function AskerRun({ title, open, unfit, openHint, note, onChange }: { title: string; open: boolean | null; unfit: { locked: ChannelProfileBlocker | null; open: ChannelProfileBlocker | null }; openHint: string; note: string | null; onChange: (open: boolean) => void }) {
+  const at = useHostPlace()
   const id = useId()
   const [refused, setRefused] = useState<ChannelProfileBlocker | null>(null)
   return <div className="agent-channel-asker">
@@ -161,7 +168,7 @@ function AskerRun({ title, open, unfit, openHint, note, onChange }: { title: str
           setRefused(blocker)
           if (!blocker) onChange(value === 'open')
         }} /></div>
-    <p>{open === null ? t('AgentChannels.runRequired') : open ? openHint : t('AgentChannels.runLockedHint')}</p>
+    <p>{open === null ? t('AgentChannels.runRequired') : open ? openHint : t('AgentChannels.runLockedHint', at)}</p>
     {note && <p>{note}</p>}
     {refused && <p className="agent-channel-asker-refused" role="alert">{channelBlockerText(refused, true)}</p>}
   </div>
@@ -204,6 +211,9 @@ function openTimeoutDraft(seconds: number | null | undefined): Pick<Draft, 'open
 // Its own view, with its own save: a channel is kept apart from the agent's form.
 // connect: sets the agent to answer on platforms, before its first connection is saved; null when it is.
 function ChannelDialog({ profileId, platform, channel, agent, capability, hasProvider, how, connect, onClose }: { profileId: string; platform: ChannelPlatform; channel: Channel | null; agent: AgentKind; capability: Capability; hasProvider: boolean; how: string; connect: ((audience: 'user' | 'both') => Promise<boolean>) | null; onClose: () => void }) {
+  const at = useHostPlace()
+  const host = useHostKey()
+  const perform = usePerform()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -249,7 +259,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
   }))
   useEffect(() => {
     void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setProjects(recent ?? []))
-  }, [])
+  }, [perform])
   const [filter, setFilter] = useState('')
   // One it was given and is no longer recent still shows, so it can be seen and taken off. Ordered by what
   // it had on opening, so a project ticked now does not jump to the top.
@@ -294,16 +304,16 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     // Opening it is said out loud once, before it takes effect: allowed people's words then drive the agent.
     if (opensConnection(channel, others) && !await askConfirm({ message: t('AgentChannels.confirmOpen', { platform: descriptor.label, how }), confirm: t('AgentChannels.openConfirm') })) return
     setBusy(true); setError(null)
-    if (connect && !await connect('both')) { setBusy(false); setError(useCore.getState().error); return }
+    if (connect && !await connect('both')) { setBusy(false); setError(useWindow.getState().error); return }
     const saved = await perform((rpc) => rpc.call('channels.save', parsed.data))
     if (!saved) {
-      const problem = useCore.getState().error
+      const problem = useWindow.getState().error
       // Not connected after all: the agent is the user's alone again.
       if (connect) await connect('user')
       setBusy(false); setError(problem); return
     }
     setBusy(false)
-    setChannels(all.some((each) => each.id === saved.id) ? all.map((each) => (each.id === saved.id ? saved : each)) : [...all, saved])
+    setChannels(host, all.some((each) => each.id === saved.id) ? all.map((each) => (each.id === saved.id ? saved : each)) : [...all, saved])
     onClose()
   }
   // Enter in a field here saves the channel, not the agent's form around it.
@@ -326,7 +336,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     onCancel={(event) => { event.preventDefault(); onClose() }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <div className="modal-body">
-    <header className="modal-header"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button modal-close" aria-label={t('AgentChannels.cancel')} onClick={onClose}><CloseIcon /></button></header>
+    <header className="modal-header"><NamedTitle id={titleId}>{title}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('AgentChannels.cancel')} onClick={onClose}><CloseIcon /></button></header>
     <div className="agent-channel-steps" data-tip-area="">
     <div className="agent-channel-step">
       {heading(1, t('AgentChannels.step1'))}
@@ -358,7 +368,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
           return <label key={String(open)} className="agent-channel-run-choice" data-checked={draft.open === open ? '' : undefined} data-disabled={blocked ? '' : undefined}>
             <input type="radio" name={`${formId}-run`} checked={draft.open === open} disabled={blocked !== null} onChange={() => setDraft({ ...draft, open })} />
             <span><strong>{t(open ? 'AgentChannels.runOpen' : 'AgentChannels.runLocked')}</strong>
-              <span className="muted">{blocked ? channelBlockerText(blocked, true) : open ? t('AgentChannels.runOpenHint', { how }) : t('AgentChannels.runLockedHint')}</span></span>
+              <span className="muted">{blocked ? channelBlockerText(blocked, true) : open ? t('AgentChannels.runOpenHint', { how }) : t('AgentChannels.runLockedHint', at)}</span></span>
           </label>
         })}
       </div>}
@@ -392,7 +402,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       </div>}
     </div>
     {taskCreationSupported && <div className="agent-channel-step">
-      {heading(projectsStep + 2, t('AgentChannels.stepTasks'), t('AgentChannels.stepTasksHint'))}
+      {heading(projectsStep + 2, t('AgentChannels.stepTasks'), t('AgentChannels.stepTasksHint', at))}
       <Option checked={draft.allowTaskCreation} onChange={(allowTaskCreation) => setDraft({ ...draft, allowTaskCreation, reportTasks: draft.reportTasks ?? (allowTaskCreation || undefined) })} label={t('AgentChannels.allowTaskCreation')} info={t('AgentChannels.taskCreationHint')} />
       {/* The one set stays in view with collecting off, so it can be seen and taken off. */}
       {taskProfileSupported && (draft.allowTaskCreation || draft.taskProfileId) && (taskProfiles.length > 0 || draft.taskProfileId) && <div className="squad-field agent-channel-task-profile">
@@ -418,7 +428,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
           {lines(draft.owners).length === 0 && !channel?.owner && <p className="squad-block-hint agent-channel-warning">{t(ownerSupported ? 'AgentChannels.cardHandlersMissing' : 'AgentChannels.ownersMissing')}</p>}
         </div>
         <div className="squad-field">
-          <Option checked={draft.cardStart} onChange={(cardStart) => setDraft({ ...draft, cardStart })} label={t('AgentChannels.cardStart')} info={t('AgentChannels.cardStartHint')} />
+          <Option checked={draft.cardStart} onChange={(cardStart) => setDraft({ ...draft, cardStart })} label={t('AgentChannels.cardStart')} info={t('AgentChannels.cardStartHint', at)} />
           <span>{t('AgentChannels.cardReview')}</span>
           <ChatPicker label={t('AgentChannels.cardReview')} value={draft.cardReview} placeholder="" size="field" placement="below"
             options={[
@@ -504,7 +514,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     </div>
     <ul className="agent-channel-notes muted">
       <li>{t('AgentChannels.instructionsHint')}</li>
-      <li>{t('AgentChannels.offlineHint')}</li>
+      <li>{t('AgentChannels.offlineHint', at)}</li>
     </ul>
     </div>
     {error && <p className="modal-error" role="alert">{error}<SupportActions error={error} /></p>}
@@ -519,6 +529,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
 const PAGE = 30
 
 export function ChannelRequests({ channel }: { channel: Channel }) {
+  const perform = usePerform()
   const [items, setItems] = useState<ChannelRequest[] | null>(null)
   const [before, setBefore] = useState<number | null>(null)
   const [opened, setOpened] = useState<string | null>(null)

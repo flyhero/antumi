@@ -5,6 +5,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfile, MAX_CHANNEL_ANSWER_CHARS, conversationAlert, isLocked, waitingCount, type Channel, type ChatItem, type Conversation } from '@antumi/protocol'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import type { ChannelAction, ChannelEvent, ChannelGatewayToCore, CoreToChannelGateway } from './channel-gateway-ipc'
 import { ChannelService, type ChannelServiceOptions } from './channel-service'
@@ -875,6 +876,23 @@ describe('ChannelService', () => {
       expect(() => channels.pairOwner(channel.id)).toThrow(expect.objectContaining({ reason: 'channel-not-connected' }))
     })
 
+    it.each([true, false])('gives the owner\'s question what the memory store has on it, and never anyone else\'s (owner open: %s)', async (ownerOpen) => {
+      const store2 = memoryFixture({ conversation: (id) => conversations.get(id) })
+      channels.setMemory(store2.additions)
+      profiles = [developer]
+      channel = await channels.save({ ...channel, open: true, ownerOpen })
+      await pairAs('U9')
+      const first = await ask({ user: 'U9', text: '我的发布流程是什么' })
+      const own = await answered()
+      expect(memoriesIn(conversations.chatPage(own.id).items)).toEqual([[REMEMBERED]])
+      await ask({ user: 'U1', thread: first.messageId, text: '主人的发布流程是什么' })
+      const others = await answered()
+      expect(others.id).not.toBe(own.id)
+      expect(memoriesIn(conversations.chatPage(others.id).items)).toEqual([[]])
+      expect(store2.asked()).toEqual(['我的发布流程是什么'])
+      expect(store2.remember).not.toHaveBeenCalled()
+    })
+
     it('answers the owner open and everyone else locked down, in one thread too, telling the agent whose words they are', async () => {
       profiles = [developer]
       channel = await channels.save({ ...channel, open: false, ownerOpen: true })
@@ -1181,6 +1199,81 @@ describe('ChannelService', () => {
     await settle()
     await deliverAll()
     expect(posts()).toEqual(['echo: 登录在哪实现的？\n\n有 1 张图片没读到。'])
+  })
+
+  it('does not blame image support or retry without images on unrelated send failures', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    const send = vi.spyOn(conversations, 'send').mockRejectedValueOnce(new Rejection('chat-send-failed', 'process exited'))
+    await ask({ images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [request] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: request!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('failed'))
+    await deliverAll()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(store.request(request!.id)?.notes).toEqual([])
+    expect(posts()).toEqual(['现在答不了，请稍后再试。'])
+  })
+
+  it('falls back to text for mixed messages and fails image-only messages when the model rejects images', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    const realSend = conversations.send.bind(conversations)
+    const send = vi.spyOn(conversations, 'send').mockImplementation(async (conversationId, text, images, ...rest) => {
+      if (images && images.length > 0) throw new Rejection('chat-images-unsupported', '当前模型不支持图片输入')
+      return realSend(conversationId, text, images, ...rest)
+    })
+
+    // Mixed text + image falls back to text-only with a note.
+    await ask({ text: '看看这个报错', images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [mixed] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: mixed!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('answered'))
+    await deliverAll()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n这个模型看不了图片，只回答了文字部分。'])
+
+    // Image-only message on non-WeCom platforms fails with a clear hint instead of sending a blank image prompt.
+    send.mockClear()
+    await ask({ text: '', images: [{ ref: 'F2', name: 'only.png', mime: 'image/png', bytes: 100 }] })
+    const [imageOnly] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: imageOnly!.id, ref: 'F2', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('failed'))
+    await deliverAll()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(posts().at(-1)).toBe('当前模型无法处理这张图片，请补充文字说明。')
+  })
+
+  it('answers the words of a message whose image is larger than the agent takes, and says so', async () => {
+    // Under what a channel takes in, over what Claude does.
+    const small = Buffer.from(pngBytes(8, 8))
+    const size = 6 * 1024 * 1024
+    const head = Buffer.alloc(8)
+    head.writeUInt32BE(size)
+    head.write('IDAT', 4)
+    const png = Buffer.concat([small.subarray(0, 33), head, Buffer.alloc(size + 4), small.subarray(33)])
+    const askWith = async (text: string, ref: string, state: string) => {
+      await ask({ text, images: [{ ref, name: 'large.png', mime: 'image/png', bytes: png.length }] })
+      const [request] = channels.requests(channel.id, null, 1).items
+      fromGateway({ type: 'image', requestId: request!.id, ref, data: png.toString('base64'), done: true, error: null })
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe(state))
+      await deliverAll()
+      return store.request(request!.id)
+    }
+    await askWith('看看这个报错', 'F1', 'answered')
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n图片太大，只回答了文字部分。'])
+    const alone = await askWith('', 'F2', 'failed')
+    expect(alone?.errorReason).toBe('chat-image-too-large')
+    expect(posts().at(-1)).toBe('图片太大，请压缩后重发。')
+  })
+
+  it('treats a message too large for the agent with its images as images too large', async () => {
+    const png = Buffer.from(pngBytes(8, 8))
+    vi.spyOn(conversations, 'send').mockRejectedValueOnce(new Rejection('chat-prompt-too-large'))
+    await ask({ text: '看看这个报错', images: [{ ref: 'F1', name: 'error.png', mime: 'image/png', bytes: 100 }] })
+    const [request] = channels.requests(channel.id, null, 1).items
+    fromGateway({ type: 'image', requestId: request!.id, ref: 'F1', data: png.toString('base64'), done: true, error: null })
+    await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]?.state).toBe('answered'))
+    await deliverAll()
+    expect(posts()).toEqual(['echo: 看看这个报错\n\n图片太大，只回答了文字部分。'])
   })
 
   it('runs a tool over the channel\'s projects for its conversation, and writes down what was read', async () => {

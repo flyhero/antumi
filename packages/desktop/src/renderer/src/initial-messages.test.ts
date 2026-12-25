@@ -2,6 +2,7 @@ import { useProjectTrust } from './project-trust'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createRpcClient, RpcRequest, type ChatImage, type ChatReference, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { acknowledgeInitialMessage, keepInitialMessage, reconcileInitialSendAttempt, releaseInitialMessage, restoredInitialMessages, sendInitialMessage, useInitialMessages } from './initial-messages'
+import { TEST_HOST } from './test-host'
 
 const id = 'd964b86b-6a8c-4e23-9b79-dff4fdb4a3ad'
 const image: ChatImage = { id: `${'a'.repeat(64)}.png`, width: 4, height: 3 }
@@ -23,7 +24,7 @@ describe('initial message delivery', () => {
   it('offers skipping setup on the open chat and sends its first message after readiness', async () => {
     const { rpc, sent, reply } = connection(['deferred-workspace'])
     keepInitialMessage(id, 'start here', [])
-    const delivery = sendInitialMessage(id, rpc)
+    const delivery = sendInitialMessage(TEST_HOST, id, rpc)
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, error: {
       code: -32000, message: '/repo', data: { reason: 'project-config-untrusted' }
     } }))
@@ -31,9 +32,9 @@ describe('initial message delivery', () => {
     expect(sent[1]).toMatchObject({ method: 'projects.config', params: { path: '/repo' } })
     reply(1, { path: '/repo', hash: 'h', trusted: false, config: { setup: 'install' } })
     await settle()
-    expect(useProjectTrust.getState().asking?.canSkip).toBe(true)
+    expect(useProjectTrust.of(TEST_HOST).getState().asking?.canSkip).toBe(true)
     expect(useInitialMessages.getState()[id]?.phase).toBe('starting')
-    useProjectTrust.getState().asking?.answer('skip')
+    useProjectTrust.of(TEST_HOST).getState().asking?.answer('skip')
     await settle()
     expect(sent[2]).toMatchObject({ method: 'conversations.continue', params: { id, skipProjectSetup: true } })
     expect(sent.some((request) => request.method === 'projects.trustConfig')).toBe(false)
@@ -48,7 +49,7 @@ describe('initial message delivery', () => {
   it('offers the report of a start that failed while launching, when core holds one', async () => {
     const { rpc, sent, reply } = connection(['deferred-conversation-start', 'chat-start-report'])
     keepInitialMessage(id, 'start here', [])
-    const delivery = sendInitialMessage(id, rpc)
+    const delivery = sendInitialMessage(TEST_HOST, id, rpc)
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, error: { code: -32000, message: 'Access token expired', data: { reason: 'chat-start-failed' } } }))
     await settle()
     expect(sent[1]).toMatchObject({ method: 'conversations.startReport', params: { id } })
@@ -57,7 +58,7 @@ describe('initial message delivery', () => {
     expect(useInitialMessages.getState()[id]).toMatchObject({ phase: 'failed', startReport: true })
 
     // A refusal before launching leaves no report, so nothing is offered.
-    const again = sendInitialMessage(id, rpc)
+    const again = sendInitialMessage(TEST_HOST, id, rpc)
     expect(useInitialMessages.getState()[id]?.startReport).toBe(false)
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[2]?.id, error: { code: -32000, message: 'busy', data: { reason: 'agent-capacity' } } }))
     await settle()
@@ -69,7 +70,7 @@ describe('initial message delivery', () => {
   it('asks an older core for no report', async () => {
     const { rpc, sent, fail } = connection()
     keepInitialMessage(id, 'start here', [])
-    const delivery = sendInitialMessage(id, rpc)
+    const delivery = sendInitialMessage(TEST_HOST, id, rpc)
     fail(0)
     await delivery
     expect(sent.map((frame) => frame.method)).toEqual(['conversations.continue'])
@@ -83,7 +84,7 @@ describe('initial message delivery', () => {
     const restored = restoredInitialMessages(JSON.stringify(useInitialMessages.getState()))
     expect(restored[id]?.references).toEqual(references)
     useInitialMessages.setState(restored, true)
-    const delivery = sendInitialMessage(id, rpc)
+    const delivery = sendInitialMessage(TEST_HOST, id, rpc)
     reply(0, conversation)
     await settle()
     expect(sent[1]).toMatchObject({ params: { text: 'a.ts 文件', references } })
@@ -95,10 +96,10 @@ describe('initial message delivery', () => {
     const { rpc, sent, reply } = connection()
     keepInitialMessage(id, 'look at this', [image])
     const ref = useInitialMessages.getState()[id]?.ref
-    const delivery = sendInitialMessage(id, rpc)
+    const delivery = sendInitialMessage(TEST_HOST, id, rpc)
     expect(useInitialMessages.getState()[id]).toMatchObject({ text: 'look at this', images: [image], phase: 'starting' })
     expect(sent.map((frame) => frame.method)).toEqual(['conversations.continue'])
-    expect(sendInitialMessage(id, rpc)).toBe(delivery)
+    expect(sendInitialMessage(TEST_HOST, id, rpc)).toBe(delivery)
     expect(sent).toHaveLength(1)
     reply(0, conversation)
     await settle()
@@ -113,12 +114,12 @@ describe('initial message delivery', () => {
     const { rpc, sent, reply, fail } = connection()
     keepInitialMessage(id, '', [image])
     const ref = useInitialMessages.getState()[id]?.ref
-    const first = sendInitialMessage(id, rpc)
+    const first = sendInitialMessage(TEST_HOST, id, rpc)
     fail(0)
     await first
     expect(sent).toHaveLength(1)
     expect(useInitialMessages.getState()[id]).toMatchObject({ phase: 'failed', error: 'startup failed', text: '', images: [image], ref })
-    const retry = sendInitialMessage(id, rpc)
+    const retry = sendInitialMessage(TEST_HOST, id, rpc)
     reply(1, conversation)
     await settle()
     expect(sent[2]).toMatchObject({ params: { text: '', images: [image.id], ref } })
@@ -130,7 +131,7 @@ describe('initial message delivery', () => {
   it('shows the blocking conversation from a branch switch refusal before submitting the first message', async () => {
     const { rpc, sent } = connection(['deferred-workspace'])
     keepInitialMessage(id, 'start here', [image])
-    const delivery = sendInitialMessage(id, rpc)
+    const delivery = sendInitialMessage(TEST_HOST, id, rpc)
     const detail = '目标分支「main」。会话「Review deployment plan」正在使用项目「magi」，等待计划审批。请回到该会话处理，等它空闲后重试。'
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, error: {
       code: -32000, message: detail, data: { reason: 'branch-switch-busy' }
@@ -145,12 +146,12 @@ describe('initial message delivery', () => {
   it('retains a stable ref if the send reply is lost', async () => {
     const { rpc, sent, reply, fail } = connection()
     keepInitialMessage(id, 'once', [])
-    const first = sendInitialMessage(id, rpc)
+    const first = sendInitialMessage(TEST_HOST, id, rpc)
     reply(0, conversation)
     await settle()
     fail(1)
     await first
-    const retry = sendInitialMessage(id, rpc)
+    const retry = sendInitialMessage(TEST_HOST, id, rpc)
     reply(2, conversation)
     await settle()
     expect(sent[3]?.params).toEqual(sent[1]?.params)
@@ -163,7 +164,7 @@ describe('initial message delivery', () => {
     keepInitialMessage(id, 'once', [])
     const message = useInitialMessages.getState()[id]
     if (!message) throw new Error('missing pending message')
-    const first = sendInitialMessage(id, rpc)
+    const first = sendInitialMessage(TEST_HOST, id, rpc)
     reply(0, conversation)
     await settle()
     const entry = { kind: 'user', id: `u:${message.ref}`, stageId: 'stage', revision: 0, at: 0, text: 'once', images: [] } as const
@@ -178,10 +179,10 @@ describe('initial message delivery', () => {
   it('requires reconciliation after a reload during the retry of a known failure', async () => {
     const { rpc, sent, reply, fail } = connection()
     keepInitialMessage(id, 'once', [image])
-    const first = sendInitialMessage(id, rpc)
+    const first = sendInitialMessage(TEST_HOST, id, rpc)
     fail(0)
     await first
-    const retry = sendInitialMessage(id, rpc)
+    const retry = sendInitialMessage(TEST_HOST, id, rpc)
     reply(1, conversation)
     await settle()
     expect(sent[2]?.method).toBe('conversations.send')
@@ -200,7 +201,7 @@ describe('initial message delivery', () => {
     useInitialMessages.setState({ [id]: { ...message, attempt: firstAttempt, phase: 'failed', uncertain: true } })
     reconcileInitialSendAttempt(id, message.ref, firstAttempt, 'undelivered')
     expect(useInitialMessages.getState()[id]?.uncertain).toBe(false)
-    const retry = sendInitialMessage(id, rpc)
+    const retry = sendInitialMessage(TEST_HOST, id, rpc)
     reply(0, conversation)
     await settle()
     rpc.failAll(new Error('connection closed'))

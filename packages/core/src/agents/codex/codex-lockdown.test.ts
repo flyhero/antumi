@@ -45,12 +45,13 @@ describe('Codex channel launch', () => {
     writeFileSync(path.join(account, 'auth.json'), '{"tokens":{}}')
     writeFileSync(path.join(account, 'config.toml'), 'hostile=true')
     writeFileSync(path.join(account, 'AGENTS.md'), 'hostile instructions')
-    const request = { ...launch, account: { id: 'work', env: { CODEX_HOME: account } } }
+    const request = { ...launch, account: { id: 'work', env: { CODEX_HOME: account, CODEX_SQLITE_HOME: account } } }
     const prepared = await prepareCodexLockdown(stage, request, { version: async () => 'codex-cli 0.160.1\n' })
     const home = prepared.env!.CODEX_HOME!
     expect(home).not.toBe(account)
     expect(readdirSync(home).sort()).toEqual(['auth.json', 'sessions'])
     expect(prepared.env!.HOME).toBe(home)
+    expect(prepared.env!.CODEX_SQLITE_HOME).toBe(home)
     writeFileSync(path.join(home, 'auth.json'), '{"tokens":{"refreshed":true}}')
     expect(readFileSync(path.join(account, 'auth.json'), 'utf8')).toContain('refreshed')
     writeFileSync(path.join(home, 'sessions', 'rollout.jsonl'), 'history')

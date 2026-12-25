@@ -1,9 +1,9 @@
 import type { AgentKind } from '@antumi/protocol'
 import { t } from './i18n'
 import { agentLabel } from './labels'
-import type { useCore } from './core-store'
+import type { CoreState } from './core-store'
 
-type Named = Pick<ReturnType<typeof useCore.getState>, 'terminals' | 'conversations' | 'tasks'>
+type Named = Pick<CoreState, 'terminals' | 'conversations' | 'tasks'>
 
 // A session that keeps the backend from being replaced, as the app shows it: its terminal, task or conversation.
 export function describeBlocker({ sessionId, agent }: { sessionId: string; agent?: AgentKind | undefined }, { terminals, conversations, tasks }: Named) {

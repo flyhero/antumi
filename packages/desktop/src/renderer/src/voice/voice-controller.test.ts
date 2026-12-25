@@ -276,8 +276,10 @@ describe('VoiceSessionController', () => {
     expect(onChange.mock.calls.length).toBe(changesAfterStart)
     expect(onMeter).toHaveBeenCalled()
     expect(controller.meterSnapshot().speaking).toBe(true)
+    expect(controller.latestFrame()).toEqual(tone(0.15))
     unsub()
     await controller.cancel()
+    expect(controller.latestFrame()).toBeNull()
   })
 
   it('sticks to the working free fallback target for subsequent utterances and exposes fallback notices', async () => {

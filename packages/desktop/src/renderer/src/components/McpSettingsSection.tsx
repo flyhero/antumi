@@ -2,12 +2,15 @@ import { SupportActions } from './ContactAuthor'
 import { localized, t, tr, translation } from '../i18n'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, agentDescriptor, isPluginToolsServer, McpServerName, type AgentKind, type McpImportCandidate, type McpProbe, type McpServer, type McpServerInput } from '@antumi/protocol'
-import { beginMcpSignIn, mcpSignInState, perform, showError, signOutMcpServer, useCore } from '../core-store'
+import { beginMcpSignIn, mcpSignInState, signOutMcpServer, useCore, usePerform, useHostKey } from '../core-store'
+import { showError } from '../window-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { PluginOriginPill } from './PluginOriginPill'
 import { DownloadIcon, PlugIcon } from './icons'
+import { coreOf } from '../hosts'
+import { useHostPlace } from '../host-place'
 
 // The agents a server can be handed to, as their descriptors say.
 const TAKERS = AGENT_KINDS.filter((kind) => agentDescriptor(kind).capabilities.userMcp)
@@ -100,6 +103,8 @@ function AgentChoices({ value, onChange, disabled = [] }: { value: readonly Agen
 }
 
 function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: string | null) => void }) {
+  const at = useHostPlace()
+  const perform = usePerform()
   const [draft, setDraft] = useState(initial)
   const [json, setJson] = useState<string | null>(null)
   const [jsonError, setJsonError] = useState<string | null>(null)
@@ -193,7 +198,7 @@ function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: strin
           </span>
         ))}
         <span><button type="button" className="button ghost" onClick={() => set({ secrets: [...draft.secrets, { key: '', value: '', stored: false }] })}>{t('McpSettingsSection.add', { kind: draft.type === 'stdio' ? 'env' : 'headers' })}</button></span>
-        <span className="chat-command-hint">{t('McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal')}</span>
+        <span className="chat-command-hint">{t('McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal', at)}</span>
       </div>
       <div className="chat-command-field">
         <span>{t('McpSettingsSection.shareWithAgents')}</span>
@@ -236,19 +241,20 @@ function ProbeResult({ probe }: { probe: McpProbe | 'running' | 'unavailable' })
 // The sign-in to a remote MCP server that asks for one: core waits for the browser to come back (up to five minutes); the page
 // is opened by the browser of this computer, and can be opened or copied from here as well.
 function McpSignIn({ name, onClose, onSignedIn }: { name: string; onClose: () => void; onSignedIn: () => void }) {
+  const host = useHostKey()
   const [url, setUrl] = useState<string | null>(null)
   const [state, setState] = useState<{ state: string; error: string | null }>({ state: 'waiting', error: null })
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    void beginMcpSignIn(name).then((page) => {
+    void beginMcpSignIn(host, name).then((page) => {
       if (stopped) return
       if (!page) { setState({ state: 'failed', error: '' }); return }
       setUrl(page)
       window.open(page, '_blank', 'noopener')
       const look = async () => {
-        const now = await mcpSignInState(name)
+        const now = await mcpSignInState(host, name)
         if (stopped) return
         if (now) setState(now)
         if (now?.state === 'done') { onSignedIn(); return }
@@ -257,7 +263,7 @@ function McpSignIn({ name, onClose, onSignedIn }: { name: string; onClose: () =>
       timer = setTimeout(() => void look(), 2000)
     })
     return () => { stopped = true; if (timer) clearTimeout(timer) }
-  }, [name])
+  }, [name, host])
   return (
     <div className="account-sign-in-link">
       {url && state.state === 'waiting' && <>
@@ -278,6 +284,8 @@ function summary(server: McpServer): string {
 }
 
 function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; probe: McpProbe | 'running' | 'unavailable' | undefined; onProbe: () => void; onEdit: () => void }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const labelId = useId()
   const [removing, setRemoving] = useState(false)
   const [signingIn, setSigningIn] = useState(false)
@@ -317,7 +325,7 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
       <div className="settings-inline-actions">
         <button type="button" className="button" disabled={busy || probe === 'running'} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
         {remote && needsSignIn && !server.signedIn && <button type="button" className="button primary" disabled={busy} onClick={() => setSigningIn(true)}>{t('McpSettingsSection.signIn')}</button>}
-        {remote && server.signedIn && <button type="button" className="button ghost" disabled={busy} onClick={() => void run(() => signOutMcpServer(server.name).then(() => onProbe()))}>{t('McpSettingsSection.signOut')}</button>}
+        {remote && server.signedIn && <button type="button" className="button ghost" disabled={busy} onClick={() => void run(() => signOutMcpServer(host, server.name).then(() => onProbe()))}>{t('McpSettingsSection.signOut')}</button>}
         {!server.pluginId && <>
             <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
             <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
@@ -340,6 +348,7 @@ const SOURCE_TEXT: Partial<Record<AgentKind, string>> = localized(() => ({ claud
 // Servers the agents have in their own configuration, taken in under names the user can change.
 // Each goes to the chosen agents but the one it came from, which loads it already.
 function ImportPanel({ onDone }: { onDone: (imported: string[]) => void }) {
+  const perform = usePerform()
   const [candidates, setCandidates] = useState<McpImportCandidate[] | null>(null)
   const [chosen, setChosen] = useState<Record<string, string>>({})
   const [agents, setAgents] = useState<AgentKind[]>([...TAKERS])
@@ -422,6 +431,8 @@ function ImportPanel({ onDone }: { onDone: (imported: string[]) => void }) {
 // The user's MCP servers: handed at each start to the agents picked for each, beside Antumi's own,
 // with nothing written into the agents' own configuration.
 export function McpSettingsSection() {
+  const host = useHostKey()
+  const perform = usePerform()
   const connected = useCore((s) => s.connection === 'connected')
   const servers = useCore((s) => s.mcpServers)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -429,7 +440,7 @@ export function McpSettingsSection() {
   const [probes, setProbes] = useState<Record<string, { updatedAt: number; result: McpProbe | 'running' | 'unavailable' }>>({})
 
   const probe = async (name: string) => {
-    const server = useCore.getState().mcpServers.find((each) => each.name === name)
+    const server = coreOf(host).getState().mcpServers.find((each) => each.name === name)
     if (!server) return
     const updatedAt = server.updatedAt
     setProbes((current) => ({ ...current, [name]: { updatedAt, result: 'running' } }))

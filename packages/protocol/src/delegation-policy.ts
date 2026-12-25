@@ -36,6 +36,24 @@ const breadth = (mode: string) => {
   return at < 0 ? WIDEST_FIRST.length : at
 }
 
+// The common mode a working one stands for, for an agent that names its own (DeepSeek Harness); null
+// for one that plans or only reads, or that nothing ranks (dontAsk).
+export function workingMode(mode: string): DelegationMode | null {
+  return WIDEST_FIRST.find((each) => each === permissionCategory(mode)) ?? null
+}
+
+// Of the modes offered, the one that goes as far as `mode` or the next one down; where the agent has
+// nothing that far down, the narrowest it works in, never one picked for being wide. Null where it
+// offers no working mode.
+export function modeWithin<T extends string>(mode: DelegationMode, offered: readonly T[]): T | null {
+  const levels = [...WIDEST_FIRST.slice(WIDEST_FIRST.indexOf(mode)), ...WIDEST_FIRST.slice(0, WIDEST_FIRST.indexOf(mode)).reverse()]
+  for (const level of levels) {
+    const available = offered.find((each) => workingMode(each) === level)
+    if (available) return available
+  }
+  return null
+}
+
 // The mode a caller works in as far as it may go: everything allowed without leave for it is
 // accepting edits, and none set is asking.
 export function callerMode(mode: string | null | undefined, allowsBypass: boolean): string {

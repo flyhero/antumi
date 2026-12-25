@@ -1,15 +1,15 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import type { PluginCheckin, PluginInfo } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { receivePluginCheckins } from '../plugin-checkins'
 import { shownPluginQuotas, usePluginQuotas } from '../plugin-quotas'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { ignoreHeldKey, PluginCheckinRow } from './PluginCheckinRow'
 import { UsageBar } from './UsageBar'
 import { UsageSettings } from './UsageSettings'
+import { testCore, TEST_HOST, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })
@@ -37,10 +37,11 @@ const row = (changes: Partial<PluginCheckin>, place: 'card' | 'settings', action
 }
 
 beforeEach(() => {
-  useCore.setState({ ...useCore.getInitialState(), connection: 'connected', plugins: [plugin] }, true)
+  testCore.setState({ ...testCore.getInitialState(), connection: 'connected', plugins: [plugin] }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   usePreferences.setState({ ...DEFAULT_PREFERENCES }, true)
-  usePluginQuotas.setState({ quotas: [reading] })
-  receivePluginCheckins([])
+  usePluginQuotas.of(TEST_HOST).setState({ quotas: [reading] })
+  receivePluginCheckins(TEST_HOST, [])
 })
 
 describe('a quota\'s check-in', () => {
@@ -63,13 +64,13 @@ describe('a quota\'s check-in', () => {
   })
 
   it('cannot be used without core', () => {
-    useCore.setState({ connection: 'connecting' })
+    testCore.setState({ connection: 'connecting' })
     expect(row({}, 'settings')).toMatch(/<button[^>]*disabled=""[^>]*>签到<\/button>/)
   })
 
   it('stands under its own quota in the settings, with the status bar hidden too, and takes no room in the bar', () => {
     expect(renderToStaticMarkup(createElement(UsageSettings))).not.toContain('plugin-checkin')
-    receivePluginCheckins([checkin(), checkin({ quota: 'other', id: 'other' })])
+    receivePluginCheckins(TEST_HOST, [checkin(), checkin({ quota: 'other', id: 'other' })])
     usePreferences.setState({ showUsage: false })
     expect(renderToStaticMarkup(createElement(UsageSettings)).match(/class="plugin-checkin"/g)).toHaveLength(1)
     usePreferences.setState({ showUsage: true })
@@ -77,7 +78,7 @@ describe('a quota\'s check-in', () => {
   })
 
   it('says when a balance may be another account\'s', () => {
-    usePluginQuotas.setState({ quotas: [{ ...reading, usage: { ...reading.usage, status: 'error', error: 'account-unconfirmed' } }] })
+    usePluginQuotas.of(TEST_HOST).setState({ quotas: [{ ...reading, usage: { ...reading.usage, status: 'error', error: 'account-unconfirmed' } }] })
     expect(renderToStaticMarkup(createElement(UsageBar))).toContain('还不能确认是不是同一个账号')
     expect(renderToStaticMarkup(createElement(UsageSettings))).toContain('还不能确认是不是同一个账号')
   })

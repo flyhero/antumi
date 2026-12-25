@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { codexAccounts, codexEmail } from './codex-account'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { codexAccounts, codexEmail, codexSignInOwner } from './codex-account'
+import { codexAuthentication, hasCodexCredentials } from './codex-usage'
 
 const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`
 
@@ -14,28 +15,60 @@ describe('codexEmail', () => {
   })
 })
 
+describe('the Codex sign-in file', () => {
+  let home: string
+  const write = (content: string | Buffer) => writeFileSync(path.join(home, 'auth.json'), content)
+  const chatgpt = (account: string, sub: string, access = 'a') => JSON.stringify({ tokens: { access_token: access, account_id: account, id_token: jwt({ sub, email: `${sub}@x.com` }) } })
+  beforeEach(() => { home = mkdtempSync(path.join(os.tmpdir(), 'antumi-codex-auth-')) })
+  afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+  it('tells one that cannot be read from one that is not there', async () => {
+    expect(await hasCodexCredentials(home)).toBe(false)
+    write('')
+    expect(await hasCodexCredentials(home)).toBe(false)
+    write('{}')
+    expect(await hasCodexCredentials(home)).toBe(false)
+    write(chatgpt('one', 'me'))
+    expect(await hasCodexCredentials(home)).toBe(true)
+    // What a company's file encryption hands a program it does not let through.
+    write(Buffer.from([0x62, 0x14, 0x23, 0x65, 0xff, 0x00, 0x9c, 0x81]))
+    expect(await hasCodexCredentials(home)).toBeNull()
+    expect(await codexAuthentication(home)).toEqual({ signedIn: null })
+    expect(await codexSignInOwner(home)).toBeNull()
+  })
+
+  it('knows its owner across a renewed token, and from another person, workspace or key', async () => {
+    const owner = async (content: string) => { write(content); return codexSignInOwner(home) }
+    const first = await owner(chatgpt('one', 'me'))
+    expect(first).not.toBeNull()
+    expect(await owner(chatgpt('one', 'me', 'renewed'))).toBe(first)
+    const others = [await owner(chatgpt('one', 'you')), await owner(chatgpt('two', 'me')), await owner(JSON.stringify({ OPENAI_API_KEY: 'sk-1' })), await owner(JSON.stringify({ OPENAI_API_KEY: 'sk-2' }))]
+    expect(new Set([first, ...others]).size).toBe(5)
+    expect(JSON.stringify(others)).not.toContain('sk-')
+    expect(await owner('{}')).toBeNull()
+  })
+})
+
 describe('codexAccounts.prepare', () => {
   let root: string
   let own: string
   let home: string
-  const saved = process.env.CODEX_HOME
-
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-codex-account-'))
     own = path.join(root, 'own')
     home = path.join(root, 'accounts', 'work')
     mkdirSync(path.join(own, 'skills'), { recursive: true })
     for (const name of ['auth.json', 'config.toml', 'state_5.sqlite', 'state_5.sqlite-wal', 'state_5.sqlite-shm']) writeFileSync(path.join(own, name), '')
-    process.env.CODEX_HOME = own
+    vi.stubEnv('CODEX_HOME', own)
+    vi.stubEnv('CODEX_SQLITE_HOME', undefined)
   })
 
   afterEach(() => {
-    if (saved === undefined) delete process.env.CODEX_HOME
-    else process.env.CODEX_HOME = saved
+    vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('links everything of the user’s folder but the sign-in and database journals, and makes the history there', async () => {
+  it('links everything of the user’s folder but the sign-in and databases, and makes the history there', async () => {
     let fileLinks = true
     if (process.platform === 'win32') {
       try { symlinkSync(path.join(own, 'config.toml'), path.join(root, 'file-link-probe'), 'file') }
@@ -46,7 +79,7 @@ describe('codexAccounts.prepare', () => {
     }
     await codexAccounts.prepare(home)
     const directories = ['skills', 'sessions', 'archived_sessions']
-    const files = ['config.toml', 'state_5.sqlite', 'history.jsonl']
+    const files = ['config.toml', 'history.jsonl']
     for (const name of [...directories, ...(fileLinks ? files : [])]) {
       const shared = path.join(home, name)
       expect(lstatSync(shared).isSymbolicLink(), name).toBe(true)
@@ -54,10 +87,22 @@ describe('codexAccounts.prepare', () => {
     }
     if (!fileLinks) for (const name of files) expect(existsSync(path.join(home, name)), name).toBe(false)
     expect(existsSync(path.join(own, 'sessions'))).toBe(true)
-    for (const name of ['auth.json', 'state_5.sqlite-wal', 'state_5.sqlite-shm']) expect(existsSync(path.join(home, name)), name).toBe(false)
+    for (const name of ['auth.json', 'state_5.sqlite', 'state_5.sqlite-wal', 'state_5.sqlite-shm']) expect(existsSync(path.join(home, name)), name).toBe(false)
     writeFileSync(path.join(home, 'auth.json'), '{}')
     await codexAccounts.prepare(home)
     expect(lstatSync(path.join(home, 'auth.json')).isSymbolicLink()).toBe(false)
-    expect(codexAccounts.env(home)).toEqual({ CODEX_HOME: home })
+  })
+
+  it('opens the databases at the one path every account shares, the user’s own setting first', () => {
+    expect(codexAccounts.env(home)).toEqual({ CODEX_HOME: home, CODEX_SQLITE_HOME: own })
+    vi.stubEnv('CODEX_SQLITE_HOME', path.join(root, 'databases'))
+    expect(codexAccounts.env(home)).toEqual({ CODEX_HOME: home, CODEX_SQLITE_HOME: path.join(root, 'databases') })
+  })
+
+  it.skipIf(process.platform === 'win32')('leaves a database link an earlier version made', async () => {
+    mkdirSync(home, { recursive: true })
+    symlinkSync(path.join(own, 'state_5.sqlite'), path.join(home, 'state_5.sqlite'))
+    await codexAccounts.prepare(home)
+    expect(realpathSync(path.join(home, 'state_5.sqlite'))).toBe(realpathSync(path.join(own, 'state_5.sqlite')))
   })
 })

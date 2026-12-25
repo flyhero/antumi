@@ -7,6 +7,8 @@ import { PLUGIN_TOOLS_TRANSPORT, type AgentKind, type PluginInfo, type PluginMan
 import { McpServerStore } from './mcp-servers'
 import { backendService, pluginFixture } from './plugin-fixtures'
 import { PluginMcpServers } from './plugin-mcp-servers'
+import { memoryFixture } from './memory-fixtures'
+import type { PluginSendTarget } from './plugin-conversations'
 import { PluginTools, type PluginToolUse } from './plugin-tools'
 
 const SCHEMA = { type: 'object', properties: { key: { type: 'string' } } }
@@ -28,7 +30,7 @@ describe('tools plugins give agents, through a real plugin process', { timeout: 
   const targets = (manifest: PluginManifest, target: PluginViewTarget) => !manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ? 'access-denied' : target.id === chat ? null : 'not-found'
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'antumi-plugin-tools-'))
-    backend = await backendService(root, { targets })
+    backend = await backendService(root, { targets }, undefined, '0.23.4-beta.4')
     servers = new McpServerStore(path.join(root, 'mcp-servers.json'), backend.credentials)
     await servers.load()
     backend.plugins.addContributor(new PluginMcpServers(servers))
@@ -98,7 +100,7 @@ describe('tools plugins give agents, through a real plugin process', { timeout: 
     expect(tools.recordNames({ ...use, selected: ['acme_tracker', 'docs'] })).toEqual(['acme_tracker'])
     use = { ...use, selected: [] }
     expect(names()).toEqual([])
-    expect(tools.any(use)).toBe(false)
+    expect(tools.any(chat, use)).toBe(false)
   })
 
   it('follows the switch and the agents picked in settings at the next call, and answers no conversation that has none', async () => {
@@ -113,6 +115,31 @@ describe('tools plugins give agents, through a real plugin process', { timeout: 
     use = null
     await refused()
     expect(await calls('acme.tracker')).toEqual([])
+  })
+
+  const colleague = { channelId: '0b5c3a1e-7f2d-4c8e-9a61-2d4f8e7c1b30', platform: 'slack' as const, asker: 'u', place: 'p', open: true }
+  it.each<[string, Partial<PluginSendTarget>]>([
+    ['a chat platform\'s asker who is not the owner', { channel: colleague }],
+    ['an automatic source run', { autoInvestigationId: 'a' }],
+    ['a member either handed work to', { parentConversationId: 'above' }]
+  ])('keeps a memory store\'s tools from %s, listed and called', async (_name, fields) => {
+    const plain = { channel: null, helperOf: null, taskId: null, archivedAt: null }
+    let conversation: PluginSendTarget = plain
+    const { memory } = memoryFixture({ conversation: (id) => id === 'above' ? { ...plain, channel: colleague } : conversation })
+    await install('acme.mem', { features: ['tool', 'memoryRecall'] }, { engines: { antumi: '>=0.23.4-beta.4' }, access: { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }, contributes: { memory: { label: 'Mem' } } })
+    await install('other.tracker')
+    // Until the judge is there, nothing of the store's is given out.
+    expect(names()).toEqual(['other_tracker-find_issue', 'other_tracker-add_note'])
+    tools.setServesOthers((id) => memory.servesOthers(id))
+    expect(names()).toEqual(['acme_mem-find_issue', 'acme_mem-add_note', 'other_tracker-find_issue', 'other_tracker-add_note'])
+    await expect(tools.call(chat, 'acme_mem-find_issue', {}, silent())).resolves.toMatchObject({ isError: false })
+    conversation = { ...plain, ...fields }
+    expect(names()).toEqual(['other_tracker-find_issue', 'other_tracker-add_note'])
+    await expect(tools.call(chat, 'acme_mem-find_issue', {}, silent())).resolves.toMatchObject({ isError: true })
+    expect(await calls('acme.mem')).toHaveLength(1)
+    expect(tools.any(chat, { agent: 'claude', readOnly: false, selected: ['acme_mem'] })).toBe(false)
+    conversation = { ...plain, channel: { ...colleague, owner: true } }
+    expect(names()).toHaveLength(4)
   })
 
   it('answers with an error once the plugin is off, back when it is on, and by the new version after an update', async () => {

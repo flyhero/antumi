@@ -2,11 +2,12 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Environment } from '@antumi/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { endFeatureTour, startFeatureTour, useFeatureTour } from '../feature-tour-controller'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { useFirstRunSetup } from '../setup-controller'
 import { FeatureTour } from './FeatureTour'
+import { TEST_HOST, inTestHost, testCore } from '../test-host'
 
 type Rect = { left: number; top: number; width: number; height: number }
 type Listener = (event?: unknown) => void
@@ -213,7 +214,7 @@ const mount = async () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    root.render(createElement(FirstRun))
+    root.render(inTestHost(createElement(FirstRun)))
   })
 }
 const frames = async (count: number) => {
@@ -221,7 +222,7 @@ const frames = async (count: number) => {
 }
 // What the first run waits for: a connection, and the environment and the sources in.
 const environment: Environment = { checks: [], checkedAt: 0, searchPath: [] }
-const ready = () => act(async () => { useCore.setState({ connection: 'connected', environment, sources: [] }) })
+const ready = () => act(async () => { testCore.setState({ connection: 'connected', environment, sources: [] }) })
 const card = (): HTMLElement => {
   const find = (node: Node): HTMLElement | null => {
     if (node instanceof HTMLElement && node.tagName === 'ASIDE') return node
@@ -238,7 +239,8 @@ const card = (): HTMLElement => {
 
 beforeEach(async () => {
   page.clear()
-  useCore.setState({ ...useCore.getInitialState() }, true)
+  testCore.setState({ ...testCore.getInitialState() }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   usePreferences.setState({ ...DEFAULT_PREFERENCES }, true)
   useFeatureTour.setState({ step: null, missing: 0 })
   await mount()
@@ -257,7 +259,7 @@ describe('FeatureTour on the page', () => {
     expect(usePreferences.getState().setup.status).toBe('active')
     expect(useFeatureTour.getState().step).toBe(0)
     await frames(1)
-    await act(async () => { endFeatureTour() })
+    await act(async () => { endFeatureTour(TEST_HOST) })
     // Still to be done: its card is what shows once the tour is over.
     expect(usePreferences.getState().setup.status).toBe('active')
   })
@@ -272,7 +274,7 @@ describe('FeatureTour on the page', () => {
 
   it('rings the step\'s target and places the card beside it', async () => {
     const target = page.show('overview', { left: 12, top: 300, width: 160, height: 28 })
-    await act(async () => { startFeatureTour() })
+    await act(async () => { startFeatureTour(TEST_HOST) })
     // Measured first, shown once placed: nothing is on screen before the frame that finds the target.
     expect(card().getAttribute('data-side')).toBeNull()
     expect(target.getAttribute('data-tour-ring')).toBeNull()
@@ -289,7 +291,7 @@ describe('FeatureTour on the page', () => {
 
   it('follows the target when the page scrolls', async () => {
     const target = page.show('overview', { left: 12, top: 300, width: 160, height: 28 })
-    await act(async () => { startFeatureTour() })
+    await act(async () => { startFeatureTour(TEST_HOST) })
     await frames(40)
     target.rect = { left: 12, top: 180, width: 160, height: 28 }
     page.fire('scroll')
@@ -299,7 +301,7 @@ describe('FeatureTour on the page', () => {
 
   it('passes over a step whose target is not on the page', async () => {
     page.show('new-conversation', { left: 240, top: 60, width: 24, height: 24 })
-    await act(async () => { startFeatureTour() })
+    await act(async () => { startFeatureTour(TEST_HOST) })
     await frames(29)
     expect(useFeatureTour.getState().step).toBe(0)
     await frames(1)
@@ -313,7 +315,7 @@ describe('FeatureTour on the page', () => {
 
   it('lets go of a target the user left, and rings it again on coming back', async () => {
     const target = page.show('overview', { left: 12, top: 300, width: 160, height: 28 })
-    await act(async () => { startFeatureTour() })
+    await act(async () => { startFeatureTour(TEST_HOST) })
     await frames(1)
     expect(card().getAttribute('data-side')).toBe('right')
     page.hide('overview')
@@ -338,11 +340,11 @@ describe('FeatureTour on the page', () => {
     trigger.focus()
     const ringed = page.show('overview', { left: 12, top: 300, width: 160, height: 28 })
     const watching = page.listening()
-    await act(async () => { startFeatureTour() })
+    await act(async () => { startFeatureTour(TEST_HOST) })
     await frames(1)
     // Escape, a resize and a scroll.
     expect(page.listening()).toBe(watching + 3)
-    await act(async () => { endFeatureTour() })
+    await act(async () => { endFeatureTour(TEST_HOST) })
     expect(container?.childNodes.length).toBe(0)
     expect(page.listening()).toBe(watching)
     expect(ringed.getAttribute('data-tour-ring')).toBeNull()

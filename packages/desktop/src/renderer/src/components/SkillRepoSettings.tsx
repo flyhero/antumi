@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { activatedSkillNames, type SkillRef, type SkillRepo, type SkillUpdateCheck } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { selectConversation, useCore, usePerform } from '../core-store'
 import { t, tr } from '../i18n'
 import { Toggle } from './SettingsControls'
 import { agentLabel } from '../labels'
@@ -9,17 +9,38 @@ import { pluginOwnerName } from '../plugin-owner-name'
 
 const short = (commit: string) => commit.slice(0, 7)
 
+// The conversation a skill was learned from, to open; one since deleted is named, and cannot be opened.
+function ConversationSource({ conversationId }: { conversationId: string }) {
+  const gone = useCore((state) => state.conversations[conversationId] === undefined)
+  return gone
+    ? <span className="muted">{t('SkillsSettingsSection.originalDeleted')}</span>
+    : <button type="button" className="link-button" onClick={() => selectConversation(conversationId)}>{t('SkillsSettingsSection.openOriginal')}</button>
+}
+
+// A repository pinned from somewhere, or words learned from one conversation and kept in the library. Both
+// are listed the same way; only a repository can be updated.
 export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { repo: SkillRepo; managed: boolean; fallback: readonly SkillRef[]; onConfigure: () => void }) {
+  const perform = usePerform()
   const [busy, setBusy] = useState(false)
   const [readme, setReadme] = useState<string | null>(null)
   const [check, setCheck] = useState<SkillUpdateCheck | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
+  // Words learned from a conversation: the library holds them, so this page is the other way to read and
+  // rewrite them. Nothing is shown until asked.
+  const [text, setText] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
   const id = useId()
   // A plugin's skills change only with the plugin: no repository to read, update, roll back or remove.
   const owner = useCore((state) => repo.pluginId === undefined ? null : pluginOwnerName(state.plugins, repo.pluginId))
   const selected = activatedSkillNames(repo, fallback)
   const unavailable = check ? selected.filter((name) => !check.skills.some((skill) => skill.name === name && skill.problem === null)) : []
+  // Words learned from a conversation are named by the skill they hold; a repository by the plugin behind it.
+  const title = repo.source === undefined ? repo.plugin?.name ?? repo.id : repo.skills[0]?.name ?? repo.id
   useEffect(() => { setCheck(null); setAcknowledged(false) }, [repo.commit, repo.activation])
+  // Words learned from a conversation are read here and rewritten here, so a pin that moves under this page — a
+  // rollback, an update from the market — leaves what is shown, and what is being typed, belonging to a commit no
+  // longer pinned. Both go, and the page asks again.
+  useEffect(() => { setText(null); setEditing(false) }, [repo.commit])
   const run = async (action: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
@@ -30,11 +51,33 @@ export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { re
     setCheck(await perform((rpc) => rpc.call('skills.checkUpdate', { id: repo.id })))
   })
   const toggle = (name: string, enabled: boolean) => run(() => perform((rpc) => rpc.call('skills.setActivation', { id: repo.id, activation: { mode: 'selected', skills: enabled ? [...selected, name] : selected.filter((each) => each !== name), agents: repo.activation?.agents ?? null } })))
+  const hide = () => { setText(null); setEditing(false) }
+  const read = () => run(async () => {
+    const found = await perform((rpc) => rpc.call('skills.readLearned', { id: repo.id }))
+    if (found) setText(found.text)
+  })
+  const begin = () => run(async () => {
+    const found = text ?? (await perform((rpc) => rpc.call('skills.readLearned', { id: repo.id })))?.text ?? null
+    if (found !== null) { setText(found); setEditing(true) }
+  })
+  const save = () => run(async () => {
+    if (text === null) return
+    if (!await perform((rpc) => rpc.call('skills.saveLearned', { id: repo.id, text }))) return
+    // What the library holds, not what was typed: it normalizes what it takes in, and a save that only trimmed
+    // whitespace would otherwise leave a difference showing after it.
+    const stored = await perform((rpc) => rpc.call('skills.readLearned', { id: repo.id }))
+    setText(stored?.text ?? text)
+    setEditing(false)
+  })
   return <li className="settings-skill-repo">
     <div className="skill-library-overview">
       <div className="settings-row-text">
-        <div className="settings-entry-title"><strong>{repo.plugin?.name ?? repo.id}</strong>{managed && <span className="settings-state-pill">{t('SkillsSettingsSection.enabledCount', { count: selected.length, total: repo.skills.length })}</span>}</div>
-        {owner === null ? <p className="skill-library-url mono" title={repo.url}>{repo.url}</p> : <p className="skill-library-url">{t('SkillsSettingsSection.fromPlugin', { name: owner })}</p>}
+        <div className="settings-entry-title"><strong>{title}</strong>{managed && <span className="settings-state-pill">{t('SkillsSettingsSection.enabledCount', { count: selected.length, total: repo.skills.length })}</span>}</div>
+        {repo.source === undefined
+          ? owner === null
+            ? <p className="skill-library-url mono" title={repo.url}>{repo.url}</p>
+            : <p className="skill-library-url">{t('SkillsSettingsSection.fromPlugin', { name: owner })}</p>
+          : <p className="skill-library-url">{t('SkillsSettingsSection.fromConversation')} · <ConversationSource conversationId={repo.source.conversationId} /></p>}
         {managed && <p className="settings-row-description">{repo.activation ? repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : repo.activation.agents.length ? t('McpSettingsSection.sharedWith', { value1: repo.activation.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent') : t('SkillsSettingsSection.legacyActivation')}</p>}
       </div>
       {managed && <button type="button" className="button" disabled={busy} onClick={onConfigure}>{t('SkillsSettingsSection.configure')}</button>}
@@ -42,10 +85,24 @@ export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { re
     <details className="skill-repo-details">
       <summary><span>{t('SkillsSettingsSection.detailsAndMaintenance')}</span><span className="mono muted" title={repo.commit}>{owner === null ? short(repo.commit) : repo.plugin?.version}</span></summary>
       {owner === null && <div className="settings-project">
-        <button type="button" className="button" disabled={busy} onClick={() => void run(async () => { if (readme !== null) { setReadme(null); return } const found = await perform((rpc) => rpc.call('skills.readme', { id: repo.id })); setReadme(found?.text ?? t('SkillsSettingsSection.noReadme')) })}>{readme === null ? t('ChatCommandSettings.description') : t('ChatPlan.collapse')}</button>
-        <button type="button" className="button" disabled={busy} onClick={() => void inspect()}>{t('SkillsSettingsSection.checkForUpdates')}</button>
-        {repo.previousCommit && <button type="button" className="button" disabled={busy} onClick={() => void run(() => perform((rpc) => rpc.call('skills.rollback', { id: repo.id })))}>{tr('SkillsSettingsSection.rollBackTo', { value1: short(repo.previousCommit) })}</button>}
-        <button type="button" className="button" disabled={busy} onClick={() => void run(async () => { if (await askConfirm({ message: t('SkillsSettingsSection.removeAgentsUsingItLoseTheseSkillsAt', { value1: repo.plugin?.name ?? repo.id }), confirm: t('ChatQuoteCards.remove'), danger: true })) await perform((rpc) => rpc.call('skills.remove', { id: repo.id })) })}>{t('ChatQuoteCards.remove')}</button>
+        {repo.source === undefined && <>
+          <button type="button" className="button" disabled={busy} onClick={() => void run(async () => { if (readme !== null) { setReadme(null); return } const found = await perform((rpc) => rpc.call('skills.readme', { id: repo.id })); setReadme(found?.text ?? t('SkillsSettingsSection.noReadme')) })}>{readme === null ? t('ChatCommandSettings.description') : t('ChatPlan.collapse')}</button>
+          <button type="button" className="button" disabled={busy} onClick={() => void inspect()}>{t('SkillsSettingsSection.checkForUpdates')}</button>
+        </>}
+        {repo.source !== undefined && !editing && <>
+          <button type="button" className="button" disabled={busy} onClick={() => text === null ? void read() : hide()}>{text === null ? t('SkillsSettingsSection.viewText') : t('ChatPlan.collapse')}</button>
+          <button type="button" className="button" disabled={busy} onClick={() => void begin()}>{t('SkillsSettingsSection.edit')}</button>
+        </>}
+        {/* Words on screen under edit: a rollback or a removal would throw them away, so both wait for 取消 or 保存. */}
+        {repo.previousCommit && <button type="button" className="button" disabled={busy || editing} onClick={() => void run(() => perform((rpc) => rpc.call('skills.rollback', { id: repo.id })))}>{tr('SkillsSettingsSection.rollBackTo', { value1: short(repo.previousCommit) })}</button>}
+        <button type="button" className="button" disabled={busy || editing} onClick={() => void run(async () => { if (await askConfirm({ message: t('SkillsSettingsSection.removeAgentsUsingItLoseTheseSkillsAt', { value1: title }), confirm: t('ChatQuoteCards.remove'), danger: true })) await perform((rpc) => rpc.call('skills.remove', { id: repo.id })) })}>{t('ChatQuoteCards.remove')}</button>
+      </div>}
+      {repo.source !== undefined && text !== null && (editing
+        ? <textarea className="input settings-textarea" rows={12} spellCheck={false} disabled={busy} aria-label={title} value={text} onChange={(event) => setText(event.target.value)} />
+        : <pre className="settings-skill-readme">{text}</pre>)}
+      {editing && <div className="settings-form-footer">
+        <button type="button" className="button ghost" disabled={busy} onClick={hide}>{t('SkillsSettingsSection.cancel')}</button>
+        <button type="button" className="button primary" disabled={busy} onClick={() => void save()}>{t('SkillsSettingsSection.save')}</button>
       </div>}
       {managed ? <>
         <p className="settings-note">{repo.activation ? `${repo.activation.mode === 'all' ? t('SkillsSettingsSection.enableAll') : t('SkillsSettingsSection.selectSkills')} · ${repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : t('SkillsSettingsSection.specificAgentCount', { count: repo.activation.agents.length })}` : t('SkillsSettingsSection.legacyActivation')}</p>

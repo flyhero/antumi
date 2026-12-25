@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { acceptsValue, missingSetting, pluginSettingValues, PluginSettingValue, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState } from '@antumi/protocol'
+import { acceptsValue, changedBindings, missingSettings, pluginSettingValues, PluginSettingValue, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
 
@@ -48,7 +48,7 @@ export class PluginSettingsStore {
   }
 
   missing(id: string, fields: readonly PluginSettingField[]): boolean {
-    return fields.length > 0 && missingSetting(fields, this.values(id, fields), new Set(Object.keys(this.secrets(id)))) !== null
+    return fields.length > 0 && missingSettings(fields, this.values(id, fields), new Set(Object.keys(this.secrets(id)))).length > 0
   }
 
   save(id: string, fields: readonly PluginSettingField[], change: PluginSettingsChange): Promise<PluginSettingsState> {
@@ -63,10 +63,16 @@ export class PluginSettingsStore {
         if (field.type === 'secret' ? typeof value !== 'string' : !acceptsValue(field, value)) throw new Error(`${field.label} 的值无效`)
         target[key] = value
       }
-      const missing = missingSetting(fields, pluginSettingValues(fields, values), new Set(Object.keys(secrets)))
+      const rebound = changedBindings(fields, this.values(id, fields), pluginSettingValues(fields, values)).length > 0
+      if (rebound) for (const key of Object.keys(secrets)) if (typeof change[key] !== 'string') delete secrets[key]
+      const [missing] = missingSettings(fields, pluginSettingValues(fields, values), new Set(Object.keys(secrets)))
       if (missing) throw new Error(`${fields.find((field) => field.key === missing)?.label ?? missing} 为必填项`)
-      if (!isDeepStrictEqual(secrets, this.secrets(id))) await this.writeSecrets(id, secrets)
+      // None are held while a bound setting moves: a call in between, or a write that fails, must not
+      // pair a key with the other address.
+      if (rebound) await this.writeSecrets(id, {})
+      else if (!isDeepStrictEqual(secrets, this.secrets(id))) await this.writeSecrets(id, secrets)
       if (!isDeepStrictEqual(values, this.plugins[id] ?? {})) await this.writeValues(id, values)
+      if (rebound) await this.writeSecrets(id, secrets)
       return this.state(id, fields)
     })
   }

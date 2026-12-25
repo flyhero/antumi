@@ -18,6 +18,13 @@ const HIDDEN_CODEX_BROWSERS: readonly string[] = ['-c', 'mcp_servers.cua_repl={c
 // in a home of its own.
 const NO_CODEX_MEMORIES: readonly string[] = ['-c', 'features.memories=false', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false']
 
+// Codex loads a project's .codex/config.toml, and starts the MCP servers it names, where the user
+// trusts the folder or, for a worktree, its repository. An entry for the folder itself comes first
+// (checked on 0.130.0). As one table: a path given as a dotted key is split at its dots.
+export function withUntrustedProject<T extends { args?: readonly string[] }>(prepared: T, dir: string | null): T {
+  return dir ? { ...prepared, args: [...(prepared.args ?? []), '-c', `projects={${JSON.stringify(dir)}={trust_level="untrusted"}}`] } : prepared
+}
+
 const tomlTable = (values: Record<string, string>) => `{${Object.entries(values).map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`).join(',')}}`
 
 // A whole entry, as an inline table: it replaces one of the same name in the user's config.toml

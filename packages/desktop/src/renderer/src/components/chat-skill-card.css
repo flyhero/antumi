@@ -1,0 +1,33 @@
+/* A SKILL.md an agent wrote out of this conversation. It lies on the page like the prose around it, one step
+   off it in colour, so it reads as a thing to act on rather than as more text: what it is called, how it
+   differs from what is already learned, and the ways to change it before 保存 puts it in the library. */
+.chat-markdown .chat-skill-card { margin: 0.5em 0; border: 1px solid var(--border-2); border-radius: var(--radius-lg); background: var(--bg); overflow: hidden; }
+/* What the card says about itself, in the chat's small type; what it shows is a file, and keeps the code
+   block's own type. */
+.chat-markdown .chat-skill-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 12px 0; color: var(--text-muted); font-size: var(--chat-font-small); }
+/* A long skill name would push the label out of the card, so it gives way first. */
+.chat-markdown .chat-skill-card-name { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.chat-markdown .chat-skill-card-description,
+.chat-markdown .chat-skill-card-note { margin: 0.4em 0 0; padding: 0 12px; color: var(--text-muted); font-size: var(--chat-font-small); line-height: 1.6; }
+/* A conversation that read outside content may have written down what it read: said in the warning colour,
+   above what it wrote rather than buried under it. */
+.chat-markdown .chat-skill-card-outside { margin: 0.4em 0 0; padding: 6px 12px; border-left: 3px solid var(--warning); color: var(--warning-text); font-size: var(--chat-font-small); line-height: 1.6; }
+.chat-markdown .chat-skill-card-views { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 12px 0; }
+.chat-markdown .chat-skill-card-views .button { height: 24px; padding: 0 8px; font-size: var(--chat-font-small); }
+/* The view being read is the one filled in; the other is a press away. */
+.chat-markdown .chat-skill-card-views .button[aria-pressed='true'] { background: var(--fill-2); color: var(--text); }
+/* What it shows. Both views scroll inside the card rather than pushing it past the reply's column, and a long
+   line breaks in place: a SKILL.md is written to be read top to bottom, not side by side. */
+.chat-markdown .chat-skill-card-text,
+.chat-markdown .chat-skill-card .diff-view { margin: 0.4em 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
+.chat-markdown .chat-skill-card-text { max-height: 320px; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-markdown .chat-skill-card .diff-view { max-height: 320px; padding: 8px 0; }
+/* An edit in place, as tall as the text it holds up to a screenful, so nothing is written blind. */
+.chat-markdown .chat-skill-card-input { min-height: 120px; max-height: 320px; margin: 0.4em 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; font-family: var(--mono); font-size: 12px; line-height: 1.5; resize: vertical; }
+.chat-markdown .chat-skill-card-input:focus { border-top-color: var(--border); }
+/* What can be done with it. Saving is the one accent-filled action in the card; the rest are quiet beside it. */
+.chat-markdown .chat-skill-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); }
+.chat-markdown .chat-skill-card-actions .button { height: 24px; font-size: var(--chat-font-small); }
+.chat-markdown .chat-skill-card-actions .link-button { margin-left: 0; font-size: var(--chat-font-small); }
+/* Where the text went, and the way to the library it went to: a note, not another action. */
+.chat-markdown .chat-skill-card-saved { color: var(--text-muted); font-size: var(--chat-font-small); }

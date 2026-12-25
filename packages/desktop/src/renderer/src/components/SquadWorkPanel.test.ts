@@ -1,11 +1,15 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { MAX_REMOTE_WORK_RETRIES, Peer, RemoteWork, Squad, SquadRun, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { coreOf, hostKeys, registerHost, removeHost } from '../hosts'
+import { HostScope } from '../host-scope'
+import type { HostKey } from '../../../shared/backend-location'
 import { setLocale } from '../i18n'
 import { SquadWorkPanel } from './SquadWorkPanel'
+const TEST: HostKey = 'local'
+const scoped = (el: React.ReactElement) => createElement(HostScope, { host: TEST }, el)
 
 // The panel reads its remote works through an effect and re-renders on state changes, neither of
 // which happens in a static render. This mirrors PeerSettings.test.ts: a hand-rolled hook store
@@ -88,7 +92,7 @@ function connection(features: readonly string[] = ['squads', 'federated-squads']
 // the state the effect set shows.
 async function renderSettled(runs: readonly SquadRun[] = [run]): Promise<string> {
   hooks.cursor = 0
-  renderToStaticMarkup(createElement(SquadWorkPanel, { runs, onConversation: () => {} }))
+  renderToStaticMarkup(scoped(createElement(SquadWorkPanel, { runs, onConversation: () => {} })))
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
   hooks.cursor = 0
@@ -105,10 +109,14 @@ beforeEach(() => {
   fake.peers = []
   fake.calls = []
   fake.notify = null
-  useCore.setState({ ...useCore.getInitialState(), rpc: connection() }, true)
+  registerHost(TEST)
+  coreOf(TEST).setState({ ...coreOf(TEST).getInitialState(), rpc: connection() }, true)
   setLocale('zh-CN')
 })
 afterAll(() => setLocale('en'))
+afterEach(() => {
+  for (const host of hostKeys()) removeHost(host)
+})
 
 describe('the run panel on other computers', () => {
   it('lists the works a run dispatched to other computers', async () => {
@@ -135,7 +143,7 @@ describe('the run panel on other computers', () => {
   })
 
   it('hides the remote works on a core without the feature', async () => {
-    useCore.setState({ rpc: connection(['squads']) })
+    coreOf(TEST).setState({ rpc: connection(['squads']) })
     fake.works = [remoteWork()]
     const html = await renderSettled()
     expect(html).not.toContain('其他电脑上的工作')

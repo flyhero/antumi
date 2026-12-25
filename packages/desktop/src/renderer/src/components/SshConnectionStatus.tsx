@@ -1,9 +1,9 @@
-import { useState } from 'react'
-import type { SshStartupProgress, SshStartupStage } from '../../../shared/backend-location'
-import { setSettingsOpen } from '../core-store'
+import { useEffect, useState } from 'react'
+import type { HostKey, SshStartupProgress, SshStartupStage } from '../../../shared/backend-location'
+import { watchSshStartup } from '../desktop-bridge'
 import { localized, t } from '../i18n'
 import { useNow } from '../usage-format'
-import { problemContent } from './BackendLocationSettings'
+import { problemContent } from './BackendLocationProblem'
 import { CheckIcon, CloseIcon } from './icons'
 import { Popover } from './Popover'
 
@@ -28,6 +28,32 @@ function Elapsed({ since }: { since: number }) {
   return <span className="ssh-connection-time">{elapsed(useNow(1000) - since)}</span>
 }
 
+// How far a server's startup has got, as long as main tells of one.
+export function useSshStartup(host: HostKey): SshStartupProgress | null {
+  const [startup, setStartup] = useState<{ host: HostKey; progress: SshStartupProgress } | null>(null)
+  useEffect(() => watchSshStartup((said) => { if (said.host === host) setStartup(said) }), [host])
+  return startup?.host === host ? startup.progress : null
+}
+
+export function SshStartupSteps({ progress: { steps, failure } }: { progress: SshStartupProgress }) {
+  return (
+    <ol className="ssh-connection-steps">
+      {steps.map(({ stage, at }, index) => {
+        const next = steps[index + 1]
+        const endedAt = next?.at ?? failure?.at
+        const current = !next && !failure
+        return (
+          <li key={stage} aria-current={current ? 'step' : undefined} data-failed={!next && Boolean(failure)}>
+            {next ? <CheckIcon /> : failure ? <CloseIcon /> : <span className="connection-dot" aria-hidden="true" />}
+            <span>{STAGE_LABEL[stage]}</span>
+            {endedAt === undefined ? <Elapsed since={at} /> : <span className="ssh-connection-time">{elapsed(endedAt - at)}</span>}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 export function SshConnectionStatus({ progress, reconnecting, rpcError }: {
   progress: SshStartupProgress
   reconnecting: boolean
@@ -39,7 +65,7 @@ export function SshConnectionStatus({ progress, reconnecting, rpcError }: {
   const failure = reconnecting ? null : progress.failure
   const last = steps[steps.length - 1] ?? steps[0]
   const label = failure
-    ? t(failure.fellBack ? 'SshConnection.fellBack' : 'SshConnection.failed')
+    ? t('SshConnection.failed')
     : reconnecting ? t('SshConnection.reconnecting') : STAGE_LABEL[last.stage]
   const since = reconnecting ? mountedAt : last.at
   const problem = failure?.problem
@@ -64,30 +90,13 @@ export function SshConnectionStatus({ progress, reconnecting, rpcError }: {
         <Popover label={title} side="above" onClose={() => setOpen(false)}>
           <div className="ssh-connection-details">
             <strong>{title}</strong>
-            <ol className="ssh-connection-steps">
-              {reconnecting ? (
+            {reconnecting ? (
+              <ol className="ssh-connection-steps">
                 <li aria-current="step"><span className="connection-dot" aria-hidden="true" /><span>{label}</span><Elapsed since={since} /></li>
-              ) : steps.map(({ stage, at }, index) => {
-                const next = steps[index + 1]
-                const endedAt = next?.at ?? failure?.at
-                const current = !next && !failure
-                return (
-                  <li key={stage} aria-current={current ? 'step' : undefined} data-failed={!next && Boolean(failure)}>
-                    {next ? <CheckIcon /> : failure ? <CloseIcon /> : <span className="connection-dot" aria-hidden="true" />}
-                    <span>{STAGE_LABEL[stage]}</span>
-                    {endedAt === undefined ? <Elapsed since={at} /> : <span className="ssh-connection-time">{elapsed(endedAt - at)}</span>}
-                  </li>
-                )
-              })}
-            </ol>
-            {problem && <p role="alert">{problemContent(problem, { kind: 'ssh', host })?.title}</p>}
+              </ol>
+            ) : <SshStartupSteps progress={progress} />}
+            {problem && <p role="alert">{problemContent(problem, { name: null, location: { kind: 'ssh', host } })?.title}</p>}
             {detail && <pre className="backend-location-detail">{detail}</pre>}
-            {failure?.fellBack && <p>{t('SshConnection.localTasks')}</p>}
-            {failure?.fellBack && (
-              <button type="button" className="menu-item" onClick={() => { setOpen(false); setSettingsOpen(true, 'backend-location') }}>
-                {t('BackendLocation.title')}
-              </button>
-            )}
           </div>
         </Popover>
       )}

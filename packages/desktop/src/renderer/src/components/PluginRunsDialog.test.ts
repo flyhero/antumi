@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginInfo, PluginRunLog } from '@antumi/protocol'
 import { setLocale } from '../i18n'
 import { runKind, runName } from '../plugin-runs-view'
 import { PluginRunList } from './PluginRunsDialog'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })

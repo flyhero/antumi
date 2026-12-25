@@ -1,12 +1,14 @@
 import { t, tr } from '../i18n'
 import { useEffect, useState } from 'react'
 import { knowledgeBaseKind, type KnowledgeBaseKind, type KnowledgeFolder, type KnowledgeVault } from '@antumi/protocol'
-import { perform, setChatSettings, useCore, useSkillsSupported } from '../core-store'
+import { setChatSettings, useCore, useSkillsSupported, useHostKey, usePerform } from '../core-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsRow, Toggle } from './SettingsControls'
 
 export function KnowledgeBaseSettings() {
+  const host = useHostKey()
+  const perform = usePerform()
   const connected = useCore((s) => s.connection === 'connected')
   const chatSettings = useCore((s) => s.chatSettings)
   const skillsSupported = useSkillsSupported()
@@ -24,7 +26,7 @@ export function KnowledgeBaseSettings() {
     let current = true
     void perform((rpc) => rpc.call('knowledge.vaults', {})).then((found) => { if (current) setVaults(found ?? []) })
     return () => { current = false }
-  }, [connected, kind])
+  }, [connected, kind, perform])
 
   // What the chosen folder holds: known from the listing, else asked.
   useEffect(() => {
@@ -35,19 +37,19 @@ export function KnowledgeBaseSettings() {
     let current = true
     void perform((rpc) => rpc.call('knowledge.inspect', { path: chosenPath })).then((found) => { if (current) setFolder(found) })
     return () => { current = false }
-  }, [connected, chosenPath, vaults])
+  }, [connected, chosenPath, vaults, perform])
 
   const changeKind = (next: KnowledgeBaseKind) => {
     setPendingKind(next)
-    if (chosen) void setChatSettings({ knowledgeBase: { ...chosen, kind: next } })
+    if (chosen) void setChatSettings(host, { knowledgeBase: { ...chosen, kind: next } })
   }
   const use = (path: string) => {
-    void setChatSettings({ knowledgeBase: { path, write: chosen?.write ?? true, ...(kindsSupported ? { kind: 'obsidian' } : {}) } })
+    void setChatSettings(host, { knowledgeBase: { path, write: chosen?.write ?? true, ...(kindsSupported ? { kind: 'obsidian' } : {}) } })
   }
   const browse = async () => {
-    const picked = await pickFolder(chosenPath ?? undefined, kind === 'obsidian' ? t('KnowledgeBaseSettings.chooseObsidianVault') : t('KnowledgeBaseSettings.chooseMarkdownFolder'))
+    const picked = await pickFolder(host, chosenPath ?? undefined, kind === 'obsidian' ? t('KnowledgeBaseSettings.chooseObsidianVault') : t('KnowledgeBaseSettings.chooseMarkdownFolder'))
     if (!picked) return
-    void setChatSettings({ knowledgeBase: { path: picked, write: chosen?.write ?? true, ...(kindsSupported ? { kind } : {}) } })
+    void setChatSettings(host, { knowledgeBase: { path: picked, write: chosen?.write ?? true, ...(kindsSupported ? { kind } : {}) } })
   }
 
   if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
@@ -70,9 +72,9 @@ export function KnowledgeBaseSettings() {
         <>
           <ul className="settings-project-list">
             <li className="settings-project">
-              <span className="settings-project-name">{projectName(chosen.path)}</span>
+              <span className="settings-project-name">{projectName(host, chosen.path)}</span>
               <span className="settings-project-path mono" title={chosen.path}>{chosen.path}</span>
-              <button type="button" className="button" onClick={() => void setChatSettings({ knowledgeBase: null })}>{t('KnowledgeBaseSettings.disable')}</button>
+              <button type="button" className="button" onClick={() => void setChatSettings(host, { knowledgeBase: null })}>{t('KnowledgeBaseSettings.disable')}</button>
             </li>
           </ul>
           {kind === 'obsidian' && folder && !folder.vault && <p className="settings-note">{t('KnowledgeBaseSettings.thisFolderHasNoObsidianDirectoryObsidianMay')}</p>}
@@ -86,7 +88,7 @@ export function KnowledgeBaseSettings() {
             label={t('KnowledgeBaseSettings.allowWriting')}
             description={t('KnowledgeBaseSettings.whenOffAgentCanOnlyReadTheKnowledge')}
             control={(labelId) => (
-              <Toggle labelId={labelId} checked={chosen.write} onChange={(write) => void setChatSettings({ knowledgeBase: { ...chosen, write } })} />
+              <Toggle labelId={labelId} checked={chosen.write} onChange={(write) => void setChatSettings(host, { knowledgeBase: { ...chosen, write } })} />
             )}
           />
         </>
@@ -108,9 +110,9 @@ export function KnowledgeBaseSettings() {
         </>
       )}
       {canPickFolder() && (
-        <p className="settings-note">
+        <div className="settings-inline-actions knowledge-choose">
           <button type="button" className="button" onClick={() => void browse()}>{kind === 'markdown' ? t('KnowledgeBaseSettings.chooseMarkdownFolder_1194') : t('KnowledgeBaseSettings.chooseAnotherFolder')}</button>
-        </p>
+        </div>
       )}
     </>
   )

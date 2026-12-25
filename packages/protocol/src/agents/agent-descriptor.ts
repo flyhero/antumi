@@ -1,3 +1,4 @@
+import type { AgentKind } from '../agent'
 import type { ChatCommand, ChatPermissionMode } from '../chat'
 import type { InstructionDelivery } from '../coding-rules'
 import type { ModelPrice } from '../model-cost'
@@ -16,6 +17,8 @@ export type AgentDescriptor = {
   translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin' | 'nativeCheckin'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
+  // Set only when two agents always use the same installation, including its detector and updater.
+  cliOwner?: AgentKind
   // Where it makes worktrees of its own (for its subagents), inside a project; `/` between folders.
   worktreeDir?: string
   // How Antumi delivers start-up instructions to this agent. Unset means 'first-message'

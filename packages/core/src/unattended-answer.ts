@@ -1,25 +1,28 @@
-import { RESERVED_MCP_SERVER_NAME, isCommandTool, isPlanApproval, mcpToolParts, type ChatItem, type UnattendedMode } from '@antumi/protocol'
+import { RESERVED_MCP_SERVER_NAME, isCommandTool, isPlanApproval, mcpToolParts, type ChatItem, type ReadOnlyShell, type UnattendedMode } from '@antumi/protocol'
 import type { ChatAnswer } from './chat-driver'
 import { antumiReadTools } from './agent-command'
-import { readOnlyCommand } from './command-rules'
+import { readOnlyRefusal } from './command-rules'
 
 export const UNATTENDED_DENIAL = '这是无人值守运行，当前模式不允许这一步，已自动拒绝。换一种在项目内完成的做法；做不到就跳过，并在最后的总结里写清楚需要我做什么。'
 export const READ_ONLY_PLAN_DENIAL = '这是只读的自动分析，不会执行计划，已自动拒绝。把结论和方案写进最后的报告，后续执行由 Antumi 另行安排。'
-export const READ_ONLY_DENIAL = '这条自动分析会话只会放行能确认只读的操作。管道和组合命令的每一段都要通过检查。这次无法确认整条命令只读，已自动拒绝。请拆开命令，或先读取原始结果，再用已允许的工具筛选。'
-// Tools that only read, by the names the agents give them (Claude's, and ACP's kinds).
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'read', 'search', 'fetch', 'think'])
+export const READ_ONLY_DENIAL = '这条自动分析会话只会放行能确认只读的操作，联网也不放行。管道和组合命令的每一段都要通过检查。这次无法确认整条命令只读，已自动拒绝。请拆开命令，或先读取原始结果，再用已允许的工具筛选。'
+// Tools that only read, by the names the agents give them (Claude's, and ACP's kinds). Fetching and
+// web search are left out: an issue anyone may write could have an address carry off what was read.
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'read', 'search', 'think'])
 
 // What a run nobody watches lets through when it may read: a tool that only reads, a command that
-// changes nothing (judged by its full text: an approval's title holds only its first line), the
-// user's MCP tools, which a run that only reads is given only the read-only ones of, and Antumi's
-// own that ask the user nothing anywhere (a planning Claude still asks for them). Antumi's that act
-// on a browser page or a terminal are not among them.
-function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: string | null): boolean {
-  if (isCommandTool(item.tool)) return command !== null && readOnlyCommand(command)
+// changes nothing (judged by its full text: an approval's title holds only its first line), a tool
+// of an MCP server Antumi started with only its read-only tools (readOnlyMcp; the agent may load
+// others from its own configuration, whole), and Antumi's own that ask the user nothing anywhere (a
+// planning Claude still asks for them). Antumi's that act on a browser page or a terminal are not
+// among them.
+function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, readOnlyMcp: readonly string[]): boolean {
   if (READ_TOOLS.has(item.tool)) return true
   const mcp = mcpToolParts(item.tool, null)
   if (!mcp) return false
-  return mcp.server !== RESERVED_MCP_SERVER_NAME || antumiReadTools(true, true).includes(mcp.name)
+  if (mcp.server === RESERVED_MCP_SERVER_NAME) return antumiReadTools(true, true).includes(mcp.name)
+  // By the whole prefix: mcpToolParts drops claude_ai_, which marks a claude.ai connector's tool.
+  return readOnlyMcp.some((server) => item.tool.startsWith(`mcp__${server.replace(/[^A-Za-z0-9_-]/g, '_')}__`))
 }
 // How long a question waits for the user, notified as any question is, before it is answered for them.
 export const UNATTENDED_QUESTION_WAIT_MS = 10 * 60_000
@@ -33,17 +36,21 @@ export const UNATTENDED_QUESTION = '这是无人值守运行，等了 10 分钟�
 // and a question asked in passing, which does not hold the agent up.
 // reads: 'allow' lets what only reads through whatever the mode; 'only' also refuses a plan, as
 // carrying it out would leave a run that only reads. command: an approved command's full text.
-export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null): ChatAnswer | null {
+// readOnlyMcp: the MCP servers the agent was started with that show it only their read-only tools.
+// shell: what is known of the shell its commands run in.
+export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null, readOnlyMcp: readonly string[] = [], shell: ReadOnlyShell = {}): ChatAnswer | null {
   if (item.kind === 'question') return item.resolution === null && !item.async ? { decision: 'deny', message: UNATTENDED_QUESTION } : null
   if (item.kind !== 'approval' || item.resolution !== null || mode === undefined) return null
   if (isPlanApproval(item)) return reads === 'only' ? refusal(item, READ_ONLY_PLAN_DENIAL) : { decision: 'allowForSession' }
+  // The part of a command that kept it from passing; empty where the command is not known.
+  const part = reads && isCommandTool(item.tool) ? command === null ? '' : readOnlyRefusal(command, shell) : undefined
   // Yes this once: a yes for the session can outlast the run (OpenCode keeps "always" for the
   // project), and every later ask is answered here anyway.
-  if (mode === 'bypass' || (reads && onlyReads(item, command))) {
+  if (mode === 'bypass' || (reads && (part === undefined ? onlyReads(item, readOnlyMcp) : part === null))) {
     const choice = item.choices?.find((each) => each.decision === 'allow')
     return { decision: 'allow', ...(choice ? { choice: choice.id } : {}) }
   }
-  return refusal(item, reads ? READ_ONLY_DENIAL : UNATTENDED_DENIAL)
+  return refusal(item, reads ? `${READ_ONLY_DENIAL}${part ? `\n没通过的是这一段：${part}` : ''}` : UNATTENDED_DENIAL)
 }
 
 // A plain no, rather than one that also rules the tool out for the rest of the session.

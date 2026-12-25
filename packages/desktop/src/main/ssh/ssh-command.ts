@@ -72,6 +72,10 @@ export function remoteCommand(argv: readonly string[], env: LinuxEnv = {}): stri
   return `/bin/sh -c 'eval "$(echo ${Buffer.from(script).toString('base64')} | base64 -d)"'`
 }
 
+// Where the connection to a destination is shared from: in the app's own folder, whatever the user's
+// config says, so never a connection of theirs.
+const controlPath = (controlDir: string) => `ControlPath=${path.posix.join(controlDir, '%C')}`
+
 // Every connection: never a prompt (there is no terminal to answer it), none of what the user's
 // config sets up for an interactive login (a remote command, forwarded ports, a local command),
 // and a dead link noticed within a minute. Shared connections where ssh can share them, so asking
@@ -87,9 +91,30 @@ export function sshArgs(host: SshHost, destination: string, command: string): st
     'RemoteCommand=none',
     'ClearAllForwardings=yes',
     'PermitLocalCommand=no',
-    ...(host.controlDir ? ['ControlMaster=auto', `ControlPath=${path.posix.join(host.controlDir, '%C')}`, 'ControlPersist=300'] : [])
+    ...(host.controlDir ? ['ControlMaster=auto', controlPath(host.controlDir), 'ControlPersist=300'] : [])
   ]
   return ['-T', ...options.flatMap((option) => ['-o', option]), '--', destination, command]
+}
+
+// Asks the shared connection to a destination to end now rather than minutes after its last use, and
+// waits no longer than a moment for it. Connects to nothing where there is none.
+export function endSharedConnection(host: SshHost, destination: string, waitMs = 1000): Promise<void> {
+  const { controlDir } = host
+  const file = sshExecutable(host)
+  if (!controlDir || !file || !validSshDestination(destination)) return Promise.resolve()
+  return new Promise((resolve) => {
+    const child = host.spawn(file, ['-o', controlPath(controlDir), '-O', 'exit', '--', destination], { stdio: 'ignore', windowsHide: true })
+    const timer = setTimeout(() => {
+      child.kill()
+      resolve()
+    }, waitMs)
+    const done = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    child.on('error', done)
+    child.on('exit', done)
+  })
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000

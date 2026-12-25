@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
 // Where a pasted text came from when a plugin gave it: an item picked from its `@` source (source
-// and item), or context core added before sending (context). Older clients drop it and show the
+// and item), or context core added before sending (context; memory: it came from
+// the memory store, which a client from before reads as any other context). Older clients drop it and show the
 // pasted text as any other.
 export const PastedTextOrigin = z.object({
   plugin: z.string().min(1).max(120),
@@ -9,7 +10,8 @@ export const PastedTextOrigin = z.object({
   source: z.string().min(1).max(32).optional(),
   item: z.string().min(1).max(200).optional(),
   url: z.string().max(2048).regex(/^https?:\/\//i).optional(),
-  context: z.literal(true).optional()
+  context: z.literal(true).optional(),
+  memory: z.literal(true).optional()
 })
 export type PastedTextOrigin = z.infer<typeof PastedTextOrigin>
 

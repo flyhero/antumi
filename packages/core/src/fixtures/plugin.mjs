@@ -7,6 +7,7 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 let loginId
 let answers = []
 let onHostResult
+let onBrowserResult
 function runHostCalls(id, method) {
   if (!behavior.hostCalls) return false
   const calls = behavior.hostCalls
@@ -30,6 +31,7 @@ const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   const message = JSON.parse(line)
   if (message.type === 'hostResult') { onHostResult?.(message); return }
+  if (message.type === 'browserResult') { onBrowserResult?.(message); return }
   if (message.type === 'answer') {
     answers.push(message.value)
     if (answers.length === 1) send({ type: 'prompt', id: 'second', prompt: { kind: 'secret', label: String(process.pid) } })
@@ -85,6 +87,15 @@ lines.on('line', (line) => {
     setTimeout(() => send({ type: 'result', id, result: method === 'checkinClaim' ? behavior.claim : behavior.checkin }), method === 'checkinClaim' ? behavior.claimDelay ?? 0 : 0)
     return
   }
+  // memoryRecall answers behavior.recall, memoryRemember nothing, after replyDelay ms or failing with replyError
+  // (recallError or rememberError for the one call alone).
+  if (method === 'memoryRecall' || method === 'memoryRemember') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    const answer = method === 'memoryRemember' ? {} : behavior.recall === undefined ? { text: 'Prefers pnpm.' } : behavior.recall
+    const failure = behavior.replyError ?? (method === 'memoryRecall' ? behavior.recallError : behavior.rememberError)
+    setTimeout(() => failure ? send({ type: 'error', id, error: { code: 'request-failed', message: failure } }) : send({ type: 'result', id, result: answer }), behavior.replyDelay ?? 0)
+    return
+  }
   if (method === 'event' || method === 'schedule') {
     appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
     if (behavior.eventDelay) { setTimeout(() => answerEvent(id, method), behavior.eventDelay); return }
@@ -96,6 +107,12 @@ lines.on('line', (line) => {
     loginId = id
     send({ type: 'notify', notice: { message: 'Signing in' } })
     send({ type: 'prompt', id: 'first', prompt: { kind: 'secret', label: String(process.pid) } })
+    return
+  }
+  // behavior.browser: the request a page call makes of its site's session, answered with what came back.
+  if (method === 'page' && behavior.browser) {
+    onBrowserResult = ({ result, error }) => send({ type: 'result', id, result: { result: result ?? { error } } })
+    send({ type: 'browser', id: 'b1', request: behavior.browser })
     return
   }
   if (method === 'page') {

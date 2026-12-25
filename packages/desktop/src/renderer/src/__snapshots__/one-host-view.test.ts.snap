@@ -1,0 +1,1438 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a window on one host > draws the sidebar as before 1`] = `
+"<aside id="sidebar" class="sidebar" data-menu-collapsed="false" data-list-hidden="false" style="--sidebar-width:320px">
+<div id="sidebar-conversation-panel" class="sidebar-conversations">
+<button type="button" class="inbox-entry overview-entry" aria-current="true" data-tour-target="overview" title="Overview, 2 items need your response" aria-label="Overview, 2 items need your response">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<span class="sidebar-navigation-label">Overview</span>
+<span class="inbox-entry-count">
+<span class="inbox-entry-count-digits">2</span>
+</span>
+</button>
+<button type="button" class="inbox-entry sidebar-routines" aria-current="false" data-tour-target="routines" aria-label="Routines" title="Routines">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<span class="sidebar-navigation-label">Routines</span>
+</button>
+<button type="button" class="inbox-entry sidebar-squads" aria-current="false" aria-label="Agents" title="Agents">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<span class="sidebar-navigation-label">Agents</span>
+</button>
+<nav class="sidebar-tasks" aria-label="Tasks">
+<div class="sidebar-tasks-entry">
+<button type="button" class="inbox-entry" aria-current="false" aria-label="Tasks">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<span class="sidebar-navigation-label">Tasks</span>
+</button>
+<button type="button" class="icon-button sidebar-tasks-add sidebar-add" aria-label="New task" data-tooltip="New task · ⌘N">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+</nav>
+<nav class="conversation-list" data-density="comfortable" aria-label="Chats">
+<header class="task-list-header">
+<h2 class="sidebar-section-title">
+<span class="sidebar-section-icon">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span>Chats</span>
+<span class="count">15</span>
+</h2>
+<button type="button" class="icon-button sidebar-tool sidebar-search-toggle" aria-label="Search chats" aria-pressed="false" data-tooltip="Search chats">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button sidebar-tool" aria-label="Group and sort" aria-haspopup="menu" aria-expanded="false" data-tooltip="Group and sort">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button task-list-add sidebar-add" aria-label="New chat" data-tour-target="new-conversation">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<div id="sidebar-conversations" class="sidebar-section-content">
+<section class="conversation-group" data-tree="" aria-label="Pinned">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">Pinned</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000005-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Pinned</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:55:00 AM">5m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="app">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>
+</span>
+<span class="conversation-group-label" title="/code/app">app</span>
+<span class="count">11</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New chat in app" title="New chat in app">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li class="conversation-family">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000001-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Root</span>
+<span class="conversation-family-chip" title="1 delegated · 1 fork">1 delegated · 1 fork</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:59:00 AM">1m</span>
+<span class="conversation-family-fold" data-expanded="true" title="Collapse">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+<button type="button" class="conversation-family-toggle" aria-expanded="true" aria-label="What came from “Root”">
+</button>
+</li>
+<li class="conversation-family-child">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000002-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Delegated</span>
+<span class="conversation-relation">Delegated here</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:58:00 AM">2m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-family-child">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000003-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="unseen" role="img" aria-label="Claude Code · New activity" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Forked</span>
+<span class="conversation-relation">Forked from this</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:57:00 AM">3m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000008-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Reviewer · Idle" title="Send a message to continue">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="conversation-row-title">
+<span class="conversation-identity" title="Reviewer" aria-label="Agent: Reviewer">
+<span class="conversation-identity-name">Reviewer</span>
+</span>
+<span class="task-row-title">As reviewer</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:52:00 AM">8m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-agent" role="img" aria-label="Claude Code" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000020-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 0</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:40:00 AM">20m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000021-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 1</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:39:00 AM">21m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000022-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 2</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:38:00 AM">22m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000023-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 3</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:37:00 AM">23m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-group-more-row">
+<button type="button" class="conversation-group-more">Show 5 more<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="other">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<span class="project-icon" data-project-color="red" data-wide="true" aria-hidden="true">OT</span>
+</span>
+<span class="conversation-group-label" title="/code/other">other</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New chat in other" title="New chat in other">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000004-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="awaiting" role="img" aria-label="Claude Code · Awaiting approval" title="Agent needs your approval or answer">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Waiting</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:56:00 AM">4m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">+app</span> · <span class="conversation-live" data-state="awaiting">Awaiting approval</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="No project">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">No project</span>
+<span class="count">2</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000007-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">No project</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:53:00 AM">7m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-discussion-id="00000060-0000-4000-8000-000000000000" aria-current="false" draggable="false">
+<span class="discussion-mark" data-tone="done" role="img" aria-label="Group chat · Your turn" title="Your turn">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="task-row-title">Group</span>
+<span class="conversation-age" title="1/1/1970, 12:00:00 AM">20810d</span>
+<span class="task-row-meta">
+<span class="discussion-marks">
+</span>
+<span class="conversation-live">Your turn</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+</div>
+</nav>
+<div class="sidebar-resizer" data-dragging="false" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="240" aria-valuemax="480" aria-valuenow="320" aria-valuetext="Sidebar width 320 pixels" title="Drag to resize; double-click to reset" tabindex="0">
+</div>
+</div>
+</aside>"
+`;
+
+exports[`a window on one host > lists conversations by none as before 1`] = `
+"<nav class="conversation-list" data-density="comfortable" aria-label="Chats">
+<header class="task-list-header">
+<h2 class="sidebar-section-title">
+<span class="sidebar-section-icon">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span>Chats</span>
+<span class="count">16</span>
+</h2>
+<button type="button" class="icon-button sidebar-tool sidebar-search-toggle" aria-label="Search chats" aria-pressed="false" data-tooltip="Search chats">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button sidebar-tool" aria-label="Group and sort" aria-haspopup="menu" aria-expanded="false" data-tooltip="Group and sort">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button task-list-add sidebar-add" aria-label="New chat" data-tour-target="new-conversation">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<div id="sidebar-conversations" class="sidebar-section-content">
+<section class="conversation-group" data-tree="" aria-label="Pinned">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">Pinned</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000005-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Pinned</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:55:00 AM">5m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000001-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Root</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:59:00 AM">1m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000003-0000-4000-8000-000000000000" aria-current="true" draggable="true">
+<span class="agent-status-mark" data-glyph="unseen" role="img" aria-label="Claude Code · New activity" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Forked</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:57:00 AM">3m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-row-origin" title="Forked from “Root”">Forked from “Root”</span> · <span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000004-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="awaiting" role="img" aria-label="Claude Code · Awaiting approval" title="Agent needs your approval or answer">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Waiting</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:56:00 AM">4m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="red" data-wide="true" aria-hidden="true">OT</span>other, app</span> · <span class="conversation-live" data-state="awaiting">Awaiting approval</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000007-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">No project</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:53:00 AM">7m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">No project</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000008-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Reviewer · Idle" title="Send a message to continue">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="conversation-row-title">
+<span class="conversation-identity" title="Reviewer" aria-label="Agent: Reviewer">
+<span class="conversation-identity-name">Reviewer</span>
+</span>
+<span class="task-row-title">As reviewer</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:52:00 AM">8m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-agent" role="img" aria-label="Claude Code" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000020-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 0</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:40:00 AM">20m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000021-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 1</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:39:00 AM">21m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000022-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 2</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:38:00 AM">22m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000023-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 3</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:37:00 AM">23m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000024-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 4</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:36:00 AM">24m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000025-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 5</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:35:00 AM">25m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000026-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 6</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:34:00 AM">26m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000027-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 7</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:33:00 AM">27m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000028-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 8</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:32:00 AM">28m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-discussion-id="00000060-0000-4000-8000-000000000000" aria-current="false" draggable="false">
+<span class="discussion-mark" data-tone="done" role="img" aria-label="Group chat · Your turn" title="Your turn">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="task-row-title">Group</span>
+<span class="conversation-age" title="1/1/1970, 12:00:00 AM">20810d</span>
+<span class="task-row-meta">
+<span class="discussion-marks">
+</span>No project · <span class="conversation-live">Your turn</span>
+</span>
+</button>
+</li>
+</ul>
+</div>
+</nav>"
+`;
+
+exports[`a window on one host > lists conversations by project as before 1`] = `
+"<nav class="conversation-list" data-density="comfortable" aria-label="Chats">
+<header class="task-list-header">
+<h2 class="sidebar-section-title">
+<span class="sidebar-section-icon">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span>Chats</span>
+<span class="count">15</span>
+</h2>
+<button type="button" class="icon-button sidebar-tool sidebar-search-toggle" aria-label="Search chats" aria-pressed="false" data-tooltip="Search chats">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button sidebar-tool" aria-label="Group and sort" aria-haspopup="menu" aria-expanded="false" data-tooltip="Group and sort">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button task-list-add sidebar-add" aria-label="New chat" data-tour-target="new-conversation">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<div id="sidebar-conversations" class="sidebar-section-content">
+<section class="conversation-group" data-tree="" aria-label="Pinned">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">Pinned</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000005-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Pinned</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:55:00 AM">5m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="app">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>
+</span>
+<span class="conversation-group-label" title="/code/app">app</span>
+<span class="count">11</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New chat in app" title="New chat in app">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li class="conversation-family">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000001-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Root</span>
+<span class="conversation-family-chip" title="1 delegated · 1 fork">1 delegated · 1 fork</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:59:00 AM">1m</span>
+<span class="conversation-family-fold" data-expanded="true" title="Collapse">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+<button type="button" class="conversation-family-toggle" aria-expanded="true" aria-label="What came from “Root”">
+</button>
+</li>
+<li class="conversation-family-child">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000002-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Delegated</span>
+<span class="conversation-relation">Delegated here</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:58:00 AM">2m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-family-child">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000003-0000-4000-8000-000000000000" aria-current="true" draggable="true">
+<span class="agent-status-mark" data-glyph="unseen" role="img" aria-label="Claude Code · New activity" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Forked</span>
+<span class="conversation-relation">Forked from this</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:57:00 AM">3m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000008-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Reviewer · Idle" title="Send a message to continue">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="conversation-row-title">
+<span class="conversation-identity" title="Reviewer" aria-label="Agent: Reviewer">
+<span class="conversation-identity-name">Reviewer</span>
+</span>
+<span class="task-row-title">As reviewer</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:52:00 AM">8m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-agent" role="img" aria-label="Claude Code" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000020-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 0</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:40:00 AM">20m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000021-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 1</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:39:00 AM">21m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000022-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 2</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:38:00 AM">22m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000023-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 3</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:37:00 AM">23m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-group-more-row">
+<button type="button" class="conversation-group-more">Show 5 more<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="other">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<span class="project-icon" data-project-color="red" data-wide="true" aria-hidden="true">OT</span>
+</span>
+<span class="conversation-group-label" title="/code/other">other</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New chat in other" title="New chat in other">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000004-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="awaiting" role="img" aria-label="Claude Code · Awaiting approval" title="Agent needs your approval or answer">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Waiting</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:56:00 AM">4m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">+app</span> · <span class="conversation-live" data-state="awaiting">Awaiting approval</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="No project">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">No project</span>
+<span class="count">2</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000007-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">No project</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:53:00 AM">7m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-discussion-id="00000060-0000-4000-8000-000000000000" aria-current="false" draggable="false">
+<span class="discussion-mark" data-tone="done" role="img" aria-label="Group chat · Your turn" title="Your turn">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="task-row-title">Group</span>
+<span class="conversation-age" title="1/1/1970, 12:00:00 AM">20810d</span>
+<span class="task-row-meta">
+<span class="discussion-marks">
+</span>
+<span class="conversation-live">Your turn</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+</div>
+</nav>"
+`;
+
+exports[`a window on one host > lists them in the order set by hand, with archived ones and a pinned agent, as before 1`] = `
+"<nav class="conversation-list" data-density="comfortable" aria-label="Chats">
+<header class="task-list-header">
+<h2 class="sidebar-section-title">
+<span class="sidebar-section-icon">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span>Chats</span>
+<span class="count">15</span>
+</h2>
+<button type="button" class="icon-button sidebar-tool sidebar-search-toggle" aria-label="Search chats" aria-pressed="false" data-tooltip="Search chats">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button sidebar-tool" aria-label="Group and sort" aria-haspopup="menu" aria-expanded="false" data-tooltip="Group and sort">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button task-list-add sidebar-add" aria-label="New chat" data-tour-target="new-conversation">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<div id="sidebar-conversations" class="sidebar-section-content">
+<section class="conversation-group pinned-agent-section" data-tree="" aria-label="Agents">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">Agents</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New agent" title="New agent">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li class="pinned-agent conversation-family">
+<button type="button" class="task-row conversation-row pinned-agent-row" aria-current="false" title="Reviewer">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Idle" title="Idle">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Reviewer</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:52:00 AM">8m</span>
+<span class="conversation-family-fold" data-expanded="true" title="Collapse">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live" data-state="idle">Idle</span>
+</span>
+</button>
+<button type="button" class="conversation-family-toggle" aria-expanded="true" aria-label="Reviewer’s conversations">
+</button>
+<ul class="pinned-agent-items" aria-label="Reviewer’s conversations">
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000008-0000-4000-8000-000000000000" aria-current="false" draggable="true">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Reviewer · Idle" title="Send a message to continue">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">As reviewer</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:52:00 AM">8m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-agent" role="img" aria-label="Claude Code" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+</ul>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="Pinned">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">Pinned</span>
+<span class="count">1</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000005-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000005-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Pinned</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:55:00 AM">5m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="other">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="false" draggable="true" data-sidebar-order-id="project:/code/other" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="conversation-group-mark">
+<span class="project-icon" data-project-color="red" data-wide="true" aria-hidden="true">OT</span>
+</span>
+<span class="conversation-group-label" title="/code/other">other</span>
+<span class="count">1</span>
+<span class="conversation-group-activity" role="img" aria-label="1 need your input" title="1 need your input">
+<span class="conversation-group-signal" data-state="awaiting" aria-hidden="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<span>1</span>
+</span>
+</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New chat in other" title="New chat in other">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+</section>
+<section class="conversation-group" data-tree="" aria-label="app">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true" draggable="true" data-sidebar-order-id="project:/code/app" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="conversation-group-mark">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>
+</span>
+<span class="conversation-group-label" title="/code/app">app</span>
+<span class="count">10</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button conversation-group-new sidebar-add" aria-label="New chat in app" title="New chat in app">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000020-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000020-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 0</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:40:00 AM">20m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000021-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000021-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 1</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:39:00 AM">21m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000022-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000022-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 2</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:38:00 AM">22m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000023-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000023-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 3</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:37:00 AM">23m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000024-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000024-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 4</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:36:00 AM">24m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000026-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000026-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Codex · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">More 6</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:34:00 AM">26m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-family">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000001-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000001-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Root</span>
+<span class="conversation-family-chip" title="1 delegated · 1 fork">1 delegated · 1 fork</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:59:00 AM">1m</span>
+<span class="conversation-family-fold" data-expanded="true" title="Collapse">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+<button type="button" class="conversation-family-toggle" aria-expanded="true" aria-label="What came from “Root”">
+</button>
+</li>
+<li class="conversation-family-child">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000002-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000002-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Delegated</span>
+<span class="conversation-relation">Delegated here</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:58:00 AM">2m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-family-child">
+<button type="button" class="task-row conversation-row" data-conversation-id="00000003-0000-4000-8000-000000000000" aria-current="true" draggable="true" data-sidebar-order-id="00000003-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="unseen" role="img" aria-label="Claude Code · New activity" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="agent-status-ring" aria-hidden="true">
+</span>
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Forked</span>
+<span class="conversation-relation">Forked from this</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:57:00 AM">3m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li class="conversation-group-more-row">
+<button type="button" class="conversation-group-more">Show 3 more<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group" data-tree="" aria-label="No project">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<span class="conversation-group-mark">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="conversation-group-label">No project</span>
+<span class="count">2</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000007-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000007-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">No project</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:53:00 AM">7m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+<li>
+<button type="button" class="task-row conversation-row" data-discussion-id="00000060-0000-4000-8000-000000000000" aria-current="false" draggable="true" data-sidebar-order-id="00000060-0000-4000-8000-000000000000" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+<span class="discussion-mark" data-tone="done" role="img" aria-label="Group chat · Your turn" title="Your turn">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="task-row-title">Group</span>
+<span class="conversation-age" title="1/1/1970, 12:00:00 AM">20810d</span>
+<span class="task-row-meta">
+<span class="discussion-marks">
+</span>
+<span class="conversation-live">Your turn</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+<section class="conversation-group conversation-archive" aria-label="Archived">
+<h3 class="conversation-group-title">
+<button type="button" class="conversation-group-fold" aria-expanded="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Archived<span class="count">1</span>
+</button>
+<button type="button" class="icon-button sidebar-tool" aria-label="Sort archived items" aria-haspopup="menu" aria-expanded="false" data-tooltip="Sort archived items">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</h3>
+<ul>
+<li>
+<button type="button" class="task-row conversation-row" data-conversation-id="00000006-0000-4000-8000-000000000000" aria-current="false" draggable="false">
+<span class="agent-status-mark" data-glyph="idle" role="img" aria-label="Claude Code · Idle" title="Send a message to continue">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="conversation-row-title">
+<span class="task-row-title">Archived</span>
+</span>
+<span class="conversation-trailing">
+<span class="conversation-trailing-top">
+<span class="conversation-age" title="12/23/2026, 3:54:00 AM">6m</span>
+</span>
+</span>
+<span class="task-row-meta">
+<span class="conversation-projects">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>app</span> · <span class="conversation-live">Idle</span>
+</span>
+</button>
+</li>
+</ul>
+</section>
+</div>
+</nav>"
+`;

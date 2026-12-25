@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AgentProfile, createRpcClient, DiscussionPreset, type DiscussionPost, type RpcConnection } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { AgentProfile, createRpcClient, DiscussionMemberFields, DiscussionPreset, MAX_DISCUSSION_MEMBER_NAME, type DiscussionPost, type RpcConnection } from '@antumi/protocol'
+import { useWindow } from './window-store'
 import {
+  defaultMemberName,
   deleteDiscussionPreset,
   discussionPresetDraftSettings,
   discussionProgress,
+  freeMemberName,
   memberAsJoining,
   memberProfileUnavailable,
   EVERYONE,
@@ -15,6 +17,7 @@ import {
   saveDiscussionPreset,
   saveDiscussionPresetFromDiscussion
 } from './discussions'
+import { seedDiscussion, TEST_HOST, testCore } from './test-host'
 
 const post = (sequence: number, patch: Partial<DiscussionPost> = {}): DiscussionPost => ({
   id: `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`, discussionId: '00000000-0000-4000-8000-000000000100',
@@ -23,6 +26,26 @@ const post = (sequence: number, patch: Partial<DiscussionPost> = {}): Discussion
 })
 
 describe('group chat helpers', () => {
+  it('names a member after its agent and model within the length a name may have', () => {
+    expect(defaultMemberName('claude', null)).toBe('Claude Code')
+    expect(defaultMemberName('claude', 'opus')).toBe('Claude Code · opus')
+    const exact = 'm'.repeat(MAX_DISCUSSION_MEMBER_NAME - 'Claude Code · '.length)
+    expect(defaultMemberName('claude', exact)).toBe(`Claude Code · ${exact}`)
+    const long = defaultMemberName('claude', 'provider/some-organization/a-rather-long-model-name-32b-instruct:free')
+    expect(long).toHaveLength(MAX_DISCUSSION_MEMBER_NAME)
+    expect(long).toMatch(/^Claude Code · ….*-32b-instruct:free$/)
+    expect(DiscussionMemberFields.safeParse({ agent: 'claude', name: long }).success).toBe(true)
+  })
+
+  it('numbers a name the group already has, still within the length', () => {
+    expect(freeMemberName('Codex', ['Claude Code'])).toBe('Codex')
+    expect(freeMemberName('Codex', ['codex', 'Codex 2'])).toBe('Codex 3')
+    const long = 'm'.repeat(MAX_DISCUSSION_MEMBER_NAME)
+    const second = freeMemberName(long, [long])
+    expect(second).toBe(`${'m'.repeat(MAX_DISCUSSION_MEMBER_NAME - 2)} 2`)
+    expect(freeMemberName(long, [long, second])).toMatch(/ 3$/)
+  })
+
   it('merges posts by id in sequence order, keeping the newest revision', () => {
     const pending = post(2, { state: 'pending', updatedAt: 5 })
     const merged = mergePosts([post(3), pending], [post(1), { ...pending, state: 'done', text: 'said', updatedAt: 9 }])
@@ -139,7 +162,8 @@ describe('group chat helpers', () => {
     const sent: Array<{ id: number; method: string; params: unknown }> = []
     const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
     const rpc: RpcConnection = { ...client, features: ['discussions', 'discussion-presets'], close: vi.fn(), closed: new Promise(() => {}) }
-    useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc }, true)
+    testCore.setState({ ...testCore.getInitialState(), connection: 'connected', rpc }, true)
+    useWindow.setState(useWindow.getInitialState(), true)
 
     const saved = DiscussionPreset.parse({
       id: '00000000-0000-4000-8000-000000000301',
@@ -153,7 +177,7 @@ describe('group chat helpers', () => {
       updatedAt: 20
     })
 
-    const saving = saveDiscussionPreset({
+    const saving = saveDiscussionPreset(TEST_HOST, {
       name: saved.name,
       description: '',
       members: saved.members,
@@ -166,21 +190,22 @@ describe('group chat helpers', () => {
     expect(sent[0]?.method).toBe('discussionPresets.save')
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: saved }))
     expect(await saving).toEqual(saved)
-    expect(useCore.getState().discussionPresets).toEqual([saved])
+    expect(testCore.getState().discussionPresets).toEqual([saved])
 
     const fromDiscussion = { ...saved, id: '00000000-0000-4000-8000-000000000302', name: '从群聊另存', updatedAt: 30 }
+    seedDiscussion('00000000-0000-4000-8000-000000000999')
     const savingFrom = saveDiscussionPresetFromDiscussion('00000000-0000-4000-8000-000000000999', fromDiscussion.name, 'desc')
     expect(sent[1]?.method).toBe('discussionPresets.saveFromDiscussion')
     expect(sent[1]?.params).toEqual({ discussionId: '00000000-0000-4000-8000-000000000999', name: '从群聊另存', description: 'desc' })
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: fromDiscussion }))
     expect(await savingFrom).toEqual(fromDiscussion)
-    expect(useCore.getState().discussionPresets.map((item) => item.id)).toEqual([fromDiscussion.id, saved.id])
+    expect(testCore.getState().discussionPresets.map((item) => item.id)).toEqual([fromDiscussion.id, saved.id])
 
-    const deleting = deleteDiscussionPreset(saved.id)
+    const deleting = deleteDiscussionPreset(TEST_HOST, saved.id)
     expect(sent[2]?.method).toBe('discussionPresets.delete')
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[2]?.id, result: { ok: true } }))
     expect(await deleting).toEqual({ ok: true })
-    expect(useCore.getState().discussionPresets.map((item) => item.id)).toEqual([fromDiscussion.id])
+    expect(testCore.getState().discussionPresets.map((item) => item.id)).toEqual([fromDiscussion.id])
   })
 
   it('shows a saved agent\'s member as the agent is now, and holds back one whose agent cannot join', () => {

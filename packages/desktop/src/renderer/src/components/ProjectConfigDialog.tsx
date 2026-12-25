@@ -2,8 +2,10 @@ import { localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { tidyProjectConfig, type ProjectConfig } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { openProjectCodingRules, perform, useCodingRulesSupported, useCore } from '../core-store'
+import { useCodingRulesSupported, useCore, usePerform, useHostKey } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { CloseIcon, SparkIcon } from './icons'
+import { NamedTitle } from './HostPicker'
 
 // Commands stay as written; only the separator follows the interface language.
 const SETUP_EXAMPLES = ['pnpm install', 'go mod download', 'uv sync']
@@ -51,6 +53,8 @@ export function configOf(draft: Draft): ProjectConfig {
 // command that readies it, and the one a task's work must pass before review. Saving writes the
 // file in the project, where it is meant to be committed.
 export function ProjectConfigDialog({ projectPath, onClose, onSaved }: { projectPath: string; onClose: () => void; onSaved?: (config: ProjectConfig | null) => void }) {
+  const host = useHostKey()
+  const perform = usePerform()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const rpc = useCore((s) => s.rpc)
@@ -112,7 +116,7 @@ export function ProjectConfigDialog({ projectPath, onClose, onSaved }: { project
 
   return <dialog ref={dialog} className="modal project-config-dialog" aria-labelledby="project-config-title" onCancel={(event) => { event.preventDefault(); onClose() }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void save() }}>
-      <header className="modal-header"><h2 id="project-config-title">{t('ProjectConfigDialog.projectConfiguration')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id="project-config-title">{t('ProjectConfigDialog.projectConfiguration')}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button></header>
       <div className="project-config-source">
         <p className="project-trust-path">{loaded.state === 'ready' && loaded.file ? loaded.file : `${projectPath}/.antumi/project.json`}</p>
         <button type="button" className="button" disabled={loaded.state === 'loading' || suggesting} onClick={() => void suggest()}>
@@ -135,7 +139,7 @@ export function ProjectConfigDialog({ projectPath, onClose, onSaved }: { project
       </label>
       <p className="project-trust-note">{t('ProjectConfigDialog.commandsRunInYourLoginShellAtThe')}</p>
       {codingRules && (
-        <button type="button" className="link-button" disabled={saving} onClick={() => { onClose(); openProjectCodingRules(projectPath) }}>
+        <button type="button" className="link-button" disabled={saving} onClick={() => { onClose(); openHostSettings(host, 'coding-rules', { host, path: projectPath }) }}>
           {t('CodingRules.title')}
         </button>
       )}

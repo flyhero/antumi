@@ -1,11 +1,15 @@
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Peer, SyncedTeam, SyncedTeamCopy, Squad, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { coreOf, hostKeys, registerHost, removeHost } from '../hosts'
+import { HostScope } from '../host-scope'
+import type { HostKey } from '../../../shared/backend-location'
 import { setLocale } from '../i18n'
 import { MemberEditor, SquadCard, SyncedMemberDetail, SyncedSquadCard, SyncedSquadOverview } from './Squads'
+const TEST: HostKey = 'local'
+const scoped = (el: ReactElement) => createElement(HostScope, { host: TEST }, el)
 
 // The card reads its synced team copies through an effect and re-renders on state changes, neither
 // of which happens in a static render. This mirrors SquadWorkPanel.test.ts: a hand-rolled hook
@@ -89,11 +93,11 @@ function connection(features: readonly string[] = ['squads', 'federated-squads']
 // the state the effect set shows.
 async function renderSettled(element: ReactElement): Promise<string> {
   hooks.cursor = 0
-  renderToStaticMarkup(element)
+  renderToStaticMarkup(scoped(element))
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
   hooks.cursor = 0
-  return renderToStaticMarkup(element)
+  return renderToStaticMarkup(scoped(element))
 }
 
 const renderCard = (team: Squad = squad) => renderSettled(createElement(SquadCard, { squad: team }))
@@ -111,8 +115,12 @@ beforeEach(() => {
   fake.projectsFail = false
   fake.calls = []
   fake.notify = null
-  useCore.setState({ ...useCore.getInitialState(), rpc: connection() }, true)
+  registerHost(TEST)
+  coreOf(TEST).setState({ ...coreOf(TEST).getInitialState(), rpc: connection() }, true)
   setLocale('zh-CN')
+})
+afterEach(() => {
+  for (const host of hostKeys()) removeHost(host)
 })
 
 describe('the team card on other computers (FR-09)', () => {
@@ -136,7 +144,7 @@ describe('the team card on other computers (FR-09)', () => {
   })
 
   it('marks nothing on a core without the federated-squads feature', async () => {
-    useCore.setState({ rpc: connection(['squads']) })
+    coreOf(TEST).setState({ rpc: connection(['squads']) })
     fake.copies = [copy()]
     const html = await renderCard()
     expect(html).not.toContain('跨机团队')

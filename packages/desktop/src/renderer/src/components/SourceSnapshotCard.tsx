@@ -1,7 +1,7 @@
 import { t, tr } from '../i18n'
 import { useState } from 'react'
 import type { Task } from '@antumi/protocol'
-import { perform } from '../core-store'
+import { usePerform } from '../core-store'
 import { dayAndTime } from '../labels'
 import { ChevronDownIcon, RefreshIcon } from './icons'
 import { ImageStrip } from './ImageStrip'
@@ -13,6 +13,7 @@ const ignore = () => {}
 // The issue as the tracker had it, read-only: the plan belongs in the details below, and agents
 // get this text only as untrusted reference data.
 export function SourceSnapshotCard({ task }: { task: Task }) {
+  const perform = usePerform()
   const { source, sourceSnapshot: snapshot } = task
   // Open while there is no plan yet: then the issue is all there is to read.
   const [open, setOpen] = useState(task.details.trim() === '')

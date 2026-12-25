@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { MAX_REMOTE_WORK_RETRIES, PEER_AUDIT_KINDS, PEER_RATE_LIMIT, remoteWorkOpen, type Peer, type PeerAuditEvent, type PeerAuditKind, type RemoteWaitMode, type RemoteWork, type RemoteWorkSettings, type RemoteWorkWait } from '@antumi/protocol'
 import { localized, t } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
-import { perform, refreshNodeActivityWorks, setNodeActivityKindFilter, setNodeActivityPeerFilter, useCore } from '../core-store'
+import { coreOf } from '../hosts'
+import { useHostKey } from '../host-scope'
+import { refreshNodeActivityAudit, refreshNodeActivityWorks, setNodeActivityKindFilter, setNodeActivityPeerFilter, useCore, usePerform } from '../core-store'
 import { agoText } from '../labels'
 import { workHeadline } from '../squad-progress'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -32,6 +34,8 @@ const AUDIT_KIND: Record<PeerAuditKind, string> = localized(() => ({
 const AUDIT_ALERTS: ReadonlySet<PeerAuditKind> = new Set(['rate_limited', 'node_id_mismatch', 'replay_refused'])
 
 export function NodeActivityView() {
+  const host = useHostKey()
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const works = useCore((s) => s.nodeActivityWorks)
   const audit = useCore((s) => s.nodeActivityAudit)
@@ -50,8 +54,13 @@ export function NodeActivityView() {
   // stale if a live change event was missed during a reconnect (FR-11).
   const refresh = () => {
     loadWaits()
-    refreshNodeActivityWorks()
+    refreshNodeActivityWorks(perform, host)
   }
+  // What arrived while the page was closed was not kept: reload both lists on open (FR-11).
+  useEffect(() => {
+    refreshNodeActivityWorks(perform, host)
+    refreshNodeActivityAudit(perform, host)
+  }, [host])
   useEffect(() => {
     if (!rpc) return
     let live = true
@@ -122,11 +131,11 @@ export function NodeActivityView() {
           <p className="muted">{t('NodeActivityView.subtitle')}</p>
         </div>
         <div className="mobile-inline-form">
-          <select className="input" value={peerFilter ?? ''} aria-label={t('NodeActivityView.peerFilter')} onChange={(event) => setNodeActivityPeerFilter(event.target.value || null)}>
+          <select className="input" value={peerFilter ?? ''} aria-label={t('NodeActivityView.peerFilter')} onChange={(event) => setNodeActivityPeerFilter(host, event.target.value || null)}>
             <option value="">{t('NodeActivityView.allPeers')}</option>
             {peers.map((peer) => <option key={peer.id} value={peer.id}>{peer.name}</option>)}
           </select>
-          <select className="input" value={kindFilter ?? ''} aria-label={t('NodeActivityView.kindFilter')} onChange={(event) => setNodeActivityKindFilter(event.target.value || null)}>
+          <select className="input" value={kindFilter ?? ''} aria-label={t('NodeActivityView.kindFilter')} onChange={(event) => setNodeActivityKindFilter(host, event.target.value || null)}>
             <option value="">{t('NodeActivityView.allKinds')}</option>
             {PEER_AUDIT_KINDS.map((kind) => <option key={kind} value={kind}>{AUDIT_KIND[kind]}</option>)}
           </select>
@@ -174,6 +183,7 @@ function WaitCard({ wait, work, peerName, onRefresh }: {
   peerName: string
   onRefresh(): void
 }) {
+  const perform = usePerform()
   const [answer, setAnswer] = useState('')
   const [busy, setBusy] = useState(false)
   const forwarded = wait.side === 'initiator'
@@ -227,6 +237,7 @@ function WaitCard({ wait, work, peerName, onRefresh }: {
 
 // The node's wait mode and timeouts (D8②/FR-06), saved in its own database.
 function SettingsSection({ settings, onChange }: { settings: RemoteWorkSettings; onChange(next: RemoteWorkSettings): void }) {
+  const perform = usePerform()
   const [draft, setDraft] = useState(settings)
   useEffect(() => setDraft(settings), [settings])
   const save = () => {
@@ -306,6 +317,7 @@ function WorkSection({ works, running, settled, peerName, squadNames, memberName
 }
 
 function WorkRow({ work, peerName, onRefresh }: { work: RemoteWork; peerName: string; onRefresh(): void }) {
+  const perform = usePerform()
   const open = remoteWorkOpen(work)
   const exhausted = work.attempts >= MAX_REMOTE_WORK_RETRIES + 1
   const refuse = async (reason: 'refused' | 'cancelled', message: string, confirm: string) => {

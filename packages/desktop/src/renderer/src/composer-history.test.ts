@@ -1,5 +1,4 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { composeMessage, handoffMessage, memoryUpdateMessage, type ChatItem, type ChatReference } from '@antumi/protocol'
@@ -18,6 +17,7 @@ import {
   type HistoryEditorView,
   type HistoryKeyEvent
 } from './composer-history'
+import { renderToStaticMarkup } from './test-host'
 
 function requireStep(step: ComposerHistoryStep | null): ComposerHistoryStep {
   if (!step) throw new Error('expected history step')

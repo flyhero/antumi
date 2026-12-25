@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import type { Workbench, WorkbenchImportResult, WorkbenchPreview, WorkbenchProject } from '@antumi/protocol'
 import { t } from '../i18n'
-import { perform, selectConversation, useCore } from '../core-store'
+import { selectConversation, useCore, useHostKey, usePerform } from '../core-store'
 import { labelValue } from '../text-punctuation'
 import { CheckIcon, ChevronRightIcon } from './icons'
 import { importSessions, keyOf, selectable, SessionImportRow } from './SessionImportSettings'
@@ -17,6 +17,8 @@ const setupSelectable = (project: WorkbenchProject) => project.setup !== null &&
 
 // Read only when asked: a folder that is there says nothing about whether the user wants it opened.
 export function WorkbenchImportSettings() {
+  const host = useHostKey()
+  const perform = usePerform()
   const connected = useCore((s) => s.connection === 'connected')
   const [workbenches, setWorkbenches] = useState<Workbench[] | null>(null)
   const [open, setOpen] = useState<Workbench | null>(null)
@@ -28,7 +30,7 @@ export function WorkbenchImportSettings() {
 
   useEffect(() => {
     if (connected) void perform((rpc) => rpc.call('workbenchImports.detect', {})).then((found) => setWorkbenches(found ?? []))
-  }, [connected])
+  }, [connected, perform])
 
   const read = async (workbench: Workbench) => {
     setBusy('reading')
@@ -64,7 +66,7 @@ export function WorkbenchImportSettings() {
     setBusy('importing')
     const result = await perform((rpc) => rpc.call('workbenchImports.import', { id: open.id, projects: pickedProjects.map((project) => project.path), setups: pickedSetups.map((project) => project.path) }))
     if (result) {
-      const { completed, conversations } = await importSessions(pickedSessions)
+      const { completed, conversations } = await importSessions(host, pickedSessions)
       const refreshed = await perform((rpc) => rpc.call('workbenchImports.preview', { id: open.id }))
       if (refreshed) setPreview(refreshed)
       // What did not come in stays ticked, to be tried again.

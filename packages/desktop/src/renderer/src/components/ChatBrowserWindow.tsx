@@ -5,7 +5,7 @@ import { browserActivity } from '../browser-activity'
 import { ChatBrowserTabs } from '../browser-state'
 import { browserRunTabs, hostLine } from '../chat-browser'
 import { toolLabel, toolRunStatus } from '../chat-tools'
-import { showBrowserTab, useCore } from '../core-store'
+import { showBrowserTab, useCore, useHostKey } from '../core-store'
 import { ExternalIcon } from './icons'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -16,6 +16,7 @@ const SETTLED: Record<Exclude<ChatToolStatus, 'running'>, string> = localized(()
 // A turn's browser work as a small browser window: a schematic, never a screenshot, whose motion
 // follows the call running. Closed tabs keep their last page; open ones lead into the panel.
 export function ChatBrowserWindow({ tools }: { tools: readonly ToolItem[] }) {
+  const host = useHostKey()
   const liveTabs = useContext(ChatBrowserTabs)
   // A browser signed in to the backend has no panel to show a page in.
   const canOpen = useCore((s) => s.rpc?.features.includes('browser') ?? true)
@@ -39,7 +40,7 @@ export function ChatBrowserWindow({ tools }: { tools: readonly ToolItem[] }) {
               {tabs.tabs.map((tab) => {
                 const name = tab.title || hostLine(tab.url)
                 return (
-                  <button key={tab.id} type="button" className="chat-browser-tab" data-active={tab.id === current?.id || undefined} data-closed={tab.closed || undefined} title={canOpen || tab.closed ? t(tab.closed ? 'ChatBrowserWindow.closedTab' : 'ChatBrowserWindow.openTab', { title: name }) : name} onClick={() => { setSelected({ id: tab.id, operation }); if (canOpen && !tab.closed) showBrowserTab(tab.id) }}>
+                  <button key={tab.id} type="button" className="chat-browser-tab" data-active={tab.id === current?.id || undefined} data-closed={tab.closed || undefined} title={canOpen || tab.closed ? t(tab.closed ? 'ChatBrowserWindow.closedTab' : 'ChatBrowserWindow.openTab', { title: name }) : name} onClick={() => { setSelected({ id: tab.id, operation }); if (canOpen && !tab.closed) showBrowserTab(host, tab.id) }}>
                     <i className="chat-browser-tab-dot" aria-hidden="true" /><span>{name}</span>{tab.closed && <span className="chat-browser-tab-state">{t('ChatBrowserWindow.closed')}</span>}
                   </button>
                 )
@@ -49,7 +50,7 @@ export function ChatBrowserWindow({ tools }: { tools: readonly ToolItem[] }) {
           <div className="chat-browser-bar">
             <span className="chat-browser-address mono" title={current?.url ?? activity.address ?? undefined}>{address ?? t('BrowserSidePanel.browser')}</span>
             {current && canOpen && (
-              <button type="button" className="chat-browser-open" disabled={current.closed} title={t(current.closed ? 'ChatBrowserWindow.closed' : 'ChatBrowserWindow.openInPanel')} onClick={() => showBrowserTab(current.id)}>
+              <button type="button" className="chat-browser-open" disabled={current.closed} title={t(current.closed ? 'ChatBrowserWindow.closed' : 'ChatBrowserWindow.openInPanel')} onClick={() => showBrowserTab(host, current.id)}>
                 {current.closed ? t('ChatBrowserWindow.closed') : <>{t('ChatBrowserCard.open')}<ExternalIcon /></>}
               </button>
             )}

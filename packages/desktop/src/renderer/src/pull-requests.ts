@@ -1,5 +1,7 @@
 import type { PullRequestHostKind, PullRequestLink, PullRequestStatus } from '@antumi/protocol'
 import { perform, useCore } from './core-store'
+import { coreOf, hostOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 const NONE: readonly PullRequestLink[] = []
 
@@ -25,23 +27,25 @@ export function usePullRequests(taskId: string | null): readonly PullRequestLink
   return useCore((state) => (taskId ? state.pullRequests[taskId] : undefined) ?? NONE)
 }
 
-export function receivePullRequests(taskId: string, links: PullRequestLink[]): void {
-  useCore.setState((state) => ({ pullRequests: { ...state.pullRequests, [taskId]: links } }))
+export function receivePullRequests(host: HostKey | null, taskId: string, links: PullRequestLink[]): void {
+  coreOf(host).setState((state) => ({ pullRequests: { ...state.pullRequests, [taskId]: links } }))
 }
 
-export function receiveAllPullRequests(links: readonly PullRequestLink[]): void {
+export function receiveAllPullRequests(host: HostKey, links: readonly PullRequestLink[]): void {
   const byTask: Record<string, PullRequestLink[]> = {}
   for (const link of links) (byTask[link.taskId] ??= []).push(link)
-  useCore.setState({ pullRequests: byTask })
+  coreOf(host).setState({ pullRequests: byTask })
 }
 
 export async function refreshPullRequests(taskId: string): Promise<void> {
-  const links = await perform((rpc) => rpc.call('pullRequests.refresh', { taskId }))
-  if (links) receivePullRequests(taskId, links)
+  const host = hostOf(taskId)
+  const links = await perform(host, (rpc) => rpc.call('pullRequests.refresh', { taskId }))
+  if (links) receivePullRequests(host, taskId, links)
 }
 
 export async function unlinkPullRequests(taskId: string, repoPaths: readonly string[]): Promise<void> {
-  for (const repoPath of repoPaths) await perform((rpc) => rpc.call('pullRequests.unlink', { taskId, repoPath }))
+  const host = hostOf(taskId)
+  for (const repoPath of repoPaths) await perform(host, (rpc) => rpc.call('pullRequests.unlink', { taskId, repoPath }))
 }
 
 // In the user's own browser, signed in as they are.

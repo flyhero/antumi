@@ -4,7 +4,7 @@ import { SourceWritebackSettings, type LaneType } from './SourceWritebackSetting
 import { t, tr, translated } from '../i18n'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { DEFAULT_INSTANCE, type SettingField, type SourceDescriptor } from '@antumi/protocol'
-import { perform, startLogin, useCore } from '../core-store'
+import { startLogin, useCore, useHostKey, usePerform } from '../core-store'
 import { inboxKey } from '../source-inboxes'
 import { sourceProblemText } from '../labels'
 import { Toggle } from './SettingsControls'
@@ -62,6 +62,8 @@ function FieldInput({
 // One task source's settings, drawn from the fields its provider declares. Secrets are never
 // fields: they come in through the sign-in flow and never come back out.
 export function SourceSettingsSection({ source }: { source: SourceDescriptor }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const ids = useId()
   const instance = source.instances.find((entry) => entry.instance === DEFAULT_INSTANCE)
   const inbox = useCore((s) => s.inboxes[inboxKey({ provider: source.provider, instance: DEFAULT_INSTANCE })])
@@ -103,7 +105,7 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
     if ((dirty || !hasSaved) && !(await save())) {
       return
     }
-    void startLogin(source.provider, DEFAULT_INSTANCE, source.name)
+    void startLogin(host, source.provider, DEFAULT_INSTANCE, source.name)
   }
   const disconnect = () =>
     void perform((rpc) => rpc.call('sources.disconnect', { provider: source.provider, instance: DEFAULT_INSTANCE }))

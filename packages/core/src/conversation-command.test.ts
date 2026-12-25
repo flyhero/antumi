@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { AGENT_KINDS } from '@antumi/protocol'
+import { adapterOf } from './agents'
 import { chatCommand } from './conversation-command'
 
 describe('chatCommand', () => {
@@ -21,6 +23,16 @@ describe('chatCommand', () => {
     // Asking is passed as default, so a default mode in Claude Code's settings cannot override it.
     expect(chatCommand('claude', 's', false, null, [], { preferred: { permissionMode: 'ask' } }).args).toEqual(expect.arrayContaining(['--permission-mode', 'default']))
     expect(chatCommand('claude', 's', false, null, []).args).not.toContain('--permission-mode')
+  })
+
+  it('leaves the project\'s own configuration out of a run nobody watches', () => {
+    const claude = (skipProjectConfig: boolean) => chatCommand('claude', 's', false, null, [], { skipProjectConfig }).args
+    expect(claude(true)[claude(true).indexOf('--setting-sources') + 1]).toBe('user')
+    expect(claude(false)).not.toContain('--setting-sources')
+    expect(chatCommand('opencode', null, false, null, [], { skipProjectConfig: true }).env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: '1' })
+    expect(chatCommand('opencode', null, false, null, []).env).not.toHaveProperty('OPENCODE_DISABLE_PROJECT_CONFIG')
+    // The others are not started so, nor told they were.
+    expect(AGENT_KINDS.filter((kind) => adapterOf(kind).skipsProjectConfig).sort()).toEqual(['claude', 'codex', 'opencode'])
   })
 
   it('gives each agent the user\'s MCP servers beside Antumi\'s, asking about their tools as for any other', () => {

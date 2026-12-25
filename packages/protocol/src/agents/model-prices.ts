@@ -1,32 +1,46 @@
 import type { ModelPrice, TokenRates } from '../model-cost'
 
 const UPDATED = '2026-10-14'
+// The day the pages were read again, for the models added or corrected then.
+const REVISED = '2026-12-23'
 const CLAUDE_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing'
 const OPENAI_SOURCE = 'https://developers.openai.com/api/docs/pricing'
 const GEMINI_SOURCE = 'https://ai.google.dev/gemini-api/docs/pricing'
 const rates = (input: number, output: number, read = input / 10): TokenRates => ({ input, output, cacheRead: read, cacheWrite: input * 1.25, cacheWrite1h: input * 2 })
 const price = (model: string, source: string, costs: TokenRates): ModelPrice => ({ model, source, rates: costs, updatedAt: UPDATED, validFrom: UPDATED })
 const long = (entry: ModelPrice, above: number, costs: TokenRates): ModelPrice => ({ ...entry, longContext: { above, rates: costs } })
+const revised = (entry: ModelPrice): ModelPrice => ({ ...entry, updatedAt: REVISED })
 
 export const CLAUDE_PRICES: readonly ModelPrice[] = [
+  ...['claude-fable-5-2', 'claude-mythos-5-2'].map((model) => revised(price(model, CLAUDE_SOURCE, rates(8, 40, 0.2)))),
+  ...['claude-fable-5-1', 'claude-mythos-5-1'].map((model) => revised(price(model, CLAUDE_SOURCE, rates(10, 50, 0.25)))),
+  ...['claude-fable-5', 'claude-mythos-5'].map((model) => revised(price(model, CLAUDE_SOURCE, rates(10, 50)))),
+  revised(price('claude-opus-5-6', CLAUDE_SOURCE, rates(4, 20, 0.2))),
   price('claude-opus-5-5', CLAUDE_SOURCE, rates(4, 20, 0.2)),
+  revised(price('claude-sonnet-5-6', CLAUDE_SOURCE, rates(2, 10, 0.1))),
   price('claude-sonnet-5-5', CLAUDE_SOURCE, rates(2, 10, 0.1)),
   long(price('claude-haiku-5-5', CLAUDE_SOURCE, rates(0.1, 0.5)), 100_000, rates(0.5, 2.5)),
   ...['claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-opus-4-5'].map((model) => price(model, CLAUDE_SOURCE, rates(5, 25))),
   price('claude-sonnet-5', CLAUDE_SOURCE, rates(2, 10)),
   price('claude-sonnet-4-6', CLAUDE_SOURCE, rates(3, 15)),
   long(price('claude-sonnet-4-5', CLAUDE_SOURCE, rates(3, 15)), 200_000, rates(6, 22.5)),
-  price('claude-haiku-4-5', CLAUDE_SOURCE, rates(1, 5))
+  price('claude-haiku-4-5', CLAUDE_SOURCE, rates(1, 5)),
+  ...['claude-opus-4-1', 'claude-opus-4'].map((model) => revised(price(model, CLAUDE_SOURCE, rates(15, 75)))),
+  revised(price('claude-sonnet-4', CLAUDE_SOURCE, rates(3, 15)))
 ]
 
 const CODEX_RATES = [
   ['gpt-6.1-sol', 2, 10, 0.1], ['gpt-6-sol', 2, 10, 0.2], ['gpt-6-astra', 10, 50, 1],
-  ['gpt-6-luna', 0.1, 0.5, 0.01], ['gpt-5.6-sol', 4, 20, 0.4], ['gpt-5.6-luna', 0.2, 1.2, 0.02]
+  ['gpt-6-luna', 0.1, 0.5, 0.01], ['gpt-5.6-luna', 0.2, 1.2, 0.02]
+] as const
+const CODEX_REVISED = [
+  ['gpt-6.3-astra', 8, 40, 0.4], ['gpt-6.2-astra', 8, 40, 0.4], ['gpt-6.2-sol', 2, 10, 0.1], ['gpt-6.1-terra', 1, 5, 0.05],
+  ['gpt-5.6-sol', 5, 30, 0.5], ['gpt-5.6-terra', 2, 12, 0.2]
 ] as const
 const codexRates = (input: number, output: number, read: number): TokenRates => ({ ...rates(input, output, read), cacheWrite1h: input * 1.25 })
-export const CODEX_PRICES: readonly ModelPrice[] = CODEX_RATES.map(([model, input, output, read]) =>
+const codexPrice = ([model, input, output, read]: readonly [string, number, number, number]): ModelPrice =>
   long(price(model, OPENAI_SOURCE, codexRates(input, output, read)), 272_000, codexRates(input * 2, output * 1.5, read * 2))
-)
+export const CODEX_PRICES: readonly ModelPrice[] = [...CODEX_RATES.map(codexPrice), ...CODEX_REVISED.map((row) => revised(codexPrice(row)))]
 
 const flash = price('gemini-3.8-flash', GEMINI_SOURCE, { ...rates(0.75, 3.75, 0.075), cacheWrite: 0.75, cacheWrite1h: 0.75 })
 const geminiRates = (input: number, output: number): TokenRates => ({ ...rates(input, output), cacheWrite: input, cacheWrite1h: input })
@@ -40,10 +54,16 @@ export const CURSOR_PRICES: readonly ModelPrice[] = [
   ...CLAUDE_PRICES, ...CODEX_PRICES, ...GEMINI_PRICES
 ]
 
+// A model's name without its trailing snapshot date, and that date's digits.
+export function datedModel(model: string): { name: string; date: string | null } {
+  const suffix = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/.exec(model)
+  return suffix ? { name: model.slice(0, suffix.index), date: suffix[0].replaceAll('-', '') } : { name: model, date: null }
+}
+
 // Only versioned names, including dated provider snapshots; unresolved aliases stay unknown.
 export function modelPrice(prices: readonly ModelPrice[] | undefined, model: string | null, at: number): ModelPrice | null {
   if (!model) return null
-  const name = model.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, '')
+  const { name } = datedModel(model)
   const date = new Date(at).toISOString().slice(0, 10)
   return prices?.find((entry) => entry.model === name && entry.validFrom <= date && (!entry.validUntil || entry.validUntil >= date)) ?? null
 }

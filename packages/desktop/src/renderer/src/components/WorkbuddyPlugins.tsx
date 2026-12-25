@@ -1,7 +1,8 @@
 import { t } from '../i18n'
 import { useState } from 'react'
 import { agentDescriptor, isAgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
-import { installWorkbuddyPlugin, setSettingsOpen, uninstallWorkbuddyPlugin, useCore, useWorkbuddyPluginsSupported, workbuddyPlugins } from '../core-store'
+import { installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useCore, useWorkbuddyPluginsSupported, workbuddyPlugins, useHostKey } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 
 // The section asked for from Settings → Accounts: the skills page opens on its tab.
 export const WORKBUDDY_PLUGINS_TAB = 'workbuddy-plugins' as const
@@ -17,6 +18,7 @@ export function useWorkbuddyPluginsTab(): boolean {
 // WorkBuddy's plugins: the two marketplaces' listing (downloaded when asked, not on every visit), searchable, each with who made it,
 // installed or removed one at a time. Installing asks first: a plugin is third-party code the agent runs.
 export function WorkbuddyPlugins() {
+  const host = useHostKey()
   const [plugins, setPlugins] = useState<WorkbuddyPlugin[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -30,7 +32,7 @@ export function WorkbuddyPlugins() {
     setLoading(true)
     setFailed(false)
     try {
-      const found = await workbuddyPlugins()
+      const found = await workbuddyPlugins(host)
       if (found) setPlugins(found)
       else setFailed(true)
     } finally {
@@ -42,7 +44,7 @@ export function WorkbuddyPlugins() {
     setConfirming(null)
     setBusy(plugin.id)
     try {
-      const done = plugin.installed ? await uninstallWorkbuddyPlugin(plugin.id) : await installWorkbuddyPlugin(plugin.id)
+      const done = plugin.installed ? await uninstallWorkbuddyPlugin(host, plugin.id) : await installWorkbuddyPlugin(host, plugin.id)
       if (done) setPlugins((current) => current?.map((each) => (each.id === plugin.id ? { ...each, installed: !plugin.installed } : each)) ?? current)
     } finally {
       setBusy(null)

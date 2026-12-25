@@ -36,6 +36,7 @@ export const workbuddy: AgentDescriptor = {
   accountMedia: ['image', 'video'],
   accountPlugins: true,
   cli: 'codebuddy',
+  cliOwner: 'codebuddy',
   setup: 'account',
   modes: {
     ask: { label: '每次询问', description: '每个工具第一次使用前先问你' },

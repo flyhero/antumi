@@ -1,12 +1,13 @@
 import { localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { checkSwitchBranch, type CommitPushResult, type CommitResult, type Conversation, type GitTarget, type ProjectBranches, type ProjectHead } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, useHostKey, usePerform } from '../core-store'
 import { reasonText } from '../labels'
 import { shortRef } from '../task-starts'
 import { BranchStatusDetails } from './BranchStatus'
 import { folderName, heldBranchText, HeldBranchNote, holderLabel } from './BranchHolder'
 import { CommitMessageButton } from './CommitMessageButton'
+import { NamedTitle } from './HostPicker'
 import { BranchIcon, CheckIcon, CommitIcon, PlusIcon, PushIcon } from './icons'
 import { isShortcut, useShortcutLabel } from '../keyboard-shortcuts'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -43,6 +44,7 @@ function switchedNote(branch: string): string {
 // A branch another folder holds is still listed and can be picked, to say whose it is and what
 // frees it, rather than sitting there greyed with its reason only on hover.
 function SwitchList({ option, onPick, onLeave }: { option: ProjectBranches; onPick: (ref: string) => void; onLeave: () => void }) {
+  const host = useHostKey()
   const [query, setQuery] = useState('')
   const [held, setHeld] = useState<string | null>(null)
   const needle = query.trim().toLowerCase()
@@ -69,7 +71,7 @@ function SwitchList({ option, onPick, onLeave }: { option: ProjectBranches; onPi
           return (
             <li key={ref} className="menu-row">
               <button type="button" className="menu-item" disabled={ref === current} data-held={holder ? true : undefined} aria-expanded={holder ? held === ref : undefined}
-                title={holder ? heldBranchText(shortRef(ref), holder, option.holders?.[ref]) : undefined} onClick={() => (holder ? setHeld(held === ref ? null : ref) : onPick(ref))}>
+                title={holder ? heldBranchText(host, shortRef(ref), holder, option.holders?.[ref]) : undefined} onClick={() => (holder ? setHeld(held === ref ? null : ref) : onPick(ref))}>
                 <span className="menu-item-title mono">{shortRef(ref)}</span>
                 {holder && <span className="menu-item-path branch-holder">{holderLabel(holder, option.holders?.[ref])}</span>}
                 {ref === current && <span className="menu-check"><CheckIcon /></span>}
@@ -198,7 +200,7 @@ function BranchActionDialog({ action, head, onClose, children }: { action: Branc
       <div className="modal-body">
         <header className="modal-header">
           <div>
-            <h2>{ACTION_TITLE[action]}</h2>
+            <NamedTitle>{ACTION_TITLE[action]}</NamedTitle>
             <p className="branch-dialog-where muted">{folderName(head.path)}{head.branch ? t('ConversationBranches.currentlyOn', { value1: head.branch }) : ''}</p>
           </div>
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}>×</button>
@@ -215,6 +217,8 @@ function ProjectActions({ conversation, head, option, onChanged }: {
   option: ProjectBranches | undefined
   onChanged: (note: string) => void
 }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const commitPush = useCore((s) => s.rpc?.features.includes('conversation-commit-push') ?? false)
   // An older core does both in one; the steps on their own come with conversation-commit-steps.
   const steps = useCore((s) => s.rpc?.features.includes('conversation-commit-steps') ?? false)
@@ -248,10 +252,10 @@ function ProjectActions({ conversation, head, option, onChanged }: {
       // The dialog goes at once; the agent writes the message and the commit follows behind it.
       setOpen(null)
       if (push || !steps) {
-        const done = await commitWithWrittenMessage(target, (written) => perform((rpc) => rpc.call('conversations.commitPush', { ...project, message: written })))
+        const done = await commitWithWrittenMessage(host, target, (written) => perform((rpc) => rpc.call('conversations.commitPush', { ...project, message: written })))
         if (done) onChanged(t('ConversationBranches.committedAndPushedTo', { value1: done.result.commit, value2: commitSubject(done.message), value3: done.result.upstream }))
       } else {
-        const done = await commitWithWrittenMessage(target, (written) => perform((rpc) => rpc.call('conversations.commit', { ...project, message: written })))
+        const done = await commitWithWrittenMessage(host, target, (written) => perform((rpc) => rpc.call('conversations.commit', { ...project, message: written })))
         if (done) onChanged(t('ConversationBranches.committedNotPushedYet', { value1: done.result.commit, value2: commitSubject(done.message) }))
       }
       return

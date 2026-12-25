@@ -1,16 +1,18 @@
 import { afterEach, expect, it } from 'vitest'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { useConfirmDialog } from './confirm-dialog'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { t } from './i18n'
 import { editMessage, endMessageEdit, messageEditOf } from './message-edits'
+import { seedConversation, testCore } from './test-host'
 
 const id = '8c17166a-1d32-4008-91d4-cbb3f4d09b90'
 const stageId = '8c17166a-1d32-4008-91d4-cbb3f4d09b91'
 
 afterEach(() => {
   useConfirmDialog.getState().asking?.answer(false)
-  useCore.setState({ rpc: null, error: null })
+  testCore.setState({ rpc: null })
+  useWindow.setState({ error: null })
 })
 
 // What the confirmation says when an edit forks instead, for what rewindCheck answered.
@@ -20,7 +22,8 @@ async function askedFor(check: Record<string, unknown>): Promise<string | undefi
     client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { inPlace: false, reason: 'why', files: false, preview: null, ...check } }))
   })
   const rpc: RpcConnection = { ...client, features: [], close() {}, closed: Promise.resolve() }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
+  seedConversation(id)
   const editing = editMessage(id, { kind: 'user', stageId, id: 'u:said', text: 'said', images: [], at: 1, revision: 1 })
   await new Promise<void>((resolve) => {
     const stop = useConfirmDialog.subscribe(({ asking }) => { if (asking) { stop(); resolve() } })
@@ -45,7 +48,8 @@ it('puts a message into the input without what a plugin added to it', async () =
     const request = JSON.parse(raw)
     client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { inPlace: true, reason: null, files: false, preview: null } }))
   })
-  useCore.setState({ rpc: { ...client, features: [], close() {}, closed: Promise.resolve() } })
+  testCore.setState({ rpc: { ...client, features: [], close() {}, closed: Promise.resolve() } })
+  seedConversation(id)
   const own = 'check TK-1'
   const added = `${own}\n\n（插件「A」补充的上下文：\nbody\n补充的上下文到此为止。）`
   const references = [{ start: own.length + 2, end: added.length, target: { kind: 'file' as const, path: '/p/a.txt', relative: null, pasted: { lines: 1, origin: { plugin: 'a.b', title: 'Issue', context: true as const } } } }]

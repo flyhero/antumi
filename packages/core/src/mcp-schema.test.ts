@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { AGENT_CALL_TOOLS, AgentKind, CORE_FEATURES, MANAGEMENT_TOOLS, RoutineAgent, SquadRun, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
 import { bookmarkToolsOverCore } from './mcp-bookmark-tools'
+import { deviceToolsOverCore } from './mcp-device-tools'
 import { managementToolsOverCore } from './mcp-management-tools'
 import { memoryToolsOverCore } from './mcp-memory-tools'
 import { pullRequestToolsOverCore } from './mcp-pull-request-tools'
@@ -19,7 +20,7 @@ import { workToolsOverCore } from './mcp-work-tools'
 // Every tool an agent is handed is paid for in its context each turn, and some hosts share one
 // budget across all servers, dropping the largest tools once over. These hold the line: the whole
 // list with every group served, and each tool on its own.
-const MAX_TOOL_LIST_BYTES = 65_000
+const MAX_TOOL_LIST_BYTES = 66_500
 const MAX_TOOL_BYTES = 2500
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -65,7 +66,7 @@ async function fullToolList(previewDirectory: string) {
   const stub = { call: async () => ({ text: '' }) }
   const handle = createMcpHandler({
     preview: checkPreviewFile, previewDirectory,
-    browser: stub, bookmarks: bookmarkToolsOverCore(withCore), terminal: stub, history: stub,
+    browser: stub, bookmarks: bookmarkToolsOverCore(withCore), devices: deviceToolsOverCore(withCore, conversationId), terminal: stub, history: stub,
     agents: agentToolsOverCore(withCore, conversationId, CORE_FEATURES),
     work: workToolsOverCore(withCore, conversationId),
     tasks: taskCallToolsOverCore(withCore, conversationId, CORE_FEATURES),

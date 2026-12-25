@@ -1,5 +1,7 @@
-import { z } from 'zod'
 import { agentDescriptor, DEFAULT_INSTANCE, type AgentKind, type ChatPermissionMode, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@antumi/protocol'
+import type { HostKey } from '../../shared/backend-location'
+import { setHostPreference, useHostPreferences } from './host-preferences'
+import { perHost } from './hosts'
 
 export const inboxKey = (inbox: Pick<SourceInbox, 'provider' | 'instance'>) => `${inbox.provider}/${inbox.instance}`
 
@@ -24,31 +26,13 @@ export function inboxTab(active: readonly ActiveInbox[], wanted: string | null):
 }
 
 // The projects an inbox's issues were last looked into in, which the next one starts with: an
-// inbox usually follows one codebase. Kept in memory, and locally where storage allows.
-const INVESTIGATED_IN = 'antumi.inbox-investigation-projects'
-const Investigated = z.record(z.string(), z.array(z.string()))
-
-function loadInvestigated(): Record<string, string[]> {
-  try {
-    return Investigated.safeParse(JSON.parse(localStorage.getItem(INVESTIGATED_IN) ?? '{}')).data ?? {}
-  } catch {
-    return {}
-  }
+// inbox usually follows one codebase.
+export function investigationProjects(host: HostKey, key: string): string[] {
+  return useHostPreferences.of(host).getState().inboxProjects[key] ?? []
 }
 
-let investigated = loadInvestigated()
-
-export function investigationProjects(key: string): string[] {
-  return investigated[key] ?? []
-}
-
-export function rememberInvestigationProjects(key: string, paths: readonly string[]): void {
-  investigated = { ...investigated, [key]: [...paths] }
-  try {
-    localStorage.setItem(INVESTIGATED_IN, JSON.stringify(investigated))
-  } catch {
-    // Storage full or blocked: this window still remembers.
-  }
+export function rememberInvestigationProjects(host: HostKey, key: string, paths: readonly string[]): void {
+  setHostPreference(host, 'inboxProjects', { ...useHostPreferences.of(host).getState().inboxProjects, [key]: [...paths] })
 }
 
 // The mode an agent looks into an issue in: the one last picked for it, else where it only reads,
@@ -68,9 +52,9 @@ export function issueTypes(issues: readonly SourceIssue[]): { type: string; coun
 }
 
 // The type each inbox is narrowed to, kept for the session so switching tabs does not lose it.
-const typeFilters = new Map<string, string>()
-export const inboxTypeFilter = (key: string): string | null => typeFilters.get(key) ?? null
-export function setInboxTypeFilter(key: string, type: string | null): void {
-  if (type === null) typeFilters.delete(key)
-  else typeFilters.set(key, type)
+const typeFilters = perHost(() => new Map<string, string>())
+export const inboxTypeFilter = (host: HostKey, key: string): string | null => typeFilters(host).get(key) ?? null
+export function setInboxTypeFilter(host: HostKey, key: string, type: string | null): void {
+  if (type === null) typeFilters(host).delete(key)
+  else typeFilters(host).set(key, type)
 }

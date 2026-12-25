@@ -1,23 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MAX_DANMAKU_CUSTOM_PROMPT, type DanmakuCorpusInfo, type DanmakuEventKind, type DanmakuVariant } from '@antumi/protocol'
-import { clearDanmakuCorpus, loadDanmakuCorpus, useDanmakuSupported } from '../core-store'
+import { clearDanmakuCorpus, loadDanmakuCorpus, useDanmakuSupported, useHostKey } from '../core-store'
 import type { DanmakuActivity } from '../danmaku-events'
 import { pickDanmakuSkin } from '../danmaku-lanes'
 import { CUSTOM_PERSONA_PRESETS, fillDanmakuLine, LocalDanmakuBank } from '../danmaku-local'
-import { DEFAULT_DANMAKU_PREFERENCES, type DanmakuItemSkin, type DanmakuPreferences, type DanmakuScope } from '../danmaku-preferences'
+import { DEFAULT_DANMAKU_MODEL, DEFAULT_DANMAKU_PREFERENCES, type DanmakuItemSkin, type DanmakuScope } from '../danmaku-preferences'
+import { changeDanmaku, useDanmakuSettings, type DanmakuSettings as DanmakuSettingsOf } from '../danmaku-settings'
 import { danmakuVoice, pickDanmakuPresentation, type DanmakuRenderItem } from '../danmaku-scheduler'
 import { contentText, t, useLocale } from '../i18n'
-import { setPreference, usePreferences } from '../preferences'
+import { usePreferences } from '../preferences'
 import { useReducedMotion } from '../reduced-motion'
 import { DanmakuAiSettings } from './DanmakuAiSettings'
 import { DanmakuDisplaySettings } from './DanmakuDisplaySettings'
 import { DanmakuSavedLines } from './DanmakuSavedLines'
+import { ChosenComputersRows, useHostAway } from './HostAway'
 import { DanmakuStage, type DanmakuStageHandle } from './DanmakuStage'
 import { DanmakuIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
+import { RowHeading, ThisComputersRows } from './ThisComputersRows'
 import './danmaku-settings.css'
 
-export type DanmakuPatch = (next: Partial<DanmakuPreferences>) => void
+export type DanmakuPatch = (next: Partial<DanmakuSettingsOf>) => void
 
 // Enough of the newest saved lines for the preview to mix some in.
 const PREVIEW_CORPUS_LINES = 120
@@ -48,12 +51,14 @@ function sampleActivity(): DanmakuActivity {
 }
 
 export function DanmakuSettings() {
-  const prefs = usePreferences((s) => s.danmaku)
+  const host = useHostKey()
+  const prefs = useDanmakuSettings()
   const locale = useLocale((s) => s.locale)
   const reduced = useReducedMotion()
   const reducedRef = useRef(reduced)
   reducedRef.current = reduced
   const aiSupported = useDanmakuSupported()
+  const away = useHostAway() !== null
   const previewRef = useRef<DanmakuStageHandle>(null)
   const bankRef = useRef(new LocalDanmakuBank())
   const lastSkinRef = useRef<DanmakuItemSkin | null>(null)
@@ -62,30 +67,30 @@ export function DanmakuSettings() {
   const [corpusBusy, setCorpusBusy] = useState(false)
 
   const patch = useCallback<DanmakuPatch>((next) => {
-    setPreference('danmaku', { ...usePreferences.getState().danmaku, ...next })
-  }, [])
+    changeDanmaku(host, next)
+  }, [host])
 
   const refreshCorpus = useCallback(async () => {
     if (!aiSupported) return
     setCorpusBusy(true)
-    const info = await loadDanmakuCorpus({ limit: PREVIEW_CORPUS_LINES })
+    const info = await loadDanmakuCorpus(host, { limit: PREVIEW_CORPUS_LINES })
     if (info) {
       setCorpus(info)
       bankRef.current.replaceSavedCorpus(info.entries)
     }
     setCorpusBusy(false)
-  }, [aiSupported])
+  }, [aiSupported, host])
 
   const clearCorpus = useCallback(async () => {
     if (!aiSupported) return
     setCorpusBusy(true)
-    const info = await clearDanmakuCorpus({})
+    const info = await clearDanmakuCorpus(host, {})
     if (info) {
       setCorpus(info)
       bankRef.current.replaceSavedCorpus([])
     }
     setCorpusBusy(false)
-  }, [aiSupported])
+  }, [aiSupported, host])
 
   const fireSample = useCallback((variant: DanmakuVariant) => {
     const stage = previewRef.current
@@ -206,6 +211,7 @@ export function DanmakuSettings() {
         </div>
       </section>
 
+      <ThisComputersRows>
       <SettingsGroup>
         <SettingsRow
           label={t('Danmaku.enable')}
@@ -231,7 +237,6 @@ export function DanmakuSettings() {
         />
         <SettingsRow
           label={t('Danmaku.tone')}
-          description={t('Danmaku.toneDescription')}
           control={(labelId) => (
             <Segmented
               labelId={labelId}
@@ -250,7 +255,7 @@ export function DanmakuSettings() {
         />
         {prefs.tone === 'custom' && (
           <div className="danmaku-custom-editor">
-            <label className="settings-row-label" htmlFor="danmaku-custom-prompt">{t('Danmaku.customPrompt')}</label>
+            <RowHeading><label className="settings-row-label" htmlFor="danmaku-custom-prompt">{t('Danmaku.customPrompt')}</label></RowHeading>
             <textarea
               id="danmaku-custom-prompt"
               className="input"
@@ -277,16 +282,19 @@ export function DanmakuSettings() {
       </SettingsGroup>
 
       <DanmakuDisplaySettings prefs={prefs} patch={patch} areaLabel={areaLabel} />
+      </ThisComputersRows>
       <DanmakuAiSettings prefs={prefs} patch={patch} />
-      {aiSupported && (
-        <DanmakuSavedLines corpus={corpus} busy={corpusBusy} onRefresh={() => void refreshCorpus()} onClear={() => void clearCorpus()} />
+      {(aiSupported || away) && (
+        <ChosenComputersRows>
+          <DanmakuSavedLines corpus={corpus} busy={corpusBusy} onRefresh={() => void refreshCorpus()} onClear={() => void clearCorpus()} />
+        </ChosenComputersRows>
       )}
 
       <div className="danmaku-footer-actions">
         <button
           type="button"
           className="button ghost"
-          onClick={() => setPreference('danmaku', { ...DEFAULT_DANMAKU_PREFERENCES, enabled: prefs.enabled })}
+          onClick={() => patch({ ...DEFAULT_DANMAKU_PREFERENCES, ...DEFAULT_DANMAKU_MODEL, enabled: prefs.enabled })}
         >
           {t('Danmaku.resetDefaults')}
         </button>

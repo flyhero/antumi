@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { MAX_MEMORY_CHARS, agentCallOpen, type AgentCall, type MemoryScope } from '@antumi/protocol'
 import { callMemories, callMemoriesText, callNotePlace, memoryCount, memoryProjectName, saveAgentMemory, useAgentMemories, type NotePlace } from '../agent-memories'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { openAgentProfile } from './AgentProfiles'
 import { CloseIcon } from './icons'
 import { Segmented } from './SettingsControls'
+import { coreOf } from '../hosts'
 
 // A delegation and its agent's memory, where the call is shown: what the agent kept from it, and a
 // way to leave it an entry once it has ended, which is when the user knows what they would have
@@ -19,15 +20,17 @@ function useCallMemory(call: AgentCall) {
 
 // 「记住了 2 条」, opening the agent's memory; nothing where the call left none.
 export function AgentCallMemoryCount({ call }: { call: AgentCall }) {
+  const host = useHostKey()
   const list = useCallMemory(call)
   const left = list ? callMemories(list.memories, call.id) : null
   if (!left) return null
-  return <button type="button" className="link-button agent-call-memory-count" title={t('AgentMemories.callOpen')} onClick={() => openAgentProfile(call.profile.id, 'memory')}>{callMemoriesText(left)}</button>
+  return <button type="button" className="link-button agent-call-memory-count" title={t('AgentMemories.callOpen')} onClick={() => openAgentProfile(host, call.profile.id, 'memory')}>{callMemoriesText(left)}</button>
 }
 
 // One entry for the agent, in the user's own words: kept at once, as what they add on its page is.
 // place: the project it may apply in and where it applies unless the user says, as core has it.
 function NoteDialog({ call, place, onClose, onSaved }: { call: AgentCall; place: NotePlace; onClose: () => void; onSaved: () => void }) {
+  const host = useHostKey()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -48,7 +51,7 @@ function NoteDialog({ call, place, onClose, onSaved }: { call: AgentCall; place:
     if (busy || !written) return
     setBusy(true)
     setProblem(null)
-    const { problem: refused } = await saveAgentMemory(rpc, { profileId: call.profile.id, text: written, project: scope === 'project' ? project : null })
+    const { problem: refused } = await saveAgentMemory(host, rpc, { profileId: call.profile.id, text: written, project: scope === 'project' ? project : null })
     setBusy(false)
     if (refused) setProblem(refused)
     else onSaved()
@@ -77,6 +80,7 @@ function NoteDialog({ call, place, onClose, onSaved }: { call: AgentCall; place:
 // 「给它留一条记忆」 on a call that has ended, for an agent whose memory is on; once left, the way to
 // where it now is.
 export function AgentCallMemoryNote({ call }: { call: AgentCall }) {
+  const host = useHostKey()
   const list = useCallMemory(call)
   const rpc = useCore((s) => s.rpc)
   // Asked of core when the dialog is opened, which then opens on its answer.
@@ -85,11 +89,11 @@ export function AgentCallMemoryNote({ call }: { call: AgentCall }) {
   const [left, setLeft] = useState(false)
   const open = async () => {
     setAsking(true)
-    setPlace(await callNotePlace(rpc, call, useCore.getState().conversations[call.parentId]))
+    setPlace(await callNotePlace(rpc, call, coreOf(host).getState().conversations[call.parentId]))
     setAsking(false)
   }
   if (!list?.enabled || agentCallOpen(call)) return null
-  if (left) return <button type="button" className="link-button" onClick={() => openAgentProfile(call.profile.id, 'memory')}>{t('AgentMemories.noteLeft')}</button>
+  if (left) return <button type="button" className="link-button" onClick={() => openAgentProfile(host, call.profile.id, 'memory')}>{t('AgentMemories.noteLeft')}</button>
   return <>
     <button type="button" className="link-button" aria-haspopup="dialog" disabled={asking} onClick={() => void open()}>{t('AgentMemories.leaveNote')}</button>
     {place && <NoteDialog call={call} place={place} onClose={() => setPlace(null)} onSaved={() => { setPlace(null); setLeft(true) }} />}

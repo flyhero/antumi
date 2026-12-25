@@ -1,8 +1,10 @@
 import { RpcError, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { create } from 'zustand'
-import { perform, showError, useCore } from './core-store'
+import { perform } from './core-store'
+import { showError } from './window-store'
 import { reasonText } from './labels'
 import { t } from './i18n'
+import { coreOf, hostOf } from './hosts'
 
 const INTERRUPT_WAIT_MS = 5000
 type Target = { rpc: RpcConnection; id: string; sessionId: string; interruptTurnKey: string }
@@ -37,11 +39,12 @@ function update(target: Target, phase: Attempt['phase'], error: string | null = 
 
 // Installed once per interrupted turn, not per view: two panes and the Esc shortcut share a single attempt.
 export async function interruptFromComposer(conversation: Conversation): Promise<void> {
-  const { rpc, conversations } = useCore.getState()
+  const host = hostOf(conversation.id)
+  const { rpc, conversations } = coreOf(host).getState()
   const { id, sessionId } = conversation
   const interruptTurnKey = conversation.chat?.interruptTurnKey
   if (!rpc?.features.includes('chat-interrupt-recovery') || conversation.starting || !sessionId || !interruptTurnKey) {
-    await perform(client => client.call('conversations.interrupt', { id }))
+    await perform(host, client => client.call('conversations.interrupt', { id }))
     return
   }
   const target = { rpc, id, sessionId, interruptTurnKey }
@@ -51,7 +54,7 @@ export async function interruptFromComposer(conversation: Conversation): Promise
     const attempt = useAttempts.getState()[id]
     if (attempt?.target === target) update(target, 'offered', attempt.error)
   }, INTERRUPT_WAIT_MS)
-  const unsubscribe = useCore.subscribe(state => {
+  const unsubscribe = coreOf(host).subscribe(state => {
     if (rpc !== state.rpc || !matches(state.conversations[id], target)) clear()
   })
   function clear() {
@@ -71,11 +74,12 @@ export async function interruptFromComposer(conversation: Conversation): Promise
 }
 
 export async function forceInterruptedTurn(conversation: Conversation): Promise<void> {
+  const host = hostOf(conversation.id)
   const attempt = interruptFeedback(conversation)
   if (attempt?.phase !== 'offered') return
   const target = attempt.target
   const { rpc, id, sessionId, interruptTurnKey } = target
-  if (rpc !== useCore.getState().rpc || !matches(useCore.getState().conversations[id], target)) return
+  if (rpc !== coreOf(host).getState().rpc || !matches(coreOf(host).getState().conversations[id], target)) return
   update(target, 'stopping')
   try {
     // The conversation notification, not this RPC returning, retires the attempt and the working UI.
@@ -86,7 +90,7 @@ export async function forceInterruptedTurn(conversation: Conversation): Promise<
     else {
       // The turn may be over while its process is still running. Report the failed explicit stop
       // without re-arming the old turn, or surfacing it against a replacement agent or core.
-      const state = useCore.getState()
+      const state = coreOf(host).getState()
       if (state.rpc === rpc && state.conversations[id]?.sessionId === sessionId) showError(message)
     }
   }

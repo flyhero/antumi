@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { DiscussionPresetName, type Discussion } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { closeSaveDiscussionPreset, dismissError, useCore } from '../core-store'
+import { closeSaveDiscussionPreset, dismissError, useWindow } from '../window-store'
 import { DISCUSSION_FORMATS } from '../discussion-formats'
 import { saveDiscussionPresetFromDiscussion } from '../discussions'
 import { t } from '../i18n'
 import { CloseIcon } from './icons'
+import { NamedTitle } from './HostPicker'
 import { DiscussionMemberMark } from './DiscussionMemberMark'
 
 export function SaveDiscussionPresetDialog({ discussion }: { discussion: Discussion }) {
@@ -50,7 +51,7 @@ export function SaveDiscussionPresetDialog({ discussion }: { discussion: Discuss
     const saved = await saveDiscussionPresetFromDiscussion(discussion.id, parsedName.data, description.trim())
     setBusy(false)
     if (!saved) {
-      const failure = useCore.getState().error
+      const failure = useWindow.getState().error
       dismissError()
       setError(failure ?? t('DiscussionPresets.checkConfig'))
       return
@@ -75,7 +76,7 @@ export function SaveDiscussionPresetDialog({ discussion }: { discussion: Discuss
     >
       <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <header className="modal-header">
-          <h2 id={titleId}>{t('SaveDiscussionPreset.title')}</h2>
+          <NamedTitle id={titleId}>{t('SaveDiscussionPreset.title')}</NamedTitle>
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={busy} onClick={close}>
             <CloseIcon />
           </button>

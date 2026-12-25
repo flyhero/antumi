@@ -14,6 +14,8 @@ export type AntumiPaths = {
   home: string
   database: string
   coreEndpoint: string
+  // Which machine this home is, told to clients (system.hello); deleting it gives a copied image its own.
+  hostId: string
   worktrees: string
   // Every folder worktrees were laid out under, the user's picks among them, so none is lost track of.
   worktreeRoots: string
@@ -37,6 +39,8 @@ export type AntumiPaths = {
   browserHostFile: string
   // Agent Skills Antumi installed: their repositories, the lock that pins them, and the bundles
   // built from them for agents.
+  // The phone emulators' settings and the components fetched for them (docs/DEVICES.md).
+  devices: string
   skills: string
   // The user's MCP servers; their secrets are in credentials.
   mcpServers: string
@@ -57,6 +61,7 @@ export function antumiPaths(home: string = antumiHome()): AntumiPaths {
     home,
     database: path.join(home, 'antumi.db'),
     coreEndpoint: path.join(home, 'core.json'),
+    hostId: path.join(home, 'host-id'),
     worktrees: path.join(home, 'worktrees'),
     worktreeRoots: path.join(home, 'worktree-roots.json'),
     daemonSocket: daemonSocketPath(home),
@@ -69,6 +74,7 @@ export function antumiPaths(home: string = antumiHome()): AntumiPaths {
     sessions: path.join(home, 'sessions'),
     browser: path.join(home, 'browser'),
     browserHostFile: path.join(home, 'browser', 'host.json'),
+    devices: path.join(home, 'devices'),
     skills: path.join(home, 'skills'),
     mcpServers: path.join(home, 'mcp-servers.json'),
     modelProviders: path.join(home, 'model-providers.json'),

@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, BeforeToolKind, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, BeforeToolKind, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, ReadOnlyShell, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -37,7 +37,7 @@ import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, typ
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { buildHelperContext, HELPER_CONTEXT_MESSAGES } from './helper-context'
-import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, PROJECT_RULES_NOTE, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, refusal, unattendedAnswer } from './unattended-answer'
 import { antumiAllowsTool, antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
@@ -405,6 +405,9 @@ export class ConversationService {
   // plan returns to.
   private readonly unattended = new Map<string, UnattendedRun>()
   private readonly scheduledPrompts = new Map<string, Map<string, UnattendedRun>>()
+  // The MCP servers each stage was started with that show only their read-only tools. After a restart
+  // it is empty, and a run nobody watches has them refused.
+  private readonly readOnlyMcp = new Map<string, readonly string[]>()
   // Requests already answered that way, which the next items may still show as open.
   private readonly autoAnswered = new Set<string>()
   // Questions such a run's agent asked, waiting a while for the user before Antumi answers them
@@ -587,7 +590,7 @@ export class ConversationService {
     this.pluginTools = provider
   }
   private onlyReads(conversation: Conversation, stage: ConversationStage): boolean {
-    return Boolean(conversation.discussionId || workspaceReadOnlyFor(conversation) || stage.planOnly)
+    return Boolean(conversation.discussionId || workspaceReadOnlyFor(conversation) || stage.planOnly || this.unattendedRun(conversation.id)?.reads)
   }
   // What of the plugins' tools the conversation's running agent may use as things stand; null: none.
   pluginToolUse(id: string): PluginToolUse | null {
@@ -625,9 +628,9 @@ export class ConversationService {
 
   // The user's model providers, for a conversation started on one; without them none can be.
   private providers: ModelProviderStore | null = null
-  private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>> | null = null
+  private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home' | 'signInOwner'>> | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
-  setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
+  setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home' | 'signInOwner'>>): void { this.accounts = accounts }
 
   // What the agent started beside its own process on this home, asked to go before the home itself does:
   // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
@@ -1185,7 +1188,7 @@ export class ConversationService {
       const primaryStart = branch && primary && worktreesRoot ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
       if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id), primaryStart)
+      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id, [], resolved.projects[0]), primaryStart)
       made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
@@ -1685,6 +1688,7 @@ export class ConversationService {
 
   async resumeDelegation(id: string): Promise<Conversation> {
     const current = this.writable(id)
+    if (await this.leaveChangedSignIn(id)) return this.resumeDelegation(id)
     if (!current.taskId) return this.continue(id)
     if (current.sessionId && this.chats.activity(id) !== null) return current
     return this.start(id, current.agent, '', false, { planOnly: current.planOnly })
@@ -1696,11 +1700,35 @@ export class ConversationService {
   async leaveSpentAccount(id: string): Promise<void> {
     const current = this.get(id)
     const stage = this.store.latestStage(id, current.agent)
-    if (!this.accounts || !stage?.account || stage.route || stage.account === this.accounts.activeOf(current.agent)) return
-    // One the user chose its account for stays on it.
-    if (this.keptAccount(id, current.agent)) return
+    // One the user chose its account for stays on it, though that account may have been signed in as another.
+    if (!this.accounts || !stage?.account || stage.route || stage.account === this.accounts.activeOf(current.agent) || this.keptAccount(id, current.agent)) {
+      await this.leaveChangedSignIn(id)
+      return
+    }
     if (!current.sessionId || this.launching.has(id) || !this.chats.restartable(id)) return
     await this.stop(id)
+  }
+
+  // Whose sign-in each live stage's process started on, by stage. An agent reads its sign-in once, so
+  // where another program has since signed the same account folder in as someone else, the process goes
+  // on as the one before. In memory: an agent that outlived a core restart is left as it is.
+  private readonly stageSignIns = new Map<string, string>()
+
+  // Stops an idle agent whose account was signed in as another since it started, so its next start
+  // resumes the session there; whether it did. A sign-in that cannot be read, or is gone, says nothing.
+  async leaveChangedSignIn(id: string): Promise<boolean> {
+    const free = () => {
+      const { sessionId } = this.get(id)
+      return sessionId && !this.launching.has(id) && !this.stopping.has(sessionId) && this.chats.restartable(id) ? sessionId : null
+    }
+    const sessionId = free()
+    const stage = sessionId ? this.store.activeStage(id) : null
+    const started = stage ? this.stageSignIns.get(stage.id) : undefined
+    if (!sessionId || !stage?.account || started === undefined) return false
+    const now = await this.accounts?.signInOwner?.(stage.agent, stage.account) ?? null
+    if (now === null || now === started || free() !== sessionId) return false
+    await this.stop(id)
+    return true
   }
 
   async handoff(id: string, agent: AgentKind, note: string, stopRunning: boolean, allowBypass?: boolean, choice: HandoffChoice = {}): Promise<Conversation> {
@@ -2246,7 +2274,7 @@ export class ConversationService {
           const primary = projects[0]
           const commit = branch && primary ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
-          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id), commit)
+          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id, [], projects[0]), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: false }) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
@@ -2559,6 +2587,7 @@ export class ConversationService {
         const readOnly = this.onlyReads(current, stage)
         const pluginTools = this.pluginTools?.server(id, { agent, readOnly, selected: current.profile?.mcpServers ?? null })
         userMcp = [...this.userMcpFor?.(agent, readOnly, current.profile?.mcpServers) ?? [], ...(pluginTools ? [pluginTools] : [])]
+        this.readOnlyMcp.set(stage.id, readOnly ? userMcp.map((server) => server.name) : [])
       }
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
@@ -2575,12 +2604,14 @@ export class ConversationService {
     const catalog = configuredModel ? await this.chatCatalog(agent, undefined, false, stage.account ?? undefined).catch(() => null) : null
     const effectiveDefault = configuredDefault && (!isAuthoritativeCatalog(catalog) || catalog!.models.some((model) => model.id === configuredModel)) ? configuredDefault : null
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
-    const { launch } = adapterOf(agent)
+    const { launch, skipsProjectConfig } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
     const agentStage = this.agentStage(id, stage)
     const pastedText = this.attachments.pastedTextDir(id)
     const referencePaths = [...current.referencePaths ?? [], ...(current.discussionId ? [pastedText] : [])]
     const nativeMemory = this.withoutNativeMemory(current) ? { nativeMemory: 'off' as const } : {}
+    // Nobody is there to notice what a project's own hooks and MCP servers do as the agent starts.
+    const skipProjectConfig = Boolean(skipsProjectConfig && this.unattendedRun(id)?.reads)
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
@@ -2598,7 +2629,8 @@ export class ConversationService {
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
       ...(stage.backend ? { backend: stage.backend } : {}),
-      instructions: this.roleInstructions(current, agent, undefined, stage.id),
+      instructions: [this.roleInstructions(current, agent, undefined, stage.id), skipProjectConfig ? PROJECT_RULES_NOTE : ''].filter(Boolean).join('\n\n'),
+      ...(skipProjectConfig ? { skipProjectConfig } : {}),
       providerSessionId: stage.providerSessionId,
       resume,
       handoffPath: handoff?.path ?? null,
@@ -2651,6 +2683,9 @@ export class ConversationService {
         if (prepared.env) env = { ...env, ...prepared.env }
         if (prepared.unsetEnv?.length) unsetEnv = [...new Set([...unsetEnv, ...prepared.unsetEnv])]
       }
+      // Read before the process does: a change in between only starts it once more than needed.
+      const signedInAs = stage.account && !stage.route ? await this.accounts?.signInOwner?.(agent, stage.account) : null
+      if (signedInAs) this.stageSignIns.set(stage.id, signedInAs)
       await refreshActiveAgentProxy()
       const proxy = applyActiveAgentProxy(agent, env, unsetEnv, Boolean(locked))
       env = proxy.env
@@ -3724,6 +3759,8 @@ export class ConversationService {
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     const writing = this.squadGuard?.(conversation, byUser) ?? null
+    // A task's or a team's chat is started again by what runs it, not here.
+    if (!steer && !conversation.taskId && !conversation.squadRunId && !conversation.parentConversationId && await this.leaveChangedSignIn(id)) await this.continue(id)
     const restarting = byUser ? this.restartAfterLetGo(id) : null
     if (restarting) await restarting
     if (adapterOf(conversation.agent).turns?.serialized) {
@@ -3846,6 +3883,7 @@ export class ConversationService {
       }
     }
     if (idleOnly) requireIdle()
+    await this.leaveChangedSignIn(id)
     const run: UnattendedRun = held ? heldRun({ ...held, permission }) : { mode, permission }
     const note = `${held?.waits ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE}${lookOnly ? LOOK_ONLY_NOTE : ''}`
     const plan = idleOnly || held?.waits ? null : this.waitingPlan(conversation)
@@ -4127,7 +4165,11 @@ export class ConversationService {
 
   // Whether nobody watches the run it is in now: what its agent decides there, the user has not seen.
   isUnattended(id: string): boolean {
-    return this.unattended.has(id) || Boolean(this.automaticInvestigation?.unattended?.(id))
+    return Boolean(this.unattendedRun(id))
+  }
+
+  private unattendedRun(id: string): UnattendedRun | null {
+    return this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id) ?? null
   }
 
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.
@@ -4203,11 +4245,11 @@ export class ConversationService {
   // An automatic investigation is such a run for as long as it owns its conversation, restarts included.
   private answerUnattended(conversationId: string, items: readonly ChatItem[]): void {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
-    const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
+    const run = this.unattendedRun(conversationId)
     if (!run || run.waits) return
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
-      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null)
+      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, this.readOnlyMcp.get(item.stageId), this.readOnlyShell(conversationId, item.stageId))
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (!answer || this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
@@ -4309,6 +4351,14 @@ export class ConversationService {
     const tool = items.find((each) => each.id === approval.toolItemId)
       ?? (stage ? this.chats.items(this.chatStage(this.get(conversationId), stage)).find((each) => each.id === approval.toolItemId) : undefined)
     return tool?.kind === 'tool' ? tool : null
+  }
+
+  // What a stage's read-only commands are judged by: the folders it works in, and its agent's shell.
+  private readOnlyShell(conversationId: string, stageId: string): ReadOnlyShell {
+    const stage = this.store.stages(conversationId).find((each) => each.id === stageId)
+    if (!stage) return {}
+    const { options } = this.chatStage(this.get(conversationId), stage)
+    return { roots: [options.cwd, ...options.extraDirs], nullInput: adapterOf(stage.agent).nullCommandInput }
   }
 
   // The full command an approval asks about, from its tool's card: its title holds only the first
@@ -4446,7 +4496,8 @@ export class ConversationService {
     const turns = stage ? adapterOf(stage.agent).turns : undefined
     if (answer.decision === 'deny' && answer.message) {
       if (answer.plugin === undefined) {
-        if (turns?.denialAsMessage) await this.chats.send(id, answer.message, [], true)
+        const question = stage && turns?.questionDenialInReply && this.chats.items(this.chatStage(conversation, stage)).some((each) => each.kind === 'question' && each.requestId === requestId)
+        if (turns?.denialAsMessage && !question) await this.chats.send(id, answer.message, [], true)
       } else if (!turns?.denialInReply) {
         // An agent only told no would take it for the user's: it always hears whose it was and why.
         const ref = randomUUID()
@@ -4868,6 +4919,8 @@ export class ConversationService {
       if (current.taskId) this.renewalHandoffs.delete(current.id)
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
+      if (stage) this.stageSignIns.delete(stage.id)
+      if (stage) this.readOnlyMcp.delete(stage.id)
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))
       this.changed(this.store.update(current.id, { sessionId: null }))
     }

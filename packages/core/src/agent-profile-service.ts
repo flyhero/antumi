@@ -8,6 +8,8 @@ import { BACKGROUND_WAIT_MS, BackgroundWaits, backgroundWork, backgroundWorkNote
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
 import { committedHead, describeWorktreeOutcome, isGitCheckout, layOutDelegationWorktree, readWorktreeOutcome, worktreeMemberNote } from './delegation-worktree'
 import type { TrustedSetup } from './project-config'
+import { withAsked, type InstructionMemory } from './message-additions'
+import type { PromptAddition } from './plugin-prompt-context'
 import { Rejection } from './rejection'
 import { gitTopLevel } from './workspace'
 import type { CallWorktree } from './worktree-service'
@@ -92,6 +94,8 @@ export class AgentProfileService {
   setOpenElsewhere(count: (id: string) => number): void { this.openElsewhere = count }
   setWorkspaces(workspaces: DelegationWorkspaces): void { this.workspaces = workspaces }
   setGitLock(lock: GitLock): void { this.gitLock = lock }
+  private memory: InstructionMemory | null = null
+  setMemory(memory: InstructionMemory): void { this.memory = memory }
   list(): AgentProfile[] { return this.store.list() }
   // The profile as saved, archived or not; null for an id nothing was saved under: what a direct
   // call runs as has an id too, made up for that call.
@@ -738,7 +742,9 @@ export class AgentProfileService {
       if (call.parentId !== parentId) throw new Rejection('agent-call-forbidden')
       if (!agentCallOpen(call)) throw new Rejection('agent-call-managed', '委派已经结束')
       if (call.state === 'queued' || call.state === 'starting' || !this.lookup(call.conversationId)) throw new Rejection('chat-no-steer', '成员还在排队或启动，没有正在进行的回合，消息没有发送')
-      await this.chats.steer(call.conversationId, text)
+      const said = await withAsked(this.memory?.instructed(call.conversationId, text), text)
+      if (said.references) await this.chats.steer(call.conversationId, said.text, [], undefined, said.references)
+      else await this.chats.steer(call.conversationId, said.text)
     })
   }
 
@@ -864,7 +870,7 @@ export class AgentProfileService {
         const { worktree } = finished
         if (finished.result && worktree?.outcome) this.patch(call.id, { result: `${finished.result}\n\n${describeWorktreeOutcome(worktree.branch, worktree.outcome)}` })
       } else if (!sent && child.sessionId) {
-        await this.chats.send(child.id, this.message(call, parent), [], false, false, stepRef(call))
+        await this.hand(call, this.message(call, parent), stepRef(call), this.recalled(call))
         this.patch(call.id, { state: 'running' })
       } else if (!child.sessionId && !child.starting) {
         await this.stopChild(call)
@@ -910,9 +916,10 @@ export class AgentProfileService {
         this.patch(call.id, { state: 'starting' })
         try {
           await this.followCaller(call, true)
+          const asked = this.recalled(call)
           await this.chats.continue(call.conversationId)
           const now = this.store.call(call.id)
-          await this.chats.send(call.conversationId, this.message(now, current), [], false, false, stepRef(now))
+          await this.hand(now, this.message(now, current), stepRef(now), asked)
           this.patch(call.id, { state: 'running' })
         } catch (error) {
           await this.stopChild(call)
@@ -925,8 +932,9 @@ export class AgentProfileService {
       if ((call.attempt > 0 || answerToSend(call)) && this.lookup(call.conversationId)) {
         try {
           await this.followCaller(call, true)
+          const asked = this.recalled(call)
           await this.chats.continue(call.conversationId)
-          await this.chats.send(call.conversationId, this.message(call, current), [], false, false, stepRef(call))
+          await this.hand(call, this.message(call, current), stepRef(call), asked)
           this.patch(call.id, { state: 'running' })
         } catch (error) {
           await this.stopChild(call)
@@ -940,8 +948,9 @@ export class AgentProfileService {
           { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined, serviceTier: call.serviceTier,
             modelProvider: profile.modelProvider ?? undefined, profile, parentId: id, callId: call.id, readOnly: call.readOnly, readOnlyByInstruction: call.readOnlyByInstruction,
             referencePaths: current.referencePaths, deferStart: true }, null, call.conversationId)
+        const asked = this.recalled(call)
         await this.chats.continue(call.conversationId)
-        await this.chats.send(call.conversationId, this.prompt(call, current), [], false, false, refOf(call))
+        await this.hand(call, this.prompt(call, current), refOf(call), asked)
         this.patch(call.id, { state: 'running' })
       } catch (error) {
         await this.stopChild(call)
@@ -960,7 +969,7 @@ export class AgentProfileService {
     let setups: TrustedSetup[]
     try {
       setups = workspaces.setup ? await workspaces.setup.requireTrusted([source]) : []
-      layout = await this.gitLock([source], async () => layOutDelegationWorktree(call.conversationId, source, await worktreeRoots(workspaces.root).forId(call.conversationId)))
+      layout = await this.gitLock([source], async () => layOutDelegationWorktree(call.conversationId, source, await worktreeRoots(workspaces.root).forId(call.conversationId, [], source, current.projectGroupPath)))
     } catch (error) {
       if (error instanceof Rejection && error.reason === 'git-busy') { this.waitOn([call], 'writer'); return }
       await this.end(call.id, { state: 'failed', error: failure(error) })
@@ -1016,6 +1025,17 @@ export class AgentProfileService {
     const topLevel = await gitTopLevel(worktree.source)
     if (!setup || !setups.length || !topLevel) { this.patch(call.id, { worktree: { ...worktree, stage: 'ready' } }); return }
     this.runSetup(call.id, call.conversationId, setup, { topLevel, dir: worktree.dir }, setups)
+  }
+  // What the memory store is asked for a member's step: about its instruction, with what was said as
+  // it was taken up again. Never for an answer to its question, which goes on from there.
+  private recalled(call: AgentCall): Promise<PromptAddition | null> | null {
+    if (!this.memory || answerToSend(call)) return null
+    const note = call.attempt > 0 ? call.resumedFrom?.note : null
+    return this.memory.instructed(call.conversationId, note ? `${note}\n\n${call.instruction}` : call.instruction, refOf(call))
+  }
+  private async hand(call: AgentCall, message: string, ref: string, asked: Promise<PromptAddition | null> | null): Promise<void> {
+    const { text, references } = await withAsked(asked, message)
+    await this.chats.send(call.conversationId, text, [], false, false, ref, ...(references ? [references] : []))
   }
   // What the member's current step is sent: the answer to its question, or else its task.
   private message(call: AgentCall, parent: Conversation): string {

@@ -1,4 +1,4 @@
-import { agentDescriptor, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, type Conversation } from '@antumi/protocol'
+import { agentDescriptor, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTakesMode, type Conversation } from '@antumi/protocol'
 
 // What a conversation's options let the user change now: what a task or team settles is not the
 // user's, and a turn in progress takes a new model and effort only once it ends.
@@ -29,6 +29,5 @@ export function optionLocks(conversation: Conversation, live: boolean, switching
 
 // A helper does small things rather than plan one, and a team member takes only what a team runs in.
 export function offeredPermissionModes(conversation: Pick<Conversation, 'helperOf'>, modes: readonly string[], memberMode = false): string[] {
-  const team: readonly string[] = squadTeamModes(true)
-  return modes.filter((mode) => (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || team.includes(mode)))
+  return modes.filter((mode) => (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTakesMode(mode, true)))
 }

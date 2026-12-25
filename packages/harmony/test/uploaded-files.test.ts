@@ -46,6 +46,15 @@ describe('uploaded files in a message', () => {
     expect([fileSizeLabel(12), fileSizeLabel(2048), fileSizeLabel(3 * 1024 * 1024)]).toEqual(['12 B', '2 KB', '3.0 MB'])
   })
 
+  it('shows the message without what plugins added after it, from core and from the offline cache', () => {
+    const text = '看看\n\n（记忆库…）'
+    const reference = { start: 4, end: text.length, target: { kind: 'file', path: '/m.txt', relative: null, pasted: { lines: 1, origin: { plugin: 'acme.mem', title: 'Mem0', context: true } } } }
+    const read = parseChatItem({ kind: 'user', id: 'u:1', stageId: 's', at: 1, revision: 0, text, images: [], references: [reference] })!
+    expect(textWithoutUploadedFiles(read.text, read.references)).toBe('看看')
+    const cached = parseCachedChatItem(JSON.parse(JSON.stringify(read)))!
+    expect(textWithoutUploadedFiles(cached.text, cached.references)).toBe('看看')
+  })
+
   it('reads a sent message\'s files from core and from the offline cache alike', () => {
     const message = appendUploadedFiles('看看', [report], 'codex')
     const wire = { kind: 'user', id: 'u:1', stageId: 's', at: 1, revision: 0, text: message.text, images: [], references: message.references.map(fileReferenceJson) }

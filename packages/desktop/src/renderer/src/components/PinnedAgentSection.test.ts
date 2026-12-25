@@ -1,13 +1,13 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { AgentProfile, Conversation, Task } from '@antumi/protocol'
 import { conversationItem, type ListItem } from '../conversation-list-items'
-import { useCore } from '../core-store'
-import type { PinnedAgentEntry } from '../pinned-agent-items'
+import { useWindow } from '../window-store'
 import { usePreferences } from '../preferences'
-import { PinnedAgentSection } from './PinnedAgentSection'
+import { PinnedAgentSection, type HostAgentEntry } from './PinnedAgentSection'
+import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
+import { DEFAULT_HOST_PREFERENCES, useHostPreferences } from '../host-preferences'
 
 vi.mock('zustand', async (original) => {
   const zustand = await original<typeof import('zustand')>()
@@ -23,18 +23,20 @@ const conversation = Conversation.parse({ id: '22222222-2222-4222-8222-222222222
 const home = { ...conversation, id: '33333333-3333-4333-8333-333333333333', title: '代码审查', chat: { turn: 'idle' as const } }
 
 const render = (props: { items?: ListItem[]; homes?: Map<string, Conversation>; searching?: boolean; current?: string | null } = {}) => {
-  const agents: PinnedAgentEntry[] = [{ profile, items: props.items ?? [conversationItem(conversation)] }]
+  const agents: HostAgentEntry[] = [{ profile, host: TEST_HOST, home: props.homes?.get(id) ?? null, items: props.items ?? [conversationItem(conversation)] }]
   return renderToStaticMarkup(createElement(PinnedAgentSection, {
-    agents, homes: props.homes ?? new Map(), searching: props.searching ?? false, current: props.current ?? null, now: 60_000 * 5,
-    rows: (entry: PinnedAgentEntry) => entry.items.map((item) => createElement('li', { key: item.id, 'data-row': item.id }))
+    agents, searching: props.searching ?? false, current: props.current ?? null, now: 60_000 * 5,
+    rows: (entry: HostAgentEntry) => entry.items.map((item) => createElement('li', { key: item.id, 'data-row': item.id }))
   }))
 }
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   usePreferences.setState(usePreferences.getInitialState(), true)
-  usePreferences.setState({ pinnedAgentIds: [id] })
-  useCore.setState({ agentProfiles: { [id]: profile }, conversations: { [conversation.id]: conversation, [home.id]: home } })
+  useHostPreferences.of(TEST_HOST).setState(DEFAULT_HOST_PREFERENCES, true)
+  useHostPreferences.of(TEST_HOST).setState({ pinnedAgentIds: [id] })
+  testCore.setState({ agentProfiles: { [id]: profile }, conversations: { [conversation.id]: conversation, [home.id]: home } })
 })
 
 it('heads the list with the agents, each with its face, how it stands, and what runs as it', () => {
@@ -61,36 +63,36 @@ it('marks the agent as the one in front while its home is, or a new conversation
   expect(render({ homes })).not.toContain('aria-current="true"')
   expect(render({ homes, current: home.id })).toContain('aria-current="true"')
   expect(render({ homes, current: conversation.id })).not.toContain('aria-current="true"')
-  useCore.setState({ section: 'conversations', conversationDraft: true, draftProfileId: id })
+  useWindow.setState({ section: 'conversations', conversationDraft: true, draftProfileId: id })
   expect(render()).toContain('aria-current="true"')
 })
 
 it('folds an agent\'s rows, or the whole section, and a search opens both', () => {
-  usePreferences.setState({ foldedPinnedAgents: [id] })
+  useHostPreferences.of(TEST_HOST).setState({ foldedPinnedAgents: [id] })
   expect(render()).toContain('aria-expanded="false"')
   expect(render()).not.toContain('data-row')
   expect(render({ searching: true })).toContain('data-row')
-  usePreferences.setState({ foldedPinnedAgents: [], foldedConversationGroups: ['pinnedAgents'] })
+  useHostPreferences.of(TEST_HOST).setState({ foldedPinnedAgents: [], foldedConversationGroups: ['pinnedAgents'] })
   expect(render()).not.toContain('代码审查')
   expect(render({ searching: true })).toContain('代码审查')
 })
 
 it('rings the agent by all it has going, waiting first, and marks what is unread', () => {
   const idle = { ...conversation, chat: { turn: 'idle' as const } }
-  useCore.setState({ conversations: { [idle.id]: idle } })
+  testCore.setState({ conversations: { [idle.id]: idle } })
   expect(render()).toContain('data-glyph="idle"')
   expect(render()).toContain('空闲')
   expect(render()).not.toContain('pinned-agent-unread')
   // A task given to it that waits for a reply, though its last chat is idle.
-  useCore.setState({ tasks: { t1: Task.parse({ id: 't1', title: '修登录', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', profileId: id, awaitingInput: true, createdAt: 0, updatedAt: 0 }) } })
+  testCore.setState({ tasks: { t1: Task.parse({ id: 't1', title: '修登录', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', profileId: id, awaitingInput: true, createdAt: 0, updatedAt: 0 }) } })
   expect(render()).toContain('data-glyph="awaiting"')
   expect(render()).toContain('aria-label="在等你"')
   expect(render()).toContain('等你回答 · 修登录')
-  useCore.setState({ unseen: { [idle.id]: true } })
+  testCore.setState({ unseen: { [idle.id]: true } })
   expect(render()).toContain('pinned-agent-unread')
   expect(render()).toContain('aria-label="在等你 · 有未读"')
 })
 
 it('shows nothing without a pinned agent', () => {
-  expect(renderToStaticMarkup(createElement(PinnedAgentSection, { agents: [], homes: new Map(), searching: false, current: null, now: 0, rows: () => null }))).toBe('')
+  expect(renderToStaticMarkup(createElement(PinnedAgentSection, { agents: [], searching: false, current: null, now: 0, rows: () => null }))).toBe('')
 })

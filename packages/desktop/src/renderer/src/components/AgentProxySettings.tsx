@@ -15,13 +15,14 @@ import {
   type GlobalProxyMode,
   type ManualProxyConfig
 } from '@antumi/protocol'
-import { fetchAgentProxyStatus, setChatSettings, testAgentProxy, useCore } from '../core-store'
+import { fetchAgentProxyStatus, setChatSettings, testAgentProxy, useCore, useHostKey } from '../core-store'
 import { filesHere } from '../desktop-bridge'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
-import { AgentIcon, ProxyIcon, RefreshIcon } from './icons'
+import { AgentIcon, AgentsIcon, ProxyIcon, RefreshIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
+import { coreOf } from '../hosts'
 
 function sameManual(a: ManualProxyConfig, b: ManualProxyConfig): boolean {
   return a.url === b.url
@@ -99,7 +100,6 @@ function CliPolicyRow({
   agent,
   policy,
   globalReady,
-  envPresent,
   installed,
   saving,
   onChange
@@ -107,22 +107,20 @@ function CliPolicyRow({
   agent: AgentKind
   policy: AgentProxyPolicy
   globalReady: boolean
-  envPresent: boolean
   installed: boolean
   saving: boolean
   onChange: (next: AgentProxyPolicy) => void
 }) {
   const labelId = useId()
   const missingGlobal = policy === 'useProxy' && !globalReady
+  // Following the global setting is what most rows do; the card says what it means once.
   const description = missingGlobal
     ? t('AgentProxy.warningGlobalUnavailableHint')
     : policy === 'noProxy'
       ? t('AgentProxy.hintNoProxy')
       : policy === 'useProxy'
         ? t('AgentProxy.hintUseProxy')
-        : envPresent
-          ? t('AgentProxy.hintFollowEnv')
-          : t('AgentProxy.hintFollowGlobal')
+        : null
 
   return (
     <div className="settings-row proxy-cli-row" data-off={!installed || undefined}>
@@ -133,7 +131,7 @@ function CliPolicyRow({
           {!installed && <span className="agent-row-pill">{t('AgentProxy.notInstalledBadge')}</span>}
           {missingGlobal && <span className="settings-state-pill" data-state="warning">{t('AgentProxy.warningGlobalUnavailable')}</span>}
         </div>
-        <p className="settings-row-description" data-warning={missingGlobal || undefined}>{description}</p>
+        {description && <p className="settings-row-description" data-warning={missingGlobal || undefined}>{description}</p>}
       </div>
       <div className="settings-row-control">
         <Segmented<AgentProxyPolicy>
@@ -152,6 +150,7 @@ function CliPolicyRow({
 }
 
 export function AgentProxySettings() {
+  const host = useHostKey()
   const connected = useCore((s) => s.connection === 'connected')
   const chatSettings = useCore((s) => s.chatSettings)
   const environment = useCore((s) => s.environment)
@@ -190,7 +189,7 @@ export function AgentProxySettings() {
     if (!connected) return
     setCheckingStatus(true)
     try {
-      const next = await fetchAgentProxyStatus(refresh)
+      const next = await fetchAgentProxyStatus(host, refresh)
       if (next) setStatus(next)
     } finally {
       setCheckingStatus(false)
@@ -201,13 +200,13 @@ export function AgentProxySettings() {
     if (!connected) return
     let active = true
     setCheckingStatus(true)
-    void fetchAgentProxyStatus(false).then((next) => {
+    void fetchAgentProxyStatus(host, false).then((next) => {
       if (active && next) setStatus(next)
     }).finally(() => {
       if (active) setCheckingStatus(false)
     })
     return () => { active = false }
-  }, [connected])
+  }, [connected, host])
 
   const validation = useMemo(() => validateAgentProxySettings({ mode, manual }), [mode, manual])
   // Per-CLI warnings reflect persisted global settings so unsaved manual drafts cannot mask missing proxies.
@@ -221,10 +220,10 @@ export function AgentProxySettings() {
     setSaving(true)
     setSavedNotice(false)
     try {
-      const ok = await setChatSettings({ agentProxy: { ...saved, mode: nextMode, manual: nextManual } })
+      const ok = await setChatSettings(host, { agentProxy: { ...saved, mode: nextMode, manual: nextManual } })
       if (!ok) {
         if (revertOnError) {
-          const latest = useCore.getState().chatSettings?.agentProxy ?? DEFAULT_AGENT_PROXY_SETTINGS
+          const latest = coreOf(host).getState().chatSettings?.agentProxy ?? DEFAULT_AGENT_PROXY_SETTINGS
           setMode(latest.mode)
           setManual(latest.manual)
         }
@@ -291,7 +290,7 @@ export function AgentProxySettings() {
     const runId = ++testRun.current
     setTesting(true)
     try {
-      const result = await testAgentProxy({ settings: { mode, manual } })
+      const result = await testAgentProxy(host, { settings: { mode, manual } })
       if (testRun.current === runId && result) setTestResult(result)
     } finally {
       if (testRun.current === runId) setTesting(false)
@@ -304,7 +303,7 @@ export function AgentProxySettings() {
       const nextAgents = { ...saved.agents }
       if (policy === defaultAgentProxyPolicy(agent)) delete nextAgents[agent]
       else nextAgents[agent] = policy
-      await setChatSettings({ agentProxy: { ...saved, agents: nextAgents } })
+      await setChatSettings(host, { agentProxy: { ...saved, agents: nextAgents } })
     } finally {
       setSaving(false)
     }
@@ -326,7 +325,7 @@ export function AgentProxySettings() {
 
   return (
     <div className="proxy-settings">
-      {!filesHere() && <p className="settings-note">{t('AgentProxy.onServer')}</p>}
+      {!filesHere(host) && <p className="settings-note">{t('AgentProxy.onServer')}</p>}
 
       <SettingsGroup title={t('AgentProxy.globalTitle')} icon={<ProxyIcon />}>
         <SettingsRow
@@ -525,22 +524,21 @@ export function AgentProxySettings() {
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title={t('AgentProxy.cliTitle')}>
-        <p className="settings-note">{t('AgentProxy.cliDescription')}</p>
+      <SettingsGroup title={t('AgentProxy.cliTitle')} icon={<AgentsIcon />}>
+        <p className="settings-note">{t('AgentProxy.cliDescription')}<br />{status?.env.present ? t('AgentProxy.hintFollowEnv') : t('AgentProxy.hintFollowGlobal')}</p>
         {installed.map((agent) => (
           <CliPolicyRow
             key={agent}
             agent={agent}
             policy={agentProxyPolicy(saved, agent)}
             globalReady={savedGlobalReady}
-            envPresent={status?.env.present ?? false}
             installed
             saving={saving}
             onChange={(next) => void setCliPolicy(agent, next)}
           />
         ))}
         {missing.length > 0 && (
-          <details className="settings-disclosure proxy-missing-clis" open={hasCustomMissingPolicy || undefined}>
+          <details className="settings-disclosure settings-missing-agents" open={hasCustomMissingPolicy || undefined}>
             <summary>{t('AgentProxy.notInstalledGroup', { count: missing.length })}</summary>
             {missing.map((agent) => (
               <CliPolicyRow
@@ -548,7 +546,6 @@ export function AgentProxySettings() {
                 agent={agent}
                 policy={agentProxyPolicy(saved, agent)}
                 globalReady={savedGlobalReady}
-                envPresent={status?.env.present ?? false}
                 installed={false}
                 saving={saving}
                 onChange={(next) => void setCliPolicy(agent, next)}
@@ -558,7 +555,7 @@ export function AgentProxySettings() {
         )}
       </SettingsGroup>
 
-      <details className="settings-disclosure">
+      <details className="settings-card settings-disclosure">
         <summary>{t('AgentProxy.helpSummary')}</summary>
         <p>{t('AgentProxy.helpPriority')}</p>
         <p>{t('AgentProxy.helpScope')}</p>

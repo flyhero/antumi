@@ -1,12 +1,13 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Discussion, DiscussionPreset, MAX_DISCUSSION_TEXT, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { openConversationDraft, openDiscussionDraftPreset, useCore } from '../core-store'
+import { openConversationDraft } from '../core-store'
+import { openDiscussionDraftPreset, useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { applyPresetChoiceToDraft, DiscussionDraft } from './DiscussionDraft'
+import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -50,12 +51,13 @@ const connection = (features: readonly string[]): RpcConnection => ({ ...createR
 
 beforeEach(() => {
   send.mockClear()
-  useCore.setState({
-    ...useCore.getInitialState(),
+  testCore.setState({
+    ...testCore.getInitialState(),
     connection: 'connected',
     rpc: connection(['discussion-formats', 'discussion-requirements', 'discussion-model-providers', 'discussion-presets']),
     discussionPresets: [preset]
   }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   usePreferences.setState(DEFAULT_PREFERENCES, true)
   setLocale('zh-CN')
 })
@@ -63,10 +65,8 @@ beforeEach(() => {
 describe('DiscussionDraft topic length', () => {
   it.each([true, false])('keeps an oversized carried topic and blocks starting (attachments supported: %s)', (supported) => {
     const text = '文'.repeat(MAX_DISCUSSION_TEXT + 1)
-    useCore.setState({
-      rpc: connection(supported ? ['discussion-attachments'] : []),
-      conversationDraftCarry: { text, projects: [], agent: null, model: null }
-    })
+    testCore.setState({ rpc: connection(supported ? ['discussion-attachments'] : []) })
+    useWindow.setState({ conversationDraftCarry: { text, projects: [], agent: null, model: null } })
 
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset }))
     expect(html).toContain(text)
@@ -77,7 +77,7 @@ describe('DiscussionDraft topic length', () => {
   })
 
   it('allows starting at the protocol limit after trimming', () => {
-    useCore.setState({
+    useWindow.setState({
       conversationDraftCarry: { text: ` ${'文'.repeat(MAX_DISCUSSION_TEXT)}\n`, projects: [], agent: null, model: null }
     })
 
@@ -89,7 +89,7 @@ describe('DiscussionDraft topic length', () => {
 
 describe('DiscussionDraft preset selection and prefill', () => {
   it('shows saved preset selector and manage link when supported, and prefills members/format without touching saved presets or topic/projects', () => {
-    useCore.setState({
+    useWindow.setState({
       conversationDraftCarry: { text: '检查这次 PR 的状态迁移', projects: ['/repo/antumi'], agent: null, model: null },
       conversationDraftProjects: { paths: ['/repo/antumi'] }
     })
@@ -140,7 +140,7 @@ describe('DiscussionDraft preset selection and prefill', () => {
       updatedAt: 1
     })
 
-    useCore.setState({ rpc: connection(['discussion-formats']), discussionPresets: [preset] })
+    testCore.setState({ rpc: connection(['discussion-formats']), discussionPresets: [preset] })
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: history, preset }))
     expect(html).not.toContain('管理配置')
     expect(html).not.toContain(`已按「${preset.name}」`)
@@ -148,11 +148,11 @@ describe('DiscussionDraft preset selection and prefill', () => {
   })
 
   it('starts fresh without leaking projects from an earlier draft when opened via openDiscussionDraftPreset', () => {
-    openConversationDraft(['/repo/leaked-project'])
-    expect(useCore.getState().conversationDraftProjects).toEqual({ paths: ['/repo/leaked-project'] })
+    openConversationDraft(TEST_HOST, ['/repo/leaked-project'])
+    expect(useWindow.getState().conversationDraftProjects).toEqual({ paths: ['/repo/leaked-project'] })
 
-    openDiscussionDraftPreset(preset)
-    const launched = useCore.getState().discussionDraftPreset?.preset ?? null
+    openDiscussionDraftPreset(TEST_HOST, preset)
+    const launched = useWindow.getState().discussionDraftPreset?.preset ?? null
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset: launched }))
     expect(html).toContain(preset.name)
     expect(html).not.toContain('leaked-project')
@@ -238,7 +238,7 @@ describe('DiscussionDraft preset selection and prefill', () => {
       createdAt: 5,
       updatedAt: 6
     })
-    useCore.setState({ discussionPresets: [casedPreset] })
+    testCore.setState({ discussionPresets: [casedPreset] })
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset: casedPreset }))
     expect(html).toContain('discussion-draft-card-label">Reviewer<')
     expect(html).toContain('discussion-draft-card-label">reviewer<')
@@ -250,10 +250,8 @@ describe('DiscussionDraft preset selection and prefill', () => {
       ...preset,
       members: preset.members.map((member) => ({ ...member, name: 'Reviewer' }))
     }
-    useCore.setState({
-      discussionPresets: [sameNamePreset],
-      conversationDraftCarry: { text: 'Review the migration', projects: ['/repo/antumi'], agent: null, model: null }
-    })
+    testCore.setState({ discussionPresets: [sameNamePreset] })
+    useWindow.setState({ conversationDraftCarry: { text: 'Review the migration', projects: ['/repo/antumi'], agent: null, model: null } })
 
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset: sameNamePreset }))
     expect(html.match(/discussion-draft-card-label">Reviewer</g)).toHaveLength(2)
@@ -262,10 +260,8 @@ describe('DiscussionDraft preset selection and prefill', () => {
   })
 
   it('shows the formats as cards and draws a free chat with no chair to set', () => {
-    useCore.setState({
-      rpc: connection(['discussion-formats', 'discussion-free']),
-      conversationDraftCarry: { text: '随便聊聊', projects: [], agent: 'claude', model: null, format: 'free' }
-    })
+    testCore.setState({ rpc: connection(['discussion-formats', 'discussion-free']) })
+    useWindow.setState({ conversationDraftCarry: { text: '随便聊聊', projects: [], agent: 'claude', model: null, format: 'free' } })
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset: null }))
     expect(html).toContain('role="radiogroup"')
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>.*?自由模式/)
@@ -299,7 +295,7 @@ describe('DiscussionDraft preset selection and prefill', () => {
       createdAt: 1,
       updatedAt: 1
     })
-    useCore.setState({ rpc: connection(['discussion-formats']) })
+    testCore.setState({ rpc: connection(['discussion-formats']) })
     const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: history }))
     expect(html).toMatch(/>B<\/span><span class="discussion-draft-badge" data-lead="true">主持</)
     expect(html.match(/discussion-draft-badge/g)).toHaveLength(1)

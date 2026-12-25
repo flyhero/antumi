@@ -3,12 +3,14 @@ import type { AgentProfileDraft } from '@antumi/protocol'
 import { AGENT_PROFILE_TEMPLATES, AGENT_PROFILE_TEMPLATE_SCENES, startingAgent, templatesIn, type AgentProfileTemplate, type AgentProfileTemplateTab } from '../agent-profile-templates'
 import { draftAskers, requestAgentProfileDraft, type DraftFailure } from '../agent-profile-drafting'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { openConversationDraft, useCore } from '../core-store'
+import { openConversationDraft, useCore, useHostKey } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
-import { usePreferences } from '../preferences'
+import { useHostPreferences } from '../host-preferences'
 import { t } from '../i18n'
+import { useHostPlace } from '../host-place'
 import { BookIcon, BugIcon, ClockIcon, CloseIcon, DocumentIcon, FileChangesIcon, GlobeIcon, MergeIcon, PenLineIcon, PlusIcon, PulseIcon, SearchIcon, SparkIcon, WarningIcon } from './icons'
 import { Segmented } from './SettingsControls'
+import { NamedTitle } from './HostPicker'
 import { Spinner } from './Spinner'
 
 const ICONS = { explorer: <SearchIcon />, reviewer: <FileChangesIcon />, debugger: <BugIcon />, tester: <PulseIcon />, planner: <BookIcon />, researcher: <GlobeIcon />, polisher: <PenLineIcon />, weekly: <ClockIcon />, prSummary: <MergeIcon /> }
@@ -27,6 +29,8 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
   onImportMarkdown?: () => void
   onClose: () => void
 }) {
+  const at = useHostPlace()
+  const host = useHostKey()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -35,7 +39,7 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
   const rpc = useCore((state) => state.rpc)
   const draftSupported = useCore((state) => state.rpc?.features.includes('agent-profile-draft') ?? false)
   const installed = useInstalledAgents()
-  const quickModels = usePreferences((state) => state.quickModels)
+  const quickModels = useHostPreferences((state) => state.quickModels)
   const [drafting, setDrafting] = useState<Drafting>({ state: 'idle' })
   const [tab, setTab] = useState<AgentProfileTemplateTab>('all')
   // A draft arriving after the dialog closed is dropped: the user has moved on.
@@ -66,7 +70,7 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
     onCancel={(event) => { event.preventDefault(); dismiss() }}
     onClick={(event) => { if (event.target === event.currentTarget) dismiss() }}>
     <div className="modal-body">
-      <header className="modal-header"><h2 id={titleId}>{t('AgentProfiles.create')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={dismiss}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id={titleId}>{t('AgentProfiles.create')}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={dismiss}><CloseIcon /></button></header>
       {draftSupported ? <section className="agent-draft-box" aria-busy={asking}>
         <label htmlFor={describeId}>{t('AgentDraft.label')}</label>
         <textarea id={describeId} className="input" rows={2} maxLength={2000} autoFocus readOnly={asking} placeholder={t('AgentDraft.placeholder')} value={description}
@@ -74,7 +78,7 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
           onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void generate() } }} />
         {drafting.state === 'failed' && <div className="agent-draft-error" role="alert">
           <WarningIcon />
-          <span title={drafting.failure.unsupported ? undefined : drafting.failure.detail}>{drafting.failure.unsupported ? t('AgentDraft.unsupported') : t('AgentDraft.failed', { detail: drafting.failure.detail })}</span>
+          <span title={drafting.failure.unsupported ? undefined : drafting.failure.detail}>{drafting.failure.unsupported ? t('AgentDraft.unsupported', at) : t('AgentDraft.failed', { detail: drafting.failure.detail })}</span>
           {!drafting.failure.unsupported && <button type="button" className="button" onClick={() => void generate()}>{t('AgentDraft.retry')}</button>}
           <button type="button" className="button ghost" onClick={() => choose(onBlank)}>{t('AgentDraft.blankInstead')}</button>
         </div>}
@@ -83,7 +87,7 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
           <button type="button" className="button primary" disabled={!text || asking || !rpc} onClick={() => void generate()}>{asking ? <><Spinner />{t('AgentDraft.generating')}</> : <><SparkIcon />{t('AgentDraft.generate')}</>}</button>
         </div>
       </section>
-        : <p className="agent-template-dialog-description muted">{t('AgentTemplates.chooseHint')}<button type="button" className="link-button" onClick={() => choose(() => { onClose(); openConversationDraft() })}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
+        : <p className="agent-template-dialog-description muted">{t('AgentTemplates.chooseHint')}<button type="button" className="link-button" onClick={() => choose(() => { onClose(); openConversationDraft(host) })}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
       <section className="agent-profile-templates" aria-labelledby={templatesId} inert={asking} data-busy={asking || undefined}>
         <div className="agent-template-head">
           <h3 id={templatesId}>{t(draftSupported ? 'AgentTemplates.orTemplate' : 'AgentTemplates.fromTemplateHeading')}</h3>

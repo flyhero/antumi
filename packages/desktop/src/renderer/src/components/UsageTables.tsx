@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { accountsSupported, type AgentKind, type UsageHistory } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import type { HostKey } from '../../../shared/backend-location'
+import { useCore, useHostKey } from '../core-store'
 import { accountName } from '../agent-accounts'
+import { useHostPlace } from '../host-place'
 import { memoryProjectNames } from '../agent-memories'
 import { getLanguage, t } from '../i18n'
 import { agentLabel } from '../labels'
@@ -15,23 +17,24 @@ import { AgentIcon } from './icons'
 
 const FIRST_ROWS = 8
 
-export const projectLabel = (project: string | null) => project === null ? t('ProjectPicker.noProject') : projectName(project)
+export const projectLabel = (host: HostKey, project: string | null) => project === null ? t('ProjectPicker.noProject') : projectName(host, project)
 
 // Listed together, projects whose folders share a name are told apart by the folders above, unless
 // the user named them.
-export function projectLabels(projects: NonNullable<UsageHistory['projects']>): (project: string | null) => string {
+export function projectLabels(host: HostKey, projects: NonNullable<UsageHistory['projects']>): (project: string | null) => string {
   const told = memoryProjectNames(projects)
-  return (project) => project !== null && projectName(project) === projectFolderName(project) ? told(project) : projectLabel(project)
+  return (project) => project !== null && projectName(host, project) === projectFolderName(project) ? told(project) : projectLabel(host, project)
 }
 
 // An agent without accounts has only the user's own; its identity snapshot is an opaque key, not a name.
 export function useAccountName() {
+  const at = useHostPlace()
   const accounts = useCore((state) => state.accounts)
   return (agent: AgentKind, id: string | null, identity?: string | null) => {
-    if (!accountsSupported(agent)) return t('AgentAccounts.own')
+    if (!accountsSupported(agent)) return t('AgentAccounts.own', at)
     if (id === null) return t('UsageAnalytics.unknownAccount')
     const account = accounts?.accounts.find((entry) => entry.agent === agent && entry.id === id)
-    return (identity?.includes('@') ? identity : null) || accountName(account ?? { id, label: null, email: null })
+    return (identity?.includes('@') ? identity : null) || accountName(account ?? { id, label: null, email: null }, at)
   }
 }
 
@@ -87,9 +90,10 @@ export function UsageModels({ report, drill, onDrill }: { report: UsageHistory; 
 
 // Where the work was done, busiest first; a row narrows the page to its project.
 export function UsageProjects({ projects, total, onPick }: { projects: NonNullable<UsageHistory['projects']>; total: number; onPick: (project: string | null) => void }) {
+  const host = useHostKey()
   const [all, setAll] = useState(false)
   const rows = all ? projects : projects.slice(0, FIRST_ROWS)
-  const label = projectLabels(projects)
+  const label = projectLabels(host, projects)
   return (
     <section className="dashboard-panel" aria-labelledby="dashboard-usage-projects">
       <header className="dashboard-panel-header">

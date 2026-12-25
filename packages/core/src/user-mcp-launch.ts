@@ -7,6 +7,7 @@ import { McpHttpSession } from './mcp-http'
 import { renewSignIn } from './mcp-oauth'
 import { ReadOnlyToolFilter } from './mcp-read-only-filter'
 import { McpServerStore, type ResolvedMcpServer } from './mcp-servers'
+import { pluginEnvironment } from './plugin-process'
 import { GEMINI_RELAY_ENV } from './agents/antigravity/gemini-relay'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from './provider-launch'
 
@@ -25,7 +26,7 @@ export async function runUserMcp(home: string, name: string, readOnly = false): 
   const server = store.resolve(name)
   if (!server) throw new Error(`Antumi 里没有名为 ${name} 的 MCP 服务器`)
   const filter = readOnly ? new ReadOnlyToolFilter() : null
-  if (server.transport.type === 'stdio') await runCommand(server.transport, filter)
+  if (server.transport.type === 'stdio') await runCommand(server.transport, filter, server.pluginId !== undefined)
   else await bridge(server, async () => { const fresh = new CredentialStore(paths.credentials); await fresh.load(); return fresh }, filter)
 }
 
@@ -62,8 +63,10 @@ export function serverEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return clean
 }
 
-function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: ReadOnlyToolFilter | null): Promise<void> {
-  const env = serverEnv(process.env)
+function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: ReadOnlyToolFilter | null, fromPlugin: boolean): Promise<void> {
+  // A plugin's script gets what its backend would with no variables declared (docs/PLUGINS.md), not
+  // the agent's environment, which holds the user's keys.
+  const env = fromPlugin ? pluginEnvironment([], process.env) : serverEnv(process.env)
   const cwd = transport.cwd ?? process.cwd()
   const launch = planLaunch(transport.command, transport.args, cwd, { ...env, ...transport.env })
   const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: filter ? ['pipe', 'pipe', 'inherit'] : 'inherit', windowsHide: true })

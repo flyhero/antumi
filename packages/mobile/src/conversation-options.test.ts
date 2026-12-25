@@ -38,6 +38,7 @@ describe('what a conversation options sheet lets the user change', () => {
     expect(memberModeSwitchable(member, features)).toBe(true)
     expect(optionLocks(member, true, false, true)).toEqual({ permissionMode: false, model: true, note: 'optionsTeamModel' })
     expect(offeredPermissionModes(member, ['ask', 'acceptEdits', 'plan', 'bypass'], true)).toEqual(['ask', 'acceptEdits', 'bypass'])
+    expect(offeredPermissionModes(member, ['workspace-write', 'plan', 'read-only', 'danger-full-access'], true)).toEqual(['workspace-write', 'danger-full-access'])
     // Not on an older computer, for a member fenced to read only, or for one a member called.
     expect(memberModeSwitchable(member, [])).toBe(false)
     expect(memberModeSwitchable({ ...member, workspaceReadOnly: true }, features)).toBe(false)

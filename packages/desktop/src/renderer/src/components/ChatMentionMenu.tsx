@@ -1,3 +1,5 @@
+import type { HostKey } from '../../../shared/backend-location'
+import { useHostKey } from '../host-scope'
 import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject, type HTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
@@ -16,6 +18,7 @@ import { AgentIcon, ChatIcon, FolderIcon, PuzzleIcon, SquadIcon } from './icons'
 import { FileTypeIcon } from './FileTypeIcon'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { agentLabel } from '../labels'
+import { useHostPreferences } from '../host-preferences'
 import { usePreferences } from '../preferences'
 import { useNow } from '../usage-format'
 import { delegationQuotaText } from './AgentQuota'
@@ -42,9 +45,9 @@ const NO_FILES: readonly ProjectFileMatch[] = []
 const NO_TARGETS: readonly DelegationTarget[] = []
 const NO_TEAMS: readonly SquadCallTarget[] = []
 
-function fileEntry(match: ProjectFileMatch, cwd: string | null, manyRoots: boolean, dark: boolean): MentionEntry {
+function fileEntry(host: HostKey, match: ProjectFileMatch, cwd: string | null, manyRoots: boolean, dark: boolean): MentionEntry {
   const folder = match.relative.includes('/') ? match.relative.slice(0, match.relative.lastIndexOf('/')) : ''
-  const detail = manyRoots ? [projectName(match.root), folder].filter(Boolean).join('/') : folder
+  const detail = manyRoots ? [projectName(host, match.root), folder].filter(Boolean).join('/') : folder
   const opens = match.kind === 'directory' ? `${match.relative}/` : null
   return { key: `file:${match.path}`, group: 'files', target: fileTarget(match, cwd), name: baseName(match.relative), detail, opens,
     icon: <FileTypeIcon path={match.path} directory={match.kind === 'directory'} dark={dark} /> }
@@ -114,6 +117,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   onKeyDown: (event: MentionKeyEvent) => boolean
   caret: number
 } {
+  const host = useHostKey()
   const listId = useId()
   const { text } = value
   const fallbackInput = useRef<EditorView>(null)
@@ -153,7 +157,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   const targets = targetResult?.key === targetKey ? targetResult.agents : NO_TARGETS
   const teams = targetResult?.key === targetKey ? targetResult.squads : NO_TEAMS
   const callerProfile = conversation?.profile ?? (draftProfileId ? profiles[draftProfileId] : null)
-  const disabledAgents = usePreferences((s) => s.disabledAgents)
+  const disabledAgents = useHostPreferences((s) => s.disabledAgents)
   const callable = useMemo(
     () => Object.values(profiles).filter((profile) => delegates && profile.archivedAt === null && !forChannels(profile) && takesWork(profile) && profile.id !== callerProfile?.id
       && !disabledAgents.includes(profile.agent) && (!callerProfile || callerProfile.callableProfiles.includes(profile.id))
@@ -280,12 +284,12 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
 
   const entries = useMemo(() => {
     if (query === null) return { profiles: [], files: [], projects: [], conversations: [], squads: [] }
-    const fileRows = rootsKey ? files.map((match) => fileEntry(match, cwd, roots.length > 1, dark)) : []
+    const fileRows = rootsKey ? files.map((match) => fileEntry(host, match, cwd, roots.length > 1, dark)) : []
     const projectRows = matchProjects(projects ?? [], query).map((projectPath): MentionEntry => ({
       key: `project:${projectPath}`,
       group: 'projects',
       target: { kind: 'project', path: projectPath, relative: null },
-      name: projectName(projectPath),
+      name: projectName(host, projectPath),
       detail: projectPath,
       opens: null,
       icon: <FolderIcon />
@@ -294,7 +298,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     const conversationRows = references ? matchConversations(Object.values(conversations), query, conversationId).map((entry): MentionEntry => ({
       key: `conversation:${entry.id}`, group: 'conversations', target: { kind: 'conversation', id: entry.id, title: entry.title },
       name: entry.title || entry.id.slice(0, 8),
-      detail: [agentLabel(entry.agent), ...entry.projectPaths.map(projectName), entry.archivedAt != null ? t('ConversationList.archived') : '', entry.id.slice(0, 8)].filter(Boolean).join(' · '),
+      detail: [agentLabel(entry.agent), ...entry.projectPaths.map((path) => projectName(host, path)), entry.archivedAt != null ? t('ConversationList.archived') : '', entry.id.slice(0, 8)].filter(Boolean).join(' · '),
       opens: null, icon: <ChatIcon />
     })) : []
     const squadRows = teamsSupported ? teams.filter((entry) => entry.squad.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((entry): MentionEntry => ({

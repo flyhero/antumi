@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { WECHAT_MAX_CONVERSATIONS, WechatRemoteNotification, canBindWechatAgent, canBindWechatConversation, type AgentProfile, type Conversation, type RpcConnection, type WechatRemoteNotifications, type WechatRemoteStatus } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { PairingQrCode } from './PairingQrCode'
 import { SettingsRow, Toggle } from './SettingsControls'
@@ -16,6 +16,7 @@ function stateText(status: WechatRemoteStatus): string {
 
 // Kept current by core's notifications; null until the first read.
 export function useWechatRemoteStatus(): WechatRemoteStatus | null {
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const [status, setStatus] = useState<WechatRemoteStatus | null>(null)
   useEffect(() => {
@@ -24,7 +25,7 @@ export function useWechatRemoteStatus(): WechatRemoteStatus | null {
     const off = rpc.on('wechatRemote.changed', ({ status }) => { reading = false; setStatus(status) })
     void perform((client) => client.call('wechatRemote.status', {})).then((value) => { if (reading && value) setStatus(value) })
     return () => { reading = false; off() }
-  }, [rpc])
+  }, [rpc, perform])
   return status
 }
 
@@ -33,6 +34,7 @@ const AGENT = 'agent:'
 const agentValue = (id: string) => AGENT + id
 
 export function WechatRemoteSettings() {
+  const perform = usePerform()
   const conversations = useCore((s) => s.conversations)
   const profiles = useCore((s) => s.agentProfiles)
   const agentsShown = useCore((s) => s.rpc?.features.includes('wechat-agents') ?? false)

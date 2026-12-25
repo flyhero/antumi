@@ -5,6 +5,8 @@ import { MarkdownThemeManifest, markdownThemeSelection, type MarkdownThemeChoice
 import { readPluginPalette, type PluginPalette } from './plugin-palettes'
 import { pluginName } from './plugin-name'
 import { setPreference, usePreferences } from './preferences'
+import type { HostKey } from '../../shared/backend-location'
+import { hostKeys, perHost, subscribeHosts } from './hosts'
 
 // The Markdown themes and palettes enabled plugins ship (feature plugin-styles). They are not the
 // user's: never saved with the preferences, gone with the plugin, and the choice of one that is gone
@@ -12,14 +14,37 @@ import { setPreference, usePreferences } from './preferences'
 // Why a file was not taken: the tokens a palette lacks or should not have, or the checker's own words.
 export type LookRefusal = { missing?: readonly string[]; unknown?: readonly string[]; value?: { problem: PaletteValueProblem; value: string }; duplicateId?: string; detail?: string }
 export type RefusedLook = { plugin: string; pluginName: string; path: string; kind: 'theme' | 'palette'; reason: LookRefusal }
-type Looks = {
+export type Looks = {
   // The plugins whose files are held, by id, with the version they were fetched at.
   held: Readonly<Record<string, string>>
   themes: readonly MarkdownThemeChoice[]
   palettes: readonly PluginPalette[]
   refused: readonly RefusedLook[]
 }
-export const usePluginLooks = create<Looks>()(() => ({ held: {}, themes: [], palettes: [], refused: [] }))
+const NO_LOOKS: Looks = { held: {}, themes: [], palettes: [], refused: [] }
+// What the window wears is one choice, so what it offers is every host's together (heldBy); a plugin
+// two hosts have is offered once, from the first of them.
+export const usePluginLooks = create<Looks>()(() => NO_LOOKS)
+
+// plugins: as its core last listed them; null before that, when nothing says a look is gone there.
+const heldBy = perHost((): { looks: Looks; plugins: readonly PluginInfo[] | null; generation: number } => ({ looks: NO_LOOKS, plugins: null, generation: 0 }))
+
+function together(): Looks {
+  const [first, ...others] = hostKeys().map((host) => heldBy(host).looks)
+  return others.reduce((all, next) => {
+    const more = <T,>(item: T, plugin: string | undefined) => plugin !== undefined && plugin in all.held ? [] : [item]
+    return {
+      held: { ...next.held, ...all.held },
+      themes: [...all.themes, ...next.themes.flatMap((theme) => more(theme, theme.plugin?.id))],
+      palettes: [...all.palettes, ...next.palettes.flatMap((palette) => more(palette, palette.plugin))],
+      refused: [...all.refused, ...next.refused.flatMap((item) => more(item, item.plugin))]
+    }
+  }, first ?? NO_LOOKS)
+}
+// A host let go of takes its looks with it.
+subscribeHosts(() => {
+  if (Object.keys(usePluginLooks.getState().held).length > 0) usePluginLooks.setState(together())
+})
 
 const declaresLooks = (plugin: PluginInfo) => (plugin.contributions ?? []).some((item) => item.kind === 'markdownTheme' || item.kind === 'palette')
 
@@ -59,14 +84,14 @@ export function looksFallback(choice: Choice, plugins: readonly PluginInfo[], lo
 
 type Fetcher = { features: readonly string[]; call<M extends 'plugins.styleFiles'>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> }
 
-let generation = 0
 // Brings what is held in line with the plugin list. Quiet on failure: a plugin whose files could
 // not be fetched shows nothing new now and is asked again at the next change of the list.
-export async function syncPluginLooks(plugins: readonly PluginInfo[], rpc: Fetcher | null): Promise<void> {
+export async function syncPluginLooks(host: HostKey, plugins: readonly PluginInfo[], rpc: Fetcher | null): Promise<void> {
   const supported = Boolean(rpc?.features.includes('plugin-styles'))
-  const current = usePluginLooks.getState()
-  const { fetch, drop } = planLooksSync(current.held, plugins, supported)
-  const mine = ++generation
+  const own = heldBy(host)
+  own.plugins = plugins
+  const { fetch, drop } = planLooksSync(own.looks.held, plugins, supported)
+  const mine = ++own.generation
   type Fetched = { key: string; themes: MarkdownThemeChoice[]; palettes: PluginPalette[]; refused: RefusedLook[] }
   const fetched = new Map<string, Fetched>()
   if (rpc) {
@@ -92,19 +117,22 @@ export async function syncPluginLooks(plugins: readonly PluginInfo[], rpc: Fetch
     }))
   }
   // A newer list came while these were on their way: it decides.
-  if (mine !== generation) return
+  if (mine !== own.generation) return
   const dropped = new Set([...drop, ...fetched.keys()])
-  const after = usePluginLooks.getState()
-  usePluginLooks.setState({
+  const after = own.looks
+  own.looks = {
     held: { ...Object.fromEntries(Object.entries(after.held).filter(([id]) => !dropped.has(id))), ...Object.fromEntries([...fetched].map(([id, entry]) => [id, entry.key])) },
     themes: [...after.themes.filter((theme) => !theme.plugin || !dropped.has(theme.plugin.id)), ...[...fetched.values()].flatMap((entry) => entry.themes)],
     palettes: [...after.palettes.filter((palette) => !dropped.has(palette.plugin)), ...[...fetched.values()].flatMap((entry) => entry.palettes)],
     refused: [...after.refused.filter((item) => !dropped.has(item.plugin)), ...[...fetched.values()].flatMap((entry) => entry.refused)]
-  })
+  }
+  usePluginLooks.setState(together())
   // With the feature off nothing says the saved choice is gone, only that it cannot be shown.
   if (!supported) return
+  const listed = hostKeys().flatMap((each) => heldBy(each).plugins ?? [])
+  if (hostKeys().some((each) => heldBy(each).plugins === null)) return
   const choice = usePreferences.getState()
-  const fallback = looksFallback(choice, plugins, usePluginLooks.getState())
+  const fallback = looksFallback(choice, listed, usePluginLooks.getState())
   if (fallback.markdownTheme) setPreference('markdownTheme', fallback.markdownTheme)
   if (fallback.pluginPalette === null) setPreference('pluginPalette', null)
   if (fallback.palette) setPreference('palette', fallback.palette)
@@ -122,11 +150,11 @@ export function refusalText(refused: RefusedLook): string {
 
 // For the request popup and the pet window, which hold no plugin list of their own: they wear the
 // palette the main window saved, so a plugin's is fetched here, and only while one is chosen.
-export function followPluginPalette(rpc: Fetcher & { on(method: 'plugins.changed', listener: (params: { plugins: PluginInfo[] }) => void): void; call(method: 'plugins.list', params: Record<string, never>): Promise<PluginInfo[]>; call(method: 'plugins.styleFiles', params: RpcParams<'plugins.styleFiles'>): Promise<RpcResult<'plugins.styleFiles'>>; closed: Promise<unknown> }): void {
+export function followPluginPalette(host: HostKey, rpc: Fetcher & { on(method: 'plugins.changed', listener: (params: { plugins: PluginInfo[] }) => void): void; call(method: 'plugins.list', params: Record<string, never>): Promise<PluginInfo[]>; call(method: 'plugins.styleFiles', params: RpcParams<'plugins.styleFiles'>): Promise<RpcResult<'plugins.styleFiles'>>; closed: Promise<unknown> }): void {
   if (!rpc.features.includes('plugins') || !rpc.features.includes('plugin-styles')) return
   // Not synced before the list is known: an empty list would read as the plugin being gone.
   let plugins: PluginInfo[] | null = null
-  const sync = () => { if (plugins) void syncPluginLooks(usePreferences.getState().pluginPalette === null ? [] : plugins, rpc) }
+  const sync = () => { if (plugins) void syncPluginLooks(host, usePreferences.getState().pluginPalette === null ? [] : plugins, rpc) }
   rpc.on('plugins.changed', (changed) => { plugins = changed.plugins; sync() })
   void rpc.call('plugins.list', {}).then((listed) => { plugins ??= listed; sync() }).catch(() => {})
   const stop = usePreferences.subscribe((next, previous) => { if (next.pluginPalette !== previous.pluginPalette) sync() })

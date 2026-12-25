@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createRpcClient, Squad, SquadRun, Task, type Conversation } from '@antumi/protocol'
-import { useCore } from './core-store'
-import { desktopPetHandlesPermissions, startNotifications } from './notifications'
+import { desktopPetHandlesPermissions, startNotifications, startWindowNotifications } from './notifications'
 import { usePreferences } from './preferences'
+import { TEST_HOST, testCore } from './test-host'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -11,10 +11,10 @@ it('sends the live failure through the system notification bridge once and honor
   const focused = vi.fn(() => false)
   vi.stubGlobal('window', { antumi: { notify, setBadge: vi.fn(async () => {}), onNotificationClick: vi.fn() } })
   vi.stubGlobal('document', { hasFocus: focused })
-  startNotifications()
+  startNotifications(TEST_HOST)
   usePreferences.setState({ notifications: true })
   const rpc = createRpcClient(() => {})
-  rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
+  rpc.on('conversations.workFailed', (workFailure) => testCore.setState({ workFailure }))
   const conversationId = '21d98f36-e912-44ca-b990-bbac0f48895b'
   const event = (id: string) => rpc.receive(JSON.stringify({
     jsonrpc: '2.0', method: 'conversations.workFailed', params: { id, conversationId, kind: 'member', reason: 'model-unavailable' }
@@ -27,24 +27,34 @@ it('sends the live failure through the system notification bridge once and honor
   event('b'.repeat(64))
   usePreferences.setState({ notifications: false })
   event('c'.repeat(64))
-  expect(notify).toHaveBeenCalledExactlyOnceWith({
+  expect(notify).toHaveBeenCalledExactlyOnceWith(TEST_HOST, {
     title: 'Antumi', body: expect.stringMatching(/团队成员工作失败 · 模型服务不可用|team member’s work failed · Model service unavailable/), target: { kind: 'conversation', id: conversationId }
   })
 })
 
-it('opens what a notification from another backend left, once core answers', async () => {
+it('opens a click only on the host it is of', async () => {
   vi.resetModules()
-  const takePendingOpen = vi.fn(async () => ({ kind: 'task', id: 't' }))
-  vi.stubGlobal('window', { antumi: { notify: vi.fn(async () => {}), setBadge: vi.fn(async () => {}), onNotificationClick: vi.fn(), takePendingOpen } })
+  const listeners: ((click: unknown) => void)[] = []
+  vi.stubGlobal('window', { antumi: { notify: vi.fn(async () => {}), setBadge: vi.fn(async () => {}), onNotificationClick: (listener: (click: unknown) => void) => { listeners.push(listener); return () => {} } } })
   vi.stubGlobal('document', { hasFocus: () => true })
-  const { useCore: freshCore } = await import('./core-store')
-  const { startNotifications: freshStart } = await import('./notifications')
-  const pendingTask = Task.parse({ id: 't', title: '被通知的任务', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', createdAt: 1, updatedAt: 1 })
-  freshCore.setState({ ...freshCore.getInitialState(), connection: 'connecting', tasks: { t: pendingTask } }, true)
-  freshStart()
-  freshCore.setState({ connection: 'connected' })
-  await vi.waitFor(() => expect(freshCore.getState().selectedId).toBe('t'))
-  expect(takePendingOpen).toHaveBeenCalledOnce()
+  const { registerHost, coreOf } = await import('./hosts')
+  const { useWindow } = await import('./window-store')
+  const { startNotifications: start, startWindowNotifications } = await import('./notifications')
+  const task = (title: string) => Task.parse({ id: 't', title, details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', createdAt: 1, updatedAt: 1 })
+  registerHost('ssh:a')
+  registerHost('ssh:b')
+  // Only b has it: a's own notifications must not answer for b.
+  coreOf('ssh:b').setState({ tasks: { t: task('b') } })
+  start('ssh:a')
+  start('ssh:b')
+  startWindowNotifications()
+  const click = (host: string) => listeners.forEach((listener) => listener({ host, target: { kind: 'task', id: 't' } }))
+  click('ssh:a')
+  click('ssh:c')
+  click('nowhere')
+  expect(useWindow.getState().selectedId).toBeNull()
+  click('ssh:b')
+  expect(useWindow.getState().selectedId).toBe('t')
 })
 
 it('lets the desktop pet replace request popups only with its active permission bubble', () => {
@@ -66,21 +76,22 @@ it('suppresses duplicate request popups and preserves the DND fallback', () => {
   const beforePreferences = usePreferences.getState()
   const conversation: Conversation = { id: 'pending', title: 'Pending', titleLocked: false, agent: 'claude', sessionId: 's', workspacePath: '/w', projectPaths: [], managedWorkspace: true, createdAt: 1, updatedAt: 1, chat: { turn: 'idle' } }
   usePreferences.setState({ petMode: 'desktop', petShowPermissionBubble: true, petDnd: false, island: 'requests' })
-  useCore.setState({ conversations: { pending: conversation } })
-  startNotifications()
-  useCore.setState({ conversations: { pending: { ...conversation, chat: { turn: 'awaiting' } } } })
+  testCore.setState({ conversations: { pending: conversation } })
+  startNotifications(TEST_HOST)
+  startWindowNotifications()
+  testCore.setState({ conversations: { pending: { ...conversation, chat: { turn: 'awaiting' } } } })
   expect(requestPopup).not.toHaveBeenCalled()
-  useCore.setState({ conversations: { pending: conversation } })
+  testCore.setState({ conversations: { pending: conversation } })
   usePreferences.setState({ petDnd: true })
-  useCore.setState({ conversations: { pending: { ...conversation, chat: { turn: 'awaiting' } } } })
+  testCore.setState({ conversations: { pending: { ...conversation, chat: { turn: 'awaiting' } } } })
   expect(requestPopup).toHaveBeenCalledExactlyOnceWith(true)
   usePreferences.setState(beforePreferences, true)
 })
 
 it('routes squad member blocking requests to the request popup when enabled and falls back to system notifications when unavailable', async () => {
   vi.resetModules()
-  const { useCore: freshCore } = await import('./core-store')
-  const { startNotifications: freshStart } = await import('./notifications')
+  const { testCore: freshCore } = await import('./test-host')
+  const { startNotifications: freshStart, startWindowNotifications: freshWindowStart } = await import('./notifications')
   const { usePreferences: freshPreferences } = await import('./preferences')
   const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
   const squad = Squad.parse({
@@ -112,7 +123,8 @@ it('routes squad member blocking requests to the request popup when enabled and 
 
   freshPreferences.setState({ notifications: true, island: 'requests', petMode: 'off' })
   freshCore.setState({ ...freshCore.getInitialState(), tasks: { [squadTask.id]: squadTask }, squadRuns: { [runId]: squadRun }, conversations: { [memberId]: runningMember } }, true)
-  freshStart()
+  freshStart('local')
+  freshWindowStart()
 
   // With request popup enabled: opens popup and suppresses duplicate waiting system notification.
   freshCore.setState((state) => ({ conversations: { ...state.conversations, [memberId]: { ...runningMember, chat: { turn: 'awaiting', request: approval } } } }))
@@ -127,7 +139,7 @@ it('routes squad member blocking requests to the request popup when enabled and 
   freshCore.setState((state) => ({ conversations: { ...state.conversations, [memberId]: runningMember } }))
   freshPreferences.setState({ island: 'off' })
   freshCore.setState((state) => ({ conversations: { ...state.conversations, [memberId]: { ...runningMember, chat: { turn: 'awaiting', request: { ...approval, requestId: 'req-3' } } } } }))
-  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+  expect(notify).toHaveBeenCalledExactlyOnceWith('local', expect.objectContaining({
     title: '研发团队',
     target: { kind: 'conversation', id: memberId }
   }))

@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -85,6 +86,13 @@ describe('cross-host calls through PeerConnectionGuard', () => {
     chats.setSquadGuard((conversation) => squads.guardMember(conversation))
     chats.setSquadLeader((conversation) => squads.leads(conversation))
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
+    // The declared project a dispatch may take (HC-02): a git checkout this node has offered via
+    // projects.list, so the executor infers it when the dispatch names no repository.
+    const repo = path.join(root, 'declared')
+    mkdirSync(repo, { recursive: true })
+    await new Promise<void>((done, fail) => execFile('git', ['init', '-q', repo], (error) => error ? fail(error) : done()))
+    projects.remember([repo])
+
     // One paired peer to call from.
     const peer = peers.add({ name: 'Studio', target: 'dev@my-box', autoAccept: false })
     peers.confirm({ requestId: peer.id, nodeId: 'node-b', publicKeyFingerprint: 'fp-b' })

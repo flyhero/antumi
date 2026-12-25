@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { InterfaceLanguage, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
+import { InterfaceLanguage, PluginBrowserSite, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
 import type { PluginProcess } from './plugin-process'
 import type { SourceProvider } from './source-provider'
 
@@ -18,7 +18,16 @@ export const DevStored = z.object({ dev: z.literal(true), manifest: PluginManife
 // language: the interface language a client last used (see PluginRegistry.rememberLocale); locale:
 // its Chinese or English, all a core before language reads. Either being one this version does not
 // know costs only that, not the whole file.
-export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), allOff: z.boolean().optional(), locale: UiLocale.optional().catch(undefined), language: InterfaceLanguage.optional().catch(undefined) })
+export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()),
+  // Where an uninstalled plugin whose sources keep their sign-in came from, by its id: only a package
+  // from there is given it again (PluginRegistry.partFromLast).
+  departed: z.record(z.string(), Installed.shape.origin).optional(),
+  // The sites an uninstalled plugin could be signed in to in the built-in browser, by its id.
+  departedSites: z.record(z.string(), z.array(PluginBrowserSite)).optional(),
+  // By plugin id, once one from elsewhere took the id: what sets its browser sessions apart from
+  // those of the plugins before it (PluginRegistry.browserNamespace).
+  browserSessions: z.record(z.string(), z.string()).optional(),
+  allOff: z.boolean().optional(), locale: UiLocale.optional().catch(undefined), language: InterfaceLanguage.optional().catch(undefined) })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 // icon: the logo the manifest's icon file names, read with it.
@@ -45,6 +54,7 @@ export function described(manifest: PluginManifest, image?: PluginIconImage) {
 
 // added: over the version of it installed now (current), which installing or switching would replace.
 export function inspection({ manifest, icon }: { manifest: PluginManifest; icon?: PluginIconImage }, current: Installed | undefined): PluginInspection {
-  const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
-  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}) }
+  const installed = current && !current.dev ? current.manifest : null
+  const added = pluginAccessAdded(installed ?? { id: manifest.id, contributes: {} }, manifest)
+  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(manifest.contributes.fileViewers?.length ? { fileViewers: manifest.contributes.fileViewers } : {}), ...(added && installed ? { added } : {}), ...(added?.mcpServers && !installed ? { mcpServers: added.mcpServers } : {}) }
 }

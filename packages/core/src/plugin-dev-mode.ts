@@ -1,7 +1,9 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import type { PluginInfo, PluginInspection } from '@antumi/protocol'
+import type { PluginInfo, PluginInspection, PluginKeptDataChoice } from '@antumi/protocol'
+import type { PluginData } from './plugin-data'
+import type { PluginInstaller } from './plugin-installer'
 import { readManifest, readPluginPackage } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
 import type { PluginRegistry } from './plugin-registry'
@@ -24,8 +26,9 @@ const watchDirectory: DevWatch = (directory, onChange, onError) => {
 }
 
 export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'requireOn' | 'isOn' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
-// info: the plugin as clients list it, once a change is done.
-export type PluginDevModeOptions = { antumiVersion: string; info: (id: string) => PluginInfo; watch?: DevWatch; debounceMs?: number }
+// info: the plugin as clients list it, once a change is done. foreignData and data: what another
+// plugin of the id left, as for any install.
+export type PluginDevModeOptions = { antumiVersion: string; info: (id: string) => PluginInfo; foreignData: PluginInstaller['foreignData']; data?: Pick<PluginData, 'remove'>; watch?: DevWatch; debounceMs?: number }
 
 // Plugins loaded in place from a directory an author is working in, behind core's developer switch:
 // registering one, and reloading it when its files change or when asked.
@@ -35,12 +38,16 @@ export class PluginDevMode {
   private readonly timers = new Map<string, NodeJS.Timeout>()
   private readonly antumiVersion: string
   private readonly info: (id: string) => PluginInfo
+  private readonly foreignData: PluginDevModeOptions['foreignData']
+  private readonly data?: PluginDevModeOptions['data']
   private readonly watchDev: DevWatch
   private readonly debounceMs: number
 
   constructor(private readonly registry: DevRegistry, options: PluginDevModeOptions) {
     this.antumiVersion = options.antumiVersion
     this.info = options.info
+    this.foreignData = options.foreignData
+    this.data = options.data
     this.watchDev = options.watch ?? watchDirectory
     this.debounceMs = options.debounceMs ?? DEV_DEBOUNCE_MS
   }
@@ -71,7 +78,7 @@ export class PluginDevMode {
 
   // Registers a directory to run from where it is. A bundler's output changes in place, so the
   // version need not: the plugin reloads on change (watchDirectory) or on reload.
-  async install(directory: string): Promise<PluginInfo> {
+  async install(directory: string, keptData?: PluginKeptDataChoice): Promise<PluginInfo> {
     this.requireOn()
     return this.registry.serialize(async () => {
       const where = await this.directory(directory)
@@ -80,8 +87,11 @@ export class PluginDevMode {
       if (current && !current.dev) throw new Error(`已安装了插件 ${manifest.id}，请先卸载它再加载开发中的版本`)
       if (current && current.origin.kind === 'local' && current.origin.path !== where) throw new Error(`插件 ${manifest.id} 已从 ${current.origin.path} 加载，请先移除它`)
       if (!current && this.registry.plugins.filter((entry) => entry.dev).length >= MAX_DEV_PLUGINS) throw new Error(`最多同时加载 ${MAX_DEV_PLUGINS} 个开发中的插件`)
+      const origin: Installed['origin'] = { kind: 'local', path: where }
+      const foreignData = await this.foreignData(manifest.id, origin, keptData)
       const candidate = await this.registry.prepare(where)
-      const record: Installed = { manifest: candidate.manifest, enabled: true, versions: [], origin: { kind: 'local', path: where }, dev: true }
+      const record: Installed = { manifest: candidate.manifest, enabled: true, versions: [], origin, dev: true }
+      if (foreignData && keptData === 'delete') await this.data?.remove(manifest.id)
       await this.registry.activate(record, candidate)
       return this.info(manifest.id)
     })

@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, RpcRequest, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { keepChatDelivery, restoredChatDeliveries, useChatDeliveries } from './chat-deliveries'
 import { sendChatDelivery, synchronizeChatDelivery } from './chat-delivery-send'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
+import { testCore } from './test-host'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const ref = '22222222-2222-4222-8222-222222222222'
@@ -14,13 +15,15 @@ function connect() {
   const client = createRpcClient((frame) => requests.push(RpcRequest.parse(JSON.parse(frame))))
   const rpc: RpcConnection = { ...client, features: ['deferred-conversation-start', 'chat-references', 'chat-options'], close() {}, closed: Promise.resolve() }
   const reply = () => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: requests.at(-1)?.id, result: { ok: true } }))
-  useCore.setState({ rpc, conversations: { [id]: conversation }, error: null })
+  testCore.setState({ rpc, conversations: { [id]: conversation } })
+  useWindow.setState({ error: null })
   return { rpc, requests, reply }
 }
 
 beforeEach(() => {
   useChatDeliveries.setState({}, true)
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   keepChatDelivery(id, { ref, text: '> 引用\n\n修复', images: [], references: [], stageId: 'pending', at: 1 })
 })
 
@@ -65,7 +68,7 @@ describe('sending a chat delivery', () => {
 
   it('keeps preparation failures on the bubble without issuing a send', async () => {
     const { requests } = connect()
-    useCore.setState({ error: '启动失败' })
+    useWindow.setState({ error: '启动失败' })
     await sendChatDelivery(id, ref, async () => false)
     expect(requests).toHaveLength(0)
     expect(useChatDeliveries.getState()[id]?.[0]).toMatchObject({ phase: 'failed', error: '启动失败', text: '> 引用\n\n修复' })
@@ -73,7 +76,7 @@ describe('sending a chat delivery', () => {
 
   it('queues a retry when another turn has started in the meantime', async () => {
     const { requests, reply } = connect()
-    useCore.setState({ conversations: { [id]: { ...conversation, chat: { turn: 'running' } } } })
+    testCore.setState({ conversations: { [id]: { ...conversation, chat: { turn: 'running' } } } })
     const delivery = sendChatDelivery(id, ref, async () => true)
     await settle()
     expect(requests[0]).toMatchObject({ params: { ref, queue: true } })
@@ -90,7 +93,7 @@ describe('sending a chat delivery', () => {
 
   it('does not risk resending a retained message through a core without reference support', async () => {
     const { rpc, requests } = connect()
-    useCore.setState({ rpc: { ...rpc, features: [] } })
+    testCore.setState({ rpc: { ...rpc, features: [] } })
     await sendChatDelivery(id, ref, async () => true)
     expect(requests).toHaveLength(0)
     expect(useChatDeliveries.getState()[id]?.[0]).toMatchObject({ phase: 'failed', error: '当前后台版本不支持安全重试，请更新后台' })
@@ -122,7 +125,7 @@ it.each([
   })
   const rpc: RpcConnection = { ...client, features: ['deferred-conversation-start', ...(active ? ['chat-send-attempt' as const] : [])], close() {}, closed: Promise.resolve() }
   const prepare = vi.fn(async () => true)
-  useCore.setState({ rpc })
+  testCore.setState({ rpc, conversations: { [id]: conversation } })
   useChatDeliveries.setState({}, true)
   keepChatDelivery(id, { ref, text, stageId: oldStage, at: 1, images: [] })
   await sendChatDelivery(id, ref, prepare)

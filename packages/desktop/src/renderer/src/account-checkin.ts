@@ -1,4 +1,5 @@
 import { agentDescriptor, type AccountCheckin, type AccountCheckinClaim, type AgentKind } from '@antumi/protocol'
+import { HERE, type HostPlace } from './host-place'
 import { getLocale, t } from './i18n'
 
 export function todayIn(timezone: string, at: number): string {
@@ -23,19 +24,19 @@ const withSignIn = (agent: AgentKind | undefined): boolean => Boolean(agent && (
 
 // Why this computer cannot claim an open day: none of the device ids the service takes, said as its agent says it, or one already
 // used today on another account.
-function blockedText(blocked: NonNullable<AccountCheckin['blocked']>, agent: AgentKind | undefined): string {
-  if (blocked === 'device-used') return t('AgentAccounts.checkinDeviceUsed')
-  return (agent && agentDescriptor(agent, getLocale()).accountCheckin?.deviceMissing) || t('AgentAccounts.checkinDeviceMissing')
+function blockedText(blocked: NonNullable<AccountCheckin['blocked']>, agent: AgentKind | undefined, at: HostPlace): string {
+  if (blocked === 'device-used') return t('AgentAccounts.checkinDeviceUsed', at)
+  return (agent && agentDescriptor(agent, getLocale()).accountCheckin?.deviceMissing) || t('AgentAccounts.checkinDeviceMissing', at)
 }
 
-export function checkinStatusText(status: AccountCheckin | null | undefined, now: number, agent?: AgentKind): string {
+export function checkinStatusText(status: AccountCheckin | null | undefined, now: number, agent?: AgentKind, at = HERE): string {
   if (!status || checkinDayChanged(status, now)) return t('AgentAccounts.checkinReading')
   switch (status.state) {
     case 'checked-in':
       return status.streakDays === null
         ? t('AgentAccounts.checkinCheckedIn')
         : `${t('AgentAccounts.checkinCheckedIn')} · ${t('AgentAccounts.checkinStreak', { value1: status.streakDays })}`
-    case 'available': return status.blocked ? `${t('AgentAccounts.checkinAvailable')} · ${blockedText(status.blocked, agent)}` : t('AgentAccounts.checkinAvailable')
+    case 'available': return status.blocked ? `${t('AgentAccounts.checkinAvailable')} · ${blockedText(status.blocked, agent, at)}` : t('AgentAccounts.checkinAvailable')
     case 'not-eligible': return t('AgentAccounts.checkinNotEligible')
     case 'ended': return (agent && agentDescriptor(agent, getLocale()).nativeCheckin?.ended) || t('AgentAccounts.checkinEnded')
     case 'unsupported':
@@ -54,7 +55,7 @@ export function canRetryCheckin(status: AccountCheckin | null | undefined, now: 
   return (status === null || status?.state === 'error') && !checkinDayChanged(status, now)
 }
 
-export function checkinOutcomeText(result: AccountCheckinClaim | null, agent?: AgentKind): string {
+export function checkinOutcomeText(result: AccountCheckinClaim | null, agent?: AgentKind, at = HERE): string {
   if (!result) return t('AgentAccounts.checkinClaimFailed')
   switch (result.outcome) {
     case 'claimed':
@@ -63,7 +64,7 @@ export function checkinOutcomeText(result: AccountCheckinClaim | null, agent?: A
     case 'not-eligible': return t('AgentAccounts.checkinNotEligible')
     case 'event-ended': return t('AgentAccounts.checkinEnded')
     case 'device-missing':
-    case 'device-used': return blockedText(result.outcome, agent)
+    case 'device-used': return blockedText(result.outcome, agent, at)
     case 'failed': return withErrorCodes(t(result.status.error !== 'auth-expired' ? 'AgentAccounts.checkinClaimFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInClaimExpired' : 'AgentAccounts.checkinClaimExpired'), result.status)
   }
 }

@@ -1,7 +1,7 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { CountBadge, countChange } from './CountBadge'
+import { renderToStaticMarkup } from '../test-host'
 
 describe('count badge', () => {
   it('shows a count still on first render, and nothing at zero', () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { canDelegate, callerReadOnly, handedOutMode, type DelegationMode, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadCallState, squadMemberOwnMode, squadTeamModes, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
+import { canDelegate, callerReadOnly, handedOutMode, type DelegationMode, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadCallState, squadMemberOwnMode, squadTeamModes, workingMode, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
 import type { AgentProfileService } from './agent-profile-service'
 import { requirePickedMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
@@ -16,7 +16,7 @@ type Member = Squad['members'][number]
 // Leave to bypass goes with a team in the mode that allows everything, or one with a developer the
 // user set to it.
 const bypassing = (squad: Squad, mode: ChatPermissionMode) => mode === 'bypass'
-  || squad.members.some((member) => member.id !== squad.leaderId && member.capability === 'develop' && squadMemberOwnMode(member) === 'bypass')
+  || squad.members.some((member) => member.id !== squad.leaderId && member.capability === 'develop' && workingMode(squadMemberOwnMode(member) ?? '') === 'bypass')
 type Options = {
   changed(call: SquadCall): void
   quota(member: Member): DelegationQuota

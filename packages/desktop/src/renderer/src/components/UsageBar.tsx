@@ -29,10 +29,14 @@ import {
   type UsageForecast,
   type UsageWindow
 } from '@antumi/protocol'
-import { activateAccount, openUsageCard, refreshUsage, setSettingsOpen, spendResetCredit, useCore } from '../core-store'
+import { activateAccount, refreshUsage, spendResetCredit, useCore, useHostKey } from '../core-store'
+import { usageCardOpened, useWindow } from '../window-store'
+import { openHostSettings } from '../front-host'
 import { accountName, accountsOf } from '../agent-accounts'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
+import { useHostPlace } from '../host-place'
+import { useHostPreferences } from '../host-preferences'
 import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, lighterWorkStep, paceText, spacedText } from '../quota-advice-text'
 import { clearsText, elapsedPercent, formatClock, formatDuration, globalResetText, percentText, resetText, shownPercent, SPEND_OUTCOME_TEXT, spendNote, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
@@ -289,6 +293,8 @@ export function UsageWindowRow({ window, now, display, showPace, forecast, advic
 // The agent's accounts, each with the window that would stop it first: picking one makes it the
 // account the agent's next process starts on.
 function AccountList({ accounts, active, now }: { accounts: readonly AgentAccount[]; active: string; now: number }) {
+  const host = useHostKey()
+  const at = useHostPlace()
   const readings = useCore((s) => s.accountUsage)
   const display = usePreferences((s) => s.usageDisplay)
   return (
@@ -312,11 +318,11 @@ function AccountList({ accounts, active, now }: { accounts: readonly AgentAccoun
               aria-checked={chosen}
               className="usage-card-account"
               disabled={!account.signedIn}
-              title={chosen ? undefined : t('AgentAccounts.switchTo', { value1: accountName(account) })}
-              onClick={() => { if (!chosen) void activateAccount(account.agent, account.id) }}
+              title={chosen ? undefined : t('AgentAccounts.switchTo', { value1: accountName(account, at) })}
+              onClick={() => { if (!chosen) void activateAccount(host, account.agent, account.id) }}
             >
               <span className="usage-card-account-check" aria-hidden="true">{chosen && <CheckIcon />}</span>
-              <span className="usage-card-account-name">{accountName(account)}</span>
+              <span className="usage-card-account-name">{accountName(account, at)}</span>
               {!account.signedIn ? <span className="usage-card-account-value">{t(authState === 'checking' ? 'InstalledAgentsSettings.signInChecking' : authState === 'failed' ? 'InstalledAgentsSettings.signInCheckFailed' : 'InstalledAgentsSettings.notSignedIn')}</span> : tightest ? (
                 <>
                   <span className="usage-meter" data-level={usageLevel(tightest.usedPercent)} aria-hidden="true">
@@ -332,7 +338,7 @@ function AccountList({ accounts, active, now }: { accounts: readonly AgentAccoun
           )
         })}
       </div>
-      <button type="button" className="link-button usage-card-accounts-manage" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}</button>
+      <button type="button" className="link-button usage-card-accounts-manage" onClick={() => openHostSettings(host, 'accounts')}>{t('AgentAccounts.manage')}</button>
     </div>
   )
 }
@@ -414,12 +420,13 @@ function useUsageCard(holding: boolean, focusCard = false) {
 }
 
 function useRefreshing(): [boolean, () => void] {
+  const host = useHostKey()
   const [refreshing, setRefreshing] = useState(false)
   const refresh = async () => {
     if (refreshing) return
     setRefreshing(true)
     try {
-      await refreshUsage()
+      await refreshUsage(host)
     } finally {
       setRefreshing(false)
     }
@@ -580,14 +587,16 @@ function SegmentWindows({ windows }: { windows: readonly UsageWindow[] }) {
 }
 
 function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
+  const host = useHostKey()
   const adviceOn = usePreferences((s) => s.quotaAdvice)
   const allUsage = useCore((s) => s.usage)
   const installed = useInstalledAgents()
-  const requested = useCore((s) => s.usageCardAgent === usage.agent)
+  const requested = useWindow((s) => s.usageCardAgent?.host === host && s.usageCardAgent.agent === usage.agent)
   const allAccounts = useCore((s) => s.accounts)
   const accounts = accountsOf(allAccounts, usage.agent)
   const shownAccount = accounts.length > 1 ? accounts.find((account) => account.id === usageAccount(usage)) : undefined
-  const accountLabel = shownAccount ? accountName(shownAccount) : null
+  const at = useHostPlace()
+  const accountLabel = shownAccount ? accountName(shownAccount, at) : null
   const advice = adviceOn ? agentAdvice(usage, now) : []
   const usages = AGENT_KINDS.map((agent) => allUsage?.[agent]).filter((entry) => entry !== undefined)
   const alternative = advice.length > 0 ? alternativeAgent(usage.agent, usages, installed, now) : null
@@ -605,7 +614,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
   const spend = async (requestId: string, creditId?: string) => {
     setSpending({ phase: 'pending', creditId, requestId })
     try {
-      setSpending({ phase: 'done', outcome: await spendResetCredit(usage.agent, requestId, creditId, usageAccount(usage)) })
+      setSpending({ phase: 'done', outcome: await spendResetCredit(host, usage.agent, requestId, creditId, usageAccount(usage)) })
     } catch (error) {
       setSpending({ phase: 'failed', creditId, requestId, error: error instanceof Error ? error.message : String(error) })
     }
@@ -618,7 +627,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
   useEffect(() => {
     if (!requested) return
     open()
-    openUsageCard(null)
+    usageCardOpened()
   }, [requested, open])
   return (
     <>
@@ -716,12 +725,12 @@ export function UsageBar() {
   const usage = useCore((s) => s.usage)
   const providers = useCore((s) => s.modelProviders)
   const visible = usePreferences((s) => s.showUsage)
-  const hidden = usePreferences((s) => s.hiddenUsageAgents)
-  const disabled = usePreferences((s) => s.disabledAgents)
-  const hiddenProviders = usePreferences((s) => s.hiddenUsageProviders)
+  const hidden = useHostPreferences((s) => s.hiddenUsageAgents)
+  const disabled = useHostPreferences((s) => s.disabledAgents)
+  const hiddenProviders = useHostPreferences((s) => s.hiddenUsageProviders)
   const readings = usePluginQuotas((s) => s.quotas)
   const plugins = useCore((s) => s.plugins)
-  const hiddenQuotas = usePreferences((s) => s.hiddenUsagePluginQuotas)
+  const hiddenQuotas = useHostPreferences((s) => s.hiddenUsagePluginQuotas)
   const now = useNow(60_000)
 
   if (!visible) {

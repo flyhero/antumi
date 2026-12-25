@@ -21,6 +21,8 @@ export interface FileReference {
   path: string
   relative: string | null
   uploaded: UploadedFile | null
+  // Text core put after the user's for a plugin (added context, what a memory store remembers).
+  added: boolean
 }
 
 // The file references of a message; others (folders, agents, teams) are not the phone's to draw.
@@ -34,10 +36,13 @@ export function parseFileReferences(value: JsonValue | undefined): FileReference
     const end = numberOf(record['end'], -1)
     if (path === null || start < 0 || end <= start) continue
     const uploaded = recordOrNull(target['uploaded'])
+    const pasted = recordOrNull(target['pasted'])
+    const origin = pasted === null ? null : recordOrNull(pasted['origin'])
     const name = uploaded === null ? null : textOrNull(uploaded['name'])
     out.push({
       start: start, end: end, path: path, relative: textOrNull(target['relative']),
-      uploaded: uploaded === null || name === null ? null : { path: path, name: name, size: numberOf(uploaded['size'], 0) }
+      uploaded: uploaded === null || name === null ? null : { path: path, name: name, size: numberOf(uploaded['size'], 0) },
+      added: origin !== null && origin['context'] === true
     })
   }
   return out
@@ -55,7 +60,8 @@ export function parseCachedFileReferences(value: JsonValue | undefined): FileRef
     const name = uploaded === null ? null : textOrNull(uploaded['name'])
     out.push({
       start: start, end: end, path: path, relative: textOrNull(record['relative']),
-      uploaded: uploaded === null || name === null ? null : { path: path, name: name, size: numberOf(uploaded['size'], 0) }
+      uploaded: uploaded === null || name === null ? null : { path: path, name: name, size: numberOf(uploaded['size'], 0) },
+      added: record['added'] === true
     })
   }
   return out
@@ -76,9 +82,10 @@ export function uploadedFiles(references: FileReference[]): UploadedFile[] {
   return out
 }
 
-// The text as the user wrote it, without the paths core needs to give its agent the files.
+// The text as the user wrote it, without the paths core needs to give its agent the files, nor what
+// plugins added after it.
 export function textWithoutUploadedFiles(text: string, references: FileReference[]): string {
-  const ranges = references.filter((reference: FileReference) => reference.uploaded !== null && reference.start >= 0 && reference.end <= text.length && reference.start < reference.end)
+  const ranges = references.filter((reference: FileReference) => (reference.uploaded !== null || reference.added) && reference.start >= 0 && reference.end <= text.length && reference.start < reference.end)
     .sort((a: FileReference, b: FileReference) => b.start - a.start)
   let shown = text
   for (const range of ranges) {
@@ -103,7 +110,7 @@ export function appendUploadedFiles(text: string, files: UploadedFile[], agent: 
     if (composed.length > 0) composed += '\n\n'
     const start = composed.length
     composed += pathText(file.path, null, false, agent)
-    references.push({ start: start, end: composed.length, path: file.path, relative: null, uploaded: { path: file.path, name: file.name, size: file.size } })
+    references.push({ start: start, end: composed.length, path: file.path, relative: null, uploaded: { path: file.path, name: file.name, size: file.size }, added: false })
   }
   return { text: composed, references: references }
 }

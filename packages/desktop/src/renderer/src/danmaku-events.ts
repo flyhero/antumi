@@ -6,7 +6,7 @@ import {
 import { doingText, memberProgress } from './squad-progress'
 import { agentLabel } from './labels'
 import type { DanmakuScope } from './danmaku-preferences'
-import type { Section } from './core-store'
+import type { Section } from './window-store'
 
 export type DanmakuJumpTarget =
   | { kind: 'task'; id: string }

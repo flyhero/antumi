@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, RpcRequest, type ChatCatalog, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { ensureHelper, handToHelper, helperDraftKey, helperModel, helperWaiting, toggleHelper, withHelperTab } from './helper-conversations'
-import { useCore } from './core-store'
-import { usePreferences } from './preferences'
+import { useWindow } from './window-store'
 import type { StateCreator } from 'zustand'
 import { readQuotes, setQuotes } from './chat-quotes'
+import { testCore, TEST_HOST } from './test-host'
+import { useHostPreferences } from './host-preferences'
 
 vi.mock('zustand', async (importOriginal) => {
   const zustand = await importOriginal<typeof import('zustand')>()
@@ -28,15 +29,16 @@ function connection(features = ['conversation-helper']) {
   const sent: Array<ReturnType<typeof RpcRequest.parse>> = []
   const client = createRpcClient((frame) => sent.push(RpcRequest.parse(JSON.parse(frame))))
   const rpc: RpcConnection = { ...client, features, close() {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
   return { rpc, sent, reply: (index: number, result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[index]?.id, result })) }
 }
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState({ ...testCore.getInitialState(), conversations: { [parent.id]: parent } }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   setQuotes(helper.id, [])
   setQuotes(helperDraftKey(parent.id), [])
-  usePreferences.setState({ quickModels: {} })
+  useHostPreferences.of(TEST_HOST).setState({ quickModels: {} })
   vi.stubGlobal('requestAnimationFrame', vi.fn())
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -44,7 +46,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('helper conversations', () => {
   it('matches a legacy 1M provider small model to the catalog spelling', () => {
     const providerId = 'relay'
-    useCore.setState({ modelProviders: [{
+    testCore.setState({ modelProviders: [{
       id: providerId, name: 'Relay', preset: 'custom', anthropic: null, openai: null, models: [],
       defaultModel: 'sonnet', smallModel: 'claude-haiku-5-5[1M]', agents: ['claude'],
       hasKey: true, revision: 1, createdAt: 0, updatedAt: 0
@@ -55,7 +57,7 @@ describe('helper conversations', () => {
   })
 
   it.each(['haiku', 'sonnet'])('creates a deferred ask conversation with the quick model %s', async (model) => {
-    usePreferences.setState({ quickModels: model === 'sonnet' ? { claude: 'sonnet' } : {} })
+    useHostPreferences.of(TEST_HOST).setState({ quickModels: model === 'sonnet' ? { claude: 'sonnet' } : {} })
     const { sent, reply } = connection()
     const creating = ensureHelper(parent)
     expect(sent[0]).toMatchObject({ method: 'conversations.helper', params: { id: parent.id } })
@@ -91,27 +93,28 @@ describe('helper conversations', () => {
     const { sent } = connection()
     handToHelper(parent, '/worktree/test.txt', 'conversation')
     expect(sent).toHaveLength(0)
-    expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'helper' })
+    expect(useWindow.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'helper' })
     expect(readQuotes(helperDraftKey(parent.id)).map((quote) => quote.text)).toEqual(['/worktree/test.txt'])
   })
 
   it('puts a selection in the helper there is, in the task inspector', () => {
     const { sent } = connection()
-    useCore.setState({ conversations: { [helper.id]: helper } })
+    testCore.setState({ conversations: { [parent.id]: parent, [helper.id]: helper } })
     handToHelper({ ...parent, taskId: 'task' }, 'selected', 'task')
     expect(sent).toHaveLength(0)
-    expect(useCore.getState()).toMatchObject({ inspectorOpen: true, taskInspectorTab: 'helper', view: 'chat' })
+    expect(useWindow.getState()).toMatchObject({ inspectorOpen: true, taskInspectorTab: 'helper', view: 'chat' })
     expect(readQuotes(helper.id).map((quote) => quote.text)).toEqual(['selected'])
   })
 
   it('toggles the helper of the conversation in front', () => {
     connection()
-    useCore.setState({ section: 'conversations', selectedConversationId: parent.id, conversations: { [parent.id]: parent } })
+    testCore.setState({ conversations: { [parent.id]: parent } })
+    useWindow.setState({ section: 'conversations', selectedConversationId: parent.id })
     expect(toggleHelper()).toBe(true)
-    expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'helper' })
+    expect(useWindow.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'helper' })
     expect(toggleHelper()).toBe(true)
-    expect(useCore.getState().conversationInspectorOpen).toBe(false)
-    useCore.setState({ selectedConversationId: null })
+    expect(useWindow.getState().conversationInspectorOpen).toBe(false)
+    useWindow.setState({ selectedConversationId: null })
     expect(toggleHelper()).toBe(false)
   })
 
@@ -151,7 +154,7 @@ describe('helper conversations', () => {
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: waiting } }))
     reply(0, helper)
     await opening
-    expect(helperWaiting(useCore.getState().conversations, parent.id)).toBe(true)
+    expect(helperWaiting(testCore.getState().conversations, parent.id)).toBe(true)
   })
 
   it('ignores unavailable features, blank selections and invalid parents', async () => {

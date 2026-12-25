@@ -1052,6 +1052,17 @@ export function ImageIcon() {
 // A plug: an MCP server plugged into the agents.
 // A puzzle piece, for what plugins add: Lucide's "puzzle" (ISC), drawn on its own 24 grid with the
 // stroke scaled to match the 20-grid icons here.
+export function ShopIcon() {
+  return (
+    <svg {...solarStroked}>
+      <path d="M21 22H3" />
+      <path d="M19 22V15" />
+      <path d="M5 22V15" />
+      <path d="M7.47214 2H16.5278C17.7306 2 18.332 2 18.8153 2.2987C19.2986 2.5974 19.5676 3.13531 20.1055 4.21114L21.5091 7.75929C21.8334 8.57905 22.1171 9.54525 21.5712 10.2375C21.205 10.7019 20.6373 11 19.9999 11C18.8953 11 17.9999 10.1046 17.9999 9C17.9999 10.1046 17.1045 11 15.9999 11C14.8953 11 13.9999 10.1046 13.9999 9C13.9999 10.1046 13.1045 11 11.9999 11C10.8953 11 9.99991 10.1046 9.99991 9C9.99991 10.1046 9.10448 11 7.99991 11C6.89534 11 5.99991 10.1046 5.99991 9C5.99991 10.1046 5.10448 11 3.99991 11C3.36257 11 2.79489 10.7019 2.42867 10.2375C1.88279 9.54525 2.16652 8.57905 2.49081 7.75929L3.89443 4.21114C4.43234 3.13531 4.7013 2.5974 5.18461 2.2987C5.66791 2 6.26932 2 7.47214 2Z" />
+    </svg>
+  )
+}
+
 export function PuzzleIcon() {
   return (
     <svg {...stroked} viewBox="0 0 24 24" strokeWidth={1.9}>
@@ -1576,6 +1587,56 @@ export function BrainIcon() {
       <path d="M11.7509 18.741C11.7509 19.1375 11.5995 22.0306 7.99889 21.9998C3.49813 21.9614 0.122706 16.1828 2.5739 12.1378C1.82374 10.7123 1.1512 7.46073 4.46233 5.85814C4.42387 3.65296 6.71718 2.04115 8.74963 2.00088C10.1826 1.97248 11.7509 3.2091 11.7509 4.60204V18.741Z" />
       <path d="M11.7511 18.741C11.7511 19.1375 11.9025 22.0306 15.5031 21.9998C20.0038 21.9614 23.3792 16.1828 20.928 12.1378C21.6782 10.7123 22.3507 7.46073 19.0396 5.85814C19.0781 3.65296 16.7848 2.04115 14.7523 2.00088C13.3194 1.97248 11.7511 3.2091 11.7511 4.60204V18.741Z" />
       <path d="M9.34699 10.1999C7.98371 10.7054 6.53659 10.0275 6.11475 8.68582M8.45587 17.2585C7.0926 17.764 5.64547 17.0861 5.22363 15.7444M14.1554 10.1999C15.5186 10.7054 16.9658 10.0275 17.3876 8.68582M15.0465 17.2585C16.4097 17.764 17.8569 17.0861 18.2787 15.7444" />
+    </svg>
+  )
+}
+
+export function EmulatorIcon() {
+  return (
+    <svg {...stroked}>
+      <rect x="5" y="2.5" width="10" height="15" rx="2" />
+      <path d="M8.5 7.5 12 10l-3.5 2.5z" />
+    </svg>
+  )
+}
+
+// A phone's own keys, as its toolbar has them.
+export function HomeKeyIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="10" cy="10" r="6" />
+    </svg>
+  )
+}
+
+export function RecentsKeyIcon() {
+  return (
+    <svg {...stroked}>
+      <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
+    </svg>
+  )
+}
+
+export function VolumeUpIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M3 8v4h3l4 3.5v-11L6 8H3zM13 10h4M15 8v4" />
+    </svg>
+  )
+}
+
+export function VolumeDownIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M3 8v4h3l4 3.5v-11L6 8H3zM13 10h4" />
+    </svg>
+  )
+}
+
+export function PowerIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M10 3v7M6.3 5.3a6.2 6.2 0 1 0 7.4 0" />
     </svg>
   )
 }

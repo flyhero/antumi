@@ -1,7 +1,9 @@
 import { localized, t } from './i18n'
 import { isHelper } from '@antumi/protocol'
 import type { AgentKind, Conversation, Routine, ScheduledRun, SquadRun, Task } from '@antumi/protocol'
-import { actionableItems, type ActionableItem, type ActionableReason, type Snapshot } from './attention'
+import type { HostKey } from '../../shared/backend-location'
+import type { OfHost } from './host-scope'
+import { actionableItems, byUrgency, type ActionableItem, type ActionableReason, type Snapshot } from './attention'
 import { runOutcomeText } from './routines'
 import { openQueueRuns, scheduleState, scheduleTime, TARGET_LABEL } from './schedules'
 import { waitingOn } from './task-waiting'
@@ -31,11 +33,11 @@ export type OverviewInput = Snapshot & {
   includeTaskSummaries?: boolean
 }
 
-export type Overview = {
-  mine: OverviewRow[]
-  running: OverviewRow[]
-  next: { byTime: OverviewRow[]; byCondition: OverviewRow[]; later: OverviewRow[] }
-  unread: OverviewRow[]
+export type Overview<Row = OverviewRow> = {
+  mine: Row[]
+  running: Row[]
+  next: { byTime: Row[]; byCondition: Row[]; later: Row[] }
+  unread: Row[]
   counts: { mine: number; running: number; next: number; unread: number }
 }
 
@@ -304,6 +306,35 @@ export function overview(input: OverviewInput): Overview {
   }
 }
 
+// A row, and the host what it is about is on.
+export type HostRow = OverviewRow & { host: HostKey }
+
+// As within one host: what is held up by urgency, then what failed, the latest first.
+function byNeed(a: OverviewRow, b: OverviewRow): number {
+  const [first, second] = [a, b].map((row) => row.failed ? undefined : row.attention)
+  if (!first && !second) return chronological(b, a)
+  if (!first || !second) return first ? -1 : 1
+  return byUrgency(first, second) || chronological(a, b)
+}
+
+// Every host's as one, each part in the order it has for one host.
+export function mergeOverviews(each: readonly OfHost<Overview>[]): Overview<HostRow> {
+  const merged = (part: (from: Overview) => OverviewRow[], order: (a: OverviewRow, b: OverviewRow) => number): HostRow[] => {
+    const rows = each.flatMap(({ host, value }) => part(value).map((row) => ({ ...row, host })))
+    return each.length > 1 ? rows.sort(order) : rows
+  }
+  const count = (part: keyof Overview['counts']) => each.reduce((sum, { value }) => sum + value.counts[part], 0)
+  return {
+    mine: merged((from) => from.mine, byNeed), running: merged((from) => from.running, chronological),
+    next: {
+      byTime: merged((from) => from.next.byTime, chronological), byCondition: merged((from) => from.next.byCondition, chronological),
+      later: merged((from) => from.next.later, chronological)
+    },
+    unread: merged((from) => from.unread, chronological),
+    counts: { mine: count('mine'), running: count('running'), next: count('next'), unread: count('unread') }
+  }
+}
+
 // What waits on the user, by kind, for the overview's head: "3 等回复 · 1 待验收".
 export function waitBreakdown(rows: readonly OverviewRow[]): string {
   const counts: Record<string, number> = { [t('overview.awaitingApproval')]: 0, [t('overview.awaitingAnswer')]: 0, [t('overview.awaitingReply')]: 0, [t('SquadWorkPanel.awaitingReview')]: 0, [t('overview.error')]: 0 }
@@ -318,8 +349,8 @@ export function waitBreakdown(rows: readonly OverviewRow[]): string {
 }
 
 // What comes due after today, a run of rows per day: 明天, then the date.
-export function laterByDay(rows: readonly OverviewRow[], now: number): { day: string; rows: OverviewRow[] }[] {
-  const days: { day: string; rows: OverviewRow[] }[] = []
+export function laterByDay<Row extends OverviewRow>(rows: readonly Row[], now: number): { day: string; rows: Row[] }[] {
+  const days: { day: string; rows: Row[] }[] = []
   const today = new Date(now).setHours(0, 0, 0, 0)
   for (const row of rows) {
     const date = new Date(row.at)

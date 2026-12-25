@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { acceptAgentMemory, type HeldMemory } from '../agent-memories'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { openAgentProfile } from './AgentProfiles'
 
@@ -9,6 +9,7 @@ import { openAgentProfile } from './AgentProfiles'
 // it: a button cannot hold another. What accepting does away with is said under the row before the
 // click, as the agent's own page says it and only where 接受 is; so is why core would not accept.
 export function ChatMemoryHeld({ held }: { held: HeldMemory }) {
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -17,7 +18,7 @@ export function ChatMemoryHeld({ held }: { held: HeldMemory }) {
     if (busy) return
     setBusy(true)
     setProblem(null)
-    const { problem: refused } = await acceptAgentMemory(rpc, held)
+    const { problem: refused } = await acceptAgentMemory(host, rpc, held)
     setBusy(false)
     setProblem(refused)
   }
@@ -26,7 +27,7 @@ export function ChatMemoryHeld({ held }: { held: HeldMemory }) {
   return <>
     <span className="chat-memory-actions">
       {waiting && <button type="button" className="link-button" data-memory-accept={held.id} disabled={busy} onClick={() => void accept()}>{t('AgentMemories.accept')}</button>}
-      <button type="button" className="link-button chat-memory-open" title={t('AgentMemories.callOpen')} onClick={() => openAgentProfile(held.profileId, 'memory')}>{t('memoryTools.openMemory')}</button>
+      <button type="button" className="link-button chat-memory-open" title={t('AgentMemories.callOpen')} onClick={() => openAgentProfile(host, held.profileId, 'memory')}>{t('memoryTools.openMemory')}</button>
     </span>
     {waiting && held.replaced && <p className="chat-memory-replaces" title={held.replaced.text}>{t('AgentMemories.replaces', { text: held.replaced.text })}</p>}
     {waiting && problem && <p className="chat-memory-problem" role="alert">{problem}</p>}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_KINDS, createRpcClient, RpcRequest, type Environment, type EnvironmentCheck, type RpcConnection } from '@antumi/protocol'
-import { useCore } from './core-store'
 import { agentsInOrder, detectedAgents, installedAgents, otherInstalledAgent, reorderAgents, startDisabledAgentsMirror } from './installed-agents'
-import { usePreferences } from './preferences'
+import { TEST_HOST, testCore } from './test-host'
+import { useHostPreferences } from './host-preferences'
 
 const check = (tool: EnvironmentCheck['tool'], status: EnvironmentCheck['status']): EnvironmentCheck => ({ tool, status, version: null, path: null, signedIn: null })
 const environment = (...checks: EnvironmentCheck[]): Environment => ({ checks, searchPath: [], checkedAt: 0 })
@@ -46,11 +46,11 @@ describe('agentsInOrder', () => {
 
 describe('reorderAgents', () => {
   it('keeps every agent the new order leaves out where it was', () => {
-    usePreferences.setState({ agentOrder: [] })
-    reorderAgents(['codex', 'claude'])
-    expect(usePreferences.getState().agentOrder.slice(0, 2)).toEqual(['codex', 'claude'])
-    expect(new Set(usePreferences.getState().agentOrder)).toEqual(new Set(AGENT_KINDS))
-    usePreferences.setState({ agentOrder: [] })
+    useHostPreferences.of(TEST_HOST).setState({ agentOrder: [] })
+    reorderAgents(TEST_HOST, ['codex', 'claude'])
+    expect(useHostPreferences.of(TEST_HOST).getState().agentOrder.slice(0, 2)).toEqual(['codex', 'claude'])
+    expect(new Set(useHostPreferences.of(TEST_HOST).getState().agentOrder)).toEqual(new Set(AGENT_KINDS))
+    useHostPreferences.of(TEST_HOST).setState({ agentOrder: [] })
   })
 })
 
@@ -73,19 +73,19 @@ describe('startDisabledAgentsMirror', () => {
     const sent: Array<ReturnType<typeof RpcRequest.parse>> = []
     const client = createRpcClient((frame) => sent.push(RpcRequest.parse(JSON.parse(frame))))
     const rpc: RpcConnection = { ...client, features: [], close() {}, closed: new Promise(() => {}) }
-    usePreferences.setState({ disabledAgents: ['codex'] })
-    useCore.setState({ rpc, chatSettings: null })
-    startDisabledAgentsMirror()
+    useHostPreferences.of(TEST_HOST).setState({ disabledAgents: ['codex'] })
+    testCore.setState({ rpc, chatSettings: null })
+    startDisabledAgentsMirror(TEST_HOST)
     // An older core keeps no such list.
-    useCore.setState({ chatSettings: { promptSuggestions: true } })
+    testCore.setState({ chatSettings: { promptSuggestions: true } })
     expect(sent).toEqual([])
-    useCore.setState({ chatSettings: { promptSuggestions: true, disabledAgents: [] } })
+    testCore.setState({ chatSettings: { promptSuggestions: true, disabledAgents: [] } })
     expect(sent.map((frame) => frame.params)).toEqual([{ disabledAgents: ['codex'] }])
-    useCore.setState({ chatSettings: { promptSuggestions: true, disabledAgents: [] } })
+    testCore.setState({ chatSettings: { promptSuggestions: true, disabledAgents: [] } })
     expect(sent).toHaveLength(1)
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { promptSuggestions: true, disabledAgents: ['codex'] } }))
-    await expect.poll(() => useCore.getState().chatSettings?.disabledAgents).toEqual(['codex'])
-    usePreferences.setState({ disabledAgents: [] })
+    await expect.poll(() => testCore.getState().chatSettings?.disabledAgents).toEqual(['codex'])
+    useHostPreferences.of(TEST_HOST).setState({ disabledAgents: [] })
     expect(sent.map((frame) => frame.params)).toEqual([{ disabledAgents: ['codex'] }, { disabledAgents: [] }])
   })
 })

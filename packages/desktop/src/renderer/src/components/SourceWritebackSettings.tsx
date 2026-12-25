@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { applicableWriteback, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, WRITEBACK_STAGES, type SourceWritebackConfig, type WritebackLane, type WritebackOptions, type WritebackPerson, type WritebackRuleHints, type WritebackStage, type WritebackType } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { t, translated } from '../i18n'
 import { ChatPicker } from './ChatPicker'
 import { rebaseWritebackDraft, type WritebackDraft } from '../source-writeback-draft'
@@ -81,6 +81,7 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
   provider: string; instance: string; config: SourceWritebackConfig | undefined; hints?: WritebackRuleHints | undefined; comments?: boolean | undefined
   lanes?: readonly WritebackLane[] | undefined; options?: WritebackOptions | undefined; types?: readonly LaneType[] | undefined
 }) {
+  const perform = usePerform()
   const id = useId()
   const supported = useCore((state) => state.rpc?.features.includes('source-writeback-per-type') ?? false)
   const questions = useCore((state) => state.rpc?.features.includes('source-tracker-questions') ?? false)

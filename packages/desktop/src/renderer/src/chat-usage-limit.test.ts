@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
-import type { Conversation } from '@antumi/protocol'
-import { ChatUsageLimitEntry, usageLimitOpen, usageLimitText, type UsageLimitItem } from './components/ChatUsageLimit'
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentAccounts, AgentUsage, Conversation } from '@antumi/protocol'
+import { ChatUsageLimitEntry, availableSwitchAccount, usageLimitOpen, usageLimitText, type UsageLimitItem } from './components/ChatUsageLimit'
+import { renderToStaticMarkup } from './test-host'
 
 const NOW = Date.parse('2026-10-09T07:30:00Z')
 const conversation: Conversation = {
@@ -21,10 +21,19 @@ const conversation: Conversation = {
 }
 const store = vi.hoisted(() => {
   const conversations: Record<string, Conversation> = {}
-  return { conversations, squadRuns: { 'run-1': { taskId: 'task-1' } }, schedules: [], usage: null, accounts: null, chatSettings: null }
+  return {
+    conversations,
+    squadRuns: { 'run-1': { taskId: 'task-1' } },
+    schedules: [],
+    usage: null,
+    accounts: null as AgentAccounts | null,
+    accountUsage: [] as AgentUsage[],
+    rpc: null as { features: string[] } | null,
+    chatSettings: null
+  }
 })
 vi.mock('./core-store', () => ({
-  perform: vi.fn(),
+  usePerform: () => vi.fn(),
   setSchedulesOpen: vi.fn(),
   useCore: (select: (state: typeof store) => unknown) => select(store),
   useUsageLimitSupported: () => true
@@ -108,4 +117,84 @@ it('shows the WorkBuddy rate limit and team entry without the old resume control
   } finally {
     store.conversations = {}
   }
+})
+
+it('offers one-click switching to another account with available quota on the limit card', () => {
+  const accounts: AgentAccounts = {
+    accounts: [
+      { agent: 'workbuddy', id: 'spent', label: '主号', email: null, plan: null, signedIn: true, createdAt: 1 },
+      { agent: 'workbuddy', id: 'spare', label: '备用号', email: null, plan: null, signedIn: true, createdAt: 2 },
+      { agent: 'workbuddy', id: 'unknown', label: '无数据', email: null, plan: null, signedIn: true, createdAt: 3 }
+    ],
+    active: { workbuddy: 'spent' },
+    autoSwitch: false
+  }
+  const accountUsage: AgentUsage[] = [
+    { agent: 'workbuddy', account: 'spent', status: 'ok', windows: [{ kind: 'monthly', model: null, usedPercent: 100, windowMinutes: 43_200, resetsAt: null }], plan: null, error: null, updatedAt: NOW - 1000, resetCredits: null },
+    { agent: 'workbuddy', account: 'spare', status: 'ok', windows: [{ kind: 'monthly', model: null, usedPercent: 25, windowMinutes: 43_200, resetsAt: null }], plan: null, error: null, updatedAt: NOW - 1000, resetCredits: null }
+  ]
+  const pinned: Conversation = { ...conversation, agent: 'workbuddy', chatOptions: { permissionMode: null, model: null, effort: null, account: 'spent' } }
+  expect(availableSwitchAccount(accounts, accountUsage, pinned, 'spent', NOW)?.id).toBe('spare')
+  expect(availableSwitchAccount(accounts, [accountUsage[0]!], pinned, 'spent', NOW)).toBeNull()
+  expect(availableSwitchAccount(accounts, accountUsage, { ...pinned, modelProvider: 'p1' }, 'spent', NOW)).toBeNull()
+
+  store.conversations = { [pinned.id]: pinned }
+  store.accounts = accounts
+  store.accountUsage = accountUsage
+  store.rpc = { features: ['agent-accounts', 'conversation-accounts'] }
+  try {
+    const html = renderToStaticMarkup(createElement(ChatUsageLimitEntry, { conversationId: pinned.id, item: item(), spentAccount: 'spent' }))
+    expect(html).toContain('切换到「备用号」继续')
+    expect(html).toContain('title="本月 25%"')
+    // Following the active account, the button moves every conversation that does, and says so.
+    store.conversations = { [pinned.id]: { ...pinned, chatOptions: { permissionMode: null, model: null, effort: null } } }
+    const following = renderToStaticMarkup(createElement(ChatUsageLimitEntry, { conversationId: pinned.id, item: item(), spentAccount: 'spent' }))
+    expect(following).toContain('其他跟随当前账号的会话也会改用这个账号')
+    expect(html).not.toContain('其他跟随当前账号的会话也会改用这个账号')
+    // Which account ran out is not known yet: nothing to switch from.
+    expect(renderToStaticMarkup(createElement(ChatUsageLimitEntry, { conversationId: pinned.id, item: item() }))).not.toContain('继续</button>')
+    store.conversations = { [pinned.id]: pinned }
+    const alreadySwitching = renderToStaticMarkup(createElement(ChatUsageLimitEntry, { conversationId: pinned.id, item: item({ switchedTo: 'spare', autoContinue: true }), spentAccount: 'spent' }))
+    expect(alreadySwitching).not.toContain('切换到「备用号」继续')
+  } finally {
+    store.conversations = {}
+    store.accounts = null
+    store.accountUsage = []
+    store.rpc = null
+  }
+})
+
+describe('availableSwitchAccount', () => {
+  const account = (id: string) => ({ agent: 'codex' as const, id, label: id, email: null, plan: null, signedIn: true, createdAt: 1 })
+  const reading = (id: string, usedPercent: number): AgentUsage => ({
+    agent: 'codex', account: id, status: 'ok', windows: [{ kind: 'weekly', model: null, usedPercent, windowMinutes: 10_080, resetsAt: NOW + 60_000 }],
+    plan: null, error: null, updatedAt: NOW - 1000, resetCredits: null
+  })
+  const wallet = (id: string, hasCredits: boolean): AgentUsage => ({ ...reading(id, 0), windows: [], wallet: { balance: hasCredits ? '5' : '0', hasCredits, unlimited: false } })
+  const on = (active: string): AgentAccounts => ({ accounts: ['a', 'b', 'c'].map(account), active: { codex: active }, autoSwitch: false })
+  const chat = (chosen: string | null = null): Conversation => ({ ...conversation, agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null, account: chosen } })
+
+  it('offers nothing once the conversation is on another account with quota', () => {
+    const readings = [reading('a', 100), reading('b', 5), reading('c', 70)]
+    expect(availableSwitchAccount(on('b'), readings, chat(), 'a', NOW)).toBeNull()
+    expect(availableSwitchAccount(on('a'), readings, chat('b'), 'a', NOW)).toBeNull()
+    // Not read yet is no reason to move it off again.
+    expect(availableSwitchAccount(on('b'), [reading('a', 100), reading('c', 70)], chat(), 'a', NOW)).toBeNull()
+  })
+
+  it('offers the third account where the one moved to is used up too, and never the one that ran out', () => {
+    expect(availableSwitchAccount(on('b'), [reading('a', 100), reading('b', 100), reading('c', 70)], chat(), 'a', NOW)?.id).toBe('c')
+    // The reading of the account that ran out may lag behind the limit it hit.
+    expect(availableSwitchAccount(on('b'), [reading('a', 90), reading('b', 100)], chat(), 'a', NOW)).toBeNull()
+  })
+
+  it('passes over an empty wallet, or an account without a reading, for one known to have credit', () => {
+    expect(availableSwitchAccount(on('a'), [reading('a', 100), wallet('b', false), wallet('c', true)], chat(), 'a', NOW)?.id).toBe('c')
+    expect(availableSwitchAccount(on('a'), [reading('a', 100), wallet('c', true)], chat(), 'a', NOW)?.id).toBe('c')
+    expect(availableSwitchAccount(on('a'), [reading('a', 100), wallet('b', false)], chat(), 'a', NOW)).toBeNull()
+  })
+
+  it('takes a conversation whose chosen account is gone as following the active one', () => {
+    expect(availableSwitchAccount(on('a'), [reading('a', 100), reading('b', 5)], chat('removed'), 'a', NOW)?.id).toBe('b')
+  })
 })

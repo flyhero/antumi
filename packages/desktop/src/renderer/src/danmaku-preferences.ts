@@ -38,6 +38,7 @@ export const DANMAKU_SIZE_SCALE: Record<DanmakuFixedSize, number> = {
   xl: 1.36
 }
 
+// How lines look and how often a model may write them: this computer's, over whatever hosts it shows.
 const DanmakuPreferencesShape = z.object({
   enabled: z.boolean().catch(false),
   paused: z.boolean().catch(false),
@@ -58,14 +59,24 @@ const DanmakuPreferencesShape = z.object({
   speed: z.number().int().min(60).max(170).catch(100),
   // Turning danmaku on spends nothing: a model writes lines only once the user picks it to.
   source: z.enum(DANMAKU_SOURCES).catch('local'),
-  hourlyAiLimit: z.number().int().min(MIN_DANMAKU_HOURLY_REQUESTS).max(MAX_DANMAKU_HOURLY_REQUESTS).catch(DEFAULT_DANMAKU_HOURLY_REQUESTS),
-  agent: AgentKind.nullable().catch(null),
-  providerId: ModelProviderId.nullable().catch(null),
-  model: z.string().max(200).catch('')
+  hourlyAiLimit: z.number().int().min(MIN_DANMAKU_HOURLY_REQUESTS).max(MAX_DANMAKU_HOURLY_REQUESTS).catch(DEFAULT_DANMAKU_HOURLY_REQUESTS)
 })
 
 export const DEFAULT_DANMAKU_PREFERENCES = DanmakuPreferencesShape.parse({})
 
 // Every field falls back on its own, and an unreadable outer object falls back to defaults.
-export const DanmakuPreferences = DanmakuPreferencesShape.catch(() => ({ ...DEFAULT_DANMAKU_PREFERENCES }))
-export type DanmakuPreferences = z.infer<typeof DanmakuPreferences>
+// Loose, so what the shape does not name is saved back as it was: the model an app from before hosts had
+// their own keeps in here and may still read (see HEIR in host-storage.ts).
+export const DanmakuPreferences = DanmakuPreferencesShape.loose().catch(() => ({ ...DEFAULT_DANMAKU_PREFERENCES }))
+export type DanmakuPreferences = z.infer<typeof DanmakuPreferencesShape>
+
+// The model that writes lines, as picked: a host's, since its agents and providers are what there is to
+// pick from (HostPreferences.danmakuModel).
+const DanmakuModelShape = z.object({
+  agent: AgentKind.nullable().catch(null),
+  providerId: ModelProviderId.nullable().catch(null),
+  model: z.string().max(200).catch('')
+})
+export const DEFAULT_DANMAKU_MODEL = DanmakuModelShape.parse({})
+export const DanmakuModel = DanmakuModelShape.catch(() => ({ ...DEFAULT_DANMAKU_MODEL }))
+export type DanmakuModel = z.infer<typeof DanmakuModel>

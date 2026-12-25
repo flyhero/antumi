@@ -8,8 +8,12 @@ import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
-import { openProjectCodingRules, perform, setAwakeMode, setChatSettings, setNodeActivityOpen, setSettingsOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useWorkbenchImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported } from '../core-store'
-import { MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
+import { keepsAwake, setAwakeMode, setChatSettings, setNodeActivityOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useWorkbenchImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useProjectWorktreeRootsSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported, useHostKey, usePerform } from '../core-store'
+import { setSettingsOpen, useWindow } from '../window-store'
+import { openHostSettings } from '../front-host'
+import { hostName } from '../host-links'
+import { MAX_PROJECT_NAME, setHostPreference, useHostPreferences } from '../host-preferences'
+import { setPreference, usePreferences, type Preferences } from '../preferences'
 import { renameProject } from '../project-names'
 import { ProjectColorPicker } from './ProjectColorPicker'
 import { ProjectIcon } from './ProjectIcon'
@@ -25,6 +29,7 @@ import { TitleNamingSettings } from './TitleNamingSettings'
 import { AutoArchiveSettings } from './AutoArchiveSettings'
 import { WorktreeCleanSettings } from './WorktreeCleanSettings'
 import { WorktreeRootSettings } from './WorktreeRootSettings'
+import { ProjectWorktreeRootDialog } from './ProjectWorktreeRootDialog'
 import { PullRequestSettings } from './PullRequestSettings'
 import { agentLabel, agoText } from '../labels'
 import { appVersion, canManageLoginItem, canNotify, canShowIsland, canShowPet, canShowRequestPopup, getLoginItem, setLoginItem } from '../desktop-bridge'
@@ -43,7 +48,7 @@ import {
   ContrastIcon,
   FolderIcon,
   GaugeIcon,
-  GlobeIcon,
+  EmulatorIcon, GlobeIcon,
   InboxIcon,
   MegaphoneIcon,
   ArrowUpIcon,
@@ -57,7 +62,7 @@ import {
   RobotIcon,
   PulseIcon,
   RulesIcon,
-  PhoneIcon, LaptopIcon, TuningIcon, MicIcon, PenLineIcon, NutIcon, CloseCircleIcon, DownloadIcon } from './icons'
+  PhoneIcon, LaptopIcon, TuningIcon, MicIcon, PenLineIcon, NutIcon, CloseCircleIcon, DownloadIcon, WorktreeIcon, TranslateIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { CodingRulesSettings } from './CodingRulesSettings'
 import { VoiceSettings } from './VoiceSettings'
@@ -76,18 +81,27 @@ import { AgentProxySettings } from './AgentProxySettings'
 import { GitInstallHint } from './GitInstallHint'
 import { checkStatusText } from '../environment-text'
 import { settingsSectionOf, sourceSearchTerms, SOURCES_SECTION } from '../source-settings-route'
-import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
+import { matches, matchesOwnOnly, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
 import { SourceSettingsList } from './SourceSettingsList'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { WebhookSettings } from './WebhookSettings'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
 import { PeerSettings, useFederatedSquadsSupported } from './PeerSettings'
+import { useDevicesSupported } from '../devices'
+import { DeviceSettings } from './DeviceSettings'
 import { BrowserNotificationsRow, useWebAccessSupported, WebAccessSettings } from './WebAccessSettings'
 import { canUseVoiceBridge } from '../voice/voice-bridge'
 import { StorageSettings, useAttachmentSweepSupported } from './StorageSettings'
 import { BackendLocationSettings } from './BackendLocationSettings'
-import { useBackendLocationShown } from '../backend-location-state'
+import { useBackendLocation, useBackendLocationShown } from '../backend-location-state'
+import { placesDescription } from '../backend-location-labels'
+import { useAnotherChosen, useChoosesHost } from '../host-choice'
+import { useHostPlace, type HostPlace } from '../host-place'
+import { ThisComputerMark } from './HostMark'
+import { ConfigurationHostMark, ConfigurationHostPicker } from './HostPicker'
+import { ChosenComputersRows, HostAway, useEditorOpen, useHostAway } from './HostAway'
+import { OnThisComputer, ThisComputersRows } from './ThisComputersRows'
 import { SupportSettings } from './SupportSettings'
 import { ProjectConfigDialog, projectConfigSummary } from './ProjectConfigDialog'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -97,6 +111,8 @@ import { PetSettings } from './PetSettings'
 import { AppearanceSettings } from './AppearanceSettings'
 import { KeyboardShortcutSettings } from './KeyboardShortcutSettings'
 import './settings-page.css'
+import { coreOf } from '../hosts'
+import type { HostKey } from '../../../shared/backend-location'
 
 function NativeNotificationRows() {
   const notifications = usePreferences((s) => s.notifications)
@@ -163,7 +179,6 @@ function StartupSettings() {
   return (
     <SettingsRow
       label={t('Startup.openAtLoginLabel')}
-      description={t('Startup.openAtLoginDescription')}
       control={(labelId) => (
         <Toggle labelId={labelId} checked={state?.enabled ?? false} disabled={!state?.supported} onChange={(next) => void toggle(next)} />
       )}
@@ -175,31 +190,36 @@ function GeneralSettings() {
   const language = usePreferences((s) => s.language)
   const pauseBackgroundAnimations = usePreferences((s) => s.pauseBackgroundAnimations)
   const closeBehavior = useCloseBehaviorSupported()
-  const storage = useAttachmentSweepSupported()
   return (
-    <>
-      <SettingsGroup>
-        <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
-          control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
-            options={languageOptions(OFFERED_LANGUAGES)} />} />
-        {canManageLoginItem() && <StartupSettings />}
-        {closeBehavior && <WindowTraySettings />}
-        <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
-          control={(labelId) => <Toggle labelId={labelId} checked={pauseBackgroundAnimations} onChange={(next) => setPreference('pauseBackgroundAnimations', next)} />} />
-      </SettingsGroup>
-      {storage && <StorageSettings />}
-    </>
+    <ThisComputersRows><SettingsGroup>
+      <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
+        control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
+          options={languageOptions(OFFERED_LANGUAGES)} />} />
+      {canManageLoginItem() && <StartupSettings />}
+      {closeBehavior && <WindowTraySettings />}
+      <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
+        control={(labelId) => <Toggle labelId={labelId} checked={pauseBackgroundAnimations} onChange={(next) => setPreference('pauseBackgroundAnimations', next)} />} />
+    </SettingsGroup></ThisComputersRows>
   )
+}
+
+function GeneralAndStorageSettings() {
+  const away = useHostAway() !== null
+  const storage = useAttachmentSweepSupported() || away
+  return <><GeneralSettings />{storage && <ChosenComputersRows><StorageSettings /></ChosenComputersRows>}</>
 }
 
 // The model one agent does small jobs with: its cheapest by default, which the first option names, or
 // one the user picked from its catalog.
 function QuickModelPicker({ agent }: { agent: AgentKind }) {
+  const at = useHostPlace()
+  const host = useHostKey()
+  const perform = usePerform()
   const [providerId, setProviderId] = useState<string | null>(null)
   const providers = servingProviders(useCore((state) => state.modelProviders), agent)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === providerId))
   const catalog = useProviderCatalog(agent, providerId)
-  const ownModel = usePreferences((s) => s.quickModels[agent])
+  const ownModel = useHostPreferences((s) => s.quickModels[agent])
   const picked = provider?.smallModel ?? ownModel ?? ''
   const cheapest = quickModel(agentDescriptor(agent).quickModels, catalog)
   const cheapestLabel = catalog?.models.find((model) => model.id === cheapest)?.label ?? (catalog === undefined ? '…' : t('ChatPicker.defaultModel'))
@@ -220,10 +240,10 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
       void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
       return
     }
-    const { [agent]: _gone, ...rest } = usePreferences.getState().quickModels
-    setPreference('quickModels', value ? { ...rest, [agent]: value } : rest)
-    if (useCore.getState().chatSettings?.titleModels !== undefined) {
-      void setChatSettings({ titleModels: usePreferences.getState().quickModels })
+    const { [agent]: _gone, ...rest } = useHostPreferences.of(host).getState().quickModels
+    setHostPreference(host, 'quickModels', value ? { ...rest, [agent]: value } : rest)
+    if (coreOf(host).getState().chatSettings?.titleModels !== undefined) {
+      void setChatSettings(host, { titleModels: useHostPreferences.of(host).getState().quickModels })
     }
   }
   // The provider only picks whose small model shows here, so it is not remembered as a chat's is;
@@ -233,7 +253,7 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
       <AgentIcon agent={agent} />
       <span className="quick-model-agent">{agentLabel(agent)}</span>
       <ModelRoutePicker
-        providers={hasProviders ? providerOptions(agent, providers, providerId) : []}
+        providers={hasProviders ? providerOptions(agent, providers, providerId, at) : []}
         provider={providerId ?? ''}
         onProvider={(next) => setProviderId(next || null)}
         onManage={hasProviders ? () => setSettingsOpen(true, 'model-providers') : undefined}
@@ -260,7 +280,8 @@ function TranslationRows() {
   const supported = useTranslateSupported()
   return (
     <>
-      {!supported && <p className="muted">{t('SettingsPage.theConnectedCoreIsTooOldToTranslate')}</p>}
+      <ChosenComputersRows quiet>{!supported && <p className="muted">{t('SettingsPage.theConnectedCoreIsTooOldToTranslate')}</p>}</ChosenComputersRows>
+      <ThisComputersRows>
       <SettingsRow
         label={t('SettingsPage.translateTo')}
         description={t('SettingsPage.aTranslateButtonAppearsWhenAReplyIs')}
@@ -273,6 +294,7 @@ function TranslationRows() {
         description={t('SettingsPage.translateOnlyRepliesVisibleOnScreenClickOriginal')}
         control={(labelId) => <Toggle labelId={labelId} checked={auto} onChange={(next) => setPreference('autoTranslate', next)} />}
       />
+      </ThisComputersRows>
     </>
   )
 }
@@ -297,32 +319,33 @@ function BrowserRows() {
   const openOnTab = usePreferences((s) => s.openBrowserOnTab)
   return (
     <>
-      <SettingsRow
+      <ChosenComputersRows><SettingsRow
         label={t('BrowserSidePanel.browser')}
         description={t('SettingsPage.agentOpensScreenshotsAndInteractsWithPagesIn')}
         control={() => <span className="muted">{browserStatusText(status)}</span>}
-      />
-      <SettingsRow
+      /></ChosenComputersRows>
+      <ThisComputersRows><SettingsRow
         label={t('SettingsPage.showBrowserAutomaticallyWhenAgentOpensAPage')}
         description={t('SettingsPage.whenOffClickOpenOnThePageCard')}
         control={(labelId) => (
           <Toggle labelId={labelId} checked={openOnTab} onChange={(next) => setPreference('openBrowserOnTab', next)} />
         )}
-      />
-      <AlwaysAllowedSites />
+      /></ThisComputersRows>
+      <ChosenComputersRows quiet><AlwaysAllowedSites /></ChosenComputersRows>
     </>
   )
 }
 
 // The sites agents open in every conversation without asking, each to be taken back here.
 function AlwaysAllowedSites() {
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const supported = rpc?.features.includes('browser-sites') ?? false
   const [sites, setSites] = useState<BrowserSite[] | null>(null)
   useEffect(() => {
     if (!supported) return
     void perform((rpc) => rpc.call('browser.sites', {})).then((list) => list && setSites(list))
-  }, [rpc, supported])
+  }, [rpc, supported, perform])
   if (!supported) return null
   const forget = async (host: string) => {
     if (await perform((rpc) => rpc.call('browser.forgetSite', { host }))) setSites((current) => current?.filter((site) => site.host !== host) ?? null)
@@ -368,6 +391,7 @@ function usePermissionSettingsShown(): boolean {
 }
 
 function RunSettings() {
+  const host = useHostKey()
   const awakeSupported = useAwakeSupported()
   const awake = useCore((s) => s.awake)
   const chatSettings = useCore((s) => s.chatSettings)
@@ -382,7 +406,7 @@ function RunSettings() {
           label={t('SettingsPage.maximumConcurrentAgents')}
           description={t('SettingsPage.atTheLimitNewConversationsMustWaitAnd')}
           control={(labelId) => (
-            <Stepper labelId={labelId} value={chatSettings.maxConcurrentAgents ?? 20} min={1} max={50} unit={t('SettingsPage.items')} onChange={(maxConcurrentAgents) => void setChatSettings({ maxConcurrentAgents })} />
+            <Stepper labelId={labelId} value={chatSettings.maxConcurrentAgents ?? 20} min={1} max={50} unit={t('SettingsPage.items')} onChange={(maxConcurrentAgents) => void setChatSettings(host, { maxConcurrentAgents })} />
           )}
         />
       )}
@@ -403,7 +427,7 @@ function RunSettings() {
           key={agent}
           label={t('SettingsPage.concurrency', { value1: agentLabel(agent) })}
           control={(labelId) => (
-            <Stepper labelId={labelId} value={concurrency[agent] ?? DEFAULT_AGENT_CONCURRENCY} min={1} max={50} unit={t('SettingsPage.items')} onChange={(count) => void setChatSettings({ agentConcurrency: { [agent]: count } })} />
+            <Stepper labelId={labelId} value={concurrency[agent] ?? DEFAULT_AGENT_CONCURRENCY} min={1} max={50} unit={t('SettingsPage.items')} onChange={(count) => void setChatSettings(host, { agentConcurrency: { [agent]: count } })} />
           )}
         />
       ))}
@@ -411,11 +435,11 @@ function RunSettings() {
         <SettingsRow
           label={t('SettingsPage.keepComputerAwake')}
           description={t('SettingsPage.agentsWaitingForYourInputDoNotPrevent')}
-          control={(labelId) => (
+          control={(labelId) => !keepsAwake(host) ? <span className="muted">{t('SettingsPage.awakeUnavailable', { host: hostName(host) })}</span> : (
             <Segmented
               labelId={labelId}
               value={awake.mode}
-              onChange={(mode) => void setAwakeMode(mode)}
+              onChange={(mode) => void setAwakeMode(host, mode)}
               options={[
                 { value: 'on', label: t('SettingsPage.always') },
                 { value: 'auto', label: t('SettingsPage.whileAgentsWorkOrSchedulesArePending') },
@@ -430,13 +454,14 @@ function RunSettings() {
 }
 
 // Allowing everything is said out loud once more before it takes effect.
-async function chooseUnattendedMode(unattendedMode: UnattendedMode): Promise<void> {
+async function chooseUnattendedMode(host: HostKey, unattendedMode: UnattendedMode): Promise<void> {
   if (unattendedMode === 'bypass' && !await askConfirm({ message: t('SettingsPage.confirmUnattendedBypass'), confirm: t('ChatPlan.allowEverything') })) return
-  await setChatSettings({ unattendedMode })
+  await setChatSettings(host, { unattendedMode })
 }
 
 // What an agent may do while nobody answers it, and what of the user's it may reach.
 function PermissionSettings() {
+  const host = useHostKey()
   const chatSettings = useCore((s) => s.chatSettings)
   // A core that allows every such run everything has nothing left to choose here.
   const allowed = useCore((s) => s.rpc?.features.includes('unattended-allowed') ?? false)
@@ -461,7 +486,7 @@ function PermissionSettings() {
             <Segmented
               labelId={labelId}
               value={chatSettings.unattendedMode ?? 'acceptEdits'}
-              onChange={(unattendedMode) => void chooseUnattendedMode(unattendedMode)}
+              onChange={(unattendedMode) => void chooseUnattendedMode(host, unattendedMode)}
               options={UNATTENDED_MODES.map((value) => ({ value, label: UNATTENDED_LABEL[value] }))}
             />
           )}
@@ -483,6 +508,7 @@ const TOOL_GROUP_TEXT: Record<AntumiToolGroup, ToolGroupText> = {
   terminal: () => ({ label: t('AntumiToolSettings.terminal'), description: t('AntumiToolSettings.terminalDescription') }),
   pullRequests: () => ({ label: t('AntumiToolSettings.pullRequests'), description: t('AntumiToolSettings.pullRequestsDescription') }),
   browser: () => ({ label: t('AntumiToolSettings.browser'), description: t('AntumiToolSettings.browserDescription') }),
+  devices: () => ({ label: t('AntumiToolSettings.devices'), description: t('AntumiToolSettings.devicesDescription') }),
   profiles: () => ({ label: t('AntumiToolSettings.profiles'), description: t('AntumiToolSettings.profilesDescription') }),
   squads: () => ({ label: t('AntumiToolSettings.squads'), description: t('AntumiToolSettings.squadsDescription') }),
   schedules: () => ({ label: t('AntumiToolSettings.schedules'), description: t('AntumiToolSettings.schedulesDescription') }),
@@ -495,21 +521,26 @@ const TOOL_GROUP_TEXT: Record<AntumiToolGroup, ToolGroupText> = {
 const withCount = (count: number, description: string) => `${t('AntumiToolSettings.count', { count })} · ${description}`
 
 function ToolGroupRow({ group, on }: { group: AntumiToolGroup; on: boolean }) {
+  const host = useHostKey()
   const text = TOOL_GROUP_TEXT[group]()
+  // Known only where this window follows the emulators; unknown says nothing.
+  const emulatorsOff = useCore((s) => group === 'devices' && s.devices?.enabled === false)
   return (
     <SettingsRow
       label={text.label}
-      description={withCount(ANTUMI_TOOL_COUNTS[group], text.description)}
+      description={withCount(ANTUMI_TOOL_COUNTS[group], emulatorsOff ? `${text.description} ${t('AntumiToolSettings.devicesOff')}` : text.description)}
       control={(labelId) => (
-        <Toggle labelId={labelId} checked={on} onChange={(next) => void setChatSettings({ antumiTools: { [group]: next } })} />
+        <Toggle labelId={labelId} checked={on} onChange={(next) => void setChatSettings(host, { antumiTools: { [group]: next } })} />
       )}
     />
   )
 }
 
 function AntumiToolSettings() {
+  const host = useHostKey()
   const chatSettings = useCore((s) => s.chatSettings)
   const groups = chatSettings?.antumiTools
+  const emulators = useCore((s) => s.rpc?.features.includes('devices') ?? false)
   const on = antumiToolsOn(groups)
   // Folded like the per-agent limits: what is on still reads at a glance.
   const [managementOpen, setManagementOpen] = useState(false)
@@ -522,7 +553,7 @@ function AntumiToolSettings() {
           label={t('AntumiToolSettings.todos')}
           description={withCount(TODO_TOOLS.length, t('AntumiToolSettings.todosDescription'))}
           control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.userTodos ?? true} onChange={(next) => void setChatSettings({ userTodos: next })} />
+            <Toggle labelId={labelId} checked={chatSettings.userTodos ?? true} onChange={(next) => void setChatSettings(host, { userTodos: next })} />
           )}
         />
       )}
@@ -531,7 +562,7 @@ function AntumiToolSettings() {
           label={t('AntumiToolSettings.fast')}
           description={t('AntumiToolSettings.fastDescription')}
           control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.allowAgentFast ?? false} onChange={(next) => void setChatSettings({ allowAgentFast: next })} />
+            <Toggle labelId={labelId} checked={chatSettings.allowAgentFast ?? false} onChange={(next) => void setChatSettings(host, { allowAgentFast: next })} />
           )}
         />
       )}
@@ -540,11 +571,11 @@ function AntumiToolSettings() {
           label={t('AntumiToolSettings.history')}
           description={withCount(HISTORY_TOOLS.length, t('AntumiToolSettings.historyDescription'))}
           control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.readHistory ?? true} onChange={(next) => void setChatSettings({ readHistory: next })} />
+            <Toggle labelId={labelId} checked={chatSettings.readHistory ?? true} onChange={(next) => void setChatSettings(host, { readHistory: next })} />
           )}
         />
       )}
-      {groups !== undefined && ANTUMI_TOOL_GROUPS.filter((group) => !isManagementToolGroup(group)).map((group) => (
+      {groups !== undefined && ANTUMI_TOOL_GROUPS.filter((group) => !isManagementToolGroup(group) && (group !== 'devices' || emulators)).map((group) => (
         <ToolGroupRow key={group} group={group} on={on[group]} />
       ))}
       {groups !== undefined && (
@@ -578,26 +609,37 @@ function useHistoryIsolationShown(): boolean {
 }
 
 function ConversationIsolationSettings() {
+  const host = useHostKey()
   const isolation = useCore((s) => s.chatSettings?.isolatedHistoryByAgent)
   const codexIsolation = useCore((s) => s.chatSettings?.isolatedHistory)
+  const detected = detectedAgents(useCore((s) => s.environment))
+  const agents = AGENT_KINDS.filter((agent) => isolation === undefined ? agent === 'codex' : agentDescriptor(agent).capabilities.isolatedHistory)
+  const isolated = (agent: AgentKind) => isolation?.[agent] ?? (agent === 'codex' && (codexIsolation ?? false))
+  const missing = agents.filter((agent) => !detected.includes(agent))
+  const row = (agent: AgentKind) => {
+    const description = isolatedHistoryDescriptions[agent]
+    return <SettingsRow
+      key={agent}
+      label={agentLabel(agent)}
+      description={description?.()}
+      control={(labelId) => (
+        <Toggle
+          labelId={labelId}
+          checked={isolated(agent)}
+          onChange={(enabled) => void setChatSettings(host, isolation === undefined ? { isolatedHistory: enabled } : { isolatedHistoryByAgent: { [agent]: enabled } })}
+        />
+      )}
+    />
+  }
   return (
     <>
-      <p className="settings-note muted">{t('ConversationSettings.isolationDescription')}</p>
-      {AGENT_KINDS.filter((agent) => isolation === undefined ? agent === 'codex' : agentDescriptor(agent).capabilities.isolatedHistory).map((agent) => {
-        const description = isolatedHistoryDescriptions[agent]
-        return <SettingsRow
-          key={agent}
-          label={agentLabel(agent)}
-          description={description?.()}
-          control={(labelId) => (
-            <Toggle
-              labelId={labelId}
-              checked={isolation?.[agent] ?? (agent === 'codex' && (codexIsolation ?? false))}
-              onChange={(enabled) => void setChatSettings(isolation === undefined ? { isolatedHistory: enabled } : { isolatedHistoryByAgent: { [agent]: enabled } })}
-            />
-          )}
-        />
-      })}
+      {agents.filter((agent) => detected.includes(agent)).map(row)}
+      {missing.length > 0 && (
+        <details className="settings-disclosure settings-missing-agents" open={missing.some(isolated) || undefined}>
+          <summary>{t('AgentProxy.notInstalledGroup', { count: missing.length })}</summary>
+          {missing.map(row)}
+        </details>
+      )}
     </>
   )
 }
@@ -607,14 +649,24 @@ function ConversationGeneralSettings() {
   const installed = useInstalledAgents()
   return (
     <>
-      <TitleNamingSettings />
-      <AutoArchiveSettings />
-      <WorktreeRootSettings />
-      <WorktreeCleanSettings />
-      <PullRequestSettings />
-      <TranslationRows />
-      <PromptEnhanceSettings />
-      <SettingsRow
+      <ChosenComputersRows>
+        <SettingsGroup title={t('ConversationSettings.titlesAndArchiving')} icon={<ChatIcon />}>
+          <TitleNamingSettings />
+          <AutoArchiveSettings />
+        </SettingsGroup>
+      </ChosenComputersRows>
+      <ChosenComputersRows quiet>
+        <SettingsGroup title={t('ConversationSettings.worktreesAndTasks')} icon={<WorktreeIcon />}>
+          <WorktreeRootSettings />
+          <WorktreeCleanSettings />
+          <PullRequestSettings />
+        </SettingsGroup>
+      </ChosenComputersRows>
+      <SettingsGroup title={t('ConversationSettings.translationAndPrompts')} icon={<TranslateIcon />}>
+        <TranslationRows />
+        <PromptEnhanceSettings />
+      </SettingsGroup>
+      <ChosenComputersRows quiet><SettingsGroup><SettingsRow
         label={t('SettingsPage.modelForQuickTasks_1609')}
         description={t('SettingsPage.useThisAgentSModelForTranslationCommit')}
         control={() => (
@@ -622,12 +674,14 @@ function ConversationGeneralSettings() {
             {installed.map((agent) => <QuickModelPicker key={agent} agent={agent} />)}
           </span>
         )}
-      />
+      /></SettingsGroup></ChosenComputersRows>
     </>
   )
 }
 
 function ProjectSettings() {
+  const away = useHostAway() !== null
+  const perform = usePerform()
   const connected = useCore((s) => s.connection === 'connected')
   const [projects, setProjects] = useState<string[] | null>(null)
 
@@ -635,7 +689,7 @@ function ProjectSettings() {
     if (connected) {
       void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setProjects(recent ?? []))
     }
-  }, [connected])
+  }, [connected, perform])
 
   const forget = async (projectPath: string) => {
     if (await perform((rpc) => rpc.call('projects.forget', { path: projectPath }))) {
@@ -643,21 +697,19 @@ function ProjectSettings() {
     }
   }
 
-  if (!connected) {
-    return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
-  }
-  if (projects === null) {
-    return <p className="settings-empty">{t('DashboardPanel.loading')}</p>
-  }
-  if (projects.length === 0) {
-    return <p className="settings-empty">{t('SettingsPage.noRecentProjectsProjectsAddedToTasksOr')}</p>
-  }
+  const empty = !connected ? t('ChatCommandSettings.connectToAntumiCoreToView')
+    : projects === null ? t('DashboardPanel.loading')
+    : projects.length === 0 ? t('SettingsPage.noRecentProjectsProjectsAddedToTasksOr') : null
   return (
     <>
-      <ProjectIconStyleRow />
-      <ul className="settings-project-list">
-        {projects.map((projectPath) => <ProjectRow key={projectPath} projectPath={projectPath} onForget={() => void forget(projectPath)} />)}
-      </ul>
+      {(empty === null || away) && <ThisComputersRows><ProjectIconStyleRow /></ThisComputersRows>}
+      <ChosenComputersRows>
+        {empty !== null ? <p className="settings-empty">{empty}</p> : (
+          <ul className="settings-project-list">
+            {projects?.map((projectPath) => <ProjectRow key={projectPath} projectPath={projectPath} onForget={() => void forget(projectPath)} />)}
+          </ul>
+        )}
+      </ChosenComputersRows>
     </>
   )
 }
@@ -676,11 +728,14 @@ function ProjectIconStyleRow() {
 
 // What a project's config holds, in a few words; asked of core when the row shows and after a save.
 function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: () => void }) {
+  const host = useHostKey()
   const editable = useProjectConfigEditSupported()
+  const worktreeRoot = useProjectWorktreeRootsSupported()
   const codingRules = useCodingRulesSupported()
   const rpc = useCore((s) => s.rpc)
   const [summary, setSummary] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
+  const [editingRoot, setEditingRoot] = useState(false)
   const [reads, setReads] = useState(0)
   const [renaming, setRenaming] = useState(false)
   useEffect(() => {
@@ -696,8 +751,8 @@ function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: 
     <li className="settings-project">
       <ProjectIcon path={projectPath} />
       {renaming
-        ? <TitleEditor title={projectName(projectPath)} label={t('ConversationList.projectName')} maxLength={MAX_PROJECT_NAME} onSave={(name) => renameProject(projectPath, name)} onDone={() => setRenaming(false)} />
-        : <span className="settings-project-name">{projectName(projectPath)}</span>}
+        ? <TitleEditor title={projectName(host, projectPath)} label={t('ConversationList.projectName')} maxLength={MAX_PROJECT_NAME} onSave={(name) => renameProject(host, projectPath, name)} onDone={() => setRenaming(false)} />
+        : <span className="settings-project-name">{projectName(host, projectPath)}</span>}
       <span className="settings-project-path mono" title={projectPath}>
         {projectPath}
       </span>
@@ -705,17 +760,21 @@ function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: 
       <ProjectColorPicker path={projectPath} />
       <span className="settings-project-actions">
         <button type="button" className="tool-button" aria-label={t('ConversationActions.rename')} data-tooltip={t('ConversationActions.rename')} onClick={() => setRenaming(true)}><PenLineIcon /></button>
-        {codingRules && !editable && <button type="button" className="tool-button" aria-label={t('CodingRules.title')} data-tooltip={t('CodingRules.title')} onClick={() => openProjectCodingRules(projectPath)}><RulesIcon /></button>}
+        {codingRules && !editable && <button type="button" className="tool-button" aria-label={t('CodingRules.title')} data-tooltip={t('CodingRules.title')} onClick={() => openHostSettings(host, 'coding-rules', { host, path: projectPath })}><RulesIcon /></button>}
         {editable && <button type="button" className="tool-button" aria-label={t('ProjectConfigDialog.projectConfiguration')} data-tooltip={t('ProjectConfigDialog.projectConfiguration')} onClick={() => setEditing(true)}><NutIcon /></button>}
+        {worktreeRoot && <button type="button" className="tool-button" aria-label={t('WorktreeRootSettings.label')} data-tooltip={t('WorktreeRootSettings.label')} onClick={() => setEditingRoot(true)}><WorktreeIcon /></button>}
         <button type="button" className="tool-button" aria-label={t('ChatQuoteCards.remove')} data-tooltip={t('ChatQuoteCards.remove')} data-tooltip-side="top-end" onClick={onForget}><CloseCircleIcon /></button>
       </span>
       {editing && <ProjectConfigDialog projectPath={projectPath} onClose={() => setEditing(false)} onSaved={() => setReads((count) => count + 1)} />}
+      {editingRoot && <ProjectWorktreeRootDialog projectPath={projectPath} name={projectName(host, projectPath)} onClose={() => setEditingRoot(false)} />}
     </li>
   )
 }
 
 // Read when the section opens and after each change: the wire log grows while agents run.
 function DebugSettings() {
+  const host = useHostKey()
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const wireLog = useCore((s) => s.chatSettings?.wireLog ?? false)
   const [usage, setUsage] = useState<WireUsage | null>(null)
@@ -738,7 +797,7 @@ function DebugSettings() {
       <SettingsRow
         label={t('SettingsPage.recordRawAgentTraffic')}
         description={t('SettingsPage.recordEveryIncomingAndOutgoingLineIncludingStderr')}
-        control={(labelId) => <Toggle labelId={labelId} checked={wireLog} onChange={(next) => void setChatSettings({ wireLog: next })} />}
+        control={(labelId) => <Toggle labelId={labelId} checked={wireLog} onChange={(next) => void setChatSettings(host, { wireLog: next })} />}
       />
       <SettingsRow
         label={t('SettingsPage.alreadyRecorded')}
@@ -777,8 +836,6 @@ function GitRow() {
 }
 
 function AboutSettings() {
-  const connection = useCore((s) => s.connection)
-  const failure = useCore((s) => s.connectionError)
   // What runs, not what the renderer was built from: a beta build sets its own version.
   const [version, setVersion] = useState(packageJson.version)
   useEffect(() => {
@@ -789,6 +846,22 @@ function AboutSettings() {
       <SettingsRow label={t('SettingsPage.desktopVersion')} control={() => <span className="mono">{version}</span>} />
       <UpdateSettings />
       <SettingsRow label={t('SettingsPage.protocolVersion')} control={() => <span className="mono">{PROTOCOL_VERSION}</span>} />
+    </>
+  )
+}
+
+const AboutAndBackendSettings = () => (
+  <>
+    <ThisComputersRows><OnThisComputer><AboutSettings /></OnThisComputer></ThisComputersRows>
+    <ChosenComputersRows><BackendRows /></ChosenComputersRows>
+  </>
+)
+
+function BackendRows() {
+  const connection = useCore((s) => s.connection)
+  const failure = useCore((s) => s.connectionError)
+  return (
+    <>
       <SettingsRow
         label="Antumi core"
         // Selectable here, unlike the status bar's tooltip, so it can go into a bug report.
@@ -805,16 +878,28 @@ function AboutSettings() {
   )
 }
 
+// Whose settings are, which shows once the window is on several computers: this one's (its looks and
+// shortcuts, kept in preferences.ts or by main), the chosen one's (whatever goes through a core or is in
+// host-preferences.ts), or some of each, every row of which is in settings-rows.test.ts.
+type Place = 'computer' | 'host' | 'mixed'
+
 type SettingsPanel = {
   id: string
   title: string
   description?: string
+  // In its place where the settings shown are another computer's, for one that says where it is.
+  descriptionThere?: (host: string) => string
   keywords?: readonly string[]
+  // The rest of them, which name this computer's rows on a page with both (settings-search.ts).
+  own?: readonly string[]
+  // Whose this tab or page is, where its section has both.
+  place?: Place
   Body: (props: { selectedId: string; onSelect: (id: string) => void }) => ReactElement
   grouped?: true
 }
 
 type Section = SettingsPanel & {
+  place: Place
   group: string
   Icon: () => ReactElement
   tabs?: readonly SettingsPanel[]
@@ -834,21 +919,30 @@ function DanmakuSettings() {
   )
 }
 
-const DANMAKU_SEARCH_TERMS = localized(() => [
-  t('Danmaku.title'), t('Danmaku.description'), t('Danmaku.scope'), t('Danmaku.areaPercent'), t('Danmaku.maxVisible'),
-  'danmaku', 'bullet', 'commentary', 'roast', 'encourage', 'skin', '弹幕', '毒舌', '激励', '抽象', '吐槽', '自定义人设', '混合', '皮肤'
+const DANMAKU_SEARCH_TERMS = localized(() => [t('Danmaku.title'), t('Danmaku.description'), 'danmaku', 'bullet', 'commentary', '弹幕', '吐槽'])
+// Those that name how the lines look and speak, which is this computer's.
+const DANMAKU_OWN_TERMS = localized(() => [
+  t('Danmaku.scope'), t('Danmaku.areaPercent'), t('Danmaku.maxVisible'),
+  'roast', 'encourage', 'skin', '毒舌', '激励', '抽象', '自定义人设', '混合', '皮肤'
 ])
+
+const hasNativeNotifications = (): boolean => canNotify() || canShowRequestPopup()
+const ComputerNotificationSettings = () => <ThisComputersRows><SettingsGroup><NativeNotificationRows /></SettingsGroup></ThisComputersRows>
+
+const webhookSearchTerms = () => [t('Webhook.tab'), t('MobileSettings.pushUrl'), 'ntfy',
+  t('Webhook.platform.dingtalk'), t('Webhook.platform.feishu'), t('Webhook.platform.wecom'), 'Slack', 'Lark']
 
 function NotificationSettings({ selectedId, onSelect }: { selectedId: string; onSelect: (id: string) => void }) {
   const id = useId()
-  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
-  const native = canNotify() || canShowRequestPopup()
+  const away = useHostAway() !== null
+  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices')) || away
+  const native = hasNativeNotifications()
   if (!native && !webhooks) return <DanmakuSettings />
 
   const tabs = [
-    ...(native ? [{ id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <SettingsGroup><NativeNotificationRows /></SettingsGroup> }] : []),
+    ...(native ? [{ id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <ComputerNotificationSettings /> }] : []),
     { id: 'danmaku', label: t('Danmaku.title'), panel: <DanmakuSettings /> },
-    ...(webhooks ? [{ id: 'webhooks', label: t('Webhook.tab'), panel: <WebhookSettings /> }] : [])
+    ...(webhooks ? [{ id: 'webhooks', label: t('Webhook.tab'), panel: <ChosenComputersRows><WebhookSettings /></ChosenComputersRows> }] : [])
   ]
   const onTabsKey = (event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
@@ -892,6 +986,7 @@ function NotificationSettings({ selectedId, onSelect }: { selectedId: string; on
 const SECTIONS: readonly Section[] = localized(() => ([
   {
     id: 'appearance',
+    place: 'computer',
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.appearance'),
     description: t('SettingsPage.colorsChatAndTerminalDisplay'),
@@ -902,6 +997,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
   },
   {
     id: 'pet',
+    place: 'computer',
     group: t('SettingsPage.interface'),
     title: t('Pet.title'),
     description: t('Pet.description'),
@@ -912,26 +1008,30 @@ const SECTIONS: readonly Section[] = localized(() => ([
   },
   {
     id: 'usage',
+    place: 'mixed',
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.usageQuota'),
     description: t('SettingsPage.agentSubscriptionQuotaInTheStatusBar'),
-    keywords: [t('SettingsPage.statusBar'), t('SettingsPage.quota'), t('SettingsPage.usageKeyword'), t('SettingsPage.percentage'), t('SettingsPage.used'), t('SettingsPage.remaining'), t('SettingsPage.reset'), t('SettingsPage.serviceWideReset'), t('SettingsPage.announcement'), 'limitreset', ...AGENT_KINDS],
+    own: [t('SettingsPage.statusBar'), t('SettingsPage.percentage'), t('SettingsPage.used'), t('SettingsPage.remaining')],
+    keywords: [t('SettingsPage.quota'), t('SettingsPage.usageKeyword'), t('SettingsPage.reset'), t('SettingsPage.serviceWideReset'), t('SettingsPage.announcement'), 'limitreset', ...AGENT_KINDS],
     Icon: GaugeIcon,
     Body: UsageSettings,
     grouped: true
   },
   {
     id: 'notifications',
+    place: 'mixed',
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.notifications'),
     description: t('SettingsPage.howToNotifyYouWhenAgentsNeedYou'),
-    keywords: [t('SettingsPage.notificationGeneral'), t('SettingsPage.systemNotifications'), t('SettingsPage.alert'), t('SettingsPage.badge'), 'dock', t('SettingsPage.foreground'), t('chatTools.wait'), t('SettingsPage.confirm'), t('SettingsPage.finished'), t('SettingsPage.unexpectedExit'), t('SettingsPage.popup'), t('SettingsPage.card'), t('SettingsPage.top'), t('SettingsPage.approval'), t('approvalChoiceText.allow')],
+    own: [t('SettingsPage.notificationGeneral'), t('SettingsPage.systemNotifications'), t('SettingsPage.alert'), t('SettingsPage.badge'), 'dock', t('SettingsPage.foreground'), t('chatTools.wait'), t('SettingsPage.confirm'), t('SettingsPage.finished'), t('SettingsPage.unexpectedExit'), t('SettingsPage.popup'), t('SettingsPage.card'), t('SettingsPage.top'), t('SettingsPage.approval'), t('approvalChoiceText.allow')],
     Icon: BellIcon,
     Body: NotificationSettings,
     grouped: true
   },
   {
     id: 'keyboard-shortcuts',
+    place: 'computer',
     group: t('SettingsPage.interface'),
     title: t('KeyboardShortcuts.title'),
     description: t('KeyboardShortcuts.description'),
@@ -942,6 +1042,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
   },
   {
     id: 'agents',
+    place: 'host',
     group: t('AgentProfiles.title'),
     title: t('SettingsPage.localAgents'),
     description: t('SettingsPage.installationSignInAndDefaultsForAgentExecution'),
@@ -952,6 +1053,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
   },
   {
     id: 'projects',
+    place: 'mixed',
     group: t('SettingsPage.workspace'),
     title: t('ChatMentionMenu.project'),
     description: t('SettingsPage.recentProjectsFilesCopiedIntoNewWorktreesSetup'),
@@ -961,6 +1063,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
   },
   {
     id: 'support',
+    place: 'computer',
     group: t('ChatFontPicker.other'),
     title: t('SupportSettings.title'),
     description: t('SupportSettings.description'),
@@ -970,22 +1073,25 @@ const SECTIONS: readonly Section[] = localized(() => ([
   },
   {
     id: 'about',
+    place: 'mixed',
     group: t('ChatFontPicker.other'),
     title: t('AppUpdate.updates'),
     description: t('SettingsPage.versionsUpdatesConnectionAndGit'),
-    keywords: ['about', '关于', t('SettingsPage.version'), t('AppUpdate.checkNow'), t('AppUpdate.automatic'), t('AppUpdate.prerelease'), t('SettingsPage.protocol'), t('SettingsPage.connection'), 'core', 'git', t('SettingsPage.environment')],
+    own: ['about', '关于', t('SettingsPage.version'), t('AppUpdate.checkNow'), t('AppUpdate.automatic'), t('AppUpdate.prerelease'), t('SettingsPage.protocol')],
+    keywords: [t('SettingsPage.connection'), 'core', 'git', t('SettingsPage.environment')],
     Icon: ArrowUpIcon,
-    Body: AboutSettings
+    Body: AboutAndBackendSettings
   }
 ]))
 
 function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boolean): Section {
   return {
     id: 'general',
+    place: storage ? 'mixed' : 'computer',
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.general'),
     description: t('SettingsPage.generalDescription'),
-    keywords: [
+    own: [
       'language', 'locale', ...OFFERED_LANGUAGES.map(nativeLanguageName), '语言', t('language.interfaceLanguage'),
       'performance', 'battery', '性能', '省电', t('SettingsPage.pauseBackgroundAnimations'), t('SettingsPage.pauseBackgroundAnimationsDescription'),
       ...(loginItem ? [
@@ -996,14 +1102,14 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
         'tray', 'system tray', 'close', 'window', 'minimize', 'quit', 'exit', 'ask',
         '托盘', '系统托盘', '关闭', '退出', '窗口', '询问',
         t('WindowTray.title'), t('WindowTray.closeActionLabel'), t('WindowTray.optionTray'), t('WindowTray.optionQuit'), t('WindowTray.optionAsk')
-      ] : []),
-      ...(storage ? [
-        'storage', 'disk', 'attachments', 'images', 'clean', '存储', '空间', '附件', '图片', '清理', '磁盘',
-        t('StorageSettings.title'), t('StorageSettings.description'), t('StorageSettings.attachments'), t('StorageSettings.automatic'), t('StorageSettings.sweep')
       ] : [])
     ],
+    keywords: storage ? [
+      'storage', 'disk', 'attachments', 'images', 'clean', '存储', '空间', '附件', '图片', '清理', '磁盘',
+      t('StorageSettings.title'), t('StorageSettings.description'), t('StorageSettings.attachments'), t('StorageSettings.automatic'), t('StorageSettings.sweep')
+    ] : [],
     Icon: TuningIcon,
-    Body: GeneralSettings,
+    Body: storage ? GeneralAndStorageSettings : GeneralSettings,
     grouped: true
   }
 }
@@ -1046,6 +1152,7 @@ const ANTUMI_TOOLS_PANEL: SettingsPanel = localized(() => ({
 // How conversations behave: suggestions, titles, archiving, translation, the quick-task model.
 const CONVERSATION_SECTION: Section = localized(() => ({
   id: 'conversation',
+  place: 'mixed',
   group: t('SettingsPage.workspace'),
   title: t('sidebar.conversations'),
   description: t('SettingsPage.conversationDescription'),
@@ -1054,19 +1161,23 @@ const CONVERSATION_SECTION: Section = localized(() => ({
     t('ConversationList.title'), t('SettingsPage.naming'),
     t('ConversationActions.rename'), t('SettingsPage.firstTurn'), t('SettingsPage.everyTurn'),
     t('ConversationActions.archive'), t('SettingsPage.autoArchive'), t('SettingsPage.inactive'),
-    t('SettingsPage.cleanup'), t('ChatContextMenu.translate'), t('SettingsPage.language'),
-    t('SettingsPage.chinese'), t('SettingsPage.english'), 'english', t('SettingsPage.japanese'),
-    t('SettingsPage.korean'), t('SettingsPage.autoTranslate'), t('SettingsPage.original'),
-    t('SettingsPage.translation'), t('AgentModelPicker.model'), t('SettingsPage.quick'),
-    t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), t('PromptEnhance.enhance'), t('PromptEnhance.requirements'), 'prompt', 'haiku'
+    t('SettingsPage.cleanup'), t('AgentModelPicker.model'), t('SettingsPage.quick'),
+    t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), 'haiku'
+  ],
+  own: [
+    t('ChatContextMenu.translate'), t('SettingsPage.language'), t('SettingsPage.chinese'), t('SettingsPage.english'), 'english',
+    t('SettingsPage.japanese'), t('SettingsPage.korean'), t('SettingsPage.autoTranslate'), t('SettingsPage.original'),
+    t('SettingsPage.translation'), t('PromptEnhance.enhance'), t('PromptEnhance.requirements'), 'prompt'
   ],
   Icon: ChatIcon,
-  Body: ConversationGeneralSettings
+  Body: ConversationGeneralSettings,
+  grouped: true
 }))
 
 // On a core that keeps them: the user's own slash commands; it follows 会话.
 const CHAT_COMMANDS_PANEL: SettingsPanel = localized(() => ({
   id: 'chat-commands',
+  place: 'host',
   title: t('SettingsPage.chatCommands'),
   description: t('SettingsPage.savedPromptsAvailableWithInTheComposerEdit'),
   keywords: [t('chatTools.command'), t('SettingsPage.slash'), '/', t('ChatCommandSettings.prompt'), t('RoutinesSection.templates'), t('ChatCommandSettings.pin'), 'prompt', t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.shortcut')],
@@ -1075,13 +1186,15 @@ const CHAT_COMMANDS_PANEL: SettingsPanel = localized(() => ({
 }))
 
 function ProjectCodingRulesSettings() {
-  const projectPath = useCore((state) => state.settingsCodingRulesProject)
+  const host = useHostKey()
+  const projectPath = useWindow((state) => state.settingsCodingRulesProject?.host === host ? state.settingsCodingRulesProject.path : null)
   return <CodingRulesSettings key={projectPath} initialProjectPath={projectPath} />
 }
 
 // On a core with unified cross-agent coding rules: global & project rules, conflict precedence, and live preview.
 const CODING_RULES_PANEL: SettingsPanel = localized(() => ({
   id: 'coding-rules',
+  place: 'host',
   title: t('CodingRules.title'),
   description: t('CodingRules.description'),
   keywords: [t('CodingRules.title'), 'rules', 'coding rules', 'AGENTS.md', 'CLAUDE.md', '规范', '编码规范', '规则', '全局规则', '项目规则', ...AGENT_KINDS],
@@ -1092,6 +1205,7 @@ const CODING_RULES_PANEL: SettingsPanel = localized(() => ({
 // Built-in desktop voice input: microphone capture, VAD auto-segmentation and local/API STT.
 const VOICE_SECTION: Section = localized(() => ({
   id: 'voice',
+  place: 'computer',
   group: t('SettingsPage.workspace'),
   title: t('Voice.title'),
   description: t('Voice.description'),
@@ -1107,6 +1221,7 @@ const VOICE_SECTION: Section = localized(() => ({
 // On a core with a skills library: the Agent Skills it installs for agents; it opens 扩展.
 const SKILLS_SECTION: Section = localized(() => ({
   id: 'skills',
+  place: 'host',
   group: t('SettingsPage.extensions'),
   title: t('SettingsPage.skills'),
   description: t('SettingsPage.installAgentSkillsSkillMdFromGitRepositories'),
@@ -1119,6 +1234,7 @@ const SKILLS_SECTION: Section = localized(() => ({
 // On a core that keeps them: the user's MCP servers, handed to agents at each start; it follows 技能.
 const MCP_SECTION: Section = localized(() => ({
   id: 'mcp',
+  place: 'host',
   group: t('SettingsPage.extensions'),
   title: 'MCP',
   description: t('SettingsPage.manageMcpServersShareThemWithSelectedAgents'),
@@ -1131,6 +1247,7 @@ const MCP_SECTION: Section = localized(() => ({
 // On a core that can carry settings between homes: what to export, and a file to preview and take in.
 const CONFIG_TRANSFER_SECTION: Section = localized(() => ({
   id: 'config-transfer',
+  place: 'host',
   group: t('SettingsPage.extensions'),
   title: t('SettingsPage.configTransfer'),
   description: t('SettingsPage.configTransferDescription'),
@@ -1143,6 +1260,7 @@ const CONFIG_TRANSFER_SECTION: Section = localized(() => ({
 // On a core that keeps them: the agents' accounts and switching between them; it follows 外部智能体.
 const ACCOUNTS_SECTION: Section = localized(() => ({
   id: 'accounts',
+  place: 'host',
   group: t('AgentProfiles.title'),
   title: t('AgentAccounts.title'),
   description: t('AgentAccounts.description'),
@@ -1155,8 +1273,10 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
 // Sessions the agents ran in a terminal, taken in as conversations.
 const SESSION_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
   id: 'session-import',
+  place: 'host',
   title: t('SettingsPage.sessionImport'),
   description: t('SettingsPage.sessionImportDescription'),
+  descriptionThere: (host) => t('SettingsPage.sessionImportDescriptionThere', { host }),
   keywords: [t('SettingsPage.sessionImport'), t('SettingsPage.import'), t('BrowserPanel.conversation'), t('SettingsPage.terminal'), 'import', 'session', 'resume', 'terminal', 'cli', ...AGENT_KINDS],
   back: t('SettingsPage.backToConversations'),
   Body: SessionImportSettings
@@ -1165,6 +1285,7 @@ const SESSION_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
 // Projects, their setups and sessions kept in another app that runs agents.
 const WORKBENCH_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => ({
   id: 'workbench-import',
+  place: 'host',
   title: t('WorkbenchImport.title'),
   description: t('WorkbenchImport.description'),
   keywords: [t('WorkbenchImport.title'), t('SettingsPage.import'), 'import', 'migrate', 'migration', '迁移', 'orca', 't3', 't3 code'],
@@ -1175,6 +1296,7 @@ const WORKBENCH_IMPORT_PANEL: NonNullable<Section['action']> = localized(() => (
 // On a core that keeps them: third-party coding plans agents can run on; it follows 账号.
 const MODEL_PROVIDERS_SECTION: Section = localized(() => ({
   id: 'model-providers',
+  place: 'host',
   group: t('AgentProfiles.title'),
   title: t('SettingsPage.modelProviders'),
   description: t('SettingsPage.modelProvidersDescription'),
@@ -1197,6 +1319,7 @@ const AGENT_PROXY_PANEL: SettingsPanel = localized(() => ({
 // On a core that keeps a wire log: whether it does, and what it holds.
 const DEBUG_SECTION: Section = localized(() => ({
   id: 'debug',
+  place: 'host',
   group: t('ChatFontPicker.other'),
   title: t('SettingsPage.debug'),
   description: t('SettingsPage.rawDataExchangedBetweenAntumiAndAgents'),
@@ -1208,6 +1331,7 @@ const DEBUG_SECTION: Section = localized(() => ({
 // The user's local notes, on a core that hands them to agents; it sits before the browser.
 const KNOWLEDGE_SECTION: Section = localized(() => ({
   id: 'knowledge',
+  place: 'host',
   group: t('SettingsPage.integrations'),
   title: t('SettingsPage.knowledgeBase'),
   description: t('SettingsPage.connectAMarkdownFolderOrObsidianVaultSo'),
@@ -1219,29 +1343,46 @@ const KNOWLEDGE_SECTION: Section = localized(() => ({
 // The browser Antumi hosts for chat agents, where core offers one; it follows the task sources.
 const BROWSER_SECTION: Section = localized(() => ({
   id: 'browser',
+  place: 'mixed',
   group: t('SettingsPage.integrations'),
   title: t('BrowserSidePanel.browser'),
   description: t('SettingsPage.builtInBrowserUsedByAgents'),
-  keywords: [t('BrowserSidePanel.browser'), 'chromium', t('SettingsPage.webPages'), t('chatTools.screenshot'), t('SettingsPage.install'), t('SettingsPage.panel'), t('SettingsPage.integrations')],
+  keywords: [t('BrowserSidePanel.browser'), 'chromium', t('SettingsPage.webPages'), t('chatTools.screenshot'), t('SettingsPage.install'), t('SettingsPage.integrations')],
+  own: [t('SettingsPage.panel')],
   Icon: GlobeIcon,
   Body: BrowserRows
 }))
 
+// This computer's phone emulators, where its core shows them.
+const DEVICES_SECTION: Section = localized(() => ({
+  id: 'devices',
+  place: 'computer',
+  group: t('SettingsPage.integrations'),
+  title: t('DeviceSettings.title'),
+  description: t('DeviceSettings.description'),
+  keywords: [t('DeviceSettings.title'), 'emulator', 'simulator', 'Android', 'HarmonyOS', 'iOS', 'Xcode', 'DevEco', 'adb', '模拟器', '鸿蒙', '手机'],
+  Icon: EmulatorIcon,
+  Body: DeviceSettings
+}))
+
 const BACKEND_LOCATION_SECTION: Section = localized(() => ({
   id: 'backend-location',
+  place: 'computer',
   group: t('SettingsPage.workspace'),
   title: t('BackendLocation.title'),
   description: t('BackendLocation.description'),
-  keywords: ['wsl', 'wsl 2', 'linux', 'ubuntu', 'debian', 'node', 'nvm', 'distro', 'backend location', '后端位置', '发行版', 'Windows', 'ssh', 'server', 'remote', '服务器', '远程', 'systemd', 'autostart', '开机', t('BackendAutostart.label'), t('BackendLocation.local'), t('BackendLocation.choose'), t('BackendLocation.running')],
+  keywords: ['wsl', 'wsl 2', 'linux', 'ubuntu', 'debian', 'node', 'nvm', 'distro', 'backend location', '后端位置', '发行版', 'Windows', 'ssh', 'server', 'remote', '服务器', '远程', 'systemd', 'autostart', '开机', t('BackendAutostart.label'), t('BackendLocation.local'), t('BackendLocation.addServer')],
   Icon: LaptopIcon,
   Body: BackendLocationSettings
 }))
 
 const MOBILE_SECTION: Section = localized(() => ({
   id: 'mobile',
+  place: 'host',
   group: t('SettingsPage.integrations'),
   title: t('MobileSettings.title'),
   description: t('MobileSettings.description'),
+  descriptionThere: (host) => t('MobileSettings.descriptionThere', { host }),
   keywords: ['微信', 'WeChat', 'iLink', 'phone', 'mobile', 'android', '鸿蒙', 'HarmonyOS', 'iPhone', 'Tailscale', 'WireGuard', 'Wi-Fi', 'ntfy', '手机', '配对', '二维码', '推送', '中转', '服务器', t('MobileSettings.addPhone'), t('MobileSettings.push'), t('MobileSettings.port'), t('MobileSettings.ways'), t('MobileSettings.extraHosts')],
   Icon: PhoneIcon,
   Body: MobileSettings,
@@ -1250,6 +1391,7 @@ const MOBILE_SECTION: Section = localized(() => ({
 
 const PEER_SECTION: Section = localized(() => ({
   id: 'peers',
+  place: 'host',
   group: t('SettingsPage.integrations'),
   title: t('PeerSettings.title'),
   description: t('PeerSettings.description'),
@@ -1262,9 +1404,11 @@ const PEER_SECTION: Section = localized(() => ({
 // On a core that serves the interface to browsers: who may sign in, or in a browser, its own sign-in.
 const WEB_ACCESS_SECTION: Section = localized(() => ({
   id: 'web-access',
+  place: 'host',
   group: t('SettingsPage.integrations'),
   title: t('WebAccess.title'),
   description: t('WebAccess.description'),
+  descriptionThere: (host) => t('WebAccess.descriptionThere', { host }),
   keywords: ['web', 'browser', 'remote', 'https', 'Tailscale', 'SSH', 'Caddy', 'nginx', 'proxy', '网页', '浏览器', '远程', '反向代理', '登录', t('WebAccess.origins'), t('WebAccess.createLink'), t('WebAccess.browsers')],
   Icon: GlobeIcon,
   Body: WebAccessSettings,
@@ -1273,6 +1417,7 @@ const WEB_ACCESS_SECTION: Section = localized(() => ({
 
 const PLUGINS_SECTION: Section = localized(() => ({
   id: 'plugins',
+  place: 'host',
   group: t('SettingsPage.integrations'),
   title: t('SettingsPage.plugins'),
   description: t('SettingsPage.taskSourcePluginsConfigureSignInAndFilters'),
@@ -1283,10 +1428,11 @@ const PLUGINS_SECTION: Section = localized(() => ({
 }))
 
 // Every task source on one page after 插件, a row each; a source's own id opens its row.
-function sourcesSection(sources: readonly SourceDescriptor[]): Section[] {
-  if (sources.length === 0) return []
+function sourcesSection(sources: readonly SourceDescriptor[], away: boolean): Section[] {
+  if (sources.length === 0 && !away) return []
   return [{
     id: SOURCES_SECTION,
+    place: 'host',
     group: t('SettingsPage.integrations'),
     title: t('SettingsPage.taskSources'),
     description: t('SettingsPage.taskSourcesDescription'),
@@ -1304,37 +1450,48 @@ function sourcesSection(sources: readonly SourceDescriptor[]): Section[] {
   }]
 }
 
+const descriptionAt = (panel: SettingsPanel | undefined, { place, host }: HostPlace) => (place === 'there' ? panel?.descriptionThere?.(host) : undefined) ?? panel?.description
+
 export function SettingsPage() {
+  const at = useHostPlace()
   useOccludesBrowser()
   const language = useLocale((state) => state.language)
   const sidebarWidth = usePreferences((p) => p.sidebarWidth)
   const content = useRef<HTMLElement>(null)
   const sources = useCore((s) => s.sources)
-  const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
-  const browser = useBrowserSupported()
-  const phones = useMobileSupported()
-  const peers = useFederatedSquadsSupported()
-  const webAccess = useWebAccessSupported()
-  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
-  const storage = useAttachmentSweepSupported()
-  const knowledge = useKnowledgeBaseSupported()
-  const skills = useSkillsSupported()
-  const mcp = useMcpServersSupported()
-  const configTransfer = useConfigTransferSupported()
-  const sessionImport = useSessionImportSupported()
-  const workbenchImport = useWorkbenchImportSupported()
-  const archive = useConversationArchiveSupported()
-  const isolation = useHistoryIsolationShown()
-  const modelProviders = useModelProvidersSupported()
-  const accounts = useAccountsSupported()
-  const agentProxy = useAgentProxySupported()
-  const chatCommands = useChatCommandsSupported()
-  const codingRules = useCodingRulesSupported()
-  const wireLog = useWireLogSupported()
-  const run = useRunSettingsShown()
-  const permissions = usePermissionSettingsShown()
-  const antumiTools = useAntumiToolsShown()
+  const host = useHostKey()
+  const several = useChoosesHost()
+  const another = useAnotherChosen()
+  const away = useHostAway() !== null
+  // One out of reach cannot say which of its settings it has: all are listed, for it to be looked for.
+  const has = (supported: boolean) => supported || away
+  const plugins = has(useCore((s) => s.rpc?.features.includes('plugins') ?? false))
+  const browser = has(useBrowserSupported())
+  const phones = has(useMobileSupported())
+  const devices = useDevicesSupported()
+  const peers = has(useFederatedSquadsSupported())
+  const webAccess = has(useWebAccessSupported())
+  const webhooks = has(useCore((s) => s.rpc?.features.includes('webhook-notices') ?? false))
+  const storage = has(useAttachmentSweepSupported())
+  const knowledge = has(useKnowledgeBaseSupported())
+  const skills = has(useSkillsSupported())
+  const mcp = has(useMcpServersSupported())
+  const configTransfer = has(useConfigTransferSupported())
+  const sessionImport = has(useSessionImportSupported())
+  const workbenchImport = has(useWorkbenchImportSupported())
+  const archive = has(useConversationArchiveSupported())
+  const isolation = has(useHistoryIsolationShown())
+  const modelProviders = has(useModelProvidersSupported())
+  const accounts = has(useAccountsSupported())
+  const agentProxy = has(useAgentProxySupported())
+  const chatCommands = has(useChatCommandsSupported())
+  const codingRules = has(useCodingRulesSupported())
+  const wireLog = has(useWireLogSupported())
+  const run = has(useRunSettingsShown())
+  const permissions = has(usePermissionSettingsShown())
+  const antumiTools = has(useAntumiToolsShown())
   const backendLocation = useBackendLocationShown()
+  const places = useBackendLocation((state) => state.places)
   const loginItem = canManageLoginItem()
   const closeBehavior = useCloseBehaviorSupported()
   const pet = canShowPet()
@@ -1344,7 +1501,7 @@ export function SettingsPage() {
     const update = SECTIONS.filter((section) => section.id === 'about')
     const support = SECTIONS.filter((section) => section.id === 'support')
     const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (pet || section.id !== 'pet'))
-      .flatMap((section) => {
+      .flatMap((section): Section[] => {
         if (section.id === 'keyboard-shortcuts') return [section, generalSection(loginItem, closeBehavior, storage)]
         if (section.id === 'projects') return [{
           ...section,
@@ -1352,7 +1509,7 @@ export function SettingsPage() {
           ...(workbenchImport ? { action: WORKBENCH_IMPORT_PANEL } : {})
         }]
         if (section.id === 'agents') {
-          const agents = agentProxy ? {
+          const agents: Section = agentProxy ? {
             ...section,
             tabs: [{ ...section, title: t('SettingsPage.installation') }, AGENT_PROXY_PANEL]
           } : section
@@ -1367,28 +1524,32 @@ export function SettingsPage() {
           ]
           if (archive) conversationTabs.push({
             id: 'archived-conversations',
+            place: 'host',
             title: t('ConversationSettings.archived'),
             keywords: [t('ArchivedConversationSettings.title'), t('ConversationActions.archive'), t('ChatCommandSettings.delete')],
             Body: ArchivedConversationSettings
           })
           if (isolation) conversationTabs.push({
             id: 'conversation-isolation',
+            place: 'host',
             title: t('ConversationSettings.isolation'),
             description: t('ConversationSettings.isolationDescription'),
             Body: ConversationIsolationSettings
           })
           if (chatCommands) conversationTabs.push(CHAT_COMMANDS_PANEL)
+          const runSection: Section[] = firstRunTab ? [{
+            ...firstRunTab,
+            id: 'run-permissions',
+            place: 'host',
+            group: t('AgentProfiles.title'),
+            title: t('SettingsPage.runAndPermissions'),
+            description: t('SettingsPage.runAndPermissionsDescription'),
+            Icon: PulseIcon,
+            tabs: runTabs
+          }] : []
           return [
             agents, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []),
-            ...(firstRunTab ? [{
-              ...firstRunTab,
-              id: 'run-permissions',
-              group: t('AgentProfiles.title'),
-              title: t('SettingsPage.runAndPermissions'),
-              description: t('SettingsPage.runAndPermissionsDescription'),
-              Icon: PulseIcon,
-              tabs: runTabs
-            }] : []),
+            ...runSection,
             ...(backendLocation ? [BACKEND_LOCATION_SECTION] : []),
             { ...CONVERSATION_SECTION, tabs: conversationTabs, action: sessionImport ? SESSION_IMPORT_PANEL : undefined },
             ...(voice ? [VOICE_SECTION] : [])
@@ -1396,51 +1557,80 @@ export function SettingsPage() {
         }
         return [section]
       })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(peers ? [PEER_SECTION] : []), ...(webAccess ? [WEB_ACCESS_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, peers, webAccess, pet, voice, storage, knowledge, skills, mcp, configTransfer, sessionImport, workbenchImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
-  const requestedId = useCore((state) => state.settingsSection)
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? [], away), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(devices ? [DEVICES_SECTION] : []), ...(peers ? [PEER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(webAccess ? [WEB_ACCESS_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
+  }, [sources, browser, devices, phones, webAccess, pet, voice, storage, knowledge, skills, mcp, configTransfer, sessionImport, workbenchImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language, peers, away])
+  const requestedId = useWindow((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'
   if (requestedId === 'danmaku' || requestedId === 'webhooks') activeId = 'notifications'
   if (requestedId === WORKBUDDY_PLUGINS_TAB) activeId = 'skills'
   if (requestedId === 'startup' || requestedId === 'window-tray' || requestedId === 'storage') activeId = 'general'
+  if (requestedId === 'git') activeId = 'about'
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [requestedId])
   const needle = query.trim().toLowerCase()
-  const danmakuMatches = needle !== '' && matchesTerms(DANMAKU_SEARCH_TERMS, needle)
-  const webhookMatches = webhooks && needle !== '' && matchesTerms([t('Webhook.tab'), t('MobileSettings.pushUrl'), 'ntfy',
-    t('Webhook.platform.dingtalk'), t('Webhook.platform.feishu'), t('Webhook.platform.wecom'), 'Slack', 'Lark'], needle)
+  const danmakuMatches = needle !== '' && matchesTerms([...DANMAKU_SEARCH_TERMS, ...DANMAKU_OWN_TERMS], needle)
+  const webhookMatches = webhooks && needle !== '' && matchesTerms(webhookSearchTerms(), needle)
   const visible = needle ? sections.filter((section) => matches(section, needle)
     || searchPanel(section, needle) || (section.id === 'notifications' && (danmakuMatches || webhookMatches))) : sections
   const exact = needle ? visible.find((section) => [section, ...sectionPanels(section)]
     .some((item) => matchesTitle(item.title, needle))) : undefined
   const active = exact ?? visible.find((section) => section.id === activeId
-    || sectionPanels(section).some((panel) => panel.id === activeId)) ?? visible[0]
-  const groups = [...new Set(visible.map((section) => section.group))]
+    || sectionPanels(section).some((panel) => panel.id === activeId))
+    // One this host has no such settings, where another did: its first, not this computer's.
+    ?? (several && !needle ? visible.find((section) => section.place !== 'computer') : undefined) ?? visible[0]
   const panel = active && (searchPanel(active, needle)
     ?? sectionPanels(active).find((item) => item.id === activeId)
     ?? active.tabs?.[0]
     ?? active)
   const webhookSelected = webhooks && active?.id === 'notifications' && (needle ? webhookMatches : requestedId === 'webhooks')
   const danmakuSelected = !webhookSelected && active?.id === 'notifications' && (
-    (!canNotify() && !canShowRequestPopup()) || (needle ? danmakuMatches : requestedId === 'danmaku')
+    !hasNativeNotifications() || (needle ? danmakuMatches : requestedId === 'danmaku')
   )
   const selectedId = webhookSelected ? 'webhooks' : danmakuSelected ? 'danmaku' : panel?.id
   // A row opened by a link or a search scrolls itself into view.
   const rowSelected = active?.rows?.some((row) => row.id === selectedId) ?? false
   useEffect(() => { if (!rowSelected) content.current?.scrollTo({ top: 0 }) }, [selectedId])
   const select = (id: string) => {
-    useCore.setState({ settingsSection: id, settingsCodingRulesProject: null })
+    useWindow.setState({ settingsSection: id, settingsCodingRulesProject: null })
     setQuery('')
   }
   const tabsLabel = useId()
   const action = active?.action
   const actionOpen = action !== undefined && action.id === selectedId
-  const body = panel && selectedId ? <panel.Body key={panel.id} selectedId={selectedId} onSelect={select} /> : null
+  const drawn = panel && selectedId ? <panel.Body key={panel.id} selectedId={selectedId} onSelect={select} /> : null
+  const place = panel?.place ?? active?.place
+  const own = place === 'computer' ? <OnThisComputer>{drawn}</OnThisComputer> : drawn
+  // A page that was open when its host went keeps what is typed in it for when it is back.
+  const reached = useRef<string | null>(null)
+  // One with this computer's settings too stays, and says so in place of the rows that cannot be read.
+  const unreached = away && place === 'host'
+  if (!unreached) reached.current = panel?.id ?? null
+  const kept = unreached && reached.current === panel?.id
+  // One being edited stays in view, and says itself that its host is away.
+  const editing = useEditorOpen() && kept
+  const body = !several ? own : unreached && !kept ? null : <div hidden={unreached && !editing}>{own}</div>
+  const ownOnly = (section: Section) => section.place === 'computer' || (section.place === 'mixed' && needle !== '' && (
+    section.id === 'notifications' ? !webhookMatches && !matchesTerms([section.title, ...DANMAKU_SEARCH_TERMS], needle) : matchesOwnOnly(section, needle)))
   const [footerVersion, setFooterVersion] = useState(packageJson.version)
   useEffect(() => {
     void appVersion().then((running) => { if (running) setFooterVersion(running) })
   }, [])
+
+  const item = (section: Section) => (
+    <button
+      key={section.id}
+      type="button"
+      className="settings-nav-item"
+      aria-current={section.id === active?.id ? 'page' : undefined}
+      onClick={() => select(section.id === 'notifications' && webhookMatches ? 'webhooks' : section.id === 'notifications' && danmakuMatches ? 'danmaku' : searchPanel(section, needle)?.id ?? section.id)}
+    >
+      <section.Icon />
+      {section.title}
+      <SettingsUpdateCount section={section.id} />
+      {another && ownOnly(section) && <ThisComputerMark />}
+    </button>
+  )
 
   return (
     <div className="settings">
@@ -1460,25 +1650,17 @@ export function SettingsPage() {
             aria-label={t('SettingsPage.searchSettings')}
           />
         </div>
+        {several && (
+          <div className="settings-place">
+            <span>{t('HostChoice.viewing')}</span>
+            <ConfigurationHostPicker size="field" onChoose={() => useWindow.setState({ settingsSection: selectedId ?? null, settingsCodingRulesProject: null })} />
+          </div>
+        )}
         <nav className="settings-groups">
-          {groups.map((group) => (
+          {[...new Set(visible.map((section) => section.group))].map((group) => (
             <div key={group} className="settings-group">
               <p className="settings-group-title">{group}</p>
-              {visible
-                .filter((section) => section.group === group)
-                .map((section) => (
-                  <button
-                    key={section.id}
-                    type="button"
-                    className="settings-nav-item"
-                    aria-current={section.id === active?.id ? 'page' : undefined}
-                    onClick={() => select(section.id === 'notifications' && webhookMatches ? 'webhooks' : section.id === 'notifications' && danmakuMatches ? 'danmaku' : searchPanel(section, needle)?.id ?? section.id)}
-                  >
-                    <section.Icon />
-                    {section.title}
-                    <SettingsUpdateCount section={section.id} />
-                  </button>
-                ))}
+              {visible.filter((section) => section.group === group).map(item)}
             </div>
           ))}
         </nav>
@@ -1489,17 +1671,19 @@ export function SettingsPage() {
         <div className="titlebar-drag" aria-hidden="true" />
         <div className="settings-inner" data-section={panel?.id}>
           {active ? (
-            <section aria-labelledby={`settings-${active.id}`}>
+            <section aria-labelledby={another ? `settings-${active.id} settings-host` : `settings-${active.id}`}>
               <header className="settings-section-header">
                 <div className="settings-heading">
-                  <h2 id={`settings-${active.id}`}>{actionOpen ? panel?.title : active.title}</h2>
+                  {another
+                    ? <div className="hosted-title"><h2 id={`settings-${active.id}`}>{actionOpen ? panel?.title : active.title}</h2>{active.place === 'computer' ? <ThisComputerMark id="settings-host" /> : <ConfigurationHostMark id="settings-host" />}</div>
+                    : <h2 id={`settings-${active.id}`}>{actionOpen ? panel?.title : active.title}</h2>}
                   {action && (
                     <button type="button" className="button" onClick={() => select(actionOpen ? active.id : action.id)}>
                       {actionOpen ? action.back : action.title}
                     </button>
                   )}
                 </div>
-                <p>{danmakuSelected ? t('Danmaku.description') : panel?.description ?? active.description}</p>
+                <p>{danmakuSelected ? t('Danmaku.description') : active?.id === 'backend-location' ? placesDescription(places) : descriptionAt(panel, at) ?? descriptionAt(active, at)}</p>
               </header>
               {!actionOpen && active.tabs && active.tabs.length > 1 && selectedId && (
                 <div className="settings-panel-tabs">
@@ -1507,8 +1691,9 @@ export function SettingsPage() {
                   <Segmented labelId={tabsLabel} value={selectedId} options={active.tabs.map(({ id, title }) => ({ value: id, label: title }))} onChange={select} />
                 </div>
               )}
-              {panel?.grouped ? body : (
-                <div className="settings-card">
+              {unreached && !editing && <HostAway />}
+              {panel?.grouped || !body ? body : (
+                <div className="settings-card" hidden={unreached && !editing}>
                   {body}
                 </div>
               )}

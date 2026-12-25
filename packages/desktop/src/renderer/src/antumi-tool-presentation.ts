@@ -1,12 +1,24 @@
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WORK_LIST_TOOL, antumiToolName, savedAgentName, type AgentProfile, type ChatItem } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WORK_LIST_TOOL, antumiToolName, deviceToolKind, deviceToolName, savedAgentName, type AgentProfile, type ChatItem, type DeviceToolKind } from '@antumi/protocol'
 import { t, type MessageKey } from './i18n'
 
 type ToolName = typeof MANAGEMENT_TOOLS[keyof typeof MANAGEMENT_TOOLS]
   | typeof AGENT_CALL_TOOLS[keyof typeof AGENT_CALL_TOOLS] | typeof SQUAD_TOOL_NAMES[keyof typeof SQUAD_TOOL_NAMES]
   | typeof PULL_REQUEST_TOOLS[keyof typeof PULL_REQUEST_TOOLS] | typeof TASK_CALL_TOOLS[keyof typeof TASK_CALL_TOOLS] | typeof WORK_LIST_TOOL
-type Definition = { label: MessageKey; icon: 'agent' | 'list' | 'edit' | 'search'; subject: 'name' | 'title' | 'id' | 'query' | 'url' | 'text' | 'delegation' | 'member' | 'schedule' | 'summary' | null }
+  | `device_${DeviceToolKind}`
+type Definition = { label: MessageKey; icon: 'agent' | 'list' | 'edit' | 'search' | 'image'; subject: 'device' | 'name' | 'title' | 'id' | 'query' | 'url' | 'text' | 'delegation' | 'member' | 'schedule' | 'summary' | null }
 
 const definitions = {
+  [deviceToolName('list')]: { label: 'antumiTools.deviceList', icon: 'list', subject: null },
+  [deviceToolName('open')]: { label: 'antumiTools.deviceOpen', icon: 'edit', subject: 'device' },
+  [deviceToolName('close')]: { label: 'antumiTools.deviceClose', icon: 'edit', subject: 'device' },
+  [deviceToolName('snapshot')]: { label: 'antumiTools.deviceSnapshot', icon: 'search', subject: 'device' },
+  [deviceToolName('screenshot')]: { label: 'antumiTools.deviceScreenshot', icon: 'image', subject: 'device' },
+  [deviceToolName('tap')]: { label: 'antumiTools.deviceTap', icon: 'edit', subject: 'device' },
+  [deviceToolName('type')]: { label: 'antumiTools.deviceType', icon: 'edit', subject: 'device' },
+  [deviceToolName('swipe')]: { label: 'antumiTools.deviceSwipe', icon: 'edit', subject: 'device' },
+  [deviceToolName('press')]: { label: 'antumiTools.devicePress', icon: 'edit', subject: 'device' },
+  [deviceToolName('app')]: { label: 'antumiTools.deviceApp', icon: 'edit', subject: 'device' },
+  [deviceToolName('logs')]: { label: 'antumiTools.deviceLogs', icon: 'list', subject: 'device' },
   [MANAGEMENT_TOOLS.profileList]: { label: 'antumiTools.profileList', icon: 'agent', subject: null },
   [MANAGEMENT_TOOLS.profileCreate]: { label: 'antumiTools.profileCreate', icon: 'agent', subject: 'name' },
   [MANAGEMENT_TOOLS.profileUpdate]: { label: 'antumiTools.profileUpdate', icon: 'agent', subject: 'name' },
@@ -80,6 +92,24 @@ function resultOf(output: string | null): unknown {
   return parsed(blocks.filter((block) => block.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n'))
 }
 
+// What a device call acts on; the emulator itself where the call says nothing else.
+function deviceSubject(kind: DeviceToolKind | null, input: unknown): string {
+  const ref = text(input, 'ref')
+  const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ')
+  switch (kind) {
+    case 'tap': {
+      const [x, y] = [field(input, 'x'), field(input, 'y')]
+      return ref || (typeof x === 'number' && typeof y === 'number' ? `${x}, ${y}` : '')
+    }
+    case 'type': return joined(ref, text(input, 'text'))
+    case 'swipe': return joined(ref, text(input, 'direction'))
+    case 'press': return text(input, 'button')
+    case 'app': return joined(text(input, 'action'), text(input, 'value'))
+    case 'logs': return text(input, 'app')
+    default: return text(input, 'id').replace(/^[a-z]+:/, '')
+  }
+}
+
 export type SavedAgents = Iterable<Pick<AgentProfile, 'id' | 'name'>>
 const NO_AGENTS: SavedAgents = []
 
@@ -90,6 +120,7 @@ export function antumiToolTitle(tool: Pick<Extract<ChatItem, { kind: 'tool' }>, 
   const input = parsed(tool.input)
   const result = tool.status === 'done' ? resultOf(tool.output) : null
   if (definition.subject === null) return Array.isArray(result) ? t('antumiTools.resultCount', { count: result.length }) : ''
+  if (definition.subject === 'device') return deviceSubject(deviceToolKind(tool.name), input)
   let subject = ''
   switch (definition.subject) {
     case 'delegation': {

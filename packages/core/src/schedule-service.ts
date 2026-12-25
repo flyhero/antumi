@@ -18,6 +18,7 @@ import {
   type AgentUsage,
   type ChatItem,
   type ChatPermissionMode,
+  type ChatReference,
   type Conversation,
   type LimitRef,
   type RequestedTarget,
@@ -31,6 +32,7 @@ import {
 import { CONTINUE_TEXT } from './agent-prompt'
 import { checkUnattended } from './agents'
 import type { ConversationService } from './conversation-service'
+import { withAsked, type InstructionMemory } from './message-additions'
 import { Rejection } from './rejection'
 import type { TaskCreationLink } from './task-store'
 
@@ -158,7 +160,7 @@ export class ScheduleService {
       else if (run.target.kind === 'resume' && run.limitRetired) this.settle(run, { status: 'cancelled', settled_at: this.now() })
       else this.settle(run, { status: 'waiting', check_at: null })
     }
-    this.timer = setInterval(() => void this.tick(), TICK_MS)
+    this.timer = setInterval(() => this.kick(), TICK_MS)
     this.timer.unref()
   }
 
@@ -209,11 +211,11 @@ export class ScheduleService {
         not_before: notBefore, check_at: null, resets_at: null, attempts: 0, error: null
       })
       this.limitChanged(resume)
-      void this.tick()
+      this.kick()
       return publicRun(this.found(resume.id))
     }
     const id = this.insert(target, title, agent, notBefore, this.lastPosition() + 1)
-    void this.tick()
+    this.kick()
     return publicRun(this.found(id))
   }
 
@@ -267,7 +269,7 @@ export class ScheduleService {
       this.limitChanged(run)
       return publicRun(this.found(id))
     }
-    if (!held) void this.tick()
+    if (!held) this.kick()
     return publicRun(this.found(id))
   }
 
@@ -280,7 +282,7 @@ export class ScheduleService {
       values.target = JSON.stringify({ ...run.target, text: patch.text })
     }
     this.settle(run, values)
-    void this.tick()
+    this.kick()
     return publicRun(this.found(id))
   }
 
@@ -540,7 +542,7 @@ export class ScheduleService {
     this.retireLimitCards(conversationId, 'user-continued', since)
     const released = this.db.prepare(`UPDATE scheduled_runs SET released_at = ?, updated_at = ?
       WHERE status = 'started' AND released_at IS NULL AND conversation_id = ? AND settled_at < ?`).run(since, this.now(), conversationId, since).changes
-    if (released > 0) void this.tick()
+    if (released > 0) this.kick()
   }
 
   // A card stops offering to continue once the conversation moves past it. Keep the outcome
@@ -578,7 +580,7 @@ export class ScheduleService {
     if (!current?.autoRun || current.dependsOn.length === 0) {
       this.cancelFor((run) => run.target.kind === 'task' && run.target.taskId === task.id && Boolean(run.target.afterDependencies), 'auto-run-cancelled')
     }
-    if (this.deps.tasks.autoRuns) void this.tick()
+    if (this.deps.tasks.autoRuns) this.kick()
   }
 
   taskDeleted(id: string): void {
@@ -594,7 +596,8 @@ export class ScheduleService {
   tick(): Promise<void> {
     if (this.stopped) return Promise.resolve()
     if (this.ticking) {
-      this.queued ??= this.ticking.then(() => {
+      // Whoever asked for the pass under way hears of its failure; the one after it runs all the same.
+      this.queued ??= this.ticking.catch(() => {}).then(() => {
         this.queued = null
         return this.tick()
       })
@@ -606,11 +609,17 @@ export class ScheduleService {
     return this.ticking
   }
 
+  // Fire-and-forget ticks must not become unhandled rejections: one failed pass used to take core
+  // down, and the next start retried the same due routine a minute later.
+  kick(): void {
+    void this.tick().catch((error) => console.error('[antumi-core] schedule pass failed', error))
+  }
+
   quotaRestored(agent: AgentKind): void {
     this.db.prepare(`UPDATE scheduled_runs SET check_at = NULL,
       not_before = CASE WHEN json_extract(target,'$.kind') = 'resume' AND not_before = resets_at + ? THEN NULL ELSE not_before END,
       resets_at = NULL WHERE status = 'waiting' AND agent = ? AND (resets_at IS NOT NULL OR error IS NULL)`).run(GRACE_MS, agent)
-    void this.tick()
+    this.kick()
   }
 
   private async pass(): Promise<void> {
@@ -733,6 +742,13 @@ export class ScheduleService {
     }
   }
 
+  private memory: InstructionMemory | null = null
+  setMemory(memory: InstructionMemory): void { this.memory = memory }
+  // What the run asks, with what the memory store has on it. A run tried again is not asked about twice.
+  private recalled(conversationId: string, text: string, run: Row, references?: ChatReference[]): Promise<{ text: string; references?: ChatReference[] }> {
+    return withAsked(this.memory?.instructed(conversationId, text, scheduleRef(run)), text, references)
+  }
+
   // Starts the run; resolves to the conversation it went on in.
   private async fire(run: Row): Promise<string | null> {
     const mode = this.deps.mode()
@@ -770,7 +786,9 @@ export class ScheduleService {
       : () => this.deps.conversations.continue(conversation.id, bypass)
     // A run that took a limit over continues the stopped turn, not the plan.
     const text = target.text || (target.resumes ? CONTINUE_TEXT : '')
-    await this.deps.conversations.runScheduled(conversation.id, text, target.images ?? [], mode, ready, scheduleRef(run), target.references)
+    // Asked about what the user wrote alone: going on after a limit is Antumi's to say.
+    const said = target.text ? await this.recalled(conversation.id, text, run, target.references) : { text, references: target.references }
+    await this.deps.conversations.runScheduled(conversation.id, said.text, target.images ?? [], mode, ready, scheduleRef(run), said.references)
     return conversation.id
   }
 
@@ -802,7 +820,8 @@ export class ScheduleService {
     }
     if (run.conversationId !== id) this.settle(run, { conversation_id: id })
     const ready = () => this.deps.conversations.continue(id, bypass)
-    await this.deps.conversations.runScheduled(id, target.text, target.images ?? [], mode, ready, scheduleRef(run), undefined, reuse, undefined, false, routine.title)
+    const said = await this.recalled(id, target.text, run)
+    await this.deps.conversations.runScheduled(id, said.text, target.images ?? [], mode, ready, scheduleRef(run), said.references, reuse, undefined, false, routine.title)
     return id
   }
 
@@ -843,7 +862,8 @@ export class ScheduleService {
     }
     if (run.conversationId !== conversationId) this.settle(run, { conversation_id: conversationId })
     const ready = () => this.deps.conversations.continue(conversationId, bypass)
-    await this.deps.conversations.runScheduled(conversationId, target.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), undefined, reuse,
+    const said = await this.recalled(conversationId, target.text, run)
+    await this.deps.conversations.runScheduled(conversationId, said.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), said.references, reuse,
       how.kind === 'waits' ? { permission, waits: true } : undefined, lookOnly, routine.title)
     return conversationId
   }

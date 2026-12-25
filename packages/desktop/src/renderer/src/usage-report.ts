@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { AGENT_KINDS, type AgentKind, type DashboardStats, type RpcConnection, type UsageFilter, type UsageHistory, type UsageTotals } from '@antumi/protocol'
-import { perform, useCore } from './core-store'
+import { perform, useCore, useHostKey, type Perform } from './core-store'
 import type { DashboardRange } from './dashboard-model'
+import type { HostKey } from '../../shared/backend-location'
 
 export type UsageDrill = Pick<UsageFilter, 'agent' | 'account' | 'identity' | 'model' | 'source' | 'project'>
 
@@ -75,7 +76,7 @@ export type DashboardLoaderState = {
 }
 
 export type DashboardLoaderDeps = {
-  perform?: typeof perform
+  perform?: Perform
   now?: () => number
   timeZone?: () => string
 }
@@ -86,8 +87,8 @@ const EMPTY_STATE: DashboardLoaderState = { rpc: null, snapshot: null, statsErro
 
 // Coordinates dashboard.stats and usage.history under one revision counter so range and agent switches
 // commit together without flashing fallback totals or unmounting charts in between.
-export function createDashboardLoader(deps: DashboardLoaderDeps = {}) {
-  const runPerform = deps.perform ?? perform
+export function createDashboardLoader(host: HostKey, deps: DashboardLoaderDeps = {}) {
+  const runPerform: Perform = deps.perform ?? ((action, onError) => perform(host, action, onError))
   const now = deps.now ?? Date.now
   const getTimeZone = deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const listeners = new Set<() => void>()
@@ -250,11 +251,12 @@ export function createDashboardLoader(deps: DashboardLoaderDeps = {}) {
 }
 
 export function useDashboardReport(range: DashboardRange, drill: UsageDrill) {
+  const host = useHostKey()
   const rpc = useCore((state) => (state.connection === 'connected' ? state.rpc : null))
   const usageSupported = rpc?.features.includes('usage-analytics') === true
-  const loaderRef = useRef<ReturnType<typeof createDashboardLoader> | null>(null)
-  if (!loaderRef.current) loaderRef.current = createDashboardLoader()
-  const loader = loaderRef.current
+  const kept = useRef<{ host: HostKey; loader: ReturnType<typeof createDashboardLoader> } | null>(null)
+  if (kept.current?.host !== host) kept.current = { host, loader: createDashboardLoader(host) }
+  const { loader } = kept.current
   const state = useSyncExternalStore(loader.subscribe, loader.getState, loader.getState)
 
   useEffect(() => () => loader.detach(), [loader])

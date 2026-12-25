@@ -1,6 +1,7 @@
 import type { EditorState } from '@codemirror/state'
 import { addQuote } from './chat-quotes'
-import { showError, useFilesContextScope } from './core-store'
+import { useFilesContextScope } from './core-store'
+import { showError } from './window-store'
 import { focusChatInput } from './helper-conversations'
 import { quoteFromPanel, thisPanelKind } from './panel-window-page'
 import type { FileScope } from './file-tabs'

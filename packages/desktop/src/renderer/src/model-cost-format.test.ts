@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import type { SmallModelCost, SmallModelStats } from '@antumi/protocol'
 import { coverage, dollars, headlineDollars, smallModelExplanation, smallModelRows, tickDollars } from './model-cost-format'
 import { SmallModelStats as Breakdown } from './components/SmallModelStats'
 import { dayTokens, activity } from './dashboard-model'
+import { renderToStaticMarkup } from './test-host'
 
 const cost: SmallModelCost = {
   costUsd: 0.005, savedUsd: 0.01, modelDifferenceUsd: -0.02, contextSavedUsd: 0.03,

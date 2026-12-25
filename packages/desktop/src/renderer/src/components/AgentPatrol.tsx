@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { routineReads, type AgentProfile } from '@antumi/protocol'
 import { patrolBlocker, patrolBlockerText, patrolRoutine, setPatrol } from '../agent-patrol'
 import { useAgentHomeSupported } from '../agent-home'
-import { setRoutinesOpen, useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
+import { setRoutinesOpen, useWindow } from '../window-store'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
 import { pausedText, scheduleText } from '../routines'
@@ -25,6 +26,7 @@ export function AgentPatrol({ profile }: { profile: AgentProfile | null }) {
 }
 
 function SavedPatrol({ profile: opened }: { profile: AgentProfile }) {
+  const host = useHostKey()
   const profile = useCore((state) => state.agentProfiles[opened.id]) ?? opened
   const routine = useCore((state) => patrolRoutine(state.routines, profile.id))
   const homes = useAgentHomeSupported()
@@ -42,9 +44,9 @@ function SavedPatrol({ profile: opened }: { profile: AgentProfile }) {
     if (busy) return
     setBusy(true)
     setError(null)
-    const changed = await setPatrol(profile, routine, next)
+    const changed = await setPatrol(host, profile, routine, next)
     setBusy(false)
-    if (!changed) setError(useCore.getState().error)
+    if (!changed) setError(useWindow.getState().error)
   }
   return <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><ClockIcon /></span><div><h3>{t('AgentPatrol.title')}<InfoTip text={t('AgentPatrol.hint')} /></h3></div></header>
     <div className="agent-patrol-switch">
@@ -53,7 +55,7 @@ function SavedPatrol({ profile: opened }: { profile: AgentProfile }) {
         <span className="switch-track" aria-hidden="true" />
         <span>{t('AgentPatrol.switch')}</span>
       </label>
-      {routine && <button type="button" className="button ghost" onClick={() => setRoutinesOpen(true, 'routines')}>{t('AgentPatrol.edit')}</button>}
+      {routine && <button type="button" className="button ghost" onClick={() => setRoutinesOpen(true, 'routines', host)}>{t('AgentPatrol.edit')}</button>}
     </div>
     {blocker ? <p className="modal-error" role="alert">{patrolBlockerText(blocker, agentLabel(profile.agent))}</p>
       : <p className="squad-block-hint muted" role="status">{status} · {t('AgentPatrol.quota')}</p>}

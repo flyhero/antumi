@@ -1,5 +1,6 @@
 import { t } from '../i18n'
-import { setNodeActivityOpen, useCore } from '../core-store'
+import { setNodeActivityOpen } from '../core-store'
+import { useWindow } from '../window-store'
 import { useFederatedSquadsSupported } from './PeerSettings'
 import { LaptopIcon } from './icons'
 
@@ -7,7 +8,7 @@ import { LaptopIcon } from './icons'
 // the sidebar beside the routines: what this node ran for other nodes, the settled results that
 // came back, and the trail of what crossed. Gone on a core without the feature.
 export function NodeActivityEntry() {
-  const open = useCore((s) => s.nodeActivityOpen)
+  const open = useWindow((s) => s.nodeActivityOpen)
   const supported = useFederatedSquadsSupported()
   if (!supported) return null
   return (

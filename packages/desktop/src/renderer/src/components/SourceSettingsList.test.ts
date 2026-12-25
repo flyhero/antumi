@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import type { SourceDescriptor, SourceInstanceInfo } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { SourceSettingsList, sourceRowStatus } from './SourceSettingsList'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -36,7 +36,8 @@ const github = source('github', 'GitHub', { instances: [instance({ credential: {
 const render = (selectedId: string) => renderToStaticMarkup(createElement(SourceSettingsList, { selectedId }))
 
 beforeEach(() => {
-  useCore.setState({ ...useCore.getInitialState(), sources: [github, jira] }, true)
+  testCore.setState({ ...testCore.getInitialState(), sources: [github, jira] }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   setLocale('zh-CN')
 })
 
@@ -82,7 +83,7 @@ describe('sourceRowStatus', () => {
     setLocale('en')
     const html = render('sources')
     expect(html).not.toContain('instance')
-    useCore.setState({ sources: [source('jira', 'Jira', { instances: [instance(), instance({ instance: 'work' })] })] })
+    testCore.setState({ sources: [source('jira', 'Jira', { instances: [instance(), instance({ instance: 'work' })] })] })
     expect(render('sources')).toContain('2 instances')
   })
 })

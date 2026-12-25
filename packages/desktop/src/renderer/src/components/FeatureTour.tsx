@@ -25,6 +25,7 @@ import { t, useLocale } from '../i18n'
 import { modalOverlayOpen } from '../panel-shortcuts'
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon } from './icons'
 import './feature-tour.css'
+import { useHostKey } from '../core-store'
 
 // Frames a step waits for its target: a page's content mounts a frame or two after it is opened.
 const TARGET_WAIT_FRAMES = 30
@@ -38,6 +39,7 @@ type Size = { width: number; height: number }
 type CardStyle = CSSProperties & { '--tour-arrow'?: string }
 
 export function FeatureTour() {
+  const host = useHostKey()
   useLocale((state) => state.language)
   const step = useFeatureTour((state) => state.step)
   const [spot, setSpot] = useState<Spot | null>(null)
@@ -69,11 +71,11 @@ export function FeatureTour() {
         return
       }
       if (++waited < TARGET_WAIT_FRAMES) frame = requestAnimationFrame(look)
-      else passFeatureTourStep()
+      else passFeatureTourStep(host)
     }
     frame = requestAnimationFrame(look)
     return () => cancelAnimationFrame(frame)
-  }, [step, current?.target])
+  }, [step, current?.target, host])
 
   // A target that went off the page is looked for again as the page changes; it shows once more
   // when the user goes back to it, and the step is not passed over meanwhile.
@@ -198,11 +200,11 @@ export function FeatureTour() {
       if (event.key !== 'Escape' || event.defaultPrevented || modalOverlayOpen()) return
       event.preventDefault()
       event.stopPropagation()
-      endFeatureTour()
+      endFeatureTour(host)
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [step])
+  }, [step, host])
 
   if (step === null || !current) return null
   const placed = ready && !adrift ? placement : null
@@ -223,7 +225,7 @@ export function FeatureTour() {
         aria-label={t(current.title)}
         style={cardStyle}
       >
-        <button type="button" className="tool-button feature-tour-close" aria-label={t('FeatureTour.skip')} onClick={endFeatureTour}><CloseIcon /></button>
+        <button type="button" className="tool-button feature-tour-close" aria-label={t('FeatureTour.skip')} onClick={() => endFeatureTour(host)}><CloseIcon /></button>
         <div className="feature-tour-step" key={step}>
           <h2>{t(current.title)}</h2>
           <p>{t(current.body)}</p>
@@ -231,8 +233,8 @@ export function FeatureTour() {
         </div>
         <div className="feature-tour-actions">
           <span className="feature-tour-progress">{t('FeatureTour.stepOf', { current: step + 1, total: TOUR_STEPS.length })}</span>
-          {step > 0 && <button type="button" className="button ghost" onClick={previousFeatureTour}><ArrowLeftIcon />{t('FeatureTour.back')}</button>}
-          <button type="button" className="button primary" onClick={last ? endFeatureTour : nextFeatureTour}>
+          {step > 0 && <button type="button" className="button ghost" onClick={() => previousFeatureTour(host)}><ArrowLeftIcon />{t('FeatureTour.back')}</button>}
+          <button type="button" className="button primary" onClick={() => last ? endFeatureTour(host) : nextFeatureTour(host)}>
             {t(last ? 'FeatureTour.finish' : 'FeatureTour.next')}{!last && <ArrowRightIcon />}
           </button>
         </div>

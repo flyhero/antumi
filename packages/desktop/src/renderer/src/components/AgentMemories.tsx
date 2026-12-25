@@ -4,7 +4,7 @@ import { MAX_MEMORY_CHARS, type AgentMemory, type AgentProfile } from '@antumi/p
 import { memoryAfter, memoryCount, memoryGroups, memoryNearlyFull, memoryProjectNames, memoryReplaced, memoryScopes, repeatedClick, saveAgentMemory, useAgentMemories, useAgentMemoriesProblem, withAccepted, writingNext } from '../agent-memories'
 import { askConfirm } from '../confirm-dialog'
 import { timeAgo } from '../conversation-state'
-import { changeAgentMemories, loadAgentMemories, perform, selectConversation, useCore } from '../core-store'
+import { changeAgentMemories, loadAgentMemories, selectConversation, useCore, useHostKey, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { MEMORY_ORIGIN_LABEL, chatDayAndTime } from '../labels'
 import { useNow } from '../usage-format'
@@ -24,6 +24,7 @@ const EVERYWHERE = ''
 // text does; Escape leaves it as it was. onDraft: whether it now holds words not yet kept. held:
 // another entry was asked for while it did, and it stayed open instead.
 function MemoryForm({ profileId, memory, scopes, projectName, held, onDraft, onClose }: { profileId: string; memory: AgentMemory | null; scopes: readonly (string | null)[]; projectName: (project: string) => string; held: boolean; onDraft: (unsaved: boolean) => void; onClose: () => void }) {
+  const host = useHostKey()
   const fieldId = useId()
   const rpc = useCore((s) => s.rpc)
   const [text, setText] = useState(memory?.text ?? '')
@@ -35,7 +36,7 @@ function MemoryForm({ profileId, memory, scopes, projectName, held, onDraft, onC
     if (busy || !written) return
     setBusy(true)
     setProblem(null)
-    const { problem: refused } = await saveAgentMemory(rpc, { profileId, ...(memory ? { id: memory.id } : {}), text: written, project })
+    const { problem: refused } = await saveAgentMemory(host, rpc, { profileId, ...(memory ? { id: memory.id } : {}), text: written, project })
     setBusy(false)
     if (refused) setProblem(refused)
     else onClose()
@@ -72,6 +73,8 @@ function MemorySource({ conversationId }: { conversationId: string }) {
 // settings: what of its memory is saved with the agent's form (saving to memory), shown with the
 // switches though it waits for the save like any field.
 export function AgentMemories({ profile, settings }: { profile: AgentProfile; settings?: ReactNode }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const headingId = useId()
   const pendingId = useId()
   const reviewId = useId()
@@ -111,24 +114,24 @@ export function AgentMemories({ profile, settings }: { profile: AgentProfile; se
     setBusy(null)
   }
   const configure = (settings: { enabled: boolean } | { review: boolean }) => act('switch', async () => {
-    if (await perform((rpc) => rpc.call('agentMemories.configure', { profileId: profile.id, ...settings }))) changeAgentMemories(profile.id, (current) => ({ ...current, ...settings }))
+    if (await perform((rpc) => rpc.call('agentMemories.configure', { profileId: profile.id, ...settings }))) changeAgentMemories(host, profile.id, (current) => ({ ...current, ...settings }))
   })
   const accept = (memory: AgentMemory) => act(memory.id, async () => {
     const accepted = await perform((rpc) => rpc.call('agentMemories.accept', { id: memory.id }))
     if (!accepted) return
-    changeAgentMemories(profile.id, (current) => ({ ...current, memories: withAccepted(current.memories, memory, accepted) }))
+    changeAgentMemories(host, profile.id, (current) => ({ ...current, memories: withAccepted(current.memories, memory, accepted) }))
     focus(`[data-memory-edit="${CSS.escape(accepted.id)}"]`)
   })
   const remove = (memory: AgentMemory) => act(memory.id, async () => {
     if (!await perform((rpc) => rpc.call('agentMemories.remove', { id: memory.id }))) return
     const next = memoryAfter([...pending, ...groups.flatMap((group) => group.memories)], memory.id)
-    changeAgentMemories(profile.id, (current) => ({ ...current, memories: current.memories.filter((each) => each.id !== memory.id) }))
+    changeAgentMemories(host, profile.id, (current) => ({ ...current, memories: current.memories.filter((each) => each.id !== memory.id) }))
     focus(next ? `[data-memory-text="${CSS.escape(next)}"]` : '[data-memory-add]')
   })
   const clear = () => act('clear', async () => {
     if (!await askConfirm({ message: t('AgentMemories.clearConfirm', { name: profile.name, count: memories.length }), confirm: t('AgentMemories.clear'), danger: true })) return
     if (!await perform((rpc) => rpc.call('agentMemories.clear', { profileId: profile.id }))) return
-    changeAgentMemories(profile.id, (current) => ({ ...current, memories: [] }))
+    changeAgentMemories(host, profile.id, (current) => ({ ...current, memories: [] }))
     settle(null)
     focus('[data-memory-add]')
   })
@@ -173,7 +176,7 @@ export function AgentMemories({ profile, settings }: { profile: AgentProfile; se
       <Toggle labelId={headingId} checked={list?.enabled ?? false} disabled={!list || busy !== null} onChange={(enabled) => void configure({ enabled })} />
     </div>
     {!list ? (problem
-      ? <div className="agent-memories-empty agent-memories-failed" role="alert"><p>{t('AgentMemories.loadFailed', { reason: problem })}</p><button type="button" className="button" disabled={!rpc} onClick={() => { if (rpc) void loadAgentMemories(rpc, profile.id) }}>{t('PluginPage.retry')}</button></div>
+      ? <div className="agent-memories-empty agent-memories-failed" role="alert"><p>{t('AgentMemories.loadFailed', { reason: problem })}</p><button type="button" className="button" disabled={!rpc} onClick={() => { if (rpc) void loadAgentMemories(host, rpc, profile.id) }}>{t('PluginPage.retry')}</button></div>
       : <p className="agent-memories-empty muted">{t('DashboardPanel.loading')}</p>) : <>
       {!list.enabled && <p className="profile-editor-note">{t('AgentMemories.offNote')}</p>}
       {/* A core without the review says nothing of it. */}

@@ -156,6 +156,10 @@ export const ChatSettings = z.object({
   // (system.hello's worktreesDefault). Ones laid out before a change stay where they are. Nullable
   // so a client can go back to the default through a partial update. Older cores omit it.
   worktreeRoot: z.string().trim().min(1).max(4096).nullable().optional(),
+  // Per-project folders new worktrees are laid out under, by project path, as canonical absolute
+  // paths; a project listed here takes precedence over worktreeRoot. Clients send the whole map;
+  // a project left out goes back to worktreeRoot. Older cores omit it.
+  projectWorktreeRoots: z.record(z.string(), z.string().trim().min(1).max(4096)).optional(),
   // Whether core asks limitreset.net, hourly, about the resets agents' services announce for
   // everyone (AgentUsage.globalResets). Older cores omit it.
   resetAnnouncements: z.boolean().optional(),

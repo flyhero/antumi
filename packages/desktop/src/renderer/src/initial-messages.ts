@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { ChatReference, ChatImage, RPC_ERROR, RpcError, type ChatItem, type RpcConnection } from '@antumi/protocol'
 import { reasonText } from './labels'
 import { hasStartReport } from './start-report'
+import type { HostKey } from '../../shared/backend-location'
 
 const InitialMessage = z.object({
   ref: z.string().uuid(),
@@ -89,7 +90,7 @@ export function forgetInitialMessage(id: string, ref: string): void {
 
 // Delivery belongs to the message, so leaving its page cannot start it again.
 const deliveries = new Map<string, Promise<void>>()
-export function sendInitialMessage(id: string, rpc: RpcConnection): Promise<void> {
+export function sendInitialMessage(host: HostKey | null, id: string, rpc: RpcConnection): Promise<void> {
   const pending = deliveries.get(id)
   if (pending) return pending
   const message = useInitialMessages.getState()[id]
@@ -98,7 +99,7 @@ export function sendInitialMessage(id: string, rpc: RpcConnection): Promise<void
   useInitialMessages.setState({ [id]: { ...message, phase: 'starting', error: null, startReport: false } })
   const delivery = (async () => {
     try {
-      await withProjectTrust(rpc, () => rpc.call('conversations.continue', { id }), rpc.features.includes('deferred-workspace') ? () => rpc.call('conversations.continue', { id, skipProjectSetup: true }) : undefined)
+      await withProjectTrust(host, rpc, () => rpc.call('conversations.continue', { id }), rpc.features.includes('deferred-workspace') ? () => rpc.call('conversations.continue', { id, skipProjectSetup: true }) : undefined)
       if (!useInitialMessages.getState()[id]) return
       const attempt = crypto.randomUUID()
       useInitialMessages.setState({ [id]: { ...message, phase: 'sending', error: null, attempt } })

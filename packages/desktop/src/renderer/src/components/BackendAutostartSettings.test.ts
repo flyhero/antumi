@@ -1,7 +1,7 @@
 import { createElement, type ComponentProps } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { BackendAutostartRows } from './BackendAutostartSettings'
+import { renderToStaticMarkup } from '../test-host'
 
 type Rows = ComponentProps<typeof BackendAutostartRows>
 const on = { supported: true, enabled: true, lingering: true, user: 'dev' }

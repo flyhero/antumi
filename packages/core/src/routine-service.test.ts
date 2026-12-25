@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, agentMode, heldMode, nextOccurrence, RoutineHandoff, scheduledRunMessage, Squad, Task, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
+import { scheduledRunIn, AgentProfile, agentMode, heldMode, nextOccurrence, RoutineHandoff, scheduledRunMessage, Squad, Task, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
 import { LOOK_ONLY_NOTE, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -255,6 +256,20 @@ describe('RoutineService', () => {
     expect(runs(routine.id)).toMatchObject([{ agent: 'antigravity', dueAt }])
   })
 
+  it('gives each run what the memory store has on its prompt', async () => {
+    const store2 = memoryFixture({ conversation: (id) => conversations.get(id) })
+    schedules.setMemory(store2.additions)
+    const { routine, dueAt } = dailySoon()
+    clock = dueAt
+    await tick()
+    const { conversationId } = runs(routine.id)[0]!
+    const [item] = conversations.chatPage(conversationId!).items.filter((each) => each.kind === 'user')
+    expect(memoriesIn([item!])).toEqual([[REMEMBERED]])
+    // Still read as the routine's run, with its note apart.
+    expect(item?.kind === 'user' ? scheduledRunIn(item.text)?.routine : null).toBe(routine.title)
+    expect(store2.asked()).toEqual([routine.target.text])
+  })
+
   it('opens a conversation when the routine comes due, named for it, and settles the run when the turn ends', async () => {
     const { routine, dueAt } = dailySoon()
     expect(routine).toMatchObject({ enabled: true, nextRunAt: dueAt, unread: 0, lastRun: null })
@@ -462,6 +477,23 @@ describe('RoutineService', () => {
     await tick()
     expect(runs(routine.id)[0]).toMatchObject({ status: 'waiting', agent: 'claude', resetsAt: clock + DAY })
     expect(store.list().map((chat) => chat.id)).toEqual([first.conversationId])
+  })
+
+  it('pauses a reused routine whose chat was handed to an agent that cannot run unattended', async () => {
+    const { routine, dueAt } = dailySoon()
+    routines.update(routine.id, { conversationMode: 'reuse' })
+    clock = dueAt
+    await tick()
+    const first = runs(routine.id)[0]!
+    expect(first).toMatchObject({ status: 'started', agent: 'claude' })
+    store.update(first.conversationId!, { agent: 'cursor' })
+    clock = dueAt + DAY
+    await tick()
+    expect(rawRuns().filter((each) => each.error !== null).map((each) => [each.status, each.error])).toEqual([['cancelled', 'agent-unattended-unsupported']])
+    expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pausedReason: 'agent-unattended-unsupported' })
+    await expect(routines.runNow(routine.id)).rejects.toMatchObject({ reason: 'agent-unattended-unsupported' })
+    await tick()
+    expect(routines.get(routine.id)).toMatchObject({ enabled: false, pausedReason: 'agent-unattended-unsupported' })
   })
 
   it('opens a new dedicated chat when the project changes and independent chats when switched back', async () => {
@@ -906,8 +938,8 @@ describe('RoutineService', () => {
       expect(handedTasks).toHaveLength(1)
       const [task] = handedTasks
       expect(task).toMatchObject({ title: '日报 · 移交处理', agent: 'codex', status: 'pending', repos: [{ path: project }] })
-      expect(task!.details).toContain('修复审查发现的问题')
-      expect(task!.details).toContain('echo:')
+      // The result is an agent's words, which may repeat what it read: fenced, below the user's own.
+      expect(task!.details).toMatch(/^修复审查发现的问题\n\n[\s\S]*<untrusted-source source="routine">\n[\s\S]*echo:[\s\S]*\n<\/untrusted-source>\n\n——/)
       expect(task!.details).toContain('—— 来自定时任务「日报」的运行结果')
       expect(handedStarts).toEqual([{ id: task!.id, unattended: mode }])
     })

@@ -1,9 +1,12 @@
 import { create } from 'zustand'
 import type { RpcConnection } from '@antumi/protocol'
-import { DECLINED, perform, useCore } from './core-store'
+import { DECLINED, perform } from './core-store'
+import { useWindow } from './window-store'
 import { appVersion } from './desktop-bridge'
 import { getLocale } from './i18n'
 import { supportReport } from './support-report'
+import { coreOf, hostOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 // The error toast showing a failed start, and whose start it was, while core holds its report.
 export const useStartReportOffer = create<{ conversationId: string; error: string } | null>()(() => null)
@@ -18,9 +21,9 @@ export async function hasStartReport(rpc: RpcConnection | null, conversationId: 
 // Like perform(), for a call that starts a conversation's agent: when the start fails, the error
 // toast offers the report of it. The conversation is asked for afterwards, as a task's may only
 // exist once it has been tried.
-export async function performStart<T>(conversationId: () => string | null | undefined, action: (rpc: RpcConnection) => Promise<T>): Promise<T | null> {
+export async function performStart<T>(host: HostKey | null, conversationId: () => string | null | undefined, action: (rpc: RpcConnection) => Promise<T>): Promise<T | null> {
   let failed = false
-  const result = await perform(async (rpc) => {
+  const result = await perform(host, async (rpc) => {
     failed = false
     try {
       return await action(rpc)
@@ -29,20 +32,22 @@ export async function performStart<T>(conversationId: () => string | null | unde
       throw error
     }
   })
-  if (failed) void offerStartReport(conversationId())
+  if (failed) void offerStartReport(host, conversationId())
   return result
 }
 
-async function offerStartReport(conversationId: string | null | undefined): Promise<void> {
-  const { rpc, error } = useCore.getState()
+async function offerStartReport(host: HostKey | null, conversationId: string | null | undefined): Promise<void> {
+  const { rpc } = coreOf(host).getState()
+  const { error } = useWindow.getState()
   if (!conversationId || !error || !await hasStartReport(rpc, conversationId)) return
-  if (useCore.getState().error === error) useStartReportOffer.setState({ conversationId, error }, true)
+  if (useWindow.getState().error === error) useStartReportOffer.setState({ conversationId, error }, true)
 }
 
 // The version and system the app runs on with the error the user saw, then core's report when it
 // has one; it is redacted already.
 export async function startReportText(conversationId: string, shown: string): Promise<string> {
-  const { rpc } = useCore.getState()
+  const host = hostOf(conversationId)
+  const { rpc } = coreOf(host).getState()
   const report = rpc?.features.includes('chat-start-report')
     ? await rpc.call('conversations.startReport', { id: conversationId }).catch(() => null)
     : null

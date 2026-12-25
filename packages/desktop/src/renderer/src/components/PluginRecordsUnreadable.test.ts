@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale } from '../i18n'
 import { PluginRecordsUnreadable } from './PluginRecordsUnreadable'
+import { renderToStaticMarkup } from '../test-host'
 
 afterEach(() => setLocale('zh-CN'))
 const drawn = (cause: 'newer' | 'broken') => renderToStaticMarkup(createElement(PluginRecordsUnreadable, { unreadable: { file: '/home/me/.antumi/plugins/active.json', cause, detail: 'Unexpected end of JSON input' } }))

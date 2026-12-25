@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MAX_MEMORY_CHARS, savesMemoryDirectly, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, isLocked, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, savesMemoryDirectly, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, isLocked, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryUsage, type MemoryWrite } from '@antumi/protocol'
 import type { AgentMemoryNote, AgentMemoryStore, MemoryFields } from './agent-memory-store'
 import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
@@ -135,6 +135,12 @@ export class AgentMemoryService {
       throw new Rejection('memory-project-unreadable', `Git 现在读不出 ${directory} 属于哪个仓库（${gitFailure(error)}），这个项目的记忆暂时不能保存`)
     }
     return checkout ?? path.resolve(directory)
+  }
+
+  // The user's project a conversation works in, as projectKey names it; null where there is none, a
+  // folder Antumi made for it being none of theirs, or git cannot say.
+  async projectOf(conversation: Conversation): Promise<string | null> {
+    return conversation.managedWorkspace ? null : (await this.place(conversation)).project
   }
 
   // Reference projects are read, not worked in: they count only when it has no other.
@@ -289,8 +295,9 @@ export class AgentMemoryService {
     // kept: the entry in use it names, which this write leaves as it reads.
     const kept = status === 'pending' && replacing?.status === 'active' ? replacing : null
     const written = this.write(profileId, { text, project, origin: 'agent', status, source }, kept?.origin === 'user' ? null : replacing)
-    if (kept && written.memory.replaces !== kept.id) return { ...written, outcome: 'replace-refused' }
-    return input.replaces !== undefined && !replacing && written.outcome === 'saved' ? { ...written, outcome: 'replaced-missing' } : written
+    const outcome = kept && written.memory.replaces !== kept.id ? 'replace-refused'
+      : input.replaces !== undefined && !replacing && written.outcome === 'saved' ? 'replaced-missing' : written.outcome
+    return { memory: written.memory, outcome, usage: this.usage(profileId, written.memory.project) }
   }
 
   // Where its write would wait for the user it may take back what waits, never an entry in use:
@@ -358,6 +365,13 @@ export class AgentMemoryService {
   // The conversation is gone, and what was kept by its id goes with it.
   forgetConversation(conversationId: string): void {
     this.store.dropOutside(conversationId)
+  }
+
+  // Whether the conversation has been told text from outside (a page, an issue, a history read):
+  // asked before a learned skill is saved, so the user checks what outside content may have put
+  // into it. A conversation core cannot find has none recorded here.
+  outsideConversation(conversationId: string): boolean {
+    try { return this.holdsOutside(this.deps.chats.get(conversationId)) } catch { return false }
   }
 
   // ---- the note a conversation's agent was last given (see AgentMemoryNote)
@@ -470,8 +484,14 @@ export class AgentMemoryService {
     const used = memoryUse(memories.filter((each) => !except.includes(each.id)), project)
     const capacity = memoryCapacity(project)
     if (used + length > capacity) {
-      throw new Rejection('memory-full', `${project === null ? '处处适用的记忆' : '这个项目的记忆'}最多 ${capacity} 字，已用 ${used} 字，这条 ${length} 字放不下。先把相近的几条合并成一条，或删掉过时的，再保存`)
+      throw new Rejection('memory-full', `${project === null ? '处处适用的记忆' : '这个项目的记忆'}最多 ${capacity} 字，已用 ${used} 字，还剩 ${capacity - used} 字，这条 ${length} 字放不下。先把相近的几条合并成一条，或删掉过时的，再保存`)
     }
+  }
+
+  // What an agent is told of its own memory after a write: the room in that scope, and the entries waiting.
+  private usage(profileId: string, project: string | null): MemoryUsage {
+    const all = this.store.list(profileId)
+    return { used: memoryUse(all, project), capacity: memoryCapacity(project), pending: all.filter((each) => each.status === 'pending').length }
   }
 
   // One write, checked against what is kept at this moment: nothing is awaited between the checks

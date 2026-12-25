@@ -29,6 +29,8 @@ const headerKey = (name: string) => `header:${name}`
 // A server with its secrets, for whatever starts or reaches it; never sent to a client.
 export type ResolvedMcpServer = {
   name: string
+  // The plugin that brought it, when one did.
+  pluginId?: string
   transport:
     | { type: 'stdio'; command: string; args: string[]; cwd: string | null; env: Record<string, string> }
     // auth: the user's sign-in to a remote server (McpSignIns), sent as the bearer token.
@@ -98,6 +100,7 @@ export class McpServerStore {
     const transport = server.transport
     return {
       name: server.name,
+      ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       transport: transport.type === 'stdio'
         ? server.pluginId
           ? { type: 'stdio', command: process.execPath, args: transport.args, cwd: transport.cwd, env: { ELECTRON_RUN_AS_NODE: '1' } }

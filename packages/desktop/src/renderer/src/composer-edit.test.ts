@@ -2,16 +2,18 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createRpcClient, MAX_CHAT_IMAGES, type RpcConnection } from '@antumi/protocol'
 import { composerDraft, queueEditsOf, saveComposerDraft } from './composer-drafts'
 import { editInComposer, takeComposerInsertions } from './composer-insertions'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { beginQueuedEdit, recoverQueuedEdit } from './queued-message-edits'
 import { editMessage, endMessageEdit } from './message-edits'
+import { seedConversation, testCore } from './test-host'
 
 const id = 'chat-with-draft'
 const image = (n: number) => ({ id: n.toString(16).padStart(64, '0') + '.png', width: 2, height: 2 })
 
 afterEach(() => {
   takeComposerInsertions(id)
-  useCore.setState({ rpc: null, error: null })
+  testCore.setState({ rpc: null })
+  useWindow.setState({ error: null })
   vi.unstubAllGlobals()
 })
 
@@ -40,7 +42,8 @@ it('keeps the withdrawal pending when in-place editing begins before its reply',
     else reply({ ok: true })
   })
   const rpc: RpcConnection = { ...client, features: ['chat-queue-edit-receipt'], close() {}, closed: Promise.resolve() }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
+  seedConversation(id)
   const recovery = beginQueuedEdit(id, entry)
   await editMessage(id, { kind: 'user', stageId, id: 'previous', text: 'history', images: [], at: 1, revision: 1 })
   const reply = await pending.promise
@@ -77,7 +80,8 @@ it.each([false, true])('recovers an edit after the reply is lost, dispatched=%s'
     else client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: { ok: true } }))
   })
   const rpc: RpcConnection = { ...client, features: ['chat-queue-edit-receipt'], close() {}, closed: Promise.resolve() }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
+  seedConversation(id)
   expect(await beginQueuedEdit(id, entry)).toBe(false)
   expect(queueEditsOf(id)).toEqual([entry])
   expect(await recoverQueuedEdit(id, ref)).toBe(!dispatched)
@@ -100,7 +104,8 @@ it('puts a queued message back without what plugins added to it', async () => {
     const frame = JSON.parse(raw)
     client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: { ok: true } }))
   })
-  useCore.setState({ rpc: { ...client, features: ['chat-queue-edit-receipt'], close() {}, closed: Promise.resolve() } })
+  testCore.setState({ rpc: { ...client, features: ['chat-queue-edit-receipt'], close() {}, closed: Promise.resolve() } })
+  seedConversation(id)
   expect(await beginQueuedEdit(id, entry)).toBe(true)
   expect(composerDraft(id)).toMatchObject({ text: own, mentions: [] })
 })

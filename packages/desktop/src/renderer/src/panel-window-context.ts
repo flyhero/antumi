@@ -1,7 +1,7 @@
 import type { PanelContext } from '../../shared/panel-window'
-import type { CoreState } from './core-store'
+import type { WindowState } from './window-store'
 
-export function panelContext(state: CoreState): PanelContext {
+export function panelContext(state: WindowState): PanelContext {
   return {
     section: state.section,
     selectedConversationId: state.selectedConversationId,

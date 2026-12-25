@@ -8,12 +8,13 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { writeGit } from './git-repository'
 import { GitBlobReader } from './git-blob-reader'
 import { git, gitBytesOrNull, gitOrNull } from './git-changes'
+import { validateLearnedSkill } from './learned-skill'
 import { Rejection } from './rejection'
 import { buildBundle, MAX_SKILL_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type BundledSkill, type SkillBundle, type SkillMaterializer } from './skill-bundle'
 import { decodeSkillText, normalizeSkillMarkdown, readPluginManifest, scanSkills, type SkillSource } from './skill-manifest'
 import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
-import { skillFolder, snapshotSkillFolder } from './skill-folder'
+import { skillFolder, snapshotSkillFolder, snapshotSkillText } from './skill-folder'
 
 // held: the activation of a disabled plugin's skills, by plugin id, for when it is turned on again.
 const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo), held: z.record(z.string(), SkillActivation).optional() })
@@ -227,6 +228,12 @@ export class SkillsLibrary {
     if (conflicts.length) throw new Rejection('skills-name-conflict', conflicts.slice(0, 5).map((conflict) => `${conflict.name} · ${agentDescriptor(conflict.agent).label}：${conflict.repos.join('、')}`).join('；'))
   }
 
+  // Whether a name has nowhere to go: the lock already names it, or a directory the lock does not name sits there.
+  private async taken(id: string): Promise<boolean> {
+    if (this.repos.some((repo) => repo.id === id)) return true
+    return stat(this.repoDir(id)).then(() => true, () => false)
+  }
+
   setActivation(id: string, input: SkillActivation): Promise<SkillRepo> {
     return this.serially(async () => {
       const repo = this.require(id)
@@ -245,9 +252,137 @@ export class SkillsLibrary {
   readme(id: string): Promise<string | null> {
     return this.serially(async () => {
       const repo = this.require(id)
-      if (repo.pluginId !== undefined) return null
+      // A plugin's skills are plain files and a learned skill is one SKILL.md: neither has a README.
+      if (repo.pluginId !== undefined || repo.source !== undefined) return null
       const text = await this.commitSource(this.repoDir(id), repo.commit).read(path.isAbsolute(repo.url) ? 'SKILL.md' : 'README.md')
       return text?.slice(0, README_LIMIT) ?? null
+    })
+  }
+
+  // The learned skills the ask offers updating instead of new ones, each with what it says it is for, so a name
+  // already taken here is read before it is written over.
+  learnedSkills(): Array<{ name: string; description: string }> {
+    const seen = new Set<string>()
+    const skills: Array<{ name: string; description: string }> = []
+    for (const repo of this.repos) {
+      if (repo.source === undefined) continue
+      for (const skill of repo.skills) {
+        if (skill.problem !== null || seen.has(skill.name)) continue
+        seen.add(skill.name)
+        skills.push({ name: skill.name, description: skill.description })
+      }
+    }
+    return skills
+  }
+
+  async learnedByName(name: string): Promise<{ id: string; text: string } | null> {
+    return this.serially(async () => {
+      const repo = this.repos.find((each) => each.source !== undefined && each.skills.some((skill) => skill.name === name && skill.problem === null))
+      if (!repo) return null
+      const text = await this.commitSource(this.repoDir(repo.id), repo.commit).read('SKILL.md')
+      if (text === null) throw new Rejection('skills-corrupt', '无法读取技能内容')
+      return { id: repo.id, text }
+    })
+  }
+
+  async readLearned(id: string): Promise<string> {
+    return this.serially(async () => {
+      const repo = this.require(id)
+      if (repo.source === undefined) throw new Rejection('skills-not-learned', '这个技能不是从会话学到的')
+      const text = await this.commitSource(this.repoDir(repo.id), repo.commit).read('SKILL.md')
+      if (text === null) throw new Rejection('skills-corrupt', '无法读取技能内容')
+      return text
+    })
+  }
+
+  // A skill summarized from a conversation: the text the user confirmed in the chat, checked the
+  // way an imported folder is and held as one SKILL.md in its own repository, with the
+  // conversation it came from recorded as its source.
+  saveLearned(input: { text: string; conversationId?: string; id?: string }): Promise<SkillRepo> {
+    return this.serially(async () => {
+      const { name, text } = validateLearnedSkill(input.text)
+      let existing: SkillRepo | undefined
+      if (input.id !== undefined) {
+        existing = this.require(input.id)
+        if (existing.source === undefined) throw new Rejection('skills-not-learned', '只能编辑从会话学到的技能')
+      } else {
+        existing = this.repos.find((repo) => repo.source !== undefined && repo.skills.some((skill) => skill.name === name))
+      }
+      if (existing) {
+        const oldName = existing.skills.find((skill) => skill.problem === null)?.name ?? existing.skills[0]?.name ?? name
+        // Only another learned skill takes a name here: the ask offers the names this library holds, and readLearned and
+        // learnedByName find one by its name alone. A third-party repository holding the same name is left to
+        // requireNoConflicts below, which refuses only a name two repositories enabled on the same Agent both answer to.
+        if (name !== oldName && this.repos.some((repo) => repo.id !== existing.id && repo.source !== undefined && repo.skills.some((skill) => skill.name === name && skill.problem === null))) {
+          throw new Rejection('skills-name-conflict', '技能名已存在：' + name)
+        }
+        const dir = this.repoDir(existing.id)
+        const commit = await snapshotSkillText(dir, text)
+        const skills = await scanSkills(this.commitSource(dir, commit))
+        this.requireUsable(skills)
+        let activation = existing.activation
+        if (activation) activation = { ...activation, skills: activation.skills.map((each) => each === oldName ? name : each).filter((each) => skills.some((skill) => skill.name === each && skill.problem === null)) }
+        const source = input.conversationId !== undefined ? { kind: 'conversation' as const, conversationId: input.conversationId } : existing.source
+        if (commit === existing.commit && isDeepStrictEqual(source, existing.source) && isDeepStrictEqual(activation, existing.activation)) return existing
+        // An edit that moves the pin replaces the activation, so what it replaces is what a rollback brings back;
+        // one that keeps the pin leaves the activation the lock already records.
+        const moved: SkillRepo = { ...existing, commit, previousCommit: commit === existing.commit ? existing.previousCommit : existing.commit, previousActivation: commit === existing.commit ? existing.previousActivation : existing.activation ?? null, updatedAt: Date.now(), skills, activation, source }
+        const repos = this.repos.map((each) => each.id === existing.id ? moved : each)
+        this.requireNoConflicts(repos, existing.id)
+        if (commit === existing.commit) {
+          // Only the source or the activation changed: the pin stays, the lock records the change.
+          await this.save(repos)
+          return moved
+        }
+        // Keep both versions recoverable until the lock has recorded the new rollback target.
+        await writeGit(dir, ['update-ref', rollbackRef(existing.commit), existing.commit])
+        try {
+          await this.pin(dir, commit)
+          await this.save(repos)
+        } catch (error) {
+          await this.pin(dir, existing.commit)
+          throw error
+        }
+        if (existing.previousCommit && existing.previousCommit !== existing.commit) {
+          await writeGit(dir, ['update-ref', '-d', rollbackRef(existing.previousCommit)]).catch((error: unknown) => {
+            console.error('[antumi-core] cannot remove old skill rollback ref:', existing.id, error)
+          })
+        }
+        return moved
+      }
+      // A new skill records the conversation it was summarized from.
+      if (input.conversationId === undefined) throw new Rejection('invalid-params', '需要来源会话')
+      const base = (`learned-${name}`).slice(0, 64).replace(/-+$/, '') || 'learned'
+      let id = base
+      // A directory the lock does not name can still sit there, left by a save cut short or made by hand. A name whose
+      // directory is taken goes to the next one rather than a copy moved over what is already there.
+      for (let n = 2; await this.taken(id); n++) {
+        const suffix = `-${n}`
+        id = base.slice(0, 64 - suffix.length) + suffix
+      }
+      await mkdir(reposDir(this.root), { recursive: true, mode: 0o700 })
+      const tmp = path.join(reposDir(this.root), `.tmp-${randomBytes(4).toString('hex')}`)
+      try {
+        await writeGit(reposDir(this.root), ['init', '--quiet', '--template=', '--object-format=sha1', tmp])
+        const commit = await snapshotSkillText(tmp, text)
+        await this.pin(tmp, commit)
+        const skills = await scanSkills(this.commitSource(tmp, commit))
+        this.requireUsable(skills)
+        const now = Date.now()
+        const repo: SkillRepo = { id, url: `learned:${id}`, commit, previousCommit: null, installedAt: now, updatedAt: now, plugin: null, skills, activation: { mode: 'all', skills: [name], agents: null }, source: { kind: 'conversation', conversationId: input.conversationId } }
+        const repos = [...this.repos, repo]
+        // Checked before anything moves: a name two enabled repositories answer to is refused while the copy is still
+        // in tmp, so nothing has to be undone.
+        this.requireNoConflicts(repos, id)
+        await moveDir(tmp, this.repoDir(id))
+        try { await this.save(repos) }
+        catch (error) { await rm(this.repoDir(id), { recursive: true, force: true }); throw error }
+        return repo
+      } catch (error) {
+        // Still the copy that has not gone anywhere: nothing has taken the place of a directory yet.
+        await rm(tmp, { recursive: true, force: true })
+        throw error
+      }
     })
   }
 
@@ -255,6 +390,7 @@ export class SkillsLibrary {
   checkUpdate(id: string): Promise<SkillUpdateCheck> {
     return this.serially(async () => {
       const repo = this.requireGit(id)
+      if (repo.source !== undefined) throw new Rejection('skills-learned-managed', '从会话学到的技能不能从仓库更新，可以在技能页编辑')
       const dir = this.repoDir(repo.id)
       let latest: string
       if (path.isAbsolute(repo.url)) latest = await snapshotSkillFolder(dir, repo.url)
@@ -367,7 +503,10 @@ export class SkillsLibrary {
 
   // Moves the pin to the commit the user saw; the one left is kept for a rollback.
   update(id: string, commit: string, allowUnavailable = false): Promise<SkillRepo> {
-    return this.serially(() => this.moveTo(id, commit, false, allowUnavailable))
+    return this.serially(async () => {
+      if (this.require(id).source !== undefined) throw new Rejection('skills-learned-managed', '从会话学到的技能不能从仓库更新，可以在技能页编辑')
+      return this.moveTo(id, commit, false, allowUnavailable)
+    })
   }
 
   rollback(id: string): Promise<SkillRepo> {

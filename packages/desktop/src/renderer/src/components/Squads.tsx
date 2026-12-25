@@ -2,17 +2,20 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Environment, type Peer, type RemoteConfigPermission, type Squad, type SyncedMember, type SyncedTeamCopy } from '@antumi/protocol'
-import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
+import { agentMode, forChannels, isRemoteMember, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTakesMode, squadTeamModes, type Environment, type Peer, type RemoteConfigPermission, type Squad, type SyncedMember, type SyncedTeamCopy } from '@antumi/protocol'
+import { openConversationDraft, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported, useHostKey, usePerform } from '../core-store'
+import { selectSquad, useWindow } from '../window-store'
 import { squadCopySeed } from '../configuration-copy'
+import { useHosts } from '../host-scope'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
-import { defaultAddedMember, defaultSquadMembers, readOnlySeat, reorderSquadMembers, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
+import { defaultAddedMember, defaultSquadMembers, readOnlySeat, reorderSquadMembers, resolveSquadRoster, saveSquad, squadFormMode, squadMemberModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
 import { AgentIcon, AgentsIcon, CopyIcon, ImageIcon, PencilIcon, PlusIcon, SlidersIcon, SquadIcon } from './icons'
 import { SquadPosterDialog } from './PosterDialog'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
-import { usePreferences } from '../preferences'
+import { EditorAway, useHostAway, useKeepsInView, useLastReached } from './HostAway'
+import { useHostPreferences } from '../host-preferences'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalogState } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { AgentRoutePicker } from './AgentRoutePicker'
@@ -24,6 +27,8 @@ import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { withGroupSections } from '../agent-groups'
 import { askConfirm } from '../confirm-dialog'
+import { coreOf } from '../hosts'
+import { askToDiscardSquad, forgetUnsavedSquad, useUnsavedSquad } from '../squad-unsaved'
 
 const LEADER_DUTY = () => t('Squads.leaderDuty')
 
@@ -35,8 +40,12 @@ function saveIssueText(message: string, reason?: string): string {
 }
 
 // What the first problem of a team's fields says, in words.
-function problemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
-  if (problem?.code === 'too_small' && problem.path[0] === 'members') return t('Squads.needTwoMembers')
+export function squadProblemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
+  if (problem?.code === 'too_small') {
+    if (problem.path.length === 1 && problem.path[0] === 'name') return t('Squads.nameRequired')
+    if (problem.path.length === 1 && problem.path[0] === 'members') return t('Squads.needTwoMembers')
+    if (problem.path.length === 3 && problem.path[0] === 'members' && problem.path[2] === 'name') return t('Squads.memberNameRequired')
+  }
   const reason: unknown = problem?.code === 'custom' ? problem.params?.reason : undefined
   if (reason === 'squad-leader-remote') return t('Squads.leaderRemoteInvalid')
   return saveIssueText(problem?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined)
@@ -60,10 +69,12 @@ function showSaveError(message: string) {
 // The squads live on a page of their own, opened from here like the routines; the sidebar keeps
 // no list of them.
 export function SquadsEntry() {
-  const supported = useSquadsSupported()
-  const profilesSupported = useCore((state) => state.rpc?.features.includes('agent-profiles') ?? false)
-  const presetsSupported = useDiscussionPresetsSupported()
-  const open = useCore((state) => state.section === 'squads' && !state.routinesOpen && !state.overviewOpen && !state.worktreesOpen)
+  const features = useHosts((state) => state.rpc?.features)
+  const has = (feature: string) => features.some(({ value }) => value?.includes(feature))
+  const supported = has('squads')
+  const profilesSupported = has('agent-profiles')
+  const presetsSupported = has('discussion-presets')
+  const open = useWindow((state) => state.section === 'squads' && !state.routinesOpen && !state.overviewOpen && !state.worktreesOpen)
   if (!supported && !profilesSupported && !presetsSupported) return null
   const hubTitle = profilesSupported || presetsSupported
   return (
@@ -75,8 +86,8 @@ export function SquadsEntry() {
       title={t(hubTitle ? 'AgentProfiles.title' : 'ChatPlan.squad')}
       onClick={() => {
         selectSquad(null)
-        if (profilesSupported) useCore.setState({ agentProfilesTab: 'profiles' })
-        else if (presetsSupported) useCore.setState({ agentProfilesTab: 'discussions' })
+        if (profilesSupported) useWindow.setState({ agentProfilesTab: 'profiles' })
+        else if (presetsSupported) useWindow.setState({ agentProfilesTab: 'discussions' })
       }}
     >
       {hubTitle ? <AgentsIcon /> : <SquadIcon />}
@@ -96,6 +107,7 @@ function pairedHistory(peer: Peer): boolean {
 }
 function usePairedPeers(): Peer[] {
   const rpc = useCore((state) => state.rpc)
+  const perform = usePerform()
   const [peers, setPeers] = useState<Peer[]>([])
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads')) return
@@ -112,6 +124,7 @@ function usePairedPeers(): Peer[] {
 // the latest version without a reload.
 function useTeamSyncCopies(): SyncedTeamCopy[] {
   const rpc = useCore((state) => state.rpc)
+  const perform = usePerform()
   const [copies, setCopies] = useState<SyncedTeamCopy[]>([])
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads')) return
@@ -134,6 +147,7 @@ function useTeamSyncCopies(): SyncedTeamCopy[] {
 // FR-09/D7: the initiator's per-member switches for remote config edits (default allowed).
 function useRemoteEditPermissions(): RemoteConfigPermission[] {
   const rpc = useCore((state) => state.rpc)
+  const perform = usePerform()
   const [rows, setRows] = useState<RemoteConfigPermission[]>([])
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads')) return
@@ -153,6 +167,7 @@ function useRemoteEditPermissions(): RemoteConfigPermission[] {
 // (fresh SSH + bridge) is slow and can fail once, so a miss is retried before it is called final.
 function usePeerProjects(peerId: string | null): { paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed'; retry(): void; refresh(): void } {
   const rpc = useCore((state) => state.rpc)
+  const perform = usePerform()
   const [result, setResult] = useState<{ paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed' }>({ paths: [], state: 'idle' })
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -182,6 +197,7 @@ function usePeerProjects(peerId: string | null): { paths: string[]; state: 'idle
 // SSH dial is slow and a first failure is not final, so the read is retried before giving up.
 function usePeerEnvironment(peerId: string | null): Environment | 'failed' | 'loading' | null {
   const rpc = useCore((state) => state.rpc)
+  const perform = usePerform()
   const [said, setSaid] = useState<Environment | 'failed' | 'loading' | null>(null)
   useEffect(() => {
     if (!rpc?.features.includes('federated-squads') || !peerId) { setSaid(null); return }
@@ -330,7 +346,7 @@ export function SyncedMemberDetail({ member, leader, peers, originName }: { memb
         <div className="squad-field">{t('AgentProfiles.engineRoute')}<span>{engineText(squadMember)}</span></div>
         <div className="squad-field">{t('Squads.coordinationMode')}<span>{member.coordinator ? t('Squads.coordinationOnly') : t('Squads.canTakeWork')}</span></div>
         <div className="squad-field">{tr('Squads.capability', { value1: <span>{capabilityText(squadMember, leader)}</span> })}</div>
-        {member.permissionMode && <div className="squad-field">{tr('Squads.permissionMode', { value1: <span>{squadModeLabel(member.permissionMode)}</span> })}</div>}
+        {member.permissionMode && <div className="squad-field">{tr('Squads.permissionMode', { value1: <span>{squadMemberModeLabel(member.agent, member.permissionMode)}</span> })}</div>}
         <div className="squad-field">{t('Squads.runNodeLabel')}<span>{nodeName}</span></div>
         <div className="squad-field">{t('Squads.syncedMemberConfig')}<span>{managed}</span></div>
         {member.nodeId && member.allowRemoteEdit && <div className="squad-field"><span>{t('Squads.remoteEditAllowed')}</span></div>}
@@ -434,13 +450,15 @@ export function SquadCard({ squad }: { squad: Squad }) {
 }
 
 function OverviewActions({ squad, onEdit, onCopy }: { squad: Squad; onEdit: () => void; onCopy: () => void }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const [busy, setBusy] = useState(false)
   const [poster, setPoster] = useState(false)
   const archived = squad.archivedAt !== null
   const archive = async () => {
     setBusy(true)
     const changed = await perform((rpc) => rpc.call('squads.archive', { id: squad.id, archived: !archived }))
-    if (changed) useCore.setState((state) => ({ squads: { ...state.squads, [changed.id]: changed } }))
+    if (changed) coreOf(host).setState((state) => ({ squads: { ...state.squads, [changed.id]: changed } }))
     setBusy(false)
   }
   return (
@@ -490,6 +508,7 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   member: SquadMember; leader: boolean; agents: readonly AgentKind[]; disabled: boolean
   onChange(member: SquadMember): void; onLead(): void; onRemove(): void; peers?: readonly Peer[]
 }) {
+  const perform = usePerform()
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
   const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
@@ -501,8 +520,8 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   const modelProvider = profile ? profile.modelProvider : member.modelProvider ?? null
   const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(effectiveAgent, modelProvider, true)
   const provider = useCore((state) => providerFor(state.modelProviders, modelProvider, effectiveAgent))
-  const modesSupported = useSquadMemberModesSupported()
-  const byInstruction = useReadsByInstruction()
+  const modesSupported = useLastReached(useSquadMemberModesSupported())
+  const byInstruction = useLastReached(useReadsByInstruction())
   const federated = useCore((state) => state.rpc?.features.includes('federated-squads') ?? false)
   const supportsReadOnly = readOnlySeat(effectiveAgent, byInstruction)
   const readOnlyUnsupported = !leader && member.capability === 'readOnly' && !supportsReadOnly
@@ -611,9 +630,9 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
             {modesSupported && !leader && member.capability === 'develop' && <div className="squad-field">{tr('Squads.permissionMode', { value1: <MemberModePicker
                 agent={effectiveAgent} model={resolveModel(catalog, resolveEffectiveModelChoice({ model: effectiveModel ?? undefined }, agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog))).model} onProvider={Boolean(provider)} loading={catalog === undefined}
                 value={member.permissionMode ?? undefined} size="field" placement="below" disabled={agentConfigReadOnly}
-                offer={(modes) => modes.filter((mode) => squadTeamModes(true).includes(mode))}
-                settle={(offered) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, offered)}
-                held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadModeLabel(mode) }) : null}
+                offer={(modes) => modes.filter((mode) => squadTakesMode(mode, true))}
+                settle={(offered) => squadFormMode({ ...member, agent: effectiveAgent, profile: profile ?? undefined }, offered)}
+                held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadMemberModeLabel(effectiveAgent, mode) }) : null}
                 onChange={(permissionMode) => onChange({ ...member, permissionMode })} /> })}</div>}
             {/* Where the member runs (feature federated-squads): this computer or a paired node. */}
             {federated && !leader && <div className="squad-field">{tr('Squads.runNode', { value1: <ChatPicker label={t('Squads.runNodeLabel')} value={member.nodeId ?? ''} placeholder={t('Squads.runNodeLocal')} size="field" placement="below"
@@ -728,16 +747,22 @@ function ChartSeat({ member, lead, selected, flagged, onSelect, drag }: { member
 }
 
 function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: SquadFields; onDone: (saved: boolean) => void }) {
-  const installed = useInstalledAgents()
-  const defaultProvider = (agent: AgentKind) => usePreferences.getState().defaultProviders[agent] ?? null
+  const host = useHostKey()
+  const away = useHostAway() !== null
+  useKeepsInView()
+  const installed = useLastReached(useInstalledAgents())
+  const defaultProvider = (agent: AgentKind) => useHostPreferences.of(host).getState().defaultProviders[agent] ?? null
   const profiles = useCore((state) => state.agentProfiles)
   const peers = usePairedPeers()
   const pushFailure = useTeamSyncPushFailure()
-  const baseline = squad ?? seed
+  // Opened again with what could not be saved.
+  const unsaved = useUnsavedSquad()
+  const [kept] = useState(() => unsaved?.squadId === (squad?.id ?? null) ? unsaved : null)
+  const baseline = kept?.fields ?? squad ?? seed
   const [name, setName] = useState(baseline?.name ?? '')
   const [description, setDescription] = useState(baseline?.description ?? '')
   const [instructions, setInstructions] = useState(baseline?.instructions ?? '')
-  const [members, setMembers] = useState<SquadMember[]>(() => squad?.members ?? seed?.members.map((member) => SquadMember.parse(member)) ?? defaultSquadMembers(installed, defaultProvider, {
+  const [members, setMembers] = useState<SquadMember[]>(() => kept?.fields.members ?? squad?.members ?? seed?.members.map((member) => SquadMember.parse(member)) ?? defaultSquadMembers(installed, defaultProvider, {
     leader: t('SquadWorkPanel.leader'), leaderRole: t('Squads.breakDownWorkCoordinateDevelopmentAndReviewSummarize'),
     developer: t('Squads.development'), developerRole: t('Squads.implementFeaturesAndRunRelevantChecksAndTests'),
     reviewer: t('ConversationChat.review'), reviewerRole: t('Squads.reviewCorrectnessEdgeCasesAndCodeQualityReport')
@@ -750,7 +775,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const [busy, setBusy] = useState(false)
   const leader = members.find((member) => member.id === leaderId) ?? null
   const others = members.filter((member) => member.id !== leaderId)
-  const byInstruction = useReadsByInstruction()
+  const byInstruction = useLastReached(useReadsByInstruction())
   const seatIssues = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, byInstruction)
   const readOnlyIssue = seatIssues[0] ?? null
   const change = (next: SquadMember) => setMembers(members.map((each) => each.id === next.id ? next : each))
@@ -828,26 +853,38 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const [status, setStatus] = useState<{ state: 'saved' | 'saving' } | { state: 'error'; message: string }>({ state: 'saved' })
   const latest = useRef({ name, description, instructions, members, leaderId })
   latest.current = { name, description, instructions, members, leaderId }
-  const lastSaved = useRef(JSON.stringify(latest.current))
+  const lastSaved = useRef(kept?.saved ?? JSON.stringify(latest.current))
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const changed = () => JSON.stringify(latest.current) !== lastSaved.current
+  const settleSaved = () => setStatus((current) => current.state === 'saved' ? current : { state: 'saved' })
   const persist = async (): Promise<boolean> => {
-    if (!squad || !changed()) return true
+    if (!squad || !changed()) {
+      if (squad && !saving.current) settleSaved()
+      return true
+    }
+    if (away) return false
     if (saving.current) return false
     const next = latest.current
     const issue = squadSeatIssues({ members: resolveSquadRoster(next, profiles), leaderId: next.leaderId }, byInstruction)[0]
     if (issue) { setStatus({ state: 'error', message: squadReadOnlyIssueText(issue) }); return false }
     const parsed = SquadFields.safeParse(next)
     if (!parsed.success) {
-      setStatus({ state: 'error', message: problemText(parsed.error.issues[0]) })
+      setStatus({ state: 'error', message: squadProblemText(parsed.error.issues[0]) })
       return false
     }
     saving.current = true
     setStatus({ state: 'saving' })
     const failure: { message: string | null } = { message: null }
-    const saved = await saveSquad(parsed.data, squad.id, () => false, (message) => { failure.message = message })
+    const saved = await saveSquad(host, parsed.data, squad.id, () => false, (message) => { failure.message = message })
     saving.current = false
-    if (!saved) { setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') }); return false }
+    if (!saved) {
+      // A connection lost on the way does not tell whether it was saved, so nothing counts as saved
+      // until a save goes through: what was typed since, even the old name again, is sent.
+      lastSaved.current = ''
+      if (JSON.stringify(latest.current) !== JSON.stringify(next)) return persistRef.current()
+      setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') })
+      return false
+    }
     lastSaved.current = JSON.stringify(next)
     if (changed()) return persistRef.current()
     setStatus({ state: 'saved' })
@@ -856,15 +893,36 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const persistRef = useRef(persist)
   persistRef.current = persist
   useEffect(() => {
-    if (!autosave || !changed()) return
-    setStatus({ state: 'saving' })
+    if (!autosave) return
     clearTimeout(timer.current)
+    if (!changed()) {
+      if (!saving.current) settleSaved()
+      return
+    }
+    // What was typed while its computer was away is saved once it is back.
+    if (away) return
+    setStatus({ state: 'saving' })
     timer.current = setTimeout(() => void persistRef.current(), 600)
-  }, [name, description, instructions, members, leaderId])
-  // Leaving the page keeps what was typed last.
-  useEffect(() => () => { clearTimeout(timer.current); void persistRef.current() }, [])
+  }, [name, description, instructions, members, leaderId, away])
+  // Leaving the page keeps what was typed last; with its computer out of reach that takes asking.
+  const leaving = useRef(() => {})
+  leaving.current = () => {
+    forgetUnsavedSquad()
+    if (away && changed()) void askToDiscardSquad({ host, squadId: squad?.id ?? null, fields: latest.current, saved: lastSaved.current })
+  }
+  const open = useRef(false)
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+      clearTimeout(timer.current)
+      void persistRef.current()
+      // Once it is certain that it is gone, and not only mounted anew as StrictMode does.
+      setTimeout(() => { if (!open.current) leaving.current() })
+    }
+  }, [])
   const save = async () => {
-    if (saving.current) return
+    if (away || saving.current) return
     if (readOnlyIssue) {
       setOpened(readOnlyIssue.memberId)
       showSaveError(squadReadOnlyIssueText(readOnlyIssue))
@@ -872,15 +930,17 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     }
     const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
     if (!parsed.success) {
-      const issue = parsed.error.issues[0]
+      const first = parsed.error.issues[0]
+      const member = first?.path[0] === 'members' && typeof first.path[1] === 'number' ? members[first.path[1]] : undefined
+      if (member) setOpened(member.id)
       // A remote leader (FR-02, D8④): open the lead's seat so the pick is visible where it went wrong.
-      if (issue && 'params' in issue && issue.params && typeof issue.params === 'object' && 'reason' in issue.params && issue.params.reason === 'squad-leader-remote') setOpened(leaderId)
-      showSaveError(problemText(issue))
+      else if (first && 'params' in first && first.params && typeof first.params === 'object' && 'reason' in first.params && first.params.reason === 'squad-leader-remote') setOpened(leaderId)
+      showSaveError(squadProblemText(first))
       return
     }
     saving.current = true
     setBusy(true)
-    const saved = await saveSquad(parsed.data, squad?.id, () => form.current !== null, (message) => {
+    const saved = await saveSquad(host, parsed.data, squad?.id, () => form.current !== null, (message) => {
       if (form.current) showSaveError(message)
     })
     saving.current = false
@@ -890,14 +950,15 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   }
   return (
     <form ref={form} className="squad-page-body squad-editor-form" onSubmit={(event) => { event.preventDefault(); void (autosave ? persistRef.current() : save()) }}>
-      {autosave && (
+      <EditorAway />
+      {autosave && !(away && changed()) && (
         <p className="squad-save-status" role="status" data-error={status.state === 'error' || undefined}>
           {status.state === 'error' ? t('Squads.notSaved', { message: status.message }) : status.state === 'saving' ? t('SourceSettingsSection.saving') : t('Squads.autosaved')}
         </p>
       )}
       {pushFailure && <p className="modal-error" role="alert">{pushFailure}</p>}
       <fieldset className="squad-fields" disabled={busy}>
-        {!baseline && <p className="squad-block-hint muted">{t('Squads.createWithAgentHint')}<button type="button" className="link-button" onClick={() => openConversationDraft()}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
+        {!baseline && <p className="squad-block-hint muted">{t('Squads.createWithAgentHint')}<button type="button" className="link-button" onClick={() => openConversationDraft(host)}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
         <div className="squad-fields-row">
         <label className="squad-field squad-field-name">{tr('Squads.squadName', { value1: <input className="input" autoFocus={!squad} value={name} maxLength={200} required placeholder={t('Squads.forExampleWebsiteTeam')} onChange={(event) => setName(event.target.value)} /> })}</label>
         <label className="squad-field squad-field-description">{tr('Squads.shortDescription', { value1: <input className="input" value={description} maxLength={2000} placeholder={t('Squads.whatThisSquadDoesShownInTheSquad')} onChange={(event) => setDescription(event.target.value)} /> })}</label>
@@ -930,7 +991,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
       {!autosave && (
         <footer className="squad-editor-footer">
           <button type="button" className="button ghost" disabled={busy} onClick={() => onDone(false)}>{t('ChatCommandSettings.cancel')}</button>
-          <button className="button primary" type="submit" disabled={busy || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : t('Squads.createSquad')}</button>
+          <button className="button primary" type="submit" disabled={busy || away || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : t('Squads.createSquad')}</button>
         </footer>
       )}
     </form>
@@ -938,7 +999,13 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
 }
 
 function SquadPage({ squad, onCopy }: { squad: Squad; onCopy: () => void }) {
-  const [editing, setEditing] = useState(false)
+  const reopened = useUnsavedSquad()?.squadId === squad.id
+  const [opened, setOpened] = useState(false)
+  const editing = opened || reopened
+  const setEditing = (editing: boolean) => {
+    if (!editing) forgetUnsavedSquad()
+    setOpened(editing)
+  }
   return (
     <>
       <PageHeader title={editing ? t('Squads.edit_1926', { value1: squad.name }) : squad.name} description={editing ? null : squad.description || null} back={editing ? { label: t('Squads.backToSquad', { name: squad.name }), onClick: () => setEditing(false) } : true}
@@ -949,12 +1016,12 @@ function SquadPage({ squad, onCopy }: { squad: Squad; onCopy: () => void }) {
 }
 
 function PageHeader({ title, description, back, actions = null }: { title: string; description: string | null; back: boolean | { label: string; onClick(): void }; actions?: ReactNode }) {
-  return <AgentsPageHeader title={title} description={description} back={!back ? undefined : back === true ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) } : back} actions={actions} />
+  return <AgentsPageHeader title={title} description={description} hosted={back ? 'named' : 'choose'} back={!back ? undefined : back === true ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) } : back} actions={actions} />
 }
 
 export function SquadsView() {
-  const selected = useCore((state) => state.selectedSquadId)
-  const draft = useCore((state) => state.squadDraft)
+  const selected = useWindow((state) => state.selectedSquadId)
+  const draft = useWindow((state) => state.squadDraft)
   const squads = useCore((state) => state.squads)
   const squad = selected ? squads[selected] ?? null : null
   const copies = useTeamSyncCopies()
@@ -968,7 +1035,7 @@ export function SquadsView() {
       {synced ? <SyncedSquadOverview copy={synced} peers={peers} onBack={() => setSyncedId(null)} />
         : copy && squad?.id === copy.sourceId ? (
         <>
-          <AgentsPageHeader title={t('Squads.newDevelopmentSquad')} back={{ label: t('ChatCommandSettings.cancel'), onClick: cancelCopy }} />
+          <AgentsPageHeader title={t('Squads.newDevelopmentSquad')} hosted="named" back={{ label: t('ChatCommandSettings.cancel'), onClick: cancelCopy }} />
           <SquadEditor key="copy" squad={null} seed={copy.fields} onDone={cancelCopy} />
         </>
       ) : draft ? (

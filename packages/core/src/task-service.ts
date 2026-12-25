@@ -60,6 +60,8 @@ import type { AttachmentStore } from './attachment-store'
 import type { ConversationService, HandoffChoice, ModelChoice, TaskChatLaunch } from './conversation-service'
 import type { ProjectRegistry } from './project-registry'
 import { needsSlug } from './branch-slug'
+import { withAsked, type InstructionMemory } from './message-additions'
+import type { PromptAddition } from './plugin-prompt-context'
 import { Rejection } from './rejection'
 import { fileDiff, repoChanges } from './task-changes'
 import type { TaskPatch, TaskStore } from './task-store'
@@ -94,7 +96,7 @@ export type TaskSquads = {
   preparing(id: string): boolean
   callOff(id: string): Promise<void>
   agent(id: string, claimed?: Squad): AgentKind
-  start(id: string, allowBypass?: boolean, options?: TaskLaunchOptions): Promise<Task>
+  start(id: string, allowBypass?: boolean, options?: TaskStartOptions): Promise<Task>
   resume(id: string): Promise<Task>
   cancel(id: string): Promise<void>
   remove(id: string): Promise<void>
@@ -118,6 +120,9 @@ type TaskDraftSource = {
   check(): void
   link: TaskCreationLink
 }
+
+// recall: the memory store is asked about the brief it opens with, for a start the user or a schedule makes.
+export type TaskStartOptions = TaskLaunchOptions & { recall?: boolean }
 
 const openingCancelled = Symbol('opening cancelled')
 
@@ -157,10 +162,12 @@ export class TaskService {
 
   private sourcePrompt: ((task: Task, conversationId: string, text: string, ref?: string) => Promise<{ text: string; ref?: string }>) | null = null
   setSourcePrompt(enrich: (task: Task, conversationId: string, text: string, ref?: string) => Promise<{ text: string; ref?: string }>): void { this.sourcePrompt = enrich }
-  private async sendInitial(task: Task, conversationId: string, text: string, imageIds: readonly string[], handoff?: { note: string; ref: string }, unattended = false, canSend?: () => boolean, deliveryRef?: string): Promise<boolean> {
+  private async sendInitial(task: Task, conversationId: string, text: string, imageIds: readonly string[], handoff?: { note: string; ref: string }, unattended = false, canSend?: () => boolean, deliveryRef?: string, recall = false): Promise<boolean> {
     const prompt = handoff ? `${handoff.note}\n\n${text}` : text
     const ref = handoff?.ref ?? deliveryRef
+    const asked = recall ? this.recalled(task, conversationId, ref) : null
     const initial = await this.sourcePrompt?.(this.get(task.id), conversationId, prompt, ref) ?? { text: prompt }
+    const opening = await withAsked(asked, initial.text)
     if (canSend?.() === false) return false
     const beforeSend = handoff || canSend ? () => {
       if (canSend?.() === false) throw openingCancelled
@@ -174,7 +181,7 @@ export class TaskService {
       }
     } : undefined
     try {
-      await this.requireChats().send(conversationId, initial.text, imageIds, false, false, ref ?? initial.ref, undefined, false, beforeSend)
+      await this.requireChats().send(conversationId, opening.text, imageIds, false, false, ref ?? initial.ref, opening.references, false, beforeSend)
     } catch (error) {
       if (error === openingCancelled) return false
       throw error
@@ -184,6 +191,12 @@ export class TaskService {
       this.chatChanged(this.requireChats().get(conversationId))
     }
     return true
+  }
+
+  private memory: InstructionMemory | null = null
+  setMemory(memory: InstructionMemory): void { this.memory = memory }
+  private recalled(task: Task, conversationId: string, ref?: string): Promise<PromptAddition | null> | null {
+    return this.memory?.instructed(conversationId, [task.title, task.details].filter(Boolean).join('\n\n'), ref) ?? null
   }
 
   private sourceInitial(task: Task): { id: string; ref: string } | undefined {
@@ -336,7 +349,7 @@ export class TaskService {
 
   // The root a task's worktrees and planning checkouts go under: where it has any already.
   private taskRoot(task: Pick<Task, 'id' | 'repos'>): Promise<string> {
-    return this.roots.forId(task.id, task.repos.map((repo) => repo.worktreePath))
+    return this.roots.forId(task.id, task.repos.map((repo) => repo.worktreePath), task.repos[0]?.path)
   }
 
   // A task's planning checkouts, under whichever root they went.
@@ -797,14 +810,14 @@ export class TaskService {
   // What `options` leaves out comes from the task's launch, which a start by hand then keeps.
   // coordinator: a squad leader's brief; resume, when the leader planned the task itself, goes on
   // from that planning with what it read and settled instead of starting over.
-  async start(id: string, allowBypass?: boolean, unattended?: UnattendedMode, options: TaskLaunchOptions = {}, coordinator?: string, resume = false, profile?: AgentProfile, hooks?: SquadOpeningHooks & {
+  async start(id: string, allowBypass?: boolean, unattended?: UnattendedMode, { recall = false, ...options }: TaskStartOptions = {}, coordinator?: string, resume = false, profile?: AgentProfile, hooks?: SquadOpeningHooks & {
     onLeaderReady?: (conversationId: string, handoffPath: string | null, worktrees: string[]) => void
     onAdoptedSetup?: (conversationId: string, worktrees: string[]) => void
     onLaunchSaved?: (launch: Task['launch']) => void
   }): Promise<Task> {
     if (this.get(id).squadId && !coordinator) {
       if (unattended) throw new Rejection('squad-schedule-unsupported')
-      return this.requireSquads().start(id, allowBypass, options)
+      return this.requireSquads().start(id, allowBypass, recall ? { ...options, recall } : options)
     }
     const chats = this.requireChats()
     // Given to a saved agent, it runs as that agent is saved now, on the agent it runs on now.
@@ -878,7 +891,7 @@ export class TaskService {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'new',
           readable: images.readable, allowBypass: bypassable || allowBypass, ...launch, permissionMode, profile: as
         }, initial)
-        await this.sendInitial(task, conversation.id, chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt), imageIds, handoff)
+        await this.sendInitial(task, conversation.id, chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt), imageIds, handoff, undefined, undefined, undefined, recall)
         return this.changed(this.get(task.id))
       }
       const setups = await this.trustedSetups(task)
@@ -961,7 +974,7 @@ export class TaskService {
       const prompt = deferredOpening?.text ?? (coordinator
         ? leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator)
         : chatStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, waits ? 'waits' : unattended !== undefined, permissionMode, unattended ? null : this.handedOut?.note(task) ?? null))
-      const sent = await this.sendInitial(task, conversation.id, [prompt, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferredOpening?.imageIds ?? imageIds, handoff, automatic, shouldDeliver, hooks?.deliveryRef)
+      const sent = await this.sendInitial(task, conversation.id, [prompt, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferredOpening?.imageIds ?? imageIds, handoff, automatic, shouldDeliver, hooks?.deliveryRef, recall)
       if (sent) hooks?.onInitialSent?.()
       return this.changed(this.get(task.id))
     })
@@ -1230,7 +1243,7 @@ export class TaskService {
 
   // A squad's leader plans the task with the user first, read-only, on its own model; the plan it
   // settles on is carried out when the squad starts (SquadService.start), by the same leader.
-  async planForSquad(id: string, choice: ModelChoice & Pick<TaskLaunchOptions, 'modelProvider'>, brief: PlanBrief, profile?: AgentProfile, onStarted?: () => void): Promise<Task> {
+  async planForSquad(id: string, choice: ModelChoice & Pick<TaskLaunchOptions, 'modelProvider'>, brief: PlanBrief, profile?: AgentProfile, onStarted?: () => void, recall = false): Promise<Task> {
     const chats = this.requireChats()
     const task = this.get(id)
     if (task.status !== 'pending') throw new Rejection('not-pending')
@@ -1251,8 +1264,12 @@ export class TaskService {
       onStarted?.()
       const prompt = chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, brief)
       const imageIds = this.chatImageIds(task, images.prompt)
-      if (handoff) await this.sendInitial(task, conversation.id, prompt, imageIds, handoff)
-      else await chats.send(conversation.id, prompt, imageIds)
+      if (handoff) await this.sendInitial(task, conversation.id, prompt, imageIds, handoff, undefined, undefined, undefined, recall)
+      else {
+        const said = await withAsked(recall ? this.recalled(task, conversation.id) : null, prompt)
+        if (said.references) await chats.send(conversation.id, said.text, imageIds, false, false, undefined, said.references)
+        else await chats.send(conversation.id, said.text, imageIds)
+      }
       return this.changed(this.get(task.id))
     })
   }

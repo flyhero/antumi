@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { CallerQuestion, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { AgentCallQuestions } from './AgentCallQuestions'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -22,10 +22,11 @@ const asking = { id: '33333333-3333-4333-8333-333333333333', parentId: '11111111
   questions: [CallerQuestion.parse({ id: '22222222-2222-4222-8222-222222222222', attempt: 1, text: '审阅报告最多写几条？', options: ['3 条', '5 条'], askedAt: 1 })] }
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features: ['agent-call-questions'], close() {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
 })
 
 describe('an open question of a member', () => {

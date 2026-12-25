@@ -13,8 +13,10 @@ Antumi 是开源的多智能体工作台，支持 [24 种 Agent](#支持的-agen
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMy40IDkuOCAydjkuNUgwek0xMSAxLjggMjQgMHYxMS40SDExek0wIDEyLjVoOS44VjIyTDAgMjAuNnpNMTEgMTIuNWgxM1YyNGwtMTMtMS44eiIvPjwvc3ZnPg==)
 ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PGVsbGlwc2UgY3g9IjEyIiBjeT0iMTMiIHJ4PSI3IiByeT0iMTAiIGZpbGw9IiMxMTEiLz48ZWxsaXBzZSBjeD0iMTIiIGN5PSIxNS41IiByeD0iNC42IiByeT0iNi41IiBmaWxsPSIjZmZmIi8+PGNpcmNsZSBjeD0iOS44IiBjeT0iNy4yIiByPSIxLjUiIGZpbGw9IiNmZmYiLz48Y2lyY2xlIGN4PSIxNC4yIiBjeT0iNy4yIiByPSIxLjUiIGZpbGw9IiNmZmYiLz48Y2lyY2xlIGN4PSIxMCIgY3k9IjcuNCIgcj0iLjciIGZpbGw9IiMxMTEiLz48Y2lyY2xlIGN4PSIxNCIgY3k9IjcuNCIgcj0iLjciIGZpbGw9IiMxMTEiLz48cGF0aCBkPSJNOS44IDkuNmg0LjRMMTIgMTEuNnoiIGZpbGw9IiNGN0E0MUQiLz48ZWxsaXBzZSBjeD0iOCIgY3k9IjIyLjQiIHJ4PSIzIiByeT0iMS40IiBmaWxsPSIjRjdBNDFEIi8+PGVsbGlwc2UgY3g9IjE2IiBjeT0iMjIuNCIgcng9IjMiIHJ5PSIxLjQiIGZpbGw9IiNGN0E0MUQiLz48L3N2Zz4=)
+[![iOS](https://img.shields.io/badge/iOS-000000?logo=apple&logoColor=white)](https://testflight.apple.com/join/dgFaHhws)
 [![Android](https://img.shields.io/badge/Android-3DDC84?logo=android&logoColor=white)](docs/MOBILE.md)
 [![HarmonyOS](https://img.shields.io/badge/HarmonyOS-000000?logo=harmonyos&logoColor=white)](https://github.com/flyhero/antumi/releases?q=tag:harmony-v0&expanded=true)
+[![Web](https://img.shields.io/badge/Web-1677ff?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiPjxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjEwIi8+PGVsbGlwc2UgY3g9IjEyIiBjeT0iMTIiIHJ4PSI0LjUiIHJ5PSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwIi8+PC9zdmc+)](docs/GETTING-STARTED.md#在浏览器里使用)
 
 **[下载](#下载)** · [无缝衔接](#无缝衔接) · [团队](#把一个任务交给团队) · [手机端](#在手机上接着做) · [使用指南](docs/GETTING-STARTED.md) · [English](README.en.md)
 
@@ -36,6 +38,7 @@ Antumi 是开源的多智能体工作台，支持 [24 种 Agent](#支持的-agen
 | [Linux](https://github.com/flyhero/antumi/releases/latest) | x64 的 `.deb` 或 `.AppImage`。 |
 | 手机 | [Android APK](https://github.com/flyhero/antumi/releases?q=tag:mobile-v0&expanded=true) · [iOS 公测](https://testflight.apple.com/join/dgFaHhws) · [鸿蒙 HAP](https://github.com/flyhero/antumi/releases?q=tag:harmony-v0&expanded=true)（需[自行签名](docs/GETTING-STARTED.md#鸿蒙手机签名安装)） |
 | 鸿蒙 PC | [从源码构建](packages/harmony-pc/README.md) |
+| 网页 | 在桌面端的「设置 → 网页访问」打开后，[用浏览器使用](docs/GETTING-STARTED.md#在浏览器里使用)这台电脑上的 Antumi。需 0.23.4 或更高版本。 |
 
 ## 无缝衔接
 
@@ -125,7 +128,7 @@ ANTUMI_HOME=~/.antumi-demo pnpm dev
 
 赞助用于持续开发、中转服务和各平台证书。感谢以下赞助者。
 
-- **经费支持**　[聚天地之灵气](https://github.com/dashangxue)、[侯明汕](https://aircompressor.work)、云、深山鹧鸪、铭川Milo、小纽扣、[Bone](https://github.com/Bone111)
+- **经费支持**　[聚天地之灵气](https://github.com/dashangxue)、[侯明汕](https://aircompressor.work)、云、深山鹧鸪、铭川Milo、小纽扣、[Bone](https://github.com/Bone111)、ITisl、郑*恺
 - **中转服务支持**　[urzeye](https://github.com/urzeye)
 
 <table>
@@ -151,8 +154,7 @@ ANTUMI_HOME=~/.antumi-demo pnpm dev
   <img src="https://contrib.rocks/image?repo=flyhero/antumi" alt="Antumi 的贡献者" />
 </a>
 
-<details>
-<summary>Star 趋势</summary>
+## Star 趋势
 
 <a href="https://www.star-history.com/?repos=flyhero%2Fantumi&amp;type=date">
   <picture>
@@ -160,5 +162,3 @@ ANTUMI_HOME=~/.antumi-demo pnpm dev
     <img src="https://api.star-history.com/chart?repos=flyhero/antumi&amp;type=date" alt="Antumi 在 GitHub 上的 Star 数量随时间的变化" />
   </picture>
 </a>
-
-</details>

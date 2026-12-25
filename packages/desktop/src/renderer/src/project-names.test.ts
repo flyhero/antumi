@@ -1,23 +1,24 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { setPreference, usePreferences } from './preferences'
 import { projectName, renameProject } from './project-names'
+import { setHostPreference, useHostPreferences } from './host-preferences'
+import { TEST_HOST } from './test-host'
 
-beforeEach(() => setPreference('projectNames', {}))
+beforeEach(() => setHostPreference(TEST_HOST, 'projectNames', {}))
 
 describe('projectName', () => {
   it("is the folder's name until the user gives the project one", () => {
-    expect(projectName('/work/api/')).toBe('api')
-    renameProject('/work/api', '  Billing API ')
-    expect(projectName('/work/api/')).toBe('Billing API')
-    expect(projectName('C:\\work\\api')).toBe('api')
+    expect(projectName(TEST_HOST, '/work/api/')).toBe('api')
+    renameProject(TEST_HOST, '/work/api', '  Billing API ')
+    expect(projectName(TEST_HOST, '/work/api/')).toBe('Billing API')
+    expect(projectName(TEST_HOST, 'C:\\work\\api')).toBe('api')
   })
 
   it("goes back to the folder's name when renamed to it or to nothing", () => {
-    renameProject('/work/api', 'Billing')
-    renameProject('/work/api', 'api')
-    expect(usePreferences.getState().projectNames).toEqual({})
-    renameProject('/work/api', 'Billing')
-    renameProject('/work/api', '   ')
-    expect(projectName('/work/api')).toBe('api')
+    renameProject(TEST_HOST, '/work/api', 'Billing')
+    renameProject(TEST_HOST, '/work/api', 'api')
+    expect(useHostPreferences.of(TEST_HOST).getState().projectNames).toEqual({})
+    renameProject(TEST_HOST, '/work/api', 'Billing')
+    renameProject(TEST_HOST, '/work/api', '   ')
+    expect(projectName(TEST_HOST, '/work/api')).toBe('api')
   })
 })

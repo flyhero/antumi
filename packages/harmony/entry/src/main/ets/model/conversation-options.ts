@@ -16,8 +16,8 @@ export interface OptionLocks {
 
 // Agents that take a new permission mode while a turn runs (their descriptor's optionsWhileBusy).
 const OPTIONS_WHILE_BUSY: string[] = ['claude', 'codex', 'zcode']
-// The modes a team runs in (protocol's squadTeamModes, bypass allowed).
-const TEAM_MODES: string[] = ['ask', 'acceptEdits', 'auto', 'bypass']
+// The modes a team member works in (protocol's squadTakesMode, bypass allowed), with DeepSeek Harness's own names.
+const TEAM_MODES: string[] = ['ask', 'acceptEdits', 'auto', 'bypass', 'workspace-write', 'danger-full-access']
 
 export function takesOptionsWhileBusy(agent: string): boolean {
   return OPTIONS_WHILE_BUSY.indexOf(agent) >= 0

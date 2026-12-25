@@ -171,6 +171,7 @@ describe('cross-host assembly in createRpcHandlers', () => {
     withPusher,
     withPairPusher,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined,
     withPeerConnect
   )
 
@@ -244,8 +245,13 @@ describe('cross-host assembly in createRpcHandlers', () => {
       { squadRunId: id(1), memberId: id(2), peerId, ref: 'r-queue', instruction: 'wait for room', capability: 'develop', agent: 'claude' },
       claimedConnection()
     )
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    const queued = remoteWorks.list().find((item) => item.ref === 'r-queue')!
+    // The dispatch RPC stays open while the work waits for room; the record is there the moment
+    // the handler's checks settle, so wait for it rather than sleep a fixed time.
+    const queued = await vi.waitFor(() => {
+      const found = remoteWorks.list().find((item) => item.ref === 'r-queue')
+      expect(found).toBeDefined()
+      return found!
+    })
     // The owner cancels it while queued: the cancel succeeds and the work ends cancelled, never
     // failed with a reason outside the protocol's enum.
     const cancelled = await h['remoteWorks.cancel']({ id: queued.id }, claimedConnection())

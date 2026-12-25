@@ -1,13 +1,15 @@
-import { create } from 'zustand'
 import type { PluginCheckin, PluginCheckinPhase } from '@antumi/protocol'
+import { HERE } from './host-place'
 import { getLanguage, t, type MessageKey } from './i18n'
+import { createPerHostStore } from './per-host-store'
+import type { HostKey } from '../../shared/backend-location'
 
 export const PLUGIN_CHECKINS_FEATURE = 'plugin-checkins'
 
 // The check-ins of plugins' quotas, as core last sent them: it always sends them all.
 // revealed: the quota (ShownPluginQuota.key) whose row the settings are to open at, until they have.
-export const usePluginCheckins = create<{ checkins: readonly PluginCheckin[]; revealed: string | null }>()(() => ({ checkins: [], revealed: null }))
-export const receivePluginCheckins = (checkins: readonly PluginCheckin[]): void => usePluginCheckins.setState({ checkins })
+export const usePluginCheckins = createPerHostStore<{ checkins: readonly PluginCheckin[]; revealed: string | null }>(() => ({ checkins: [], revealed: null }))
+export const receivePluginCheckins = (host: HostKey, checkins: readonly PluginCheckin[]): void => usePluginCheckins.of(host).setState({ checkins })
 
 // What can be pressed: turn it on (asked about first), claim, or only look it up.
 export type CheckinAction = 'enable' | 'claim' | 'inspect'
@@ -30,7 +32,7 @@ export const checkinOn = ({ phase }: PluginCheckin): boolean => !standing(phase)
 
 // What to say and offer beside a reading of the account `identity`. Nothing said of a day that has
 // ended is kept, and nothing is offered for another account than the one whose balance is shown.
-export function checkinLook(checkin: PluginCheckin, identity: string | undefined, now: number): CheckinLook {
+export function checkinLook(checkin: PluginCheckin, identity: string | undefined, now: number, at = HERE): CheckinLook {
   const matches = identity !== undefined && identity === checkin.identity
   const over = now >= checkin.dayEndsAt
   const phase = standing(checkin.phase) ? checkin.phase : !matches ? 'identity' : over ? 'unchecked' : checkin.phase
@@ -49,10 +51,10 @@ export function checkinLook(checkin: PluginCheckin, identity: string | undefined
   const problem = today ? checkin.problem : undefined
   if (phase === 'available') {
     if (problem === 'request-failed') return { ...said, status: t('PluginCheckin.notSent'), tone: 'problem', action: 'claim' }
-    return problem ? { ...said, status: t(PROBLEM[problem]), tone: 'problem' } : { ...said, status: t(STATUS.available), action: 'claim' }
+    return problem ? { ...said, status: t(PROBLEM[problem], at), tone: 'problem' } : { ...said, status: t(STATUS.available), action: 'claim' }
   }
   if (phase === 'done') return { ...said, status: t(STATUS.done), tone: 'done' }
   // A claim that may be in matters more than that the last look at it failed.
   const status = problem && phase !== 'pending' && phase !== 'failed' ? PROBLEM[problem] : STATUS[phase]
-  return { ...said, status: t(status), action: 'inspect', ...(problem || phase === 'pending' || phase === 'needs_action' || phase === 'failed' ? { tone: 'problem' as const } : {}) }
+  return { ...said, status: t(status, at), action: 'inspect', ...(problem || phase === 'pending' || phase === 'needs_action' || phase === 'failed' ? { tone: 'problem' as const } : {}) }
 }

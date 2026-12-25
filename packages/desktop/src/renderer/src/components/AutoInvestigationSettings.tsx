@@ -1,25 +1,31 @@
+import { useHostKey } from '../host-scope'
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
 import { AgentKind, AutoInvestigationConfig, ChatPermissionMode, DEFAULT_INVESTIGATION_PROMPT, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, agentSupportsReadOnly, checkHubProfile, checkHubSquad, hubLeader, isFilterSet, type AutoInvestigationFilter, type Squad, type AgentProfile, type AutoInvestigationInfo, type AutoInvestigationRun } from '@antumi/protocol'
-import { getLanguage, getLocale, t } from '../i18n'
-import { perform, selectConversation, useCore } from '../core-store'
+import { getLanguage, getLocale, t, translated } from '../i18n'
+import { selectConversation, useCore, usePerform } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { askConfirm } from '../confirm-dialog'
 import { agentLabel } from '../labels'
 import { resolveSquadRoster } from '../squads'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { effortLabel, modeLabel, modeOptions, modeTone, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
+import { NamedTitle } from './HostPicker'
 import { ProjectPicker } from './ProjectPicker'
-import { setPreference, usePreferences } from '../preferences'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { SettingsRow, Toggle } from './SettingsControls'
 import { AnalysisStop, SourceFixStatus } from './SourceFixStatus'
 import { AnalysisQuestion } from './SourceQuestion'
 import { sourceRunStopText } from '../source-run-stop'
 import { AgentIcon, BoltIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
 import { AgentAvatar } from './AgentAvatar'
+import { inboxKey } from '../source-inboxes'
+import { NAMED_FILTER_FIELDS, filterChoices, isChosen, matchingIssues, splitWords, toggleChoice, unknownWords, type FilterChoice } from '../source-filter-choices'
 import { bareHubRunMode, hubChoices, hubRunMode, withCoordinator, type CoordinatorChoice } from '../source-hub'
+import { useHostPlace } from '../host-place'
 
 const FILTER_FIELDS = [
   { key: 'types', label: 'SourceAutomation.filterTypes', placeholder: 'SourceAutomation.filterTypesHint' },
@@ -61,6 +67,7 @@ export function AutoInvestigationSummary({ info }: { info: AutoInvestigationInfo
 }
 
 export function AutoInvestigationHistory({ provider, instance, onClose }: { provider: string; instance: string; onClose: () => void }) {
+  const perform = usePerform()
   const dialog = useRef<HTMLDialogElement>(null)
   const rpc = useCore((s) => s.rpc)
   const [items, setItems] = useState<AutoInvestigationRun[]>([])
@@ -152,6 +159,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   onClose: () => void
   onApply: () => void
 }) {
+  const host = useHostKey()
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const providerChanged = useRef(false)
@@ -178,11 +186,11 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
     <form className="modal-body" onSubmit={(event) => {
       event.preventDefault()
       if (!agent || unavailable) return
-      if (providerChanged.current) setPreference('defaultProviders', { ...usePreferences.getState().defaultProviders, [agent]: choice.modelProvider ?? null })
+      if (providerChanged.current) setHostPreference(host, 'defaultProviders', { ...useHostPreferences.of(host).getState().defaultProviders, [agent]: choice.modelProvider ?? null })
       dialog.current?.close()
       onApply()
     }}>
-      <header className="modal-header"><h2 id={titleId}>{t('SourceAutomation.configureCoordinator')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id={titleId}>{t('SourceAutomation.configureCoordinator')}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button></header>
       <div className="source-coordinator-fields">
         <div className="modal-field">
           <span className="modal-label">{t('SourceFix.coordinator')}</span>
@@ -215,7 +223,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
             const next = AgentKind.safeParse(value)
             if (!next.success || (next.data === agent && bare)) return
             providerChanged.current = false
-            onChange({ agent: next.data, modelProvider: usePreferences.getState().defaultProviders[next.data] ?? undefined, ...(profiles ? { profileId: null } : {}), ...(squads ? { squadId: null } : {}) })
+            onChange({ agent: next.data, modelProvider: useHostPreferences.of(host).getState().defaultProviders[next.data] ?? undefined, ...(profiles ? { profileId: null } : {}), ...(squads ? { squadId: null } : {}) })
           }} />
         </div>
         {bare && agent && <div className="modal-field">
@@ -257,21 +265,31 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   </dialog>
 }
 
-// Words typed with commas between them. The text is kept as typed, so a comma does not vanish before the next word.
-const splitWords = (text: string) => [...new Set(text.split(/[,，、]/).map((word) => word.trim().slice(0, 100)).filter(Boolean))].slice(0, 50)
+const MAX_CHOICES = 12
 
-function FilterWords({ label, placeholder, words, onChange }: { label: string; placeholder: string; words: string[] | undefined; onChange: (words: string[] | undefined) => void }) {
+// Words typed with commas between them. The text is kept as typed, so a comma does not vanish before the next word.
+function FilterWords({ label, placeholder, words, choices, problem, onChange }: { label: string; placeholder: string; words: string[] | undefined; choices: readonly FilterChoice[]; problem: string | null; onChange: (words: string[] | undefined) => void }) {
+  const id = useId()
   const [text, setText] = useState((words ?? []).join(', '))
   const shown = (words ?? []).join('\n')
   useEffect(() => {
     if (splitWords(text).join('\n') !== shown) setText(shown.split('\n').filter(Boolean).join(', '))
   }, [shown])
-  return <label className="modal-field"><span className="modal-label">{label}</span>
-    <input className="input" type="text" value={text} placeholder={placeholder} onBlur={() => setText(splitWords(text).join(', '))} onChange={(event) => {
+  const change = (next: string[]) => onChange(next.length ? next : undefined)
+  // A name with a comma in it cannot be typed here, so it is not offered either.
+  const offered = choices.filter((choice) => splitWords(choice.word)[0] === choice.word).slice(0, MAX_CHOICES)
+  return <div className="modal-field"><label className="modal-label" htmlFor={id}>{label}</label>
+    <input id={id} className="input" type="text" value={text} placeholder={placeholder} aria-describedby={problem ? `${id}-problem` : undefined} onBlur={() => setText(splitWords(text).join(', '))} onChange={(event) => {
       setText(event.target.value)
-      const next = splitWords(event.target.value)
-      onChange(next.length ? next : undefined)
-    }} /></label>
+      change(splitWords(event.target.value))
+    }} />
+    {offered.length > 0 && <div className="source-filter-choices" role="group" aria-label={t('SourceAutomation.filterChoices', { field: label })}>
+      {offered.map((choice) => <button key={choice.word} type="button" className="source-filter-choice" aria-pressed={isChosen(choice, words ?? [])} onClick={() => change(toggleChoice(choice, words ?? []))}>
+        <span>{choice.label}</span><span className="source-filter-count">{choice.count}</span>
+      </button>)}
+    </div>}
+    <p id={`${id}-problem`} className="source-filter-problem" role="status">{problem}</p>
+  </div>
 }
 
 function filterSummary(filter: AutoInvestigationFilter | undefined): string {
@@ -282,10 +300,20 @@ function filterSummary(filter: AutoInvestigationFilter | undefined): string {
   return parts.length ? parts.join(' · ') : t('SourceAutomation.filterAny')
 }
 
-function FilterDialog({ filter, onApply, onClose }: { filter: AutoInvestigationFilter | undefined; onApply: (filter: AutoInvestigationFilter) => void; onClose: () => void }) {
+function FilterDialog({ provider, instance, filter, onApply, onClose }: { provider: string; instance: string; filter: AutoInvestigationFilter | undefined; onApply: (filter: AutoInvestigationFilter) => void; onClose: () => void }) {
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState<AutoInvestigationFilter>(filter ?? {})
+  const inbox = useCore((state) => state.inboxes[inboxKey({ provider, instance })])
+  const declared = useCore((state) => state.sources?.find((source) => source.provider === provider)?.writebackTypes)
+  const issues = inbox ? [...inbox.items, ...inbox.dismissed] : []
+  const choices = filterChoices(issues, (declared ?? []).map((type) => ({ id: type.id, label: translated(type).label })))
+  const matching = matchingIssues(draft, issues)
+  const problemOf = (key: (typeof FILTER_FIELDS)[number]['key']) => {
+    const field = NAMED_FILTER_FIELDS.find((name) => name === key)
+    const unknown = field ? unknownWords(field, draft[field] ?? [], choices[field], issues) : []
+    return unknown.length ? t('SourceAutomation.filterUnknown', { words: unknown.join(', ') }) : null
+  }
   useOccludesBrowser()
   useEffect(() => {
     const element = dialog.current
@@ -299,10 +327,16 @@ function FilterDialog({ filter, onApply, onClose }: { filter: AutoInvestigationF
       dialog.current?.close()
       onApply(draft)
     }}>
-      <header className="modal-header"><h2 id={titleId}>{t('SourceAutomation.filterConfigure')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button></header>
+      <header className="modal-header"><NamedTitle id={titleId}>{t('SourceAutomation.filterConfigure')}</NamedTitle><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button></header>
       <p className="settings-field-hint">{t('SourceAutomation.filterHint')}</p>
       <div className="source-filter-fields">
-        {FILTER_FIELDS.map(({ key, label, placeholder }) => <FilterWords key={key} label={t(label)} placeholder={t(placeholder)} words={draft[key]} onChange={(words) => setDraft((known) => ({ ...known, [key]: words }))} />)}
+        {FILTER_FIELDS.map(({ key, label, placeholder }) => <FilterWords key={key} label={t(label)} placeholder={t(placeholder)} words={draft[key]} choices={NAMED_FILTER_FIELDS.flatMap((field) => field === key ? choices[field] : [])} problem={problemOf(key)} onChange={(words) => setDraft((known) => ({ ...known, [key]: words }))} />)}
+      </div>
+      <div className="source-filter-preview" role="status">
+        {issues.length === 0 ? <p>{t('SourceAutomation.filterNothingToCheck')}</p> : <>
+          <p data-none={matching.length === 0 || undefined}>{t('SourceAutomation.filterMatches', { count: matching.length, total: issues.length })}</p>
+          {isFilterSet(draft) && matching.length > 0 && <ul>{matching.slice(0, 3).map((issue) => <li key={issue.key} title={issue.title}>{issue.title}</li>)}</ul>}
+        </>}
       </div>
       <footer className="modal-footer source-filter-footer">
         <button type="button" className="button ghost" disabled={!isFilterSet(draft)} onClick={() => setDraft({})}>{t('SourceAutomation.filterClear')}</button>
@@ -314,6 +348,8 @@ function FilterDialog({ filter, onApply, onClose }: { filter: AutoInvestigationF
 }
 
 export function AutoInvestigationSettings({ provider, instance, info, connected }: { provider: string; instance: string; info: AutoInvestigationInfo | undefined; connected: boolean }) {
+  const at = useHostPlace()
+  const perform = usePerform()
   const id = useId()
   const rpc = useCore((s) => s.rpc)
   const taskFirst = rpc?.features.includes('source-investigation-tasks') ?? false
@@ -366,13 +402,19 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
     hub && (hubMode ? modeLabel(draft.agent, hubMode) : t('AutoInvestigation.readsAnalysis'))
   ].filter(Boolean).join(' · ') : draft.agent && coordinator ? [
     agentLabel(draft.agent),
-    coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount')),
+    coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount', at)),
     model.model?.label ?? draft.model,
     model.effort && effortLabel(model.effort),
     mode ? modeLabel(draft.agent, mode) : configuredPermissions && t('AutoInvestigation.readsAnalysis')
   ].filter(Boolean).join(' · ') : t('AutoInvestigation.chooseAgent')
   // An empty note is the default prompt, shown so it can be edited from.
   const prompt = draft.note || DEFAULT_INVESTIGATION_PROMPT[getLocale()]
+  // Turning it on lets text others wrote in an issue lead to a run allowed everything: said once
+  // more, as allowing everything is elsewhere.
+  const setAutoFix = async (enabled: boolean) => {
+    if (enabled && !await askConfirm({ message: t('SourceFix.confirmAutoStart'), confirm: t('SourceFix.turnOn') })) return
+    setDraft((known) => ({ ...known, autoFix: { enabled } }))
+  }
   const save = async () => {
     setBusy(true)
     const result = await perform((client) => client.call('sources.saveAutoInvestigation', { provider, instance, config: draft }))
@@ -404,7 +446,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
             <button type="button" className="button" aria-haspopup="dialog" aria-label={t('SourceAutomation.configureCoordinator')} disabled={busy} onClick={() => setEditing({ agent: draft.agent, modelProvider: draft.modelProvider, model: draft.model, effort: draft.effort, permissionMode: draft.permissionMode, profileId: draft.profileId, squadId: draft.squadId })}>{t('SourceAutomation.configure')}</button>
           </div>
         )} />
-        {tasksSupported && <SettingsRow label={t(taskFirst ? 'SourceFix.autoStart' : 'SourceFix.enable')} description={t(taskFirst ? 'SourceFix.autoStartHint' : 'SourceFix.enableHint')} control={(labelId) => <Toggle labelId={labelId} checked={autoFix.enabled} disabled={busy} onChange={(enabled) => setDraft((known) => ({ ...known, autoFix: { enabled } }))} />} />}
+        {tasksSupported && <SettingsRow label={t(taskFirst ? 'SourceFix.autoStart' : 'SourceFix.enable')} description={t(taskFirst ? 'SourceFix.autoStartHint' : 'SourceFix.enableHint')} control={(labelId) => <Toggle labelId={labelId} checked={autoFix.enabled} disabled={busy} onChange={(enabled) => void setAutoFix(enabled)} />} />}
       </div>
       <div className="settings-field"><span className="settings-field-label">{t(autoFix.enabled || taskFirst ? 'SourceFix.projects' : 'AutoInvestigation.projects')}</span>{(autoFix.enabled || taskFirst) && <p className="settings-field-hint">{t('SourceAutomation.projectsHint')}</p>}<ProjectPicker projects={draft.projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={(projectPaths) => setDraft((known) => ({ ...known, projectPaths }))} locked={busy} /></div>
       <div className="settings-field">
@@ -420,7 +462,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
     {info && <AutoInvestigationSummary info={info} />}
     <div className="settings-form-footer source-automation-footer">{dirty && <span className="settings-field-hint" role="status">{t('SourceAutomation.unsaved')}</span>}<button type="button" className="button primary" disabled={busy || !dirty || !Number.isInteger(draft.dailyLimit) || draft.dailyLimit < 1 || draft.dailyLimit > 100 || (draft.enabled && (!draft.agent || (restrictPermissions && !agentSupportsReadOnly(draft.agent)) || (!taskFirst && !autoFix.enabled && !draft.projectPaths.length)))} onClick={() => void save()}>{busy ? t('AutoInvestigation.saving') : t('AutoInvestigation.save')}</button></div>
     {history && <AutoInvestigationHistory provider={provider} instance={instance} onClose={() => setHistory(false)} />}
-    {filtering && <FilterDialog filter={draft.filter} onClose={() => setFiltering(false)} onApply={(filter) => {
+    {filtering && <FilterDialog provider={provider} instance={instance} filter={draft.filter} onClose={() => setFiltering(false)} onApply={(filter) => {
       // Cleared, it goes back to what was saved: no filter, or an empty one that says so.
       setDraft((known) => ({ ...known, filter: isFilterSet(filter) ? filter : saved.filter ? {} : undefined }))
       setFiltering(false)

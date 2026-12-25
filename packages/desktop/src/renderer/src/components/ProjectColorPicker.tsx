@@ -1,11 +1,13 @@
 import { t } from '../i18n'
-import { usePreferences } from '../preferences'
+import { useHostKey } from '../host-scope'
+import { useHostPreferences } from '../host-preferences'
 import { defaultProjectColor, PROJECT_COLORS, projectColorKey, setProjectColor } from '../project-colors'
 import { ChatPicker } from './ChatPicker'
 
 export function ProjectColorPicker({ path }: { path: string }) {
+  const host = useHostKey()
   const key = projectColorKey(path)
-  const chosen = usePreferences((state) => state.projectColors[key])
+  const chosen = useHostPreferences((state) => state.projectColors[key])
   const swatch = (color: string) => <span className="project-color-swatch" data-project-color={color} />
   return <ChatPicker
     label={t('ProjectColor.label')}
@@ -17,6 +19,6 @@ export function ProjectColorPicker({ path }: { path: string }) {
       { value: 'default', label: t('ProjectColor.default'), icon: swatch(defaultProjectColor(path)) },
       ...PROJECT_COLORS.map((color) => ({ value: color, label: t(`ProjectColor.color.${color}`), icon: swatch(color) }))
     ]}
-    onChange={(value) => setProjectColor(path, value)}
+    onChange={(value) => setProjectColor(host, path, value)}
   />
 }

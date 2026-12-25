@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentProfile, createRpcClient, RpcRequest, type Routine, type RpcConnection } from '@antumi/protocol'
 import { PATROL_PROMPT, patrolBlocker, patrolBlockerText, patrolFields, patrolRoutine, setPatrol } from './agent-patrol'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
+import { TEST_HOST, testCore } from './test-host'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const agent = AgentProfile.parse({ id: id(1), name: '值班', agent: 'claude', capability: 'develop', projectPaths: ['/code/api'], archivedAt: null, createdAt: 1, updatedAt: 1 })
@@ -23,12 +24,13 @@ function connect(answer: (method: string, params: unknown) => unknown): Array<{ 
     queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: answer(request.method, request.params) })))
   })
   const rpc: RpcConnection = { ...client, features: ['routines', 'routine-profiles', 'agent-patrol'], close() {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
   return called
 }
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
 })
 
 describe('patrolRoutine', () => {
@@ -79,12 +81,12 @@ describe('setPatrol', () => {
   it('makes the routine the first time, and pauses and resumes that one after', async () => {
     const made = routine(1)
     const called = connect((method) => (method === 'routines.create' ? made : { ...made, enabled: false }))
-    expect(await setPatrol(agent, null, true)).toEqual(made)
+    expect(await setPatrol(TEST_HOST, agent, null, true)).toEqual(made)
     expect(called[0]).toMatchObject({ method: 'routines.create', params: { patrol: true, schedule: { kind: 'weekdays', time: '10:00' } } })
-    await setPatrol(agent, made, false)
-    await setPatrol(agent, made, true)
+    await setPatrol(TEST_HOST, agent, made, false)
+    await setPatrol(TEST_HOST, agent, made, true)
     expect(called.slice(1)).toEqual([{ method: 'routines.update', params: { id: made.id, enabled: false } }, { method: 'routines.update', params: { id: made.id, enabled: true } }])
-    expect(await setPatrol(agent, null, false)).toBeNull()
+    expect(await setPatrol(TEST_HOST, agent, null, false)).toBeNull()
     expect(called).toHaveLength(3)
   })
 })

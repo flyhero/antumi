@@ -4,18 +4,19 @@ import { useState } from 'react'
 import { openTodoCount, todoGroupDone, type RpcMethod, type RpcParams, type TodoGroup, type TodoItem, type TodoOwner } from '@antumi/protocol'
 import { addQuote } from '../chat-quotes'
 import { receiveTodos, useConversationTodos } from '../conversation-todos'
-import { perform, revealChatTodo } from '../core-store'
+import { perform, revealChatTodo, useHostKey } from '../core-store'
 import { ChatIcon, PencilIcon, PlusIcon, QuoteIcon, TrashIcon } from './icons'
 import { TitleEditor } from './TitleEditor'
 import { askConfirm } from '../confirm-dialog'
+import type { HostKey } from '../../../shared/backend-location'
 
 const OWNER_LABEL: Record<TodoOwner, string> = localized(() => ({ user: t('TodoPanel.needsYou'), agent: t('TodoPanel.agentCanDo') }))
 
 type TodoMethod = Extract<RpcMethod, 'todos.add' | 'todos.check' | 'todos.edit' | 'todos.remove'>
 
 // Every change answers with the list as it now stands, shown at once rather than on the notice.
-async function change<M extends TodoMethod>(method: M, params: RpcParams<M>): Promise<boolean> {
-  const groups = await perform((rpc) => rpc.call<M>(method, params))
+async function change<M extends TodoMethod>(host: HostKey, method: M, params: RpcParams<M>): Promise<boolean> {
+  const groups = await perform(host, (rpc) => rpc.call<M>(method, params))
   if (groups) receiveTodos(params.id, groups)
   return groups !== null
 }
@@ -50,12 +51,13 @@ export function TodoPanel({ conversationId }: { conversationId: string }) {
 }
 
 function Group({ conversationId, group }: { conversationId: string; group: TodoGroup }) {
+  const host = useHostKey()
   const [renaming, setRenaming] = useState(false)
   const [adding, setAdding] = useState(false)
   const done = group.items.filter((item) => item.done).length
   const all = done === group.items.length
   const remove = async () => {
-    if (await askConfirm({ message: t('TodoPanel.deleteToDoGroup', { value1: group.title }), confirm: t('ChatCommandSettings.delete'), danger: true })) void change('todos.remove', { id: conversationId, groupId: group.id })
+    if (await askConfirm({ message: t('TodoPanel.deleteToDoGroup', { value1: group.title }), confirm: t('ChatCommandSettings.delete'), danger: true })) void change(host, 'todos.remove', { id: conversationId, groupId: group.id })
   }
   return (
     <section className="todo-group" aria-label={group.title} data-done={all || undefined}>
@@ -65,11 +67,11 @@ function Group({ conversationId, group }: { conversationId: string; group: TodoG
           aria-label={all ? t('TodoPanel.markAllOfIncomplete', { value1: group.title }) : t('TodoPanel.markAllOfComplete', { value1: group.title })}
           checked={all}
           ref={(box) => { if (box) box.indeterminate = done > 0 && !all }}
-          onChange={() => void change('todos.check', { id: conversationId, groupId: group.id, done: !all })}
+          onChange={() => void change(host, 'todos.check', { id: conversationId, groupId: group.id, done: !all })}
         />
         <span className="todo-group-title">
           {renaming
-            ? <TitleEditor title={group.title} label={t('TodoPanel.groupTitle')} maxLength={120} onSave={(title) => void change('todos.edit', { id: conversationId, groupId: group.id, text: title })} onDone={() => setRenaming(false)} />
+            ? <TitleEditor title={group.title} label={t('TodoPanel.groupTitle')} maxLength={120} onSave={(title) => void change(host, 'todos.edit', { id: conversationId, groupId: group.id, text: title })} onDone={() => setRenaming(false)} />
             : <button type="button" className="todo-text-button" title={t('TodoPanel.clickToEditTitle')} onClick={() => setRenaming(true)}>{group.title}</button>}
           {group.note && <span className="todo-group-note">{group.note}</span>}
         </span>
@@ -86,7 +88,7 @@ function Group({ conversationId, group }: { conversationId: string; group: TodoG
         {group.items.map((item) => <Item key={item.id} conversationId={conversationId} groupId={group.id} groupTitle={group.title} item={item} />)}
         {adding && (
           <li className="todo-item">
-            <TitleEditor title="" label={t('TodoPanel.newItem')} maxLength={500} onSave={(text) => void change('todos.add', { id: conversationId, groupId: group.id, title: group.title, items: [{ text, owner: 'user' }] })} onDone={() => setAdding(false)} />
+            <TitleEditor title="" label={t('TodoPanel.newItem')} maxLength={500} onSave={(text) => void change(host, 'todos.add', { id: conversationId, groupId: group.id, title: group.title, items: [{ text, owner: 'user' }] })} onDone={() => setAdding(false)} />
           </li>
         )}
       </ul>
@@ -95,6 +97,7 @@ function Group({ conversationId, group }: { conversationId: string; group: TodoG
 }
 
 function Item({ conversationId, groupId, groupTitle, item }: { conversationId: string; groupId: string; groupTitle: string; item: TodoItem }) {
+  const host = useHostKey()
   const [editing, setEditing] = useState(false)
   return (
     <li className="todo-item" data-done={item.done || undefined}>
@@ -102,10 +105,10 @@ function Item({ conversationId, groupId, groupTitle, item }: { conversationId: s
         type="checkbox"
         aria-label={item.done ? t('TodoPanel.markIncomplete') : t('TodoPanel.markComplete')}
         checked={item.done}
-        onChange={() => void change('todos.check', { id: conversationId, groupId, itemId: item.id, done: !item.done })}
+        onChange={() => void change(host, 'todos.check', { id: conversationId, groupId, itemId: item.id, done: !item.done })}
       />
       {editing
-        ? <TitleEditor title={item.text} label={t('TodoPanel.thisItem')} maxLength={500} onSave={(text) => void change('todos.edit', { id: conversationId, groupId, itemId: item.id, text })} onDone={() => setEditing(false)} />
+        ? <TitleEditor title={item.text} label={t('TodoPanel.thisItem')} maxLength={500} onSave={(text) => void change(host, 'todos.edit', { id: conversationId, groupId, itemId: item.id, text })} onDone={() => setEditing(false)} />
         : (
           <button
             type="button"
@@ -127,7 +130,7 @@ function Item({ conversationId, groupId, groupTitle, item }: { conversationId: s
               </button>
             )}
             <button type="button" aria-label={t('chatTools.edit')} data-tooltip={t('chatTools.edit')} onClick={() => setEditing(true)}><PencilIcon /></button>
-            <button type="button" aria-label={t('ChatCommandSettings.delete')} data-tooltip={t('ChatCommandSettings.delete')} onClick={() => void change('todos.remove', { id: conversationId, groupId, itemId: item.id })}><TrashIcon /></button>
+            <button type="button" aria-label={t('ChatCommandSettings.delete')} data-tooltip={t('ChatCommandSettings.delete')} onClick={() => void change(host, 'todos.remove', { id: conversationId, groupId, itemId: item.id })}><TrashIcon /></button>
           </span>
         )}
       </span>
@@ -137,13 +140,14 @@ function Item({ conversationId, groupId, groupTitle, item }: { conversationId: s
 
 // A group the user writes: a heading, then one item a line.
 function NewGroup({ conversationId, onDone }: { conversationId: string; onDone: () => void }) {
+  const host = useHostKey()
   const [title, setTitle] = useState('')
   const [lines, setLines] = useState('')
   const items = lines.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 30)
   const ready = title.trim() !== '' && items.length > 0
   const submit = async () => {
     if (!ready) return
-    const added = await change('todos.add', { id: conversationId, title: title.trim(), items: items.map((text) => ({ text: text.slice(0, 500), owner: 'user' as const })) })
+    const added = await change(host, 'todos.add', { id: conversationId, title: title.trim(), items: items.map((text) => ({ text: text.slice(0, 500), owner: 'user' as const })) })
     if (added) onDone()
   }
   return (

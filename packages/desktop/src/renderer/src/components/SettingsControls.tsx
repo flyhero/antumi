@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { RotateLeftIcon } from './icons'
+import { RowHeading, RowMark, RowsUnderTitle, useMarkedRows } from './ThisComputersRows'
 
 export function SettingsRow({
   label,
@@ -15,9 +16,11 @@ export function SettingsRow({
   return (
     <div className="settings-row">
       <div className="settings-row-text">
-        <div id={labelId} className="settings-row-label">
-          {label}
-        </div>
+        <RowHeading>
+          <div id={labelId} className="settings-row-label">
+            {label}
+          </div>
+        </RowHeading>
         {description && <p className="settings-row-description">{description}</p>}
       </div>
       <div className="settings-row-control">{control(labelId)}</div>
@@ -29,10 +32,11 @@ export function SettingsRow({
 // card heads itself.
 export function SettingsGroup({ title, icon, children }: { title?: string; icon?: ReactNode; children: ReactNode }) {
   const titleId = useId()
+  const marked = useMarkedRows()
   return (
     <section className="settings-subsection" aria-labelledby={title ? titleId : undefined}>
-      {title && <h3 id={titleId} className="settings-subsection-title">{icon}{title}</h3>}
-      <div className="settings-card">{children}</div>
+      {title && <h3 id={titleId} className="settings-subsection-title">{icon}{title}<RowMark /></h3>}
+      <div className="settings-card">{title && marked ? <RowsUnderTitle>{children}</RowsUnderTitle> : children}</div>
     </section>
   )
 }

@@ -1,7 +1,7 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { CopyButton } from './CopyButton'
+import { renderToStaticMarkup } from '../test-host'
 
 describe('copy button', () => {
   it('shows the value it copies before its icon, where given one', () => {

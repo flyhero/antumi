@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
 import { ChatSubagents } from './ChatSubagents'
 import { ChatFindExpansion } from '../chat-disclosure'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.mock('../chat-disclosure', async (original) => ({ ...await original<typeof import('../chat-disclosure')>(), useChosen: () => [null, () => {}] }))
 vi.mock('./ChatMarkdown', () => ({ ChatMarkdown: ({ text }: { text: string }) => text }))

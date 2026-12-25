@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import type { AutoInvestigationRun, SourceRunStop } from '@antumi/protocol'
-import { perform } from '../core-store'
+import { usePerform } from '../core-store'
 import { t } from '../i18n'
 import { sourceRunStopText } from '../source-run-stop'
 
 // A run core stopped because its issue changed: why, and the one way on that keeps it automatic,
 // first among the run's other links.
 export function SourceRunStopNotice({ runId, stop, message, onContinued, children }: { runId: string; stop: SourceRunStop; message: string | null; onContinued?: (run: AutoInvestigationRun) => void; children?: ReactNode }) {
+  const perform = usePerform()
   const [busy, setBusy] = useState(false)
   const proceed = async () => {
     if (busy) return

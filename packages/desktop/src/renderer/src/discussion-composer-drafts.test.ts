@@ -1,5 +1,4 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, Discussion, type RpcConnection } from '@antumi/protocol'
@@ -23,9 +22,10 @@ vi.mock('zustand', async (importOriginal) => {
 })
 
 import { DiscussionView } from './components/DiscussionView'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft, sendDiscussionDraft, uploadDiscussionDraft, useDiscussionComposer } from './discussion-composer-drafts'
 import { setLocale } from './i18n'
+import { testCore, renderToStaticMarkup } from './test-host'
 
 const IMAGE = { id: `${'a'.repeat(64)}.png`, width: 640, height: 480 }
 const TEXT_FILE = { id: `${'b'.repeat(64)}.discussion-text`, name: 'spec.md' }
@@ -165,11 +165,12 @@ describe('discussion composer drafts', () => {
       createdAt: 1,
       updatedAt: 2
     })
-    useCore.setState({
-      ...useCore.getInitialState(),
+    testCore.setState({
+      ...testCore.getInitialState(),
       rpc: connection(['discussion-topics', 'discussion-attachments']),
       discussions: { [discussion.id]: discussion }
     }, true)
+    useWindow.setState(useWindow.getInitialState(), true)
     saveDiscussionComposerDraft(discussion.id, {
       text: '补充第二轮待讨论问题',
       asTopic: true,

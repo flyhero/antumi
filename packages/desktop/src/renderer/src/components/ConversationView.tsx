@@ -6,7 +6,8 @@ import { RouteBadge } from './RouteBadge'
 import { useHelper, useHelperSupported } from '../helper-conversations'
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import { usePlans } from '../chat-state'
-import { markRoutineRunSeen, openBeside, openOverview, selectConversation, selectDiscussion, setConversationInspectorOpen, setRoutinesOpen, showConversationRules, useCodingRulesEnabled, useConversationRuleSnapshots, useCore, useWireLogShown } from '../core-store'
+import { markRoutineRunSeen, openBeside, selectConversation, useCodingRulesEnabled, useConversationRuleSnapshots, useCore, useWireLogShown, useHostKey } from '../core-store'
+import { openOverview, selectDiscussion, setConversationInspectorOpen, setRoutinesOpen, showConversationRules, useWindow } from '../window-store'
 import { summarizeConversationRules } from '../coding-rules-presentation'
 import { ChatRulesChip } from './ChatRulesChip'
 import { conversationState } from '../conversation-state'
@@ -22,6 +23,9 @@ import { ConversationStatus } from './ConversationStatus'
 import { beginHandoff, newConversationFrom, renameConversation, useReuseConversationSupported } from './ConversationActions'
 import { ConversationHandoffDialog } from './ConversationHandoffDialog'
 import { CloseIcon, CopyIcon, InspectorIcon, SplitIcon } from './icons'
+import { RowHostMark } from './HostMark'
+import { OutOfReachNotice, useChatBlank } from './OutOfReach'
+import { useOutOfReach } from '../host-links'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { DEFAULT_SIDE_PANEL_RATIO } from './side-panel-size'
 import { TitleEditor } from './TitleEditor'
@@ -30,6 +34,7 @@ import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-dra
 import type { ConversationPane } from './conversation-pane'
 import { canReuseConversation, type AgentKind, type Conversation } from '@antumi/protocol'
 import { PluginBadges } from './PluginBadges'
+import { coreOf } from '../hosts'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -68,20 +73,23 @@ export function useConversationPanel(conversation: Conversation | undefined) {
 // One conversation: the whole pane, or, in a split, one of its two columns (pane), whose header
 // says which and closes the column rather than the conversation. A split's inspector is its own.
 export function ConversationView({ id, pane }: { id: string; pane?: ConversationPane & { onClose: () => void } }) {
+  const outOfReach = useOutOfReach() !== null
+  const blank = useChatBlank(id)
+  const host = useHostKey()
   const paneKey = useShortcutLabel(pane?.index === 1 ? 'focus-right' : 'focus-left')
   const conversation = useCore((state) => state.conversations[id])
   const helperSupported = useHelperSupported(conversation)
   const helper = useHelper(helperSupported ? id : null)
   // Stable, so the chat's surface is not rebuilt on every render.
   const openHandoff = useCallback((agent?: AgentKind) => {
-    const current = useCore.getState().conversations[id]
+    const current = coreOf(host).getState().conversations[id]
     if (current) beginHandoff(current, agent)
-  }, [id])
+  }, [id, host])
   const [renaming, setRenaming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [handoffOpen, setHandoffOpen] = useState(false)
   const reuseSupported = useReuseConversationSupported()
-  const inspectorOpen = useCore((state) => state.conversationInspectorOpen)
+  const inspectorOpen = useWindow((state) => state.conversationInspectorOpen)
   const [panelRatio, setPanelRatio] = useState(DEFAULT_SIDE_PANEL_RATIO)
   const { hasPanel, wire, todoLeft, hint } = useConversationPanel(conversation)
   // A conversation dragged from the list over the right half opens there, beside this one.
@@ -147,14 +155,16 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
           <ConversationStatus conversation={conversation} />
           {renaming
             ? <TitleEditor title={conversation.title} label={t('ConversationList.conversationTitle')} onSave={rename} onDone={() => setRenaming(false)} />
-            : <button type="button" className="terminal-view-title conversation-title" title={t('ConversationView.clickToRename', { value1: conversation.title })} disabled={busy} onClick={() => setRenaming(true)}>{conversation.title}</button>}
+            : <button type="button" className="terminal-view-title conversation-title" title={t('ConversationView.clickToRename', { value1: conversation.title })} disabled={busy || outOfReach} onClick={() => setRenaming(true)}>{conversation.title}</button>}
         </div>
         <span className="muted">{agentLabel(conversation.agent)}</span>
         <RouteBadge conversation={conversation} />
-        <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(conversation.projectPaths)}</span>
+        <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(host, conversation.projectPaths)}</span>
+        <RowHostMark />
         <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />
         <ChatRulesChip conversation={conversation} onOpen={showConversationRules} />
-        <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
+        {/* Idle is said by the ring before the title. */}
+        {!state.idle && <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>}
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
         {conversation.plugin && <PluginOriginPill pluginId={conversation.plugin} />}
         <PluginBadges kind="conversation" id={id} />
@@ -177,7 +187,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         {conversation.parentConversationId && (
           <button type="button" className="button ghost" onClick={() => selectConversation(conversation.parentConversationId ?? null)}>{t('AgentProfiles.parent')}</button>
         )}
-        {reuseSupported && canReuseConversation(conversation) && <button type="button" className="tool-button" aria-label={t('ConversationActions.newWithSameConfiguration')} data-tooltip={t('ConversationView.startABlankConversationWithTheCurrentConfiguration')} disabled={busy} onClick={() => void action(() => newConversationFrom(conversation))}><CopyIcon /></button>}
+        {reuseSupported && canReuseConversation(conversation) && <button type="button" className="tool-button" aria-label={t('ConversationActions.newWithSameConfiguration')} data-tooltip={t('ConversationView.startABlankConversationWithTheCurrentConfiguration')} disabled={busy || outOfReach} onClick={() => void action(() => newConversationFrom(conversation))}><CopyIcon /></button>}
         {hasPanel && (
           <button
             type="button"
@@ -198,6 +208,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
           : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={openOverview}><CloseIcon /></button>}
       </div>
     </header>
+    <OutOfReachNotice blank={blank} />
     <div className="terminal-body">
       <ConversationChat conversation={conversation} onHandoff={conversation.discussionId || conversation.parentConversationId || conversation.profile || conversation.helperOf ? undefined : openHandoff} />
     </div>

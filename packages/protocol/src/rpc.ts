@@ -20,7 +20,7 @@ import { gitParams, GitProject, GitTarget, GitBranch, GitStatus, GitHistory, Git
 import { AgentKind, isAgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskStatus } from './task'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SourceDescriptor, SourceId, SourceInbox, SourceIssuePreview, SourceProblem } from './source'
-import { PluginApproval, PluginId, PluginInfo, PluginInspection, PluginInstallSource, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
+import { PluginApproval, PluginId, PluginInfo, PluginSwitched, PluginInspection, PluginInstallSource, PluginKeptDataChoice, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
 import { PluginSettingsChange, PluginSettingsState } from './plugin-settings'
 import { PluginCommandArgs, PluginCommandId, PluginCommandResult } from './plugin-commands'
 import { PluginNotification } from './plugin-host-records'
@@ -52,8 +52,9 @@ import { ChatCommandFields, SavedChatCommand } from './chat-commands'
 import { CodingRule, CodingRuleFields, CodingRulesPreview, ConversationRuleSnapshots } from './coding-rules'
 import { ProjectFileMatch } from './project-files'
 import { MobilePreview, MobilePreviewChunk, MobilePreviewRef } from './preview-page'
+import { DeviceAction, DeviceActionResult, DeviceId, DevicePlatform, DeviceSettingsChange, DevicesStatus, DeviceStream } from './device'
 import { WebAccessStatus, WebOrigin, WEB_ORIGINS_MAX, WebPort, WebScanCode, WebScanRequest, WebSignIn } from './web-access'
-import { DirectoryListing, FileRead, FileWrite, MAX_FILE_PREVIEW_BYTES, ResolvedFile } from './files'
+import { DirectoryListing, FileBytes, FileRead, FileWrite, MAX_FILE_CHUNK_BYTES, MAX_FILE_PREVIEW_BYTES, ResolvedFile } from './files'
 import { AgentPreviewRef, VisualizationFile } from './visualization'
 import { ManagedWorktree, WorktreeCleanResult } from './worktree'
 import { ProjectChoice } from './project-choice'
@@ -76,7 +77,7 @@ import { RemoteWaitAnswer, RemoteWaitUpdate, RemoteWorkSettings, RemoteWorkSetti
 import { RemoteConfigPermission, SyncedTeam, SyncedTeamCopy } from './team-sync'
 import { Squad, SquadFields, SquadRun, SquadWork, SquadPlanRef } from './squad'
 import { KnowledgeFolder, KnowledgeVault } from './knowledge'
-import { CommitSha, LocalSkillFolder, RecommendedSkillRepo, SkillActivation, SkillRepo, SkillRepoId, SkillSearchResult, SkillUpdateCheck } from './skills'
+import { CommitSha, LocalSkillFolder, RecommendedSkillRepo, SkillActivation, SkillName, SkillRepo, SkillRepoId, SkillSearchResult, SkillUpdateCheck } from './skills'
 import { MAX_TODO_BATCH_ITEMS, TodoBatchFailure, TodoBatchTarget, TodoList, TodoOwner, TodoText, TodoTitle } from './todos'
 import { McpImportCandidate, McpImportItem, McpProbe, McpServer, McpServerInput, McpServerName } from './mcp'
 import { ModelProvider, ModelProviderId, ModelProviderInput, ModelProviderModels, ModelProviderModelsQuery, ModelProviderProbe } from './model-provider'
@@ -165,6 +166,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // chat-command-pins: a few of them can be pinned above the composer (chatCommands.pin).
 // file-mentions: core searches projects' files and folders for the composer's @ menu (projects.searchFiles).
 // file-preview: core resolves chat file references and reads their text (files.resolve, files.read).
+// file-bytes: core reads any file in pieces (files.readBytes).
 // inline-visualizations: core reads a Codex reply's HTML within the owning stage's folders.
 // archived-worktrees: worktrees.clean takes an archived conversation's worktree, which core lays out again
 //   from its branch when the conversation is taken out; core cleans idle ones that hold nothing (worktreeCleanDays).
@@ -220,11 +222,13 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // plugin-commands: a plugin's declared command runs when the user asks (plugins.command); a plugin slash command may run one (SavedChatCommand.run).
 // plugin-views: a plugin declares panels and overview cards (PluginInfo.views), drawn from plugins.view or framed as a page; an action runs plugins.command with args.view and may ask for refresh; plugins.viewChanged when the plugin says so.
 // plugin-badges: plugins put badges on tasks and conversations (plugins.badges, plugins.badgesChanged).
+// plugin-file-viewers: a plugin declares frames for files Antumi cannot show itself (PluginInfo.fileViewers, plugins.pageFiles with viewer set; needs no backend).
 // plugin-page-events: a visible page or frame view hears events through plugins.subscribe and plugins.pageEvents (a client reading PLUGIN_PAGE_EVENTS_READ).
 // plugin-chat-cards: plugins put cards in conversations, a chat item of kind pluginCard for a client reading PLUGIN_CHAT_CARDS_READ and an info notice of its fallback for any other.
 // plugin-mentions: a plugin offers sources of `@` references (PluginInfo.mentions, plugins.mention); a picked item is attached as pasted text with ChatReferenceTarget pasted.origin.
 // plugin-styles: a plugin ships Markdown themes and palettes as data (PluginInfo.contributions, plugins.styleFiles).
 // plugin-prompt-context: a plugin adds context to a matching message a person sends (PluginInfo.promptContext / promptContextPaused, plugins.resumePromptContext), attached after their text as pasted text with origin context.
+// plugin-memory: one plugin is the external memory store (PluginInfo.memory / memoryPaused / memoryTurnsOff, plugins.resumeMemory; plugins.setEnabled says which other it turned off): what it remembers is attached after a person's message as added context is, with origin memory.
 // plugin-before-tool: a plugin is asked before an agent acts, to refuse it or leave a note (PluginInfo.beforeTool / beforeToolPaused, plugins.resumeBeforeTool, an approval's refusedBy and notes).
 // plugin-tools: a plugin's backend gives agents tools (PluginInfo.tools), one record among the MCP servers per plugin (isPluginToolsServer) and one server for them all in an agent (pluginTools.list / call).
 // plugin-quotas: a plugin reads plan windows and balances (PluginInfo.quotas), as a client reading PLUGIN_QUOTAS_READ shows them (plugins.quotas, plugins.quotasChanged).
@@ -239,6 +243,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 //   running agent process (conversations.ownsProcess).
 // provider-models-current: a conversation on a model provider takes the provider's models as saved now,
 //   not as its last stage started (conversations.setOption model), so clients may offer those.
+// devices: core shows this machine's phone emulators, off until turned on (devices.*, docs/DEVICES.md).
 // web-access: core serves the interface to a browser through its web gateway (web.*, docs/WEB.md).
 // web-scan-sign-in: a phone that operates lets a waiting browser in by the code its page shows (web.scanRequest, web.answerScan).
 // squad-call-projects: squadCalls.dispatch takes optional projects from the calling conversation's writable projects.
@@ -246,7 +251,11 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 //   out (ManagedWorktree.place), and worktrees.clean takes them.
 // workbench-import: projects, setups and sessions can be brought in from another app that runs agents (workbenchImports.*).
 // backend-autostart: a server's backend can start again by itself after the server restarts (system.backendAutostart / system.setBackendAutostart).
-export const CORE_FEATURES = ['external-worktrees', 'provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'codebuddy-native-permission-modes', 'dsh-native-permission-presets', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'conversation-move-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-project-bind', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'discussion-presets', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'skills-import-folder', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'provider-codex-fast', 'provider-codex-websocket', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'pull-requests-cnb', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'handoff-route', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'channel-owner', 'managed-steer', 'managed-steer-images', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-agent-calls', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'mobile-offline-alerts', 'quota-alerts', 'new-api-quota', 'new-api-quota-refresh', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'worktree-branch-clean', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'mobile-draft-completions', 'mobile-project-folders', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'account-browser-sign-in-agents', 'account-checkin-status', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'routine-conversation-mode', 'routine-cron', 'mobile-routines', 'project-colors', 'discussion-member-modes', 'project-icons', 'unattended-allowed', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'channel-task-profile', 'agent-work', 'channel-open', 'source-profiles', 'source-squads', 'agent-call-questions', 'agent-work-tools', 'task-calls', 'agent-coordinator', 'routine-todos', 'agent-patrol', 'agent-mobile', 'channel-connection-open', 'read-only-by-instruction', 'caller-permission-mode', 'agent-avatar', 'agent-groups', 'discussion-profiles', 'team-call-waiting', 'wechat-agents', 'agent-profile-deletion', 'agent-profile-active-deletion', 'coding-rules', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch', 'chat-start-report', 'mobile-file-attachments', 'mobile-disabled-agents', 'waiting-members', 'mobile-routine-run', 'chat-page-resume', 'discussion-free', 'mobile-conversation-pin', 'conversation-retire-impact', 'config-transfer', 'chat-export', 'delegation-service-tier', 'agent-delegation-fast', 'chat-service-tier', 'todo-batch-check', 'mobile-self-revoke', 'account-own-checkin', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder', 'helper-context', 'provider-models-current', 'plugin-packs', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect', 'plugin-state', 'plugin-all-off', 'plugin-runs', 'plugin-host', 'plugin-settings', 'plugin-events', 'plugin-commands', 'plugin-views', 'plugin-badges', 'plugin-quotas', 'plugin-checkins', 'plugin-chat-cards', 'plugin-page-events', 'plugin-mentions', 'plugin-prompt-context', 'plugin-before-tool', 'plugin-tools', 'plugin-styles', 'plugin-approval', 'squad-steer', 'routine-handoff', 'webhook-notices', 'squad-parallel-develop', 'squad-member-worktree', 'product-help-skill', 'squad-member-handoff', 'source-auto-filter', 'account-native-checkin-status', 'mobile-accounts', 'squad-call-projects', 'prompt-enhance', 'mobile-discussions', 'mobile-previews', 'web-access', 'web-scan-sign-in', 'backend-autostart', 'account-sign-out', 'workbench-import', 'finished-work', 'federated-squads'] as const
+// project-key: projects.describe and projects.suggestions say which repository a folder is
+//   (ProjectChoice.projectKey). A suggestion may not have been read yet; describe always has.
+// project-worktree-roots: ChatSettings.projectWorktreeRoots sets worktree roots per project, relative
+//   to the project or absolute; a root inside its project must be ignored by Git.
+export const CORE_FEATURES = ['project-worktree-roots', 'external-worktrees', 'provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'codebuddy-native-permission-modes', 'dsh-native-permission-presets', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'conversation-move-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-project-bind', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'discussion-presets', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'skills-import-folder', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'file-bytes', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'provider-codex-fast', 'provider-codex-websocket', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'pull-requests-cnb', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'handoff-route', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'channel-owner', 'managed-steer', 'managed-steer-images', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-agent-calls', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'mobile-offline-alerts', 'quota-alerts', 'new-api-quota', 'new-api-quota-refresh', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'worktree-branch-clean', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'mobile-draft-completions', 'mobile-project-folders', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'account-browser-sign-in-agents', 'account-checkin-status', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'routine-conversation-mode', 'routine-cron', 'mobile-routines', 'project-colors', 'discussion-member-modes', 'project-icons', 'unattended-allowed', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'channel-task-profile', 'agent-work', 'channel-open', 'source-profiles', 'source-squads', 'agent-call-questions', 'agent-work-tools', 'task-calls', 'agent-coordinator', 'routine-todos', 'agent-patrol', 'agent-mobile', 'channel-connection-open', 'read-only-by-instruction', 'caller-permission-mode', 'agent-avatar', 'agent-groups', 'discussion-profiles', 'team-call-waiting', 'wechat-agents', 'agent-profile-deletion', 'agent-profile-active-deletion', 'coding-rules', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch', 'chat-start-report', 'mobile-file-attachments', 'mobile-disabled-agents', 'waiting-members', 'mobile-routine-run', 'chat-page-resume', 'discussion-free', 'mobile-conversation-pin', 'conversation-retire-impact', 'config-transfer', 'chat-export', 'delegation-service-tier', 'agent-delegation-fast', 'chat-service-tier', 'todo-batch-check', 'mobile-self-revoke', 'account-own-checkin', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder', 'helper-context', 'provider-models-current', 'plugin-packs', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect', 'plugin-state', 'plugin-all-off', 'plugin-runs', 'plugin-host', 'plugin-settings', 'plugin-events', 'plugin-commands', 'plugin-views', 'plugin-file-viewers', 'plugin-badges', 'plugin-quotas', 'plugin-checkins', 'plugin-chat-cards', 'plugin-page-events', 'plugin-mentions', 'plugin-prompt-context', 'plugin-memory', 'plugin-before-tool', 'plugin-tools', 'plugin-styles', 'plugin-approval', 'squad-steer', 'routine-handoff', 'webhook-notices', 'squad-parallel-develop', 'squad-member-worktree', 'product-help-skill', 'squad-member-handoff', 'source-auto-filter', 'account-native-checkin-status', 'mobile-accounts', 'squad-call-projects', 'prompt-enhance', 'mobile-discussions', 'mobile-previews', 'web-access', 'web-scan-sign-in', 'backend-autostart', 'account-sign-out', 'workbench-import', 'project-key', 'finished-work', 'skills-learned', 'devices', 'federated-squads'] as const
 // todo-batch-check: check multiple to-do items across conversations in one pass per source conversation, saving and broadcasting once per changed conversation (todos.checkMany).
 // agent-delegation-fast: ChatSettings.allowAgentFast lets agents pick a delegation's speed tier; they pass
 //   it as agentCalls.dispatch agentServiceTier, which core refuses while the setting is off (serviceTier
@@ -285,6 +294,8 @@ export const CORE_FEATURES = ['external-worktrees', 'provider-selection-v2', 'de
 // knowledge-base-kind: Markdown folders and Obsidian use their own prompts and skills; missing kind means Obsidian.
 // skills-library: core installs Agent Skills repositories pinned to a commit and hands bundles of them to agents (skills.*).
 // skills-search: core searches the open skills.sh registry (skills.search) so users find repositories to install.
+// skills-learned: a conversation's experience can be summarized into a skill (skills.summarizeConversation and
+// friends); the agent answers with a SKILL.md code block, the user confirms, and core saves it as a learned repository.
 // mcp-servers: core keeps the user's MCP servers and hands them to the agents picked at each start (mcpServers.*).
 // task-launch-options: tasks.start accepts the first stage's mode, model and reasoning effort.
 // task-launch: a task keeps them (Task.launch, set by tasks.update and by each start by hand).
@@ -444,10 +455,13 @@ export const rpcMethods = {
   'plugins.market': { params: z.object({ refresh: z.boolean().optional() }), result: PluginMarket },
   // Installs the release the market lists, checked against its hash and access list; for an installed
   // plugin it is an update, and acceptAccess and approval work as for plugins.install.
-  'plugins.installMarket': { params: z.object({ id: PluginId, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional() }), result: PluginInfo },
+  'plugins.installMarket': { params: z.object({ id: PluginId, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional(), keptData: PluginKeptDataChoice.optional() }), result: PluginInfo },
   // Refused with 'plugins-unreadable' while the records cannot be read (plugins.state): an empty
   // list would say they are all uninstalled.
-  'plugins.list': { params: z.object({}), result: z.array(PluginInfo) },
+  // language: the interface language of the client asking, which calls into a plugin with no client in
+  // them (events, schedules, tools, the memory store) then run in. A desktop says it as it connects and
+  // when it changes; an older core ignores it.
+  'plugins.list': { params: z.object({ language: InterfaceLanguage.optional() }), result: z.array(PluginInfo) },
   // What is so of all of them together (feature plugin-state).
   'plugins.state': { params: z.object({}), result: PluginsState },
   // Turns every plugin off, or back to what each one's own switch says (feature plugin-all-off). While
@@ -461,20 +475,25 @@ export const rpcMethods = {
   // old version keeps running. acceptAccess, from a client before approvals, accepts only what core
   // last reported in PluginUpdate.accessAdded for that version. Without either a first install goes
   // ahead as it always did. A package with the id of a plugin installed from elsewhere is refused.
-  'plugins.install': { params: z.object({ source: PluginInstallSource, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional() }), result: PluginInfo },
+  // One whose id an uninstalled plugin from elsewhere left data under is refused with
+  // 'plugin-kept-data' (PluginKeptDataRefusal) until keptData says what becomes of it; so are
+  // installMarket and installDev.
+  'plugins.install': { params: z.object({ source: PluginInstallSource, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional(), keptData: PluginKeptDataChoice.optional() }), result: PluginInfo },
   // A package's manifest facts, staged and thrown away: nothing is installed and no code runs.
   'plugins.inspect': { params: z.object({ source: PluginInstallSource }), result: PluginInspection },
   // The latest stable release's ZIP packages, so a project address can be installed without naming a file.
   'plugins.githubPackages': { params: z.object({ repository: PluginInstallSource.options[1].shape.repository }), result: z.object({ tag: z.string().min(1).max(128), packages: z.array(z.string().min(1).max(200)).min(1).max(50) }) },
   'plugins.update': { params: z.object({ id: PluginId, acceptAccess: z.boolean().optional(), approval: PluginApproval.optional() }), result: PluginInfo },
-  'plugins.setEnabled': { params: z.object({ id: PluginId, enabled: z.boolean() }), result: PluginInfo },
+  'plugins.setEnabled': { params: z.object({ id: PluginId, enabled: z.boolean() }), result: PluginSwitched },
   // Only with the developer switch on (ChatSettings.pluginDeveloperMode); path is on core's machine.
-  'plugins.installDev': { params: z.object({ path: z.string().min(1).max(4096) }), result: PluginInfo },
+  'plugins.installDev': { params: z.object({ path: z.string().min(1).max(4096), keptData: PluginKeptDataChoice.optional() }), result: PluginInfo },
   'plugins.inspectDev': { params: z.object({ path: z.string().min(1).max(4096) }), result: PluginInspection },
   // Starts delivering to a plugin whose events were paused after repeated failures.
   'plugins.resumeEvents': { params: z.object({ id: PluginId }), result: PluginInfo },
   // Asks a plugin whose prompt context was paused after failures again (PluginInfo.promptContextPaused).
   'plugins.resumePromptContext': { params: z.object({ id: PluginId }), result: PluginInfo },
+  // The same for a memory store paused after failures (PluginInfo.memoryPaused).
+  'plugins.resumeMemory': { params: z.object({ id: PluginId }), result: PluginInfo },
   // The same for one no longer asked before agents act (PluginInfo.beforeToolPaused).
   'plugins.resumeBeforeTool': { params: z.object({ id: PluginId }), result: PluginInfo },
   'plugins.reloadDev': { params: z.object({ id: PluginId }), result: PluginInfo },
@@ -809,7 +828,11 @@ export const rpcMethods = {
       worktreesDefault: z.string().optional(),
       // The largest frame this core accepts on one message, so a client can pre-check a large
       // request before sending. Older cores leave it out.
-      maxFrameBytes: z.number().int().positive().optional()
+      maxFrameBytes: z.number().int().positive().optional(),
+      // Which machine this core is: a random id its data home keeps, and the machine's name for
+      // people. For a client connected to several; older cores leave both out.
+      hostId: z.string().optional(),
+      hostName: z.string().optional()
     })
   },
   // Where the backend runs on a server a desktop reached over SSH; refused with
@@ -823,6 +846,12 @@ export const rpcMethods = {
   // (feature project-files); one of the two.
   'files.resolve': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: ResolvedFile.nullable() },
   'files.read': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: FileRead },
+  // Any file's bytes, a piece at a time, for a plugin's file viewer (feature file-bytes); length 0
+  // only asks its size and time. Files over MAX_FILE_VIEW_BYTES are refused whole.
+  'files.readBytes': {
+    params: FileScopeParams.extend({ path: z.string().min(1).max(32_768), offset: z.number().int().nonnegative(), length: z.number().int().min(0).max(MAX_FILE_CHUNK_BYTES) }),
+    result: FileBytes
+  },
   'visualizations.read': { params: z.object({ conversationId: z.string().uuid(), stageId: z.string().uuid(), path: z.string().min(1).max(32_768) }), result: VisualizationFile.nullable() },
   'previews.directory': { params: AgentPreviewRef.pick({ conversationId: true }), result: z.object({ path: z.string() }) },
   'previews.check': { params: AgentPreviewRef, result: z.object({ external: z.boolean() }) },
@@ -861,6 +890,24 @@ export const rpcMethods = {
   'skills.update': { params: z.object({ id: SkillRepoId, commit: CommitSha, allowUnavailable: z.boolean().optional() }), result: SkillRepo },
   'skills.rollback': { params: z.object({ id: SkillRepoId }), result: SkillRepo },
   'skills.remove': { params: z.object({ id: SkillRepoId }), result: Ok },
+  // Skills summarized from a conversation (feature skills-learned): a fixed prompt asks the agent for
+  // a SKILL.md code block, the card shows and diffs it, and saving writes it to a learned repository.
+  'skills.summarizeConversation': { params: ConversationRef, result: Ok },
+  // What the card needs to know: whether the conversation read outside content, and the learned skill
+  // that already carries the same name, if any.
+  'skills.learnedContext': {
+    params: ConversationRef.extend({ name: SkillName.optional() }),
+    result: z.object({ outside: z.boolean(), existing: z.object({ id: SkillRepoId, text: z.string() }).nullable() })
+  },
+  'skills.readLearned': { params: z.object({ id: SkillRepoId }), result: z.object({ text: z.string() }) },
+  'skills.saveLearned': {
+    params: z.object({
+      text: z.string().min(1).max(100_000),
+      conversationId: z.string().uuid().optional(),
+      id: SkillRepoId.optional()
+    }).refine((params) => params.conversationId !== undefined || params.id !== undefined, { message: 'a conversationId or id is required' }),
+    result: SkillRepo
+  },
   'mcpServers.list': { params: z.object({}), result: z.array(McpServer) },
   // Adds a server, or replaces one (previousName), from the next start of each agent it goes to.
   'mcpServers.save': { params: McpServerInput, result: McpServer },
@@ -1539,6 +1586,21 @@ export const rpcMethods = {
   'webhooks.delete': { params: WebhookId, result: Ok },
   'webhooks.resume': { params: WebhookId, result: Ok },
   'webhooks.test': { params: WebhookId, result: WebhookResult.nullable() },
+  // This machine's phone emulators (docs/DEVICES.md). Needs devices.
+  'devices.status': { params: z.object({}), result: DevicesStatus },
+  'devices.setEnabled': { params: z.object({ enabled: z.boolean() }), result: DevicesStatus },
+  'devices.setSettings': { params: DeviceSettingsChange, result: DevicesStatus },
+  // Looks for the tools and the emulators again.
+  'devices.refresh': { params: z.object({}), result: DevicesStatus },
+  // Fetches what a platform's component is; how far it is comes with devices.changed.
+  'devices.download': { params: z.object({ platform: DevicePlatform }), result: DevicesStatus },
+  // Starts the emulator if it is not up, and answers once its screen can be watched. Refused with
+  // 'devices-off', 'device-not-found', 'device-component-needed' or 'device-failed'.
+  'devices.open': { params: z.object({ id: DeviceId }), result: DeviceStream },
+  'devices.shutdown': { params: z.object({ id: DeviceId }), result: DevicesStatus },
+  // An agent's device_* tool. Refused as devices.open is, and with 'device-in-use' while another
+  // conversation has the emulator, or 'device-user-driving' while the user is using it.
+  'devices.act': { params: z.object({ conversationId: z.string().uuid(), id: DeviceId, action: DeviceAction }), result: DeviceActionResult },
   // Web access (docs/WEB.md). Needs web-access. A signed-in browser may only call status and
   // revoke, the latter for itself (webMayCall).
   'web.status': { params: z.object({}), result: WebAccessStatus },
@@ -2040,6 +2102,7 @@ export const rpcNotifications = {
   'webhooks.changed': z.object({ webhooks: Webhooks }),
   'mobile.changed': z.object({ status: MobileStatus }),
   'web.changed': z.object({ status: WebAccessStatus }),
+  'devices.changed': z.object({ status: DevicesStatus }),
   'channels.changed': z.object({ channels: z.array(Channel) }),
   'channels.taskReportsChanged': z.object({ taskId: z.string(), reports: z.array(ChannelTaskReport) }),
   'channels.taskFeedbackChanged': z.object({ taskId: z.string(), feedback: z.array(ChannelTaskFeedback) }),

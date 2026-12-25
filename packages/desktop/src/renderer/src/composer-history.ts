@@ -6,7 +6,7 @@ import { isAgentCallDelivery } from './agent-calls'
 import { NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from './chat-deliveries'
 import { readMentionedText, type Mention, type MentionedText } from './chat-mentions'
 import { chatPageCursor, olderChatParams, saidText, useChat } from './chat-state'
-import { perform } from './core-store'
+import { usePerform } from './core-store'
 
 export type HistoryDirection = 'up' | 'down'
 
@@ -210,6 +210,7 @@ export function useComposerHistory({ conversationId, input, draft, disabled }: {
   onKeyDown: (event: HistoryKeyEvent & { preventDefault(): void }) => boolean
   reset: () => void
 } {
+  const perform = usePerform()
   const [applied, setApplied] = useState<ComposerHistoryStep | null>(null)
   const stepRef = useRef<ComposerHistoryStep | null>(null)
   const beforeRef = useRef<string | null | undefined>(undefined)

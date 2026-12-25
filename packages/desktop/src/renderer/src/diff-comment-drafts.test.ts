@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CommentableDiff } from './components/DiffComments'
 import { diffCommentDraft, forgetDiffCommentDrafts, resolveDiffCommentDraft, saveDiffCommentDraft } from './diff-comment-drafts'
 import { diffRowId, diffRows } from './unified-diff'
+import { renderToStaticMarkup } from './test-host'
 
 const SAMPLE_PATCH = [
   'diff --git a/src/app.ts b/src/app.ts',

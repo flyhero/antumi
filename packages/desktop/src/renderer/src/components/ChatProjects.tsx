@@ -1,7 +1,7 @@
 import { t } from '../i18n'
 import { useRef, useState } from 'react'
 import { canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, MAX_TASK_REPOS, type Conversation, type ProjectChoice } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, useHostKey, usePerform } from '../core-store'
 import { askConfirm } from '../confirm-dialog'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { reasonText } from '../labels'
@@ -25,6 +25,8 @@ function sameProjects(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function AddConversationProject({ conversation }: { conversation: Conversation }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const supported = useCore((s) => s.rpc?.features.includes('conversation-add-project') ?? false)
   const [adding, setAdding] = useState(false)
   if (!supported || !canAddConversationProject(conversation)) return null
@@ -33,7 +35,7 @@ function AddConversationProject({ conversation }: { conversation: Conversation }
   const add = async ([project]: string[]) => {
     if (!project) return
     if (!await askConfirm({
-      message: t('ChatProjects.addProjectConfirmation', { project: projectName(project), path: conversation.workspacePath }),
+      message: t('ChatProjects.addProjectConfirmation', { project: projectName(host, project), path: conversation.workspacePath }),
       confirm: t('ProjectPicker.addProject')
     })) return
     setAdding(true)
@@ -59,6 +61,8 @@ function AddConversationProject({ conversation }: { conversation: Conversation }
 // began in; the others come and go from the menu, which restarts an idle agent on its session.
 // Ticks wait for the menu to close, so picking several restarts the agent once and the rows hold still.
 export function ChatProjects({ conversation }: { conversation: Conversation }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const supported = useCore((s) => s.rpc?.features.includes('conversation-projects') ?? false)
   const location = useProjectLocation()
   const button = useRef<HTMLButtonElement>(null)
@@ -107,7 +111,7 @@ export function ChatProjects({ conversation }: { conversation: Conversation }) {
   // The dialog takes the focus, which closes the menu anyway; its pick joins the ticks in one apply.
   const browse = async () => {
     const base = dismiss() ?? extras
-    const picked = await pickFolder(parentDir(primary))
+    const picked = await pickFolder(host, parentDir(primary))
     await apply(picked && !base.includes(picked) ? [...base, picked] : base)
   }
   // The agent is given its directories at launch.
@@ -133,13 +137,13 @@ export function ChatProjects({ conversation }: { conversation: Conversation }) {
         className="chat-projects"
         aria-haspopup="menu"
         aria-expanded={at !== null}
-        aria-label={t('ChatProjects.conversationProjects', { value1: conversation.projectPaths.map(projectName).join(t('labels.listSeparator')) })}
+        aria-label={t('ChatProjects.conversationProjects', { value1: conversation.projectPaths.map((path) => projectName(host, path)).join(t('labels.listSeparator')) })}
         title={[t('ChatProjects.primaryProject', { primary: primary }), ...extras].join('\n')}
         disabled={busy}
         onClick={() => (at ? close() : open())}
       >
         <ProjectIcon path={primary} />
-        <span className="chat-projects-name">{projectName(primary)}</span>
+        <span className="chat-projects-name">{projectName(host, primary)}</span>
         {extras.length > 0 && <span className="chat-projects-count">+{extras.length}</span>}
         <ChevronDownIcon />
       </button>

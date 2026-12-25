@@ -3,7 +3,8 @@ import { TaskCalls } from './TaskCalls'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentCallOpen, openQuestion, type AgentCall, type Conversation } from '@antumi/protocol'
 import { pathShortener } from '../chat-state'
-import { openGit, perform, showError, useCore } from '../core-store'
+import { useCore, usePerform, useHostKey } from '../core-store'
+import { openGit, showError, useWindow } from '../window-store'
 import { callModelText, worktreeStatusText } from '../delegation-worktree'
 import { callModeText } from '../agent-call-mode'
 import { scopeDirs } from '../delegation-scope'
@@ -36,7 +37,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
   const storageKey = `antumi.hidden-agent-calls.${conversation.id}`
   const [hidden, setHidden] = useState(() => readHidden(storageKey))
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const focus = useCore((state) => state.agentCallFocus)
+  const focus = useWindow((state) => state.agentCallFocus)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const list = useRef<HTMLOListElement>(null)
   const more = useRef<HTMLButtonElement>(null)
@@ -79,13 +80,13 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
     } catch { /* Keep the in-memory selection. */ }
   }
   const hideEnded = () => {
-    if (focused && hideable.some((call) => call.id === focused)) useCore.setState({ agentCallFocus: null })
+    if (focused && hideable.some((call) => call.id === focused)) useWindow.setState({ agentCallFocus: null })
     if (expandedId && hideable.some((call) => call.id === expandedId)) setExpandedId(null)
     updateHidden(new Set(hideable.map(attemptKey)))
   }
   const toggle = (id: string) => {
     setExpandedId(opened === id ? null : id)
-    if (focused) useCore.setState({ agentCallFocus: null })
+    if (focused) useWindow.setState({ agentCallFocus: null })
   }
   const shorten = useMemo(
     () => pathShortener(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]),
@@ -118,6 +119,8 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
 function AgentCallRecord({ call, conversation, shorten, expanded, deliveryPending, focused, onToggle }: {
   call: AgentCall; conversation: Conversation; shorten: (text: string) => string; expanded: boolean; deliveryPending: boolean; focused: boolean; onToggle: () => void
 }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const { id, profile, instruction } = call
   const pendingQuestion = useCallQuestions() && Boolean(openQuestion(call))
   const [cancelling, setCancelling] = useState(false)
@@ -168,7 +171,7 @@ function AgentCallRecord({ call, conversation, shorten, expanded, deliveryPendin
         <footer className="delegation-record-actions">
           {call.state !== 'queued' && call.state !== 'starting' && <button type="button" className="link-button" onClick={() => void openAgentCall(call)}>{t('AgentProfiles.openConversation')}</button>}
           {branch && <button type="button" className="link-button" onClick={() => void copyBranch(branch)}>{copied ? t('AgentProfiles.branchCopied') : t('AgentProfiles.copyBranch')}</button>}
-          {call.worktree && gitProjects && <button type="button" className="link-button" onClick={() => openGit(call.worktree?.source)}>{t('GitPage.openInGit')}</button>}
+          {call.worktree && gitProjects && <button type="button" className="link-button" onClick={() => openGit(host, call.worktree?.source)}>{t('GitPage.openInGit')}</button>}
           {agentCallOpen(call) && <button type="button" className="link-button" disabled={cancelling} onClick={() => void cancel()}>{t('AgentProfiles.cancelCall')}</button>}
           <AgentCallMemoryCount call={call} />
           <AgentCallMemoryNote call={call} />

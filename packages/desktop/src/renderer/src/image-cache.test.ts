@@ -45,6 +45,17 @@ describe('ImageCache', () => {
     expect(await cache.acquire('a').url).toBeNull()
     expect(attempts).toBe(2)
   })
+
+  it('asks again for one that failed while something still shows that it did', async () => {
+    let up = false
+    const cache = new ImageCache(async (id) => up ? `blob:${id}` : null, () => {})
+    const shown = cache.acquire('a')
+    expect(await shown.url).toBeNull()
+    up = true
+    expect(await cache.acquire('a').url).toBe('blob:a')
+    shown.release()
+    expect(await cache.acquire('a').url).toBe('blob:a')
+  })
 })
 
 describe('base64', () => {

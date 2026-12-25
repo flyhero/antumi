@@ -79,7 +79,13 @@ function tarOf(host: SshHost, folder: string, limit: number, gzip: boolean): Pro
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
-    const child = spawn(tarExecutable(host), [gzip ? '-czf' : '-cf', '-', '-C', path.dirname(folder), path.basename(folder)], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn(tarExecutable(host), [gzip ? '-czf' : '-cf', '-', '-C', path.dirname(folder), path.basename(folder)], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      // Else macOS's tar adds a "._name" beside each file with an extended attribute, which stay
+      // files on Linux.
+      env: { ...process.env, COPYFILE_DISABLE: '1' }
+    })
     let said = ''
     child.stderr.on('data', (chunk: Buffer) => { said += chunk.toString() })
     child.stdout.on('data', (chunk: Buffer) => {

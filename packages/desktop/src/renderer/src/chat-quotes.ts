@@ -38,6 +38,12 @@ export function addQuote(conversationId: string, source: string | null, text: st
   return id
 }
 
+// Quotes a whole reply, once: asked again while it waits, the quote already there stands.
+export function quoteReply(conversationId: string, source: string, text: string): void {
+  const clean = text.trim()
+  if (!readQuotes(conversationId).some((quote) => quote.source === source && quote.text === clean)) addQuote(conversationId, source, clean)
+}
+
 export function setQuoteNote(conversationId: string, id: string, note: string): void {
   update(conversationId, (quotes) => quotes.map((quote) => (quote.id === id ? { ...quote, note } : quote)))
 }

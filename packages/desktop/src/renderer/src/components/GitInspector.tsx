@@ -1,3 +1,4 @@
+import { useHostKey } from '../host-scope'
 import { t } from '../i18n'
 import { useState } from 'react'
 import type { ProjectHead } from '@antumi/protocol'
@@ -11,6 +12,7 @@ import { GitRepository } from './GitRepository'
 export function GitInspector({ target, heads, updatedAt, refresh, maximized, onMaximize }: {
   target: BranchTarget; heads: readonly ProjectHead[]; updatedAt: number; refresh: number; maximized: boolean; onMaximize: () => void
 }) {
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const [project, setProject] = useState(heads[0]?.path ?? '')
   const selected = heads.some((head) => head.path === project) ? project : heads[0]?.path ?? ''
@@ -21,10 +23,10 @@ export function GitInspector({ target, heads, updatedAt, refresh, maximized, onM
       <ChatPicker
         label={t('GitInspector.gitProject')}
         value={selected}
-        placeholder={projectName(selected)}
+        placeholder={projectName(host, selected)}
         size="large"
         placement="below"
-        options={heads.map((head, index) => ({ value: head.path, label: `${index === 0 ? t('BranchStatus.primaryProject') : t('GitInspector.additionalProjects')} · ${projectName(head.path)}`, description: head.path, icon: <FolderIcon /> }))}
+        options={heads.map((head, index) => ({ value: head.path, label: `${index === 0 ? t('BranchStatus.primaryProject') : t('GitInspector.additionalProjects')} · ${projectName(host, head.path)}`, description: head.path, icon: <FolderIcon /> }))}
         onChange={setProject}
       />
       <button className="tool-button" aria-label={maximized ? t('GitInspector.restoreGitPanel') : t('GitInspector.maximizeGitPanel')} title={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} onClick={onMaximize}>{maximized ? <RestoreIcon /> : <MaximizeIcon />}</button>

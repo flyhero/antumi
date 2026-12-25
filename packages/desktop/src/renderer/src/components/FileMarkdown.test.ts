@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { FileMarkdown, markdownFileReference } from './FileMarkdown'
 import { MARKDOWN_THEMES } from '../markdown-themes'
 import { MarkdownThemePack } from '../markdown-theme-packs'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -72,7 +72,7 @@ describe('Markdown file preview', () => {
     expect(markdownFileReference('..\\README.md', 'C:\\project\\docs\\guide.md')).toEqual({ path: 'C:/project/README.md', line: null })
     expect(markdownFileReference('https://example.com/a', '/project/docs/guide.md')).toBeNull()
     expect(render('[Next](next.md)')).toContain('title="/project/docs/next.md"')
-    expect(render('![Diagram](images/diagram.png)')).toContain('src="antumi-preview://file/project/docs/images/diagram.png"')
+    expect(render('![Diagram](images/diagram.png)')).toContain('src="antumi-preview://local/project/docs/images/diagram.png"')
   })
 
   it('removes executable HTML, numeric schemes, control chars, forged attributes, and network share images', () => {
@@ -178,8 +178,8 @@ describe('Markdown file preview', () => {
     expect(html).toContain('title="C:\\project\\README.md">WinBackslash</button>')
     expect(html).toContain('title="/project/docs/app.ts">Line</button>')
     expect(html).toContain('title="/project/docs/Dockerfile">Docker</button>')
-    expect(html).toContain('src="antumi-preview://file/project/docs/a.png"')
-    expect(html).toContain('src="antumi-preview://file/C:/project/docs/b.png"')
+    expect(html).toContain('src="antumi-preview://local/project/docs/a.png"')
+    expect(html).toContain('src="antumi-preview://local/C:/project/docs/b.png"')
     expect(html).not.toContain('data-file-')
   })
 
@@ -213,13 +213,13 @@ describe('Markdown file preview', () => {
     ].join('\n\n'))
     expect(html.match(/class="file-markdown-image"/g)).toHaveLength(3)
     expect(html).toContain('aria-label="查看大图 Diagram"')
-    expect(html).toContain('aria-label="点击查看大图"><img src="antumi-preview://file/project/docs/images/blank-alt.png"')
+    expect(html).toContain('aria-label="点击查看大图"><img src="antumi-preview://local/project/docs/images/blank-alt.png"')
     expect(html).toContain('aria-label="查看大图 Body"')
-    expect(html).toContain('href="https://example.com" target="_blank" rel="noreferrer"><img src="antumi-preview://file/project/docs/images/logo.png"')
+    expect(html).toContain('href="https://example.com" target="_blank" rel="noreferrer"><img src="antumi-preview://local/project/docs/images/logo.png"')
     expect(html).toContain('href="https://example.com/docs" target="_blank" rel="noreferrer"><span>RemoteBadge</span></a>')
-    expect(html).toContain('title="/project/docs/next.md"><img src="antumi-preview://file/project/docs/images/next.png"')
-    expect(html).toContain('<summary><img src="antumi-preview://file/project/docs/images/icon.png"')
-    expect(html).toContain('<picture><source media="(prefers-color-scheme: dark)" srcSet="images/dark.png"/><img src="antumi-preview://file/project/docs/images/light.png"')
+    expect(html).toContain('title="/project/docs/next.md"><img src="antumi-preview://local/project/docs/images/next.png"')
+    expect(html).toContain('<summary><img src="antumi-preview://local/project/docs/images/icon.png"')
+    expect(html).toContain('<picture><source media="(prefers-color-scheme: dark)" srcSet="images/dark.png"/><img src="antumi-preview://local/project/docs/images/light.png"')
     expect(html).not.toMatch(/<picture>[\s\S]*?<button/)
   })
 

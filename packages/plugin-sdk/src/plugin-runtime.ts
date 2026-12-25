@@ -9,6 +9,8 @@ import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol
 import type { PluginCommandArgs, PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import type { PluginMentionItem, PluginMentionResolved } from '../../protocol/src/plugin-mentions.js'
+import type { PluginMemoryAnswer, PluginMemoryMessage } from '../../protocol/src/plugin-memory.js'
+import { PROMPT_CONTEXT_TEXT_LIMIT } from '../../protocol/src/plugin-prompt-context.js'
 import { PLUGIN_TOOL_TEXT_LIMIT, type PluginToolArgs, type PluginToolResult } from '../../protocol/src/plugin-tools.js'
 import type { PluginQuotaReading } from '../../protocol/src/plugin-quotas.js'
 import type { PluginCheckinClaim, PluginCheckinInspection, PluginCheckinReceipt } from '../../protocol/src/plugin-checkins.js'
@@ -61,6 +63,18 @@ export type PluginMentions = Record<string, {
 // 4000 characters) goes to the agent after the message, and nothing when it returns nothing.
 export type PluginPromptContextMessage = { conversationId: string; text: string }
 export type PluginPromptContextHandler = (message: PluginPromptContextMessage, context: PluginCallFields) => { title?: string; text: string } | null | void | Promise<{ title?: string; text: string } | null | void>
+// The external memory store (contributes.memory). conversationId: the conversation the message is in,
+// when the plugin may read it. at: when it was sent, in milliseconds since the epoch. project: the
+// user's project it is about, as the absolute path of the repository's main checkout; only with
+// conversations:read, and absent where there is none.
+export type PluginMemory = {
+  // Asked before a message of the user's goes to an agent: what it remembers that may bear on it (at
+  // most 4000 characters), or nothing. The user waits, for 5 seconds at most;
+  // context.signal aborts half a second before that.
+  recall(message: PluginMemoryMessage, context: PluginCallFields): PluginMemoryAnswer | void | Promise<PluginMemoryAnswer | void>
+  // A message the user sent, to keep. Given when, and only when, the manifest says remember: true.
+  remember?(message: PluginMemoryMessage, context: PluginCallFields): unknown | Promise<unknown>
+}
 // What an agent is about to do that matched contributes.beforeTool. { deny } stops it, the reason going
 // to the agent and the user; { note } shows the user a line on the approval card, where there is
 // one; nothing leaves it as it was. Nothing it returns approves anything.
@@ -103,7 +117,7 @@ type SourceOptions = {
 }
 
 // A plugin's manifest and what it registers for it.
-export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; quotas?: PluginQuotas; checkins?: PluginCheckins; promptContext?: PluginPromptContextHandler; beforeTool?: PluginBeforeToolHandler }
+export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; quotas?: PluginQuotas; checkins?: PluginCheckins; promptContext?: PluginPromptContextHandler; memory?: PluginMemory; beforeTool?: PluginBeforeToolHandler }
 // The other end of a runtime. broken: it sent what the protocol does not allow. failed: what a call
 // failed with, before send gives it in the words the other end reads.
 type PluginConnection = { send(message: typeof PluginMessage._output): void; broken(): void; failed?(error: unknown): void }
@@ -186,6 +200,10 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
   })) throw new Error('Plugin mentions must match the manifest exactly: search and resolve for each source')
   const promptContext = options.promptContext
   if ((typeof promptContext === 'function') !== (manifest.contributes.promptContext !== undefined)) throw new Error('A promptContext handler goes with contributes.promptContext, and only with it')
+  const memory = options.memory
+  const declaredMemory = manifest.contributes.memory
+  if ((typeof memory?.recall === 'function') !== (declaredMemory !== undefined)) throw new Error('A memory.recall handler goes with contributes.memory, and only with it')
+  if ((typeof memory?.remember === 'function') !== (declaredMemory?.remember === true)) throw new Error('A memory.remember handler goes with remember: true in contributes.memory, and only with it')
   const beforeTool = options.beforeTool
   if ((typeof beforeTool === 'function') !== (manifest.contributes.beforeTool !== undefined)) throw new Error('A beforeTool handler goes with contributes.beforeTool, and only with it')
   // A frame view's methods, by its id; called as a page's are.
@@ -320,6 +338,21 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
       if (!promptContext) throw new SourceError('not-found', '插件未声明补充上下文')
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)])
       return (await readable(() => promptContext({ conversationId, text }, fields(signal, context, {})))) ?? null
+    }
+    if (method === 'memoryRecall') {
+      const { context, ...message } = pluginSchemas.memoryRecall.params.parse(request.params)
+      if (!memory) throw new SourceError('not-found', '插件未声明记忆库')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4500)])
+      const answer = pluginSchemas.memoryRecall.result.safeParse((await readable(() => memory.recall(message, fields(signal, context, {})))) ?? null)
+      if (!answer.success) throw new SourceError('request-failed', `memory.recall 的结果无效：只能返回 { title?, text } 或什么都不返回，text 最多 ${PROMPT_CONTEXT_TEXT_LIMIT} 个字符，title 最多 120 个`)
+      return answer.data
+    }
+    if (method === 'memoryRemember') {
+      const { context, ...message } = pluginSchemas.memoryRemember.params.parse(request.params)
+      if (!memory?.remember) throw new SourceError('not-found', '插件未声明 remember')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(14_000)])
+      await readable(() => memory.remember?.(message, fields(signal, context, {})))
+      return {}
     }
     if (method === 'beforeTool') {
       const { context, ...call } = pluginSchemas.beforeTool.params.parse(request.params)

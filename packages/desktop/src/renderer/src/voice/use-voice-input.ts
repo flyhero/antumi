@@ -244,6 +244,8 @@ export function useVoiceInput({
     return controllerRef.current ? controllerRef.current.meterSnapshot() : IDLE_METER
   }, [])
 
+  const getFrame = useCallback((): Float32Array | null => controllerRef.current?.latestFrame() ?? null, [])
+
   const active = snapshot.phase !== 'idle'
 
   // Composer keydown integration: Esc cancels any active voice phase (including transcribing)
@@ -303,6 +305,7 @@ export function useVoiceInput({
     noticeTone: notice?.tone ?? 'warning',
     subscribeMeter,
     getMeter,
+    getFrame,
     start,
     stop,
     cancel,

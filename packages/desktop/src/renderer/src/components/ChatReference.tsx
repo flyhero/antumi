@@ -3,10 +3,11 @@ import { useState, useSyncExternalStore, type MouseEventHandler, type ReactNode 
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { isHeldPaste, mentionLabel } from '../chat-mentions'
 import { shortLink } from '../text-links'
-import { selectConversation, selectSquad, useCore } from '../core-store'
+import { selectConversation, useCore, useHostKey } from '../core-store'
+import { selectSquad } from '../window-store'
 import { revealFile } from '../desktop-bridge'
 import { openWebPage } from '../browser-state'
-import { pluginName } from '../plugin-name'
+import { memoryChipText, pluginName } from '../plugin-name'
 import { showChatFile } from '../file-actions'
 import { t } from '../i18n'
 import { useChatFiles } from './ChatContextMenu'
@@ -16,6 +17,7 @@ import { FileTypeIcon } from './FileTypeIcon'
 import { AgentIcon, ChatIcon, FolderIcon, GlobeIcon, SquadIcon } from './icons'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import './chat-reference.css'
+import { coreOf } from '../hosts'
 
 // The icon the mention menu showed for it: an agent's own mark, a file's type.
 export function ReferenceIcon({ target }: { target: ChatReferenceTarget }) {
@@ -30,15 +32,13 @@ export function ReferenceIcon({ target }: { target: ChatReferenceTarget }) {
 }
 
 // What a plugin gave a message as pasted text (a picked `@` item, or context it added), as the chip
-// says it: the item's title with the plugin's name; added context worded as such.
+// says it: the item's title with the plugin's name; added context and memories worded as such.
 function useOriginText(target: ChatReferenceTarget): { label: string; plugin: string; hint: string } | null {
   const origin = target.kind === 'file' ? target.pasted?.origin : undefined
-  const name = useCore((state) => {
-    const plugin = origin ? state.plugins?.find((each) => each.id === origin.plugin) : undefined
-    return plugin ? pluginName(plugin) : origin?.plugin ?? ''
-  })
+  const plugin = useCore((state) => origin ? state.plugins?.find((each) => each.id === origin.plugin) : undefined)
+  const name = plugin ? pluginName(plugin) : origin?.plugin ?? ''
   if (!origin) return null
-  const label = origin.context ? t('PluginMention.contextChip', { plugin: name, title: origin.title }) : origin.title
+  const label = origin.memory ? memoryChipText(origin.title, plugin) : origin.context ? t('PluginMention.contextChip', { plugin: name, title: origin.title }) : origin.title
   return { label, plugin: name, hint: origin.context ? label : t('PluginMention.chipHint', { plugin: name, title: origin.title }) }
 }
 
@@ -51,6 +51,7 @@ export function ReferenceMark({ target, children, title, disabled, onClick, onMo
   onMouseDown?: MouseEventHandler<HTMLButtonElement>
   tabIndex?: number
 }) {
+  const host = useHostKey()
   const origin = useOriginText(target)
   const url = target.kind === 'file' ? target.pasted?.origin?.url : undefined
   const [menu, setMenu] = useState<MenuPoint | null>(null)
@@ -69,23 +70,24 @@ export function ReferenceMark({ target, children, title, disabled, onClick, onMo
   return <>
     {mark}
     {menu && url && <ContextMenu at={menu} label={t('PluginMention.chipMenu')} onClose={() => setMenu(null)}>
-      <MenuItem label={t('PluginMention.openInBrowser')} icon={<GlobeIcon />} onSelect={() => { setMenu(null); void openWebPage(url) }} />
+      <MenuItem label={t('PluginMention.openInBrowser')} icon={<GlobeIcon />} onSelect={() => { setMenu(null); void openWebPage(host, url) }} />
     </ContextMenu>}
   </>
 }
 
 export function useOpenReference(): (target: ChatReferenceTarget) => void {
+  const host = useHostKey()
   const scope = useChatFiles()
   return (target) => {
     // A draft's paste is no file until its conversation is made.
     if (isHeldPaste(target)) return
     if (target.kind === 'conversation') {
-      if (useCore.getState().conversations[target.id]) selectConversation(target.id)
+      if (coreOf(host).getState().conversations[target.id]) selectConversation(target.id)
     }
     else if (target.kind === 'squad') selectSquad(target.id)
-    else if (target.kind === 'agent') openAgentProfile(target.id)
-    else if (target.kind === 'file' && scope) void showChatFile(scope, { path: target.path, line: null })
-    else void revealFile([target.path])
+    else if (target.kind === 'agent') openAgentProfile(host, target.id)
+    else if (target.kind === 'file' && scope) void showChatFile(host, scope, { path: target.path, line: null })
+    else void revealFile(host, [target.path])
   }
 }
 

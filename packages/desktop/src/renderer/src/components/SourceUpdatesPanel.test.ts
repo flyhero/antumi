@@ -1,9 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, Task, type Conversation, type RpcConnection, type SourceUpdateSummary } from '@antumi/protocol'
-import { showSourceUpdates, useCore } from '../core-store'
+import { showSourceUpdates, useWindow } from '../window-store'
 import { useConfirmDialog } from '../confirm-dialog'
 import { AllowReplies, allowReplies, SourceCommentBadge, SourceUpdatesButton, SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { ConversationInspector } from './ConversationInspector'
@@ -11,6 +10,7 @@ import { TaskInspector } from './TaskInspector'
 import { useConversationPanel } from './ConversationView'
 import { conversationSurface } from './chat-surface'
 import { ChatIcon, SourceIcon } from './icons'
+import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -31,9 +31,9 @@ const render = () => renderToStaticMarkup(createElement(SourceUpdatesPanel, { ta
 function connect(features = ['source-comments-v1']) {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc, sourceUpdates: { 'conversation:one': initial } })
+  testCore.setState({ rpc, sourceUpdates: { 'conversation:one': initial } })
 }
-beforeEach(() => { useCore.setState(useCore.getInitialState(), true); connect() })
+beforeEach(() => { testCore.setState(testCore.getInitialState(), true); useWindow.setState(useWindow.getInitialState(), true); connect() })
 
 describe('issue update entry', () => {
   it('keeps the unread count separate from comments not sent to the agent', () => {
@@ -48,7 +48,7 @@ describe('issue update entry', () => {
     expect(render()).toBe('')
   })
   it('disables sending while the conversation is archived', () => {
-    useCore.setState({ sourceUpdates: { 'conversation:one': { ...initial, active: false, sendBlocker: '请先取消归档' } } })
+    testCore.setState({ sourceUpdates: { 'conversation:one': { ...initial, active: false, sendBlocker: '请先取消归档' } } })
     expect(render()).toContain('disabled="" title="请先取消归档"')
     expect(render()).toContain('同步已暂停')
   })
@@ -58,28 +58,28 @@ describe('issue update entry', () => {
     expect(button()).toContain('class="source-updates-unread"')
     expect(button()).toContain('class="source-updates-count">3')
     expect(button()).not.toContain('source-updates-content')
-    useCore.setState({ sourceUpdates: { 'conversation:one': { ...initial, unread: 0 } } })
+    testCore.setState({ sourceUpdates: { 'conversation:one': { ...initial, unread: 0 } } })
     expect(button()).not.toContain('class="source-updates-unread"')
     expect(button()).toContain('class="source-updates-count">3')
-    useCore.setState({ sourceUpdates: { 'conversation:one': { ...initial, unread: 0, pending: 0 } } })
+    testCore.setState({ sourceUpdates: { 'conversation:one': { ...initial, unread: 0, pending: 0 } } })
     expect(button()).not.toContain('class="source-updates-count"')
     expect(button()).toContain('评论更新')
   })
 
   it('does not show an entry without an update summary or on an older core', () => {
-    useCore.setState({ sourceUpdates: {} })
+    testCore.setState({ sourceUpdates: {} })
     expect(renderToStaticMarkup(createElement(SourceUpdatesButton, { target }))).toBe('')
     connect([])
     expect(renderToStaticMarkup(createElement(SourceUpdatesButton, { target }))).toBe('')
   })
 
   it('opens the owning inspector without changing the other inspector or marking comments read', () => {
-    useCore.setState({ taskInspectorTab: 'branch', conversationInspectorTab: 'plan' })
+    useWindow.setState({ taskInspectorTab: 'branch', conversationInspectorTab: 'plan' })
     showSourceUpdates(target)
-    expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'source', inspectorOpen: false, taskInspectorTab: 'branch' })
-    expect(useCore.getState().sourceUpdates['conversation:one']).toEqual(initial)
+    expect(useWindow.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'source', inspectorOpen: false, taskInspectorTab: 'branch' })
+    expect(testCore.getState().sourceUpdates['conversation:one']).toEqual(initial)
     showSourceUpdates({ kind: 'task', id: 'task' })
-    expect(useCore.getState()).toMatchObject({ inspectorOpen: true, taskInspectorTab: 'source' })
+    expect(useWindow.getState()).toMatchObject({ inspectorOpen: true, taskInspectorTab: 'source' })
   })
 })
 
@@ -89,7 +89,7 @@ describe('source inspector availability', () => {
   const task = Task.parse({ id: 'task', title: 'Task', details: '', repos: [], dependsOn: [], conversationId: conversation.id, status: 'running', agent: 'claude', createdAt: 0, updatedAt: 0, source })
 
   it('uses each target’s source mark beside comment updates, with a comment icon for other plugins', () => {
-    useCore.setState({ conversations: { one: conversation }, tasks: { task: { ...task, source: { ...source, provider: 'github', name: 'GitHub', key: 'repo/#1' } } }, sourceUpdates: { 'conversation:one': initial, 'task:task': { ...initial, target: { kind: 'task', id: task.id } } } })
+    testCore.setState({ conversations: { one: conversation }, tasks: { task: { ...task, source: { ...source, provider: 'github', name: 'GitHub', key: 'repo/#1' } } }, sourceUpdates: { 'conversation:one': initial, 'task:task': { ...initial, target: { kind: 'task', id: task.id } } } })
     for (const [kind, id, provider, label] of [
       ['conversation', 'one', 'jira', 'Jira YAAS-1'],
       ['task', 'task', 'github', 'GitHub repo/#1']
@@ -99,12 +99,13 @@ describe('source inspector availability', () => {
       expect(html).toContain('评论更新')
       expect(html).toContain(label)
     }
-    useCore.setState({ conversations: { one: { ...conversation, source: { ...source, provider: 'custom' } } } })
+    testCore.setState({ conversations: { one: { ...conversation, source: { ...source, provider: 'custom' } } } })
     expect(renderToStaticMarkup(createElement(SourceUpdatesButton, { target }))).toContain(renderToStaticMarkup(createElement(ChatIcon)))
   })
 
   it('offers source details without a repository, plan, todo or helper in both inspectors', () => {
-    useCore.setState({ conversations: { one: conversation }, tasks: { task }, sourceUpdates: { 'conversation:one': initial, 'task:task': { ...initial, target: { kind: 'task', id: task.id } } }, conversationInspectorTab: 'source', taskInspectorTab: 'source' })
+    testCore.setState({ conversations: { one: conversation }, tasks: { task }, sourceUpdates: { 'conversation:one': initial, 'task:task': { ...initial, target: { kind: 'task', id: task.id } } } })
+    useWindow.setState({ conversationInspectorTab: 'source', taskInspectorTab: 'source' })
     expect(conversationSurface(conversation).sourceUpdates).toEqual(target)
     expect(conversationSurface({ ...conversation, source: null }).sourceUpdates).toBeUndefined()
     const renderAvailability = () => String(useConversationPanel(conversation).hasPanel)
@@ -126,7 +127,7 @@ describe('letting a comment\'s author wake the agent', () => {
   const comment = { author: 'Lead', authorId: 'u-42' }
   const allow = (patch: Partial<{ author: string; authorId: string; bot: boolean }> = {}) => renderToStaticMarkup(createElement(AllowReplies, { source, comment: { ...comment, ...patch } }))
   function sources(askOnIssue: boolean, responders: { id: string; name: string }[] = []) {
-    useCore.setState({ sources: [{ provider: 'github', name: 'GitHub', settings: [], instances: [{ instance: 'default', enabled: true, settings: {}, credential: { configured: true, source: 'store', account: null },
+    testCore.setState({ sources: [{ provider: 'github', name: 'GitHub', settings: [], instances: [{ instance: 'default', enabled: true, settings: {}, credential: { configured: true, source: 'store', account: null },
       writebackOptions: { dryRun: false, sharedCounts: false, askOnIssue, responders } }] }] })
   }
   it('is offered where the source asks on issues and the plugin names the author', () => {
@@ -147,14 +148,14 @@ describe('letting a comment\'s author wake the agent', () => {
   it('asks first, saying it holds for every issue of the source, and allows only once confirmed', async () => {
     const frames: string[] = []
     const rpc: RpcConnection = { ...createRpcClient((frame) => { frames.push(frame) }), features: ['source-tracker-questions'], close: () => {}, closed: new Promise(() => {}) }
-    useCore.setState({ rpc })
-    const declined = allowReplies(source, { id: 'u-42', name: 'Lead' })
+    testCore.setState({ rpc })
+    const declined = allowReplies(TEST_HOST, source, { id: 'u-42', name: 'Lead' })
     expect(useConfirmDialog.getState().asking).toMatchObject({ confirm: '允许' })
     expect(useConfirmDialog.getState().asking?.message).toContain('对这个来源的所有事项长期有效')
     useConfirmDialog.getState().asking?.answer(false)
     await declined
     expect(frames).toEqual([])
-    void allowReplies(source, { id: 'u-42', name: 'Lead' })
+    void allowReplies(TEST_HOST, source, { id: 'u-42', name: 'Lead' })
     useConfirmDialog.getState().asking?.answer(true)
     for (let i = 0; i < 5; i++) await Promise.resolve()
     expect(frames.map((frame) => JSON.parse(frame))).toMatchObject([{ method: 'sources.allowReplies', params: { provider: 'github', instance: 'default', person: { id: 'u-42', name: 'Lead' } } }])

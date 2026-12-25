@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { Conversation, Discussion, ProjectBranches } from '@antumi/protocol'
+import { useHostKey } from '../host-scope'
 import { useCore } from '../core-store'
 import { conversationState, timeAgo } from '../conversation-state'
 import { DISCUSSION_FORMATS } from '../discussion-formats'
@@ -98,8 +99,9 @@ function PeekPanel({ row, label, children }: { row: DOMRect; label: string; chil
 
 // A project by its name: the card takes no pointer, so a path in a tooltip could never show.
 function ProjectPaths({ paths }: { paths: readonly string[] }) {
+  const host = useHostKey()
   return paths.length > 0
-    ? <>{paths.map((path) => <span key={path} className="conversation-peek-path" dir="ltr">{projectName(path)}</span>)}</>
+    ? <>{paths.map((path) => <span key={path} className="conversation-peek-path" dir="ltr">{projectName(host, path)}</span>)}</>
     : <span className="muted">{t('ConversationPeek.noProject')}</span>
 }
 

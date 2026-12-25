@@ -24,6 +24,22 @@ describe('unattendedAnswer', () => {
     expect(unattendedAnswer(approval({ choices }), 'acceptEdits')).toEqual({ decision: 'deny', message: UNATTENDED_DENIAL, choice: 'reject' })
   })
 
+  it('lets nothing reach the network in a run that only reads, unless the run allows everything', () => {
+    for (const tool of ['WebFetch', 'WebSearch', 'fetch']) {
+      expect(unattendedAnswer(approval({ tool, title: 'https://docs.test' }), 'acceptEdits', 'only'), tool).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+      expect(unattendedAnswer(approval({ tool, title: 'https://docs.test' }), 'bypass', 'only'), tool).toEqual({ decision: 'allow' })
+    }
+  })
+
+  it('lets an MCP tool through only of a server started with its read-only tools alone', () => {
+    const answer = (tool: string, servers?: readonly string[]) => unattendedAnswer(approval({ tool, title: 'x' }), 'acceptEdits', 'only', null, servers)?.decision
+    expect(answer('mcp__jira__get_issue', ['jira'])).toBe('allow')
+    expect(answer('mcp__my_wiki__read', ['my wiki'])).toBe('allow')
+    expect(answer('mcp__jira__get_issue')).toBe('deny')
+    // Others the agent loads by itself: its own configuration's, and claude.ai's connectors.
+    for (const tool of ['mcp__slack__send_message', 'mcp__jira2__create', 'mcp__claude_ai_jira__create']) expect(answer(tool, ['jira']), tool).toBe('deny')
+  })
+
   it('allows once in allow-everything mode, never a yes that outlasts the run', () => {
     expect(unattendedAnswer(approval(), 'bypass')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ choices }), 'bypass')).toEqual({ decision: 'allow', choice: 'once' })
@@ -40,11 +56,11 @@ describe('unattendedAnswer', () => {
 
   it('lets what only reads through when the run may read, judging a command by its full text', () => {
     expect(unattendedAnswer(approval({ title: 'gh issue view 26', choices }), 'acceptEdits', 'only', 'gh issue view 26')).toEqual({ decision: 'allow', choice: 'once' })
-    expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', 'ls\nrm -rf build')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', 'ls\nrm -rf build')).toEqual({ decision: 'deny', message: `${READ_ONLY_DENIAL}\n没通过的是这一段：rm -rf build` })
     expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', null)).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
-    expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'npm test' }), 'acceptEdits', 'allow', 'npm test')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
-    expect(unattendedAnswer(approval({ tool: 'WebFetch', title: 'https://docs.test' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
-    expect(unattendedAnswer(approval({ tool: 'mcp__jira__get_issue', title: 'D-1' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'npm test' }), 'acceptEdits', 'allow', 'npm test')).toEqual({ decision: 'deny', message: `${READ_ONLY_DENIAL}\n没通过的是这一段：npm test` })
+    expect(unattendedAnswer(approval({ title: 'cd /work/web' }), 'acceptEdits', 'only', 'cd /work/web && rg foo', [], { roots: ['/work/web'], nullInput: true })).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(approval({ tool: 'Read', title: 'src/a.ts' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__browser_click', title: 'Submit' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     // An investigation the source lets open a task: core checks it, so a planning agent's ask passes.
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__source_task_create', title: 'Fix login' }), 'acceptEdits', 'allow')).toEqual({ decision: 'allow' })

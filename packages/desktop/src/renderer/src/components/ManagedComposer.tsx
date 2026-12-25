@@ -2,18 +2,20 @@ import { useCallback, useRef } from 'react'
 import { create } from 'zustand'
 import { RpcError, type Conversation } from '@antumi/protocol'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft, useComposerDraft } from '../composer-drafts'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { currentShortcutLabel } from '../keyboard-shortcuts'
 import { reasonText } from '../labels'
 import type { ManagedInput } from '../managed-input'
 import { usePreferences } from '../preferences'
+import { useShareDictation } from '../voice/dictation-meter'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { sendsMessage, steersMessage } from './ChatComposer'
 import { ChatAddMenu, ChatImageStrip, composerImageInput } from './ChatImages'
 import { ChatOptionsBar, squadMemberModeSwitchable, type StateItem } from './ChatOptionsBar'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { parenthesized } from '../text-punctuation'
+import { coreOf } from '../hosts'
 
 // Why the message did not go, in words for someone who still holds it.
 function refusal(error: unknown): string {
@@ -43,6 +45,7 @@ function updateInput(id: string, update: (current: PendingInput) => Partial<Pend
 // wrote. Either send key does it, as there is no other way for it to go. Refused (the turn just
 // ended, say), the draft stays in the input with the reason under it.
 export function ManagedComposer({ conversation, way, state = null }: { conversation: Conversation; way: ManagedInput; state?: StateItem | null }) {
+  const host = useHostKey()
   const { id } = conversation
   // A team member's mode is the user's to switch while it works (squad-member-mode-switch).
   const memberMode = useCore((s) => s.rpc?.features.includes('squad-member-mode-switch') ?? false) && squadMemberModeSwitchable(conversation)
@@ -56,17 +59,18 @@ export function ManagedComposer({ conversation, way, state = null }: { conversat
     saveComposerDraft(draftKey, { ...draft, text: typeof next === 'function' ? next(draft.text) : next })
     updateInput(id, () => ({ failed: null }))
   }, [draftKey, id])
-  const attached = composerImageInput(images, (update) => {
+  const attached = composerImageInput(host, images, (update) => {
     const draft = composerDraft(draftKey)
     saveComposerDraft(draftKey, { ...draft, images: update(draft.images) })
   }, uploading, (update) => updateInput(id, (current) => ({ uploading: update(current.uploading) })))
   const voice = useVoiceInput({ textarea: inputRef, setText: updateText, disabled: busy, resetKey: id })
+  useShareDictation(id, voice)
   const sendKey = currentShortcutLabel('send-message', usePreferences((state) => state.panelShortcuts))
   const hasImages = images.length > 0
   const imagesBlocked = hasImages && !imagesSupported
   const canSend = !busy && !voice.active && uploading === 0 && !imagesBlocked && Boolean(text.trim() || hasImages)
   const send = async () => {
-    const { rpc } = useCore.getState()
+    const { rpc } = coreOf(host).getState()
     const pending = usePendingInput.getState()[id]
     if (!canSend || !rpc || pending?.busy || pending?.uploading) return
     updateInput(id, () => ({ busy: true, failed: null }))

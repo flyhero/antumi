@@ -15,17 +15,18 @@ import {
 } from '@antumi/protocol'
 import {
   deleteCodingRule,
-  perform,
-  previewCodingRules,
+    previewCodingRules,
   readNativeCodingRuleFile,
   reorderCodingRules,
   saveCodingRule,
   setChatSettings,
-  showError,
   useCodingRulesEnabled,
   useCore,
-  watchCodingRules
+  watchCodingRules,
+  useHostKey,
+  usePerform
 } from '../core-store'
+import { showError } from '../window-store'
 import {
   CODING_RULE_IMPORT_ACCEPT,
   importCodingRulesFromFile,
@@ -42,6 +43,7 @@ import {
   workModeLabel
 } from '../coding-rules-presentation'
 import { askConfirm } from '../confirm-dialog'
+import { EditorAway, useHostAway, useKeepsInView } from './HostAway'
 import { canTrashNativeRuleFile, trashNativeRuleFile } from '../desktop-bridge'
 import type { NativeRuleTrashReason } from '../../../shared/native-rule-trash'
 import { t, tr } from '../i18n'
@@ -134,6 +136,9 @@ function knownAgentLabel(kind: string): string {
 }
 
 function RuleForm({ draft, projects, onDone }: { draft: RuleDraft; projects: readonly string[]; onDone: () => void }) {
+  const host = useHostKey()
+  const away = useHostAway() !== null
+  useKeepsInView()
   const submitKey = useShortcutLabel('submit-form')
   const fileInput = useRef<HTMLInputElement>(null)
   const importSeq = useRef(0)
@@ -232,15 +237,16 @@ function RuleForm({ draft, projects, onDone }: { draft: RuleDraft; projects: rea
 
   const save = async (event?: FormEvent) => {
     event?.preventDefault()
-    if (!valid || saving) return
+    if (!valid || saving || away) return
     setSaving(true)
-    const saved = await saveCodingRule({ ...(draft.id ? { id: draft.id } : {}), ...fields })
+    const saved = await saveCodingRule(host, { ...(draft.id ? { id: draft.id } : {}), ...fields })
     setSaving(false)
     if (saved) onDone()
   }
 
   return (
     <form className="coding-rules-form" onSubmit={(event) => void save(event)}>
+      <EditorAway />
       <div className="coding-rules-form-toolbar">
         <span className="coding-rules-field-hint">{t('CodingRules.importDropHint')}</span>
         <button type="button" className="button" disabled={saving} onClick={() => fileInput.current?.click()}>
@@ -348,7 +354,7 @@ function RuleForm({ draft, projects, onDone }: { draft: RuleDraft; projects: rea
               }}
             >
               {projects.map((folder) => (
-                <option key={folder} value={folder}>{projectName(folder)} — {folder}</option>
+                <option key={folder} value={folder}>{projectName(host, folder)} — {folder}</option>
               ))}
               <option value={CUSTOM_PROJECT}>{t('CodingRules.fieldProjectCustom')}</option>
             </select>
@@ -454,7 +460,7 @@ function RuleForm({ draft, projects, onDone }: { draft: RuleDraft; projects: rea
 
       <div className="chat-command-actions">
         <button type="button" className="button ghost" onClick={onDone}>{t('ChatCommandSettings.cancel')}</button>
-        <button type="submit" className="button primary" disabled={!valid || saving}>
+        <button type="submit" className="button primary" disabled={!valid || saving || away}>
           {tr('ChatCommandSettings.save', { value1: submitKey && <kbd>{submitKey}</kbd> })}
         </button>
       </div>
@@ -479,6 +485,7 @@ function RuleRow({
   onToggle: (next: boolean) => void
   onEdit: () => void
 }) {
+  const host = useHostKey()
   const [removing, setRemoving] = useState(false)
   const toggleId = useId()
   const agentTag = rule.agents === null
@@ -494,7 +501,7 @@ function RuleRow({
           <div className="coding-rules-row-title">
             <strong id={toggleId}>{rule.name}</strong>
             <span className="coding-rules-tag" title={rule.projectPath ?? undefined}>
-              {rule.scope === 'project' && rule.projectPath ? projectName(rule.projectPath) : scopeLabel(rule.scope)}
+              {rule.scope === 'project' && rule.projectPath ? projectName(host, rule.projectPath) : scopeLabel(rule.scope)}
             </span>
             <span className="coding-rules-tag" data-tone={rule.precedence === 'override' ? 'override' : undefined}>
               {precedenceLabel(rule.precedence)}
@@ -540,7 +547,7 @@ function RuleRow({
       {removing && (
         <div className="account-remove-confirm">
           <p>{t('CodingRules.deleteNamed', { name: rule.name })}</p>
-          <button type="button" className="button" onClick={() => void deleteCodingRule(rule.id)}>{t('McpSettingsSection.confirmDeletion')}</button>
+          <button type="button" className="button" onClick={() => void deleteCodingRule(host, rule.id)}>{t('McpSettingsSection.confirmDeletion')}</button>
           <button type="button" className="button ghost" onClick={() => setRemoving(false)}>{t('ChatCommandSettings.cancel')}</button>
         </div>
       )}
@@ -574,6 +581,7 @@ function RulePreviewSection({
   initialProjectPath: string | null
   onImportNative: (file: NativeRuleFile, selectedProject: string | null) => Promise<void>
 }) {
+  const host = useHostKey()
   const installed = useInstalledAgents()
   const [projectPath, setProjectPath] = useState(initialProjectPath ?? '')
   const [agent, setAgent] = useState<AgentKind>(() => installed[0] ?? 'claude')
@@ -587,7 +595,7 @@ function RulePreviewSection({
   const [trashedNotice, setTrashedNotice] = useState<string | null>(null)
   const previewWorkModeId = useId()
   const nativeFilterId = useId()
-  const canTrashNative = canTrashNativeRuleFile()
+  const canTrashNative = canTrashNativeRuleFile(host)
 
   const projectOptions = useMemo(() => {
     const all = new Set<string>(projects)
@@ -609,7 +617,7 @@ function RulePreviewSection({
   useEffect(() => {
     let active = true
     setLoading(true)
-    void previewCodingRules({
+    void previewCodingRules(host, {
       agent,
       projectPaths: projectPath ? [projectPath] : [],
       workMode,
@@ -620,7 +628,7 @@ function RulePreviewSection({
       setLoading(false)
     })
     return () => { active = false }
-  }, [agent, projectPath, workMode, rules, nativeRefreshKey])
+  }, [agent, projectPath, workMode, rules, nativeRefreshKey, host])
 
   const allNative = preview?.nativeFiles ?? []
   const currentNative = allNative.filter((file) => file.agents.includes(agent))
@@ -653,7 +661,7 @@ function RulePreviewSection({
     if (!confirmed) return
     setTrashingPath(file.path)
     try {
-      const result = await trashNativeRuleFile({
+      const result = await trashNativeRuleFile(host, {
         path: file.path,
         projectPaths: projectPath ? [projectPath] : []
       })
@@ -671,14 +679,13 @@ function RulePreviewSection({
   return (
     <SettingsGroup title={t('CodingRules.previewTitle')} icon={<SearchIcon />}>
       <div className="coding-rules-preview">
-        <p className="coding-rules-field-hint">{t('CodingRules.previewHint')}</p>
         <div className="coding-rules-preview-controls">
           <label className="coding-rules-field">
             <span className="coding-rules-field-label">{t('CodingRules.fieldProject')}</span>
             <select className="input" value={projectPath} onChange={(event) => setProjectPath(event.target.value)}>
               <option value="">{t('CodingRules.previewNoProject')}</option>
               {projectOptions.map((folder) => (
-                <option key={folder} value={folder}>{projectName(folder)} — {folder}</option>
+                <option key={folder} value={folder}>{projectName(host, folder)} — {folder}</option>
               ))}
             </select>
           </label>
@@ -784,7 +791,7 @@ function RulePreviewSection({
                 <p className="coding-rules-field-hint" style={{ margin: 0 }}>{t('CodingRules.nativeHint')}</p>
                 {allNative.length > 0 && (
                   <>
-                    <span id={nativeFilterId} className="sr-only">{t('CodingRules.nativeTitle')}</span>
+                    <span id={nativeFilterId} className="visually-hidden">{t('CodingRules.nativeTitle')}</span>
                     <Segmented
                       labelId={nativeFilterId}
                       value={nativeScopeFilter}
@@ -862,7 +869,10 @@ function RulePreviewSection({
 }
 
 export function CodingRulesSettings({ initialProjectPath = null }: { initialProjectPath?: string | null }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const connected = useCore((s) => s.connection === 'connected')
+  const away = useHostAway() !== null
   const enabled = useCodingRulesEnabled()
   const rules = useCore((s) => s.codingRules)
   const [draft, setDraft] = useState<RuleDraft | null>(null)
@@ -876,14 +886,14 @@ export function CodingRulesSettings({ initialProjectPath = null }: { initialProj
 
   useEffect(() => {
     if (!connected) return
-    watchCodingRules()
+    watchCodingRules(host)
     void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setProjects(recent ?? []))
-  }, [connected])
+  }, [connected, perform, host])
 
   const setMaster = async (next: boolean) => {
     if (togglingMaster) return
     setTogglingMaster(true)
-    await setChatSettings({ codingRulesEnabled: next })
+    await setChatSettings(host, { codingRulesEnabled: next })
     setTogglingMaster(false)
   }
 
@@ -912,11 +922,11 @@ export function CodingRulesSettings({ initialProjectPath = null }: { initialProj
     const [moved] = next.splice(index, 1)
     if (!moved) return
     next.splice(target, 0, moved)
-    void reorderCodingRules(next.map((each) => each.id))
+    void reorderCodingRules(host, next.map((each) => each.id))
   }
 
   const toggleRule = (rule: CodingRule, next: boolean) => {
-    void saveCodingRule({
+    void saveCodingRule(host, {
       id: rule.id,
       name: rule.name,
       description: rule.description,
@@ -932,7 +942,7 @@ export function CodingRulesSettings({ initialProjectPath = null }: { initialProj
   }
 
   const importNativeFile = async (file: NativeRuleFile, selectedProject: string | null) => {
-    const read = await readNativeCodingRuleFile(file.path, selectedProject ? [selectedProject] : [])
+    const read = await readNativeCodingRuleFile(host, file.path, selectedProject ? [selectedProject] : [])
     if (!read) return
     const parsed = importCodingRulesFromText(read.content, read.displayPath)
     if (!parsed.ok) {
@@ -943,7 +953,7 @@ export function CodingRulesSettings({ initialProjectPath = null }: { initialProj
     setDraft(draftFromImported(parsed.rules[0]!, file.scope === 'project' ? selectedProject : null))
   }
 
-  if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
+  if (!connected && !(away && draft)) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
 
   if (draft) {
     return (
@@ -1034,7 +1044,7 @@ export function CodingRulesSettings({ initialProjectPath = null }: { initialProj
                   aria-label={t('CodingRules.filter')}
                 />
                 <div className="coding-rules-scope-bar">
-                  <span id={scopeFilterId} className="sr-only">{t('CodingRules.fieldScope')}</span>
+                  <span id={scopeFilterId} className="visually-hidden">{t('CodingRules.fieldScope')}</span>
                   <Segmented
                     labelId={scopeFilterId}
                     value={scopeFilter}

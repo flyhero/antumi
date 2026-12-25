@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from 'react'
 import type { PluginViewTarget } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { useCore, useHostKey } from './core-store'
 import { getLanguage, getLocale, useLocale } from './i18n'
 import { changesView, onPluginViewChanged } from './plugin-view-events'
 import { viewGate } from './plugin-view-gate'
@@ -17,6 +17,7 @@ const windowShown = () => document.visibilityState === 'visible'
 // when the plugin says it changed or an action asked, never on a timer and never while hidden
 // (a window in the background is hidden too: a change then waits for it to be shown).
 export function usePluginView(plugin: string, view: string, target: PluginViewTarget | null, wanted: boolean): { state: ViewFetch; refetch: () => void } {
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const language = useLocale((s) => s.language)
   const windowVisible = useSyncExternalStore(subscribeVisibility, windowShown)
@@ -26,7 +27,7 @@ export function usePluginView(plugin: string, view: string, target: PluginViewTa
   const shown = useRef({ plugin, view, target })
   shown.current = { plugin, view, target }
   useEffect(() => { dispatch({ type: 'surface', key: wanted ? key : null, visible }) }, [key, visible, wanted])
-  useEffect(() => onPluginViewChanged((change) => { if (changesView(change, shown.current)) dispatch({ type: 'changed' }) }), [])
+  useEffect(() => onPluginViewChanged((from, change) => { if (from === host && changesView(change, shown.current)) dispatch({ type: 'changed' }) }), [host])
   const seq = state.loading ? state.seq : 0
   useEffect(() => {
     if (!seq || !rpc) return

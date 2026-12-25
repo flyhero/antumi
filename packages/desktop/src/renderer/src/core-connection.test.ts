@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, AutoInvestigationInfo, connectRpc, Conversation, createRpcClient, RPC_ERROR, type AgentAccounts, type AgentUsage, type RpcConnection, type SourceInbox, type SourceDescriptor } from '@antumi/protocol'
+import { AgentProfile, AutoInvestigationInfo, connectRpc, Conversation, createRpcClient, RPC_ERROR, type AgentAccounts, type AgentUsage, type RpcConnection, type SourceInbox, type SourceDescriptor, Task } from '@antumi/protocol'
 import { confirmQuota } from './components/AgentQuota'
 import { newConversationFrom, sendToNewConversation } from './components/ConversationActions'
 import { useConfirmDialog } from './confirm-dialog'
-import { closeTerminal, openTerminal, refreshAttentionSummaries, retryChatSettings, retryEnvironment, startCoreConnection, useCore } from './core-store'
+import { closeTerminal, openTerminal, refreshAttentionSummaries, retryChatSettings, retryEnvironment, startHostConnection } from './core-store'
+import { useWindow } from './window-store'
 
 import { resolveCoreEndpoint } from './core-endpoint'
 
@@ -20,6 +21,7 @@ import { inboxKey } from './source-inboxes'
 import { usePluginBadges } from './plugin-badges'
 import { usePluginCheckins } from './plugin-checkins'
 import { usePluginQuotas } from './plugin-quotas'
+import { TEST_HOST, testCore } from './test-host'
 
 const terminal = { id: '00000001-0000-4000-8000-000000000000', sessionId: 'shell', cwd: '/project', title: 'shell', createdAt: 0 }
 
@@ -77,7 +79,8 @@ describe('core connection startup', () => {
     vi.mocked(resolveCoreEndpoint).mockResolvedValue({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })
     vi.stubGlobal('window', {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    useCore.setState(useCore.getInitialState(), true)
+    testCore.setState(testCore.getInitialState(), true)
+    useWindow.setState(useWindow.getInitialState(), true)
   })
   afterEach(() => {
     vi.clearAllTimers()
@@ -90,13 +93,13 @@ describe('core connection startup', () => {
     const stalled = core((name, reply) => { if (name !== method) reply([]) })
     const recovered = core()
     vi.mocked(connectRpc).mockResolvedValueOnce(stalled).mockResolvedValue(recovered)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(15_000)
     expect(stalled.close).toHaveBeenCalledOnce()
-    expect(useCore.getState()).toMatchObject({ rpc: null, connectionError: 'initial core data timed out' })
+    expect(testCore.getState()).toMatchObject({ rpc: null, connectionError: 'initial core data timed out' })
     await vi.advanceTimersByTimeAsync(1000)
-    expect(useCore.getState()).toMatchObject({ rpc: recovered, connection: 'connected', connectionError: null })
+    expect(testCore.getState()).toMatchObject({ rpc: recovered, connection: 'connected', connectionError: null })
   })
 
   it('does not publish a closed core when the optional conversation summary loses its connection', async () => {
@@ -106,17 +109,46 @@ describe('core connection startup', () => {
     }, ['prompt-suggestions'])
     const next = core()
     const published: RpcConnection[] = []
-    const unsubscribe = useCore.subscribe(({ rpc }) => { if (rpc) published.push(rpc) })
+    const unsubscribe = testCore.subscribe(({ rpc }) => { if (rpc) published.push(rpc) })
     try {
       vi.mocked(connectRpc).mockResolvedValueOnce(first).mockResolvedValue(next)
-      startCoreConnection()
+      startHostConnection(TEST_HOST)
       await vi.advanceTimersByTimeAsync(0)
-      expect(useCore.getState()).toMatchObject({ rpc: null, connection: 'connecting' })
+      expect(testCore.getState()).toMatchObject({ rpc: null, connection: 'connecting' })
       expect(published).not.toContain(first)
       await vi.advanceTimersByTimeAsync(1000)
-      expect(useCore.getState().rpc).toBe(next)
+      expect(testCore.getState().rpc).toBe(next)
     } finally {
       unsubscribe()
+    }
+  })
+
+  it('lets go of what was selected before core\'s data loses it', async () => {
+    const task = Task.parse({ id: '00000000-0000-4000-8000-000000000001', title: 'Task', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0 })
+    const chat: Conversation = { id: '00000000-0000-4000-8000-000000000002', title: 'Chat', titleLocked: false, agent: 'claude', workspacePath: '/project', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }
+    const rpc = core((method, reply) => reply(method === 'tasks.list' ? [task] : method === 'conversations.list' ? [chat] : []))
+    vi.mocked(connectRpc).mockResolvedValue(rpc)
+    startHostConnection(TEST_HOST)
+    await vi.advanceTimersByTimeAsync(0)
+    useWindow.setState({ selectedId: task.id, selectedConversationId: chat.id })
+    const dangling: string[] = []
+    const check = () => {
+      const { selectedId, selectedConversationId } = useWindow.getState()
+      const { tasks, conversations } = testCore.getState()
+      if (selectedId && !tasks[selectedId]) dangling.push(selectedId)
+      if (selectedConversationId && !conversations[selectedConversationId]) dangling.push(selectedConversationId)
+    }
+    const offCore = testCore.subscribe(check)
+    const offWindow = useWindow.subscribe(check)
+    try {
+      notify(rpc, 'tasks.deleted', { id: task.id })
+      notify(rpc, 'conversations.deleted', { id: chat.id })
+      expect(testCore.getState()).toMatchObject({ tasks: {}, conversations: {} })
+      expect(useWindow.getState()).toMatchObject({ selectedId: null, selectedConversationId: null })
+      expect(dangling).toEqual([])
+    } finally {
+      offCore()
+      offWindow()
     }
   })
 
@@ -126,17 +158,18 @@ describe('core connection startup', () => {
     })
     const rpc = core(respond, ['prompt-suggestions', 'agent-profiles', 'squads'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     expect(respond.mock.calls.map(([method]) => method)).toContain(stalled)
-    expect(useCore.getState()).toMatchObject({ rpc, connection: 'connected', terminals: [terminal], activeTerminalId: terminal.id })
+    expect(testCore.getState()).toMatchObject({ rpc, connection: 'connected', terminals: [terminal] })
+    expect(useWindow.getState()).toMatchObject({ activeTerminalId: terminal.id })
     await vi.advanceTimersByTimeAsync(15_000)
-    expect(useCore.getState().sources).toEqual([])
+    expect(testCore.getState().sources).toEqual([])
     expect(connectRpc).toHaveBeenCalledOnce()
     expect(rpc.close).not.toHaveBeenCalled()
     rpc.close()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc: null, connection: 'connecting' })
+    expect(testCore.getState()).toMatchObject({ rpc: null, connection: 'connecting' })
   })
 
   it.each([
@@ -161,18 +194,18 @@ describe('core connection startup', () => {
     const rpc = core(respond, ['agent-profiles', 'conversation-configuration'])
     const calls = vi.spyOn(rpc, 'call')
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().conversations[conversation.id]).toEqual(conversation)
+    expect(testCore.getState().conversations[conversation.id]).toEqual(conversation)
     expect(await sendToNewConversation(conversation, 'Hello', [])).toBe(false)
     expect(respond.mock.calls.some(([method]) => method === 'conversations.create')).toBe(false)
     await newConversationFrom(conversation)
-    expect(useCore.getState().conversationDraft).toBe(false)
+    expect(useWindow.getState().conversationDraft).toBe(false)
     if (path === 'initial') {
       finishProfiles()
       await vi.advanceTimersByTimeAsync(0)
       await newConversationFrom(conversation)
-      expect(useCore.getState()).toMatchObject({ conversationDraft: true, draftProfileId: profile.id })
+      expect(useWindow.getState()).toMatchObject({ conversationDraft: true, draftProfileId: profile.id })
       return
     }
     await vi.advanceTimersByTimeAsync(15_001)
@@ -182,13 +215,13 @@ describe('core connection startup', () => {
     finishProfiles()
     await vi.advanceTimersByTimeAsync(0)
     const result = await reuse
-    expect(useCore.getState().agentProfilesUnavailable).toBe(false)
+    expect(testCore.getState().agentProfilesUnavailable).toBe(false)
     if (!available) {
       expect(result).toBe(path === 'retry sending the message' ? false : undefined)
-      expect(useCore.getState().conversationDraft).toBe(false)
+      expect(useWindow.getState().conversationDraft).toBe(false)
       expect(calls.mock.calls.some(([method]) => method === 'conversations.create')).toBe(false)
     } else if (path === 'retry opening the draft') {
-      expect(useCore.getState()).toMatchObject({ conversationDraft: true, draftProfileId: profile.id })
+      expect(useWindow.getState()).toMatchObject({ conversationDraft: true, draftProfileId: profile.id })
     } else {
       expect(calls).toHaveBeenCalledWith('conversations.create', expect.objectContaining({ profileId: profile.id }))
     }
@@ -200,9 +233,9 @@ describe('core connection startup', () => {
       reply(method === 'system.chatSettings' ? readOnly : method === 'terminals.list' ? [terminal] : [])
     }, ['prompt-suggestions'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'ready', chatSettings: readOnly, terminals: [terminal] })
+    expect(testCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'ready', chatSettings: readOnly, terminals: [terminal] })
   })
 
   it.each(['timeout', 'rejection'])('allows environment detection to be retried after a %s', async (failure) => {
@@ -215,16 +248,16 @@ describe('core connection startup', () => {
       } else finishRetry = () => reply(environment)
     }, ['environment'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(failure === 'timeout' ? 15_000 : 0)
-    expect(useCore.getState()).toMatchObject({ rpc, connection: 'connected', environment: null, environmentLoadFailed: true })
-    retryEnvironment()
-    retryEnvironment()
-    expect(useCore.getState().environmentLoadFailed).toBe(false)
+    expect(testCore.getState()).toMatchObject({ rpc, connection: 'connected', environment: null, environmentLoadFailed: true })
+    retryEnvironment(TEST_HOST)
+    retryEnvironment(TEST_HOST)
+    expect(testCore.getState().environmentLoadFailed).toBe(false)
     await vi.advanceTimersByTimeAsync(0)
     finishRetry()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ environment, environmentLoadFailed: false })
+    expect(testCore.getState()).toMatchObject({ environment, environmentLoadFailed: false })
     expect(attempts).toBe(2)
   })
 
@@ -235,13 +268,13 @@ describe('core connection startup', () => {
       else reply([])
     }, ['environment'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     const latest = { ...environment, checkedAt: 2 }
     notify(rpc, 'system.environmentChanged', { environment: latest })
     finishEnvironment()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ environment: latest, environmentLoadFailed: false })
+    expect(testCore.getState()).toMatchObject({ environment: latest, environmentLoadFailed: false })
   })
 
   it.each(['accounts.list', 'usage.list'])('shows accounts and quota before sources load, with %s returning first', async (first) => {
@@ -255,20 +288,20 @@ describe('core connection startup', () => {
       else reply([])
     }, ['agent-accounts'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().rpc).toBe(rpc)
+    expect(testCore.getState().rpc).toBe(rpc)
     respond.get(first)?.()
     await vi.advanceTimersByTimeAsync(0)
-    expect(await confirmQuota('codex')).toBe(true)
+    expect(await confirmQuota(TEST_HOST, 'codex')).toBe(true)
     expect(useConfirmDialog.getState().asking).toBeNull()
-    if (first === 'accounts.list') expect(useCore.getState().accounts).toEqual(accounts)
-    else expect(useCore.getState().accountUsage).toEqual([defaultUsage, spent])
+    if (first === 'accounts.list') expect(testCore.getState().accounts).toEqual(accounts)
+    else expect(testCore.getState().accountUsage).toEqual([defaultUsage, spent])
     respond.get(first === 'accounts.list' ? 'usage.list' : 'accounts.list')?.()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ accounts, usage: { codex: spent }, sources: null })
-    expect(await confirmQuota('codex', null, defaultAccount.id)).toBe(true)
-    const confirmed = confirmQuota('codex')
+    expect(testCore.getState()).toMatchObject({ accounts, usage: { codex: spent }, sources: null })
+    expect(await confirmQuota(TEST_HOST, 'codex', null, defaultAccount.id)).toBe(true)
+    const confirmed = confirmQuota(TEST_HOST, 'codex')
     const asking = useConfirmDialog.getState().asking
     expect(asking).not.toBeNull()
     asking?.answer(false)
@@ -283,15 +316,15 @@ describe('core connection startup', () => {
       else reply(method === 'accounts.list' ? accounts : method === 'usage.list' ? [usageFor(defaultAccount.id, 100), spent] : [])
     }, ['agent-accounts'])
     vi.mocked(connectRpc).mockResolvedValueOnce(first).mockResolvedValue(next)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().usage?.codex).toEqual(spent)
+    expect(testCore.getState().usage?.codex).toEqual(spent)
     first.close()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(useCore.getState().rpc).toBe(next)
-    if (failed === 'accounts.list') expect(useCore.getState().accounts).toBeNull()
-    else expect(useCore.getState().accountUsage).toEqual([])
-    const confirmed = confirmQuota('codex')
+    expect(testCore.getState().rpc).toBe(next)
+    if (failed === 'accounts.list') expect(testCore.getState().accounts).toBeNull()
+    else expect(testCore.getState().accountUsage).toEqual([])
+    const confirmed = confirmQuota(TEST_HOST, 'codex')
     expect(useConfirmDialog.getState().asking).toBeNull()
     expect(await confirmed).toBe(true)
   })
@@ -309,14 +342,14 @@ describe('core connection startup', () => {
       else reply([])
     }, ['agent-accounts'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     notify(rpc, 'accounts.changed', { accounts: updatedAccounts })
     notify(rpc, 'usage.changed', { usage: latestDefault })
     finishAccounts()
     finishUsage()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ accounts: updatedAccounts, accountUsage: [latestDefault], usage: { codex: latestDefault } })
+    expect(testCore.getState()).toMatchObject({ accounts: updatedAccounts, accountUsage: [latestDefault], usage: { codex: latestDefault } })
   })
 
   it('publishes the provider list while an unrelated startup read stalls', async () => {
@@ -325,19 +358,19 @@ describe('core connection startup', () => {
       reply(method === 'modelProviders.list' ? [provider] : [])
     }, ['model-providers'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().modelProviders).toEqual([provider])
+    expect(testCore.getState().modelProviders).toEqual([provider])
   })
 
   it('shows the plugin badges core already holds when it connects', async () => {
     const badge = { plugin: 'demo', target: { kind: 'task', id: 't1' }, text: 'P1', tone: 'warning', at: 1 }
     const rpc = core((method, reply) => reply(method === 'plugins.badges' ? { badges: [badge] } : []), ['plugin-badges'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().connection).toBe('connected')
-    expect(usePluginBadges.getState().index['task:t1']).toEqual([badge])
+    expect(testCore.getState().connection).toBe('connected')
+    expect(usePluginBadges.of(TEST_HOST).getState().index['task:t1']).toEqual([badge])
   })
 
   it('takes the plugin quotas core holds, and a change over an older listing', async () => {
@@ -348,12 +381,12 @@ describe('core connection startup', () => {
       else reply([])
     }, ['plugin-quotas'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     notify(rpc, 'plugins.quotasChanged', { quotas: [quota('new')] })
     finish()
     await vi.advanceTimersByTimeAsync(0)
-    expect(usePluginQuotas.getState().quotas).toEqual([quota('new')])
+    expect(usePluginQuotas.of(TEST_HOST).getState().quotas).toEqual([quota('new')])
   })
 
   it('takes the check-ins core holds, a change over an older listing', async () => {
@@ -364,13 +397,13 @@ describe('core connection startup', () => {
       else reply([])
     }, ['plugin-checkins'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     expect(vi.mocked(connectRpc).mock.lastCall?.[2]).toContain('plugin-checkins')
     notify(rpc, 'plugins.checkinsChanged', { checkins: [checkin('available')] })
     finish()
     await vi.advanceTimersByTimeAsync(0)
-    expect(usePluginCheckins.getState().checkins).toEqual([checkin('available')])
+    expect(usePluginCheckins.of(TEST_HOST).getState().checkins).toEqual([checkin('available')])
   })
 
   it('keeps a provider change over a late startup snapshot', async () => {
@@ -380,13 +413,13 @@ describe('core connection startup', () => {
       else reply([])
     }, ['model-providers'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     const updated = { ...provider, revision: 2 }
     notify(rpc, 'modelProviders.changed', { providers: [updated] })
     finishProviders()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().modelProviders).toEqual([updated])
+    expect(testCore.getState().modelProviders).toEqual([updated])
   })
 
   it('applies a settings notification immediately and keeps it over an older snapshot', async () => {
@@ -396,14 +429,14 @@ describe('core connection startup', () => {
       else if (method !== 'sources.list') reply([])
     }, ['prompt-suggestions'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'loading' })
+    expect(testCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'loading' })
     notify(rpc, 'system.chatSettingsChanged', { settings: readOnly })
-    expect(useCore.getState()).toMatchObject({ chatSettingsStatus: 'ready', chatSettings: readOnly })
+    expect(testCore.getState()).toMatchObject({ chatSettingsStatus: 'ready', chatSettings: readOnly })
     finishSettings()
     await vi.advanceTimersByTimeAsync(15_000)
-    expect(useCore.getState()).toMatchObject({ chatSettingsStatus: 'ready', chatSettings: readOnly })
+    expect(testCore.getState()).toMatchObject({ chatSettingsStatus: 'ready', chatSettings: readOnly })
   })
 
   it('recovers from a settings rejection on retry and distinguishes a successful empty default', async () => {
@@ -415,13 +448,13 @@ describe('core connection startup', () => {
       } else reply(method === 'system.chatSettings' ? noDefault : [])
     }, ['prompt-suggestions'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'failed', chatSettings: null })
-    retryChatSettings()
-    expect(useCore.getState().chatSettingsStatus).toBe('loading')
+    expect(testCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'failed', chatSettings: null })
+    retryChatSettings(TEST_HOST)
+    expect(testCore.getState().chatSettingsStatus).toBe('loading')
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'ready', chatSettings: noDefault })
+    expect(testCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'ready', chatSettings: noDefault })
   })
 
   it.each([false, true])('allows a legacy core with advertised settings support: %s', async (advertised) => {
@@ -431,22 +464,23 @@ describe('core connection startup', () => {
     })
     const rpc = core(respond, advertised ? ['chat-options', 'prompt-suggestions'] : ['chat-options'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'unsupported', chatSettings: null })
+    expect(testCore.getState()).toMatchObject({ rpc, chatSettingsStatus: 'unsupported', chatSettings: null })
     expect(respond.mock.calls.filter(([method]) => method === 'system.chatSettings')).toHaveLength(Number(advertised))
   })
 
   it.each(['failure', 'empty', 'notification'] as const)('reconciles the inbox on startup: %s', async (outcome) => {
     const updated = { ...inbox, instance: 'second' }
-    useCore.setState({ inboxOpen: true, overviewOpen: false, inboxes: { [inboxKey(inbox)]: inbox } })
+    testCore.setState({ inboxes: { [inboxKey(inbox)]: inbox } })
+    useWindow.setState({ inboxOpen: true, overviewOpen: false })
     let finishInbox = () => {}
     const rpc = core((method, reply, reject) => {
       if (method === 'sources.inbox') finishInbox = outcome === 'failure' ? reject : () => reply([])
       else reply([])
     })
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     if (outcome !== 'empty') notify(rpc, 'sources.inboxChanged', { inbox: updated })
     finishInbox()
@@ -455,8 +489,8 @@ describe('core connection startup', () => {
       ...(outcome === 'failure' ? { [inboxKey(inbox)]: inbox } : {}),
       ...(outcome !== 'empty' ? { [inboxKey(updated)]: updated } : {})
     }
-    expect(useCore.getState().inboxes).toEqual(expected)
-    expect(useCore.getState()).toMatchObject({ inboxOpen: outcome !== 'empty', overviewOpen: outcome === 'empty' })
+    expect(testCore.getState().inboxes).toEqual(expected)
+    expect(useWindow.getState()).toMatchObject({ inboxOpen: outcome !== 'empty', overviewOpen: outcome === 'empty' })
   })
 
   it.each(['snapshot', 'notification'])('merges investigation changes onto the latest source list from the %s', async (latest) => {
@@ -465,20 +499,20 @@ describe('core connection startup', () => {
     const withInstances = (...names: string[]): SourceDescriptor[] => [{ ...sources[0]!, instances: names.map((name) => ({ ...instance, instance: name })) }]
     const oldSources = withInstances('default', 'removed')
     const currentSources = withInstances('default', 'added')
-    useCore.setState({ sources: oldSources })
+    testCore.setState({ sources: oldSources })
     let finishSources = () => {}
     const rpc = core((method, reply) => {
       if (method === 'sources.list') finishSources = () => reply(latest === 'snapshot' ? currentSources : oldSources)
       else reply([])
     })
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     if (latest === 'notification') notify(rpc, 'sources.listChanged', { sources: currentSources })
     notify(rpc, 'sources.autoInvestigationChanged', { provider: 'demo', instance: 'default', info })
     finishSources()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().sources?.[0]?.instances).toEqual([{ ...instance, autoInvestigation: info }, { ...instance, instance: 'added' }])
+    expect(testCore.getState().sources?.[0]?.instances).toEqual([{ ...instance, autoInvestigation: info }, { ...instance, instance: 'added' }])
   })
 
   it('shows sources and the inbox before a stalled team list times out', async () => {
@@ -486,15 +520,16 @@ describe('core connection startup', () => {
       if (method !== 'squads.list') reply(method === 'sources.list' ? sources : method === 'sources.inbox' ? [inbox] : [])
     }, ['squads'])
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc, sources, inboxes: { [inboxKey(inbox)]: inbox } })
+    expect(testCore.getState()).toMatchObject({ rpc, sources, inboxes: { [inboxKey(inbox)]: inbox } })
   })
 
   it('keeps cached startup data on close, then preserves failed source data or clears it on a successful empty list', async () => {
     const updated = { ...inbox, refreshedAt: 1 }
     const cached = { [inboxKey(inbox)]: inbox }
-    useCore.setState({ inboxOpen: true, overviewOpen: false, inboxes: cached, sources })
+    testCore.setState({ inboxes: cached, sources })
+    useWindow.setState({ inboxOpen: true, overviewOpen: false })
     const first = core((method, reply) => {
       if (method === 'sources.list' || method === 'sources.inbox' || method === 'usage.list' || method === 'system.chatSettings') return
       reply([])
@@ -505,22 +540,25 @@ describe('core connection startup', () => {
     }, ['prompt-suggestions'])
     const third = core()
     vi.mocked(connectRpc).mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValue(third)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     first.close()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ rpc: null, inboxOpen: true, overviewOpen: false, chatSettings: null, chatSettingsStatus: 'loading' })
-    expect(useCore.getState().inboxes).toEqual(cached)
-    expect(useCore.getState().sources).toEqual(sources)
+    expect(testCore.getState()).toMatchObject({ rpc: null, chatSettings: null, chatSettingsStatus: 'loading' })
+    expect(useWindow.getState()).toMatchObject({ inboxOpen: true, overviewOpen: false })
+    expect(testCore.getState().inboxes).toEqual(cached)
+    expect(testCore.getState().sources).toEqual(sources)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(useCore.getState()).toMatchObject({ rpc: second, inboxOpen: true, chatSettingsStatus: 'ready', chatSettings: readOnly })
-    expect(useCore.getState().inboxes).toEqual({ [inboxKey(updated)]: updated })
-    expect(useCore.getState().sources).toEqual(sources)
+    expect(testCore.getState()).toMatchObject({ rpc: second, chatSettingsStatus: 'ready', chatSettings: readOnly })
+    expect(useWindow.getState()).toMatchObject({ inboxOpen: true })
+    expect(testCore.getState().inboxes).toEqual({ [inboxKey(updated)]: updated })
+    expect(testCore.getState().sources).toEqual(sources)
     second.close()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(useCore.getState()).toMatchObject({ rpc: third, inboxOpen: false, overviewOpen: true, chatSettingsStatus: 'unsupported' })
-    expect(useCore.getState().sources).toEqual([])
-    expect(useCore.getState().inboxes).toEqual({})
+    expect(testCore.getState()).toMatchObject({ rpc: third, chatSettingsStatus: 'unsupported' })
+    expect(useWindow.getState()).toMatchObject({ inboxOpen: false, overviewOpen: true })
+    expect(testCore.getState().sources).toEqual([])
+    expect(testCore.getState().inboxes).toEqual({})
   })
 
   it.each(['app', 'requests'] as const)('keeps %s teams on a failed reconnect read and clears them on a successful empty read', async (scope) => {
@@ -537,19 +575,19 @@ describe('core connection startup', () => {
     const second = core((method, reply, reject) => method === 'squads.list' ? reject() : reply([]), ['squads'])
     const third = core((_method, reply) => reply([]), ['squads'])
     vi.mocked(connectRpc).mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValue(third)
-    startCoreConnection(scope)
+    startHostConnection(TEST_HOST, scope)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().squads[id]).toMatchObject(squad)
+    expect(testCore.getState().squads[id]).toMatchObject(squad)
     notify(first, 'squads.changed', { squad: { ...squad, name: 'Renamed' } })
-    expect(useCore.getState().squads[id]?.name).toBe('Renamed')
+    expect(testCore.getState().squads[id]?.name).toBe('Renamed')
     first.close()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(useCore.getState().rpc).toBe(second)
-    expect(useCore.getState().squads[id]?.name).toBe('Renamed')
+    expect(testCore.getState().rpc).toBe(second)
+    expect(testCore.getState().squads[id]?.name).toBe('Renamed')
     second.close()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(useCore.getState().rpc).toBe(third)
-    expect(useCore.getState().squads).toEqual({})
+    expect(testCore.getState().rpc).toBe(third)
+    expect(testCore.getState().squads).toEqual({})
   })
 
   it('keeps the connection when the sources list fails', async () => {
@@ -558,11 +596,11 @@ describe('core connection startup', () => {
       else reply([])
     })
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(3_500)
     expect(connectRpc).toHaveBeenCalledOnce()
     expect(rpc.close).not.toHaveBeenCalled()
-    expect(useCore.getState()).toMatchObject({ rpc, connection: 'connected', connectionError: null })
+    expect(testCore.getState()).toMatchObject({ rpc, connection: 'connected', connectionError: null })
   })
 
   it('preserves a successful conversation retry after the other startup reads finish', async () => {
@@ -577,19 +615,19 @@ describe('core connection startup', () => {
       } else reply([])
     })
     vi.mocked(connectRpc).mockResolvedValue(rpc)
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState().attentionSummaryError).toBe('temporarily unavailable')
-    await refreshAttentionSummaries()
-    expect(useCore.getState().attentionSummaryError).toBeNull()
+    expect(testCore.getState().attentionSummaryError).toBe('temporarily unavailable')
+    await refreshAttentionSummaries(TEST_HOST)
+    expect(testCore.getState().attentionSummaryError).toBeNull()
     finishUsage()
     await vi.advanceTimersByTimeAsync(0)
-    expect(useCore.getState()).toMatchObject({ attentionSummaryError: null, attentionSummaryLoading: false })
+    expect(testCore.getState()).toMatchObject({ attentionSummaryError: null, attentionSummaryLoading: false })
   })
 
   it('backs off consecutive failures', async () => {
     vi.mocked(connectRpc).mockRejectedValue(new Error('offline'))
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(2999)
     expect(connectRpc).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(1)
@@ -598,7 +636,7 @@ describe('core connection startup', () => {
 
   it.each(['open-before-list', 'open-after-list', 'close-after-list', 'unchanged'])('keeps current terminals after optional loading: %s', async (action) => {
     const listed = action.startsWith('open') ? [] : [terminal]
-    if (action === 'close-after-list') useCore.setState({ terminals: [terminal], activeTerminalId: terminal.id })
+    if (action === 'close-after-list') { testCore.setState({ terminals: [terminal] }); useWindow.setState({ activeTerminalId: terminal.id }) }
     let finishList = () => {}
     let finishSettings = () => {}
     const client = createRpcClient((frame) => {
@@ -620,13 +658,13 @@ describe('core connection startup', () => {
       })
     })
     vi.mocked(connectRpc).mockResolvedValue({ ...client, features: ['prompt-suggestions'], closed: new Promise(() => {}), close: () => {} })
-    startCoreConnection()
+    startHostConnection(TEST_HOST)
     await vi.advanceTimersByTimeAsync(0)
     if (action.startsWith('open')) {
-      const opening = openTerminal('/project')
+      const opening = openTerminal(TEST_HOST, '/project')
       await vi.advanceTimersByTimeAsync(0)
       await opening
-      expect(useCore.getState().terminals).toEqual([terminal])
+      expect(testCore.getState().terminals).toEqual([terminal])
     } else if (action === 'close-after-list') {
       closeTerminal(terminal.id)
       await vi.advanceTimersByTimeAsync(0)
@@ -635,23 +673,23 @@ describe('core connection startup', () => {
     finishSettings()
     await vi.advanceTimersByTimeAsync(0)
     const expected = action === 'close-after-list' ? [] : [terminal]
-    expect(useCore.getState().terminals).toEqual(expected)
-    expect(useCore.getState().activeTerminalId).toBe(expected[0]?.id ?? null)
+    expect(testCore.getState().terminals).toEqual(expected)
+    expect(useWindow.getState().activeTerminalId).toBe(expected[0]?.id ?? null)
   })
 
   describe('core-ready IPC wakeup and reconnect', () => {
     function installCoreReadyBridge() {
-      const listeners = new Set<(endpoint: unknown) => void>()
+      const listeners = new Set<(host: unknown, endpoint: unknown) => void>()
       vi.stubGlobal('window', {
         antumi: {
-          onCoreReady: (listener: (endpoint: unknown) => void) => {
+          onCoreReady: (listener: (host: unknown, endpoint: unknown) => void) => {
             listeners.add(listener)
             return () => listeners.delete(listener)
           }
         }
       })
       return {
-        emit: (endpoint: unknown) => { for (const listener of [...listeners]) listener(endpoint) },
+        emit: (endpoint: unknown, host: unknown = TEST_HOST) => { for (const listener of [...listeners]) listener(host, endpoint) },
         count: () => listeners.size
       }
     }
@@ -670,9 +708,15 @@ describe('core connection startup', () => {
         .mockRejectedValueOnce(new Error('cannot connect'))
         .mockResolvedValueOnce(liveRpc)
 
-      startCoreConnection()
+      startHostConnection(TEST_HOST)
       await vi.advanceTimersByTimeAsync(0)
-      expect(useCore.getState().connection).toBe('waiting-for-core')
+      expect(testCore.getState().connection).toBe('waiting-for-core')
+
+      // Another host's core is no news of this one's.
+      bridge.emit(endpointV2, 'ssh:dev@box')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connectRpc).not.toHaveBeenCalled()
+      expect(resolveCoreEndpoint).toHaveBeenLastCalledWith(TEST_HOST)
 
       // Wake out of waiting-for-core immediately (no 1000ms wait).
       bridge.emit(endpointV2)
@@ -690,7 +734,7 @@ describe('core connection startup', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(connectRpc).toHaveBeenCalledTimes(3)
       expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:2222/?token=fresh', undefined, expect.any(Array))
-      expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc: liveRpc })
+      expect(testCore.getState()).toMatchObject({ connection: 'connected', rpc: liveRpc })
     })
 
     it('aborts an in-flight connectRpc to a stale endpoint (PID reuse) when core-ready announces a newer endpoint', async () => {
@@ -707,7 +751,7 @@ describe('core connection startup', () => {
         .mockReturnValueOnce(staleConnect)
         .mockResolvedValueOnce(freshRpc)
 
-      startCoreConnection()
+      startHostConnection(TEST_HOST)
       await vi.advanceTimersByTimeAsync(0)
       expect(connectRpc).toHaveBeenCalledTimes(1)
       expect(connectRpc).toHaveBeenCalledWith('ws://127.0.0.1:3333/?token=old', undefined, expect.any(Array))
@@ -717,7 +761,7 @@ describe('core connection startup', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(connectRpc).toHaveBeenCalledTimes(2)
       expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:4444/?token=new', undefined, expect.any(Array))
-      expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc: freshRpc })
+      expect(testCore.getState()).toMatchObject({ connection: 'connected', rpc: freshRpc })
 
       // If the abandoned stale connect later resolves, it must be closed immediately.
       resolveStale(staleRpc)
@@ -736,9 +780,9 @@ describe('core connection startup', () => {
       const secondRpc = core()
       vi.mocked(connectRpc).mockResolvedValueOnce(stuckFirstRpc).mockResolvedValueOnce(secondRpc)
 
-      startCoreConnection()
+      startHostConnection(TEST_HOST)
       await vi.advanceTimersByTimeAsync(0)
-      expect(useCore.getState().rpc).toBe(stuckFirstRpc)
+      expect(testCore.getState().rpc).toBe(stuckFirstRpc)
 
       // Duplicate notifications for the already-connected endpoint are ignored.
       bridge.emit(firstEp)
@@ -754,7 +798,7 @@ describe('core connection startup', () => {
       expect(stuckFirstRpc.close).toHaveBeenCalledOnce()
       expect(connectRpc).toHaveBeenCalledTimes(2)
       expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:5002/?token=t2', undefined, expect.any(Array))
-      expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc: secondRpc })
+      expect(testCore.getState()).toMatchObject({ connection: 'connected', rpc: secondRpc })
 
       // A delayed stale broadcast where resolveCoreEndpoint() still reports secondEp must NOT
       // tear down the healthy connection.
@@ -780,7 +824,7 @@ describe('core connection startup', () => {
         .mockReturnValueOnce(firstConnect)
         .mockResolvedValueOnce(rpc)
 
-      startCoreConnection()
+      startHostConnection(TEST_HOST)
       await vi.advanceTimersByTimeAsync(0)
       // core-ready(fresh) arrives BEFORE resolveCoreEndpoint() resolves with a NON-NULL stale endpoint.
       bridge.emit(fresh)
@@ -800,7 +844,7 @@ describe('core connection startup', () => {
       expect(connectRpc).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(1)
       expect(connectRpc).toHaveBeenCalledTimes(2)
-      expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc })
+      expect(testCore.getState()).toMatchObject({ connection: 'connected', rpc })
     })
   })
 })

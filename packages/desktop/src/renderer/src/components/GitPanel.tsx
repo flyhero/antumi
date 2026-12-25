@@ -1,10 +1,13 @@
+import { RowHostMark } from './HostMark'
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { RpcError, type GitProject } from '@antumi/protocol'
 import { t } from '../i18n'
-import { selectConversation, selectTask, setGitLocation, setGitMaximized, toggleGitPanel, useCore } from '../core-store'
+import { selectConversation, selectTask, useCore, useHostKey } from '../core-store'
+import { perHost } from '../hosts'
+import { setGitLocation, setGitMaximized, toggleGitPanel, useWindow } from '../window-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
-import { setPreference, usePreferences } from '../preferences'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { ChatPicker } from './ChatPicker'
 import { GitRepository } from './GitRepository'
 import { useFocusCount } from './Inspector'
@@ -17,16 +20,18 @@ import { projectName } from './ProjectPicker'
 
 // The last project each path read as, shown while it is read again: reopening the panel or switching
 // back to a project should not blank it.
-const opened = new Map<string, GitProject>()
+const openedOf = perHost(() => new Map<string, GitProject>())
 
 export function GitPanel({ windowed = false }: { windowed?: boolean }) {
+  const host = useHostKey()
+  const opened = openedOf(host)
   const rpc = useCore((s) => s.rpc)
-  const location = useCore((s) => s.gitLocation)
-  const maximized = useCore((s) => s.gitMaximized)
+  const location = useWindow((s) => s.gitLocation?.host === host ? s.gitLocation : null)
+  const maximized = useWindow((s) => s.gitMaximized)
   const revision = useCore((s) => s.gitRevision)
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
-  const lastProject = usePreferences((s) => s.gitLastProject)
+  const lastProject = useHostPreferences((s) => s.gitLastProject)
   const focus = useFocusCount()
   const [recent, setRecent] = useState<string[]>([])
   const [data, setData] = useState<{ path: string; project: GitProject } | null>(null)
@@ -54,19 +59,19 @@ export function GitPanel({ windowed = false }: { windowed?: boolean }) {
       if (sequence !== request.current) return
       opened.set(selected, project)
       setData({ path: selected, project })
-      const latest = useCore.getState().gitLocation
-      if ((!latest || latest.project === selected && latest.workspace === selected) && project.directory !== selected) setGitLocation(selected, project.directory)
-      setPreference('gitLastProject', selected)
+      const latest = useWindow.getState().gitLocation
+      if ((!latest || latest.host !== host || (latest.project === selected && latest.workspace === selected)) && project.directory !== selected) setGitLocation(host, selected, project.directory)
+      setHostPreference(host, 'gitLastProject', selected)
     }, (failure: unknown) => {
       if (sequence !== request.current) return
       if (failure instanceof RpcError && failure.reason === 'repo-not-git') setNotGit(true)
       else setError(failure instanceof Error ? failure.message : String(failure))
     })
     return () => { request.current++ }
-  }, [rpc, selected, revision, focus, retry])
-  const choose = (project: string) => { setGitLocation(project, project) }
+  }, [rpc, selected, revision, focus, retry, opened, host])
+  const choose = (project: string) => { setGitLocation(host, project, project) }
   const browse = async () => {
-    const folder = await pickFolder(selected || undefined)
+    const folder = await pickFolder(host, selected || undefined)
     if (folder) choose(folder)
   }
   const submit = (event: FormEvent) => { event.preventDefault(); if (path.trim()) choose(path.trim()) }
@@ -77,22 +82,22 @@ export function GitPanel({ windowed = false }: { windowed?: boolean }) {
   const chat = current?.conversationIds.map((id) => conversations[id]).find(Boolean)
   return <aside className="side-panel git-panel" aria-label="Git" data-maximized={maximized || undefined}>
     <header className="terminal-panel-header git-panel-header">
-      <span className="git-panel-title"><GitIcon /> Git</span>
+      <span className="git-panel-title"><GitIcon /> Git<RowHostMark /></span>
       <PanelWindowButton kind="git" windowed={windowed} />
       {!windowed && <button type="button" className="tool-button" aria-label={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} data-tooltip={maximized ? t('BrowserSidePanel.restore') : t('BrowserSidePanel.maximize')} onClick={() => setGitMaximized(!maximized)}>{maximized ? <RestoreIcon /> : <MaximizeIcon />}</button>}
-      <button type="button" className="tool-button" aria-label={t('GitPage.close')} data-tooltip={t('GitPage.close')} onClick={windowed ? hideThisPanel : toggleGitPanel}><CloseIcon /></button>
+      <button type="button" className="tool-button" aria-label={t('GitPage.close')} data-tooltip={t('GitPage.close')} onClick={windowed ? () => hideThisPanel(host) : toggleGitPanel}><CloseIcon /></button>
     </header>
     {/* Project and workspace on one line, read as a path: antumi / dev. */}
     <div className="git-project-bar git-page-projects">
       {entries.length > 0 && <ChatPicker label={t('GitPage.project')} value={selected} placeholder={t('GitPage.project')} placement="below"
-        options={entries.map((path) => ({ value: path, label: projectName(path), description: path, icon: <ProjectIcon path={path} /> }))} onChange={choose} />}
+        options={entries.map((path) => ({ value: path, label: projectName(host, path), description: path, icon: <ProjectIcon path={path} /> }))} onChange={choose} />}
       {project && <>
         <span className="git-page-separator" aria-hidden="true">/</span>
         <ChatPicker label={t('GitPage.workspace')} value={active ?? ''} placeholder={t('GitPage.workspace')} placement="below"
           options={project.workspaces.map((entry) => ({ value: entry.path, label: `${entry.branch ?? t('GitInspector.detachedHead')}${entry.taskId ? ` · ${tasks[entry.taskId]?.title ?? t('GitInspector.task')}` : ''}`, description: `${entry.path}${entry.missing ? ` · ${t('GitPage.missing')}` : ''}${entry.planning ? ` · ${t('GitPage.readOnly')}` : ''}${entry.locked ? ` · ${t('GitPage.locked')}` : ''}`, disabled: entry.missing }))}
-          onChange={(path) => setGitLocation(selected, path)} />
-        {owner && <button className="button ghost" onClick={() => { selectTask(owner.id); if (windowed) dockThisPanel() }}>{t('SourceInboxView.openTask')}</button>}
-        {!owner && chat && <button className="button ghost" onClick={() => { selectConversation(chat.id); if (windowed) dockThisPanel() }}>{t('WorktreeManager.openConversation')}</button>}
+          onChange={(path) => setGitLocation(host, selected, path)} />
+        {owner && <button className="button ghost" onClick={() => { selectTask(owner.id); if (windowed) dockThisPanel(host) }}>{t('SourceInboxView.openTask')}</button>}
+        {!owner && chat && <button className="button ghost" onClick={() => { selectConversation(chat.id); if (windowed) dockThisPanel(host) }}>{t('WorktreeManager.openConversation')}</button>}
       </>}
       <span className="git-page-actions">
         {canPickFolder() ? <button className="button" onClick={() => void browse()}><FolderIcon />{t('GitPage.openProject')}</button>

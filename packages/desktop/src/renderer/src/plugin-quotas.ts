@@ -1,15 +1,16 @@
-import { create } from 'zustand'
 import type { PluginInfo, PluginQuota, ProviderPlanUsage } from '@antumi/protocol'
 import { translation } from './i18n'
 import { pluginOwnerName } from './plugin-owner-name'
+import { createPerHostStore } from './per-host-store'
+import type { HostKey } from '../../shared/backend-location'
 
 export const PLUGIN_QUOTAS_FEATURE = 'plugin-quotas'
 // ProviderPlanUsage.error of one last read for an account it may no longer be on.
 export const ACCOUNT_UNCONFIRMED = 'account-unconfirmed'
 
 // The quotas plugins read, as core last sent them: it always sends them all.
-export const usePluginQuotas = create<{ quotas: readonly PluginQuota[] }>()(() => ({ quotas: [] }))
-export const receivePluginQuotas = (quotas: readonly PluginQuota[]): void => usePluginQuotas.setState({ quotas })
+export const usePluginQuotas = createPerHostStore<{ quotas: readonly PluginQuota[] }>(() => ({ quotas: [] }))
+export const receivePluginQuotas = (host: HostKey, quotas: readonly PluginQuota[]): void => usePluginQuotas.of(host).setState({ quotas })
 
 // key: what hiddenUsagePluginQuotas holds. icon: the quota's own mark, else its plugin's. identity:
 // the account it was read for (PluginQuota).

@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { WebAccessStatus } from '@antumi/protocol'
 import { ThisBrowser, WebAccessPanel, webStateText } from './WebAccessSettings'
+import { renderToStaticMarkup } from '../test-host'
 
 const status: WebAccessStatus = {
   enabled: true, port: 7840, state: 'running', error: null, origins: ['https://antumi.example.com'],

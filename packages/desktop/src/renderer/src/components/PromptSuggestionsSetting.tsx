@@ -1,5 +1,5 @@
 import type { AgentKind } from '@antumi/protocol'
-import { setChatSettings, useCore } from '../core-store'
+import { setChatSettings, useCore, useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { SettingsRow, Toggle } from './SettingsControls'
 
@@ -12,6 +12,7 @@ export function promptSuggestionsShown(agent: AgentKind, settings: { promptSugge
 
 // startsLater: the agent reads the setting as it starts, not while it runs.
 export function PromptSuggestionsRow({ agent, startsLater = false }: { agent: AgentKind; startsLater?: boolean }) {
+  const host = useHostKey()
   const settings = useCore((s) => s.chatSettings)
   if (!settings) return null
   const byAgent = settings.promptSuggestionsByAgent
@@ -21,7 +22,7 @@ export function PromptSuggestionsRow({ agent, startsLater = false }: { agent: Ag
       label={agent === 'codex' ? t('SettingsPage.showPredictions') : t('SettingsPage.promptSuggestions')}
       description={t('SettingsPage.predictYourNextMessageInGrayAfterEach', { startsLater: String(startsLater) })}
       control={(labelId) => (
-        <Toggle labelId={labelId} checked={checked} onChange={(next) => void setChatSettings(byAgent ? { promptSuggestionsByAgent: { [agent]: next } } : { promptSuggestions: next })} />
+        <Toggle labelId={labelId} checked={checked} onChange={(next) => void setChatSettings(host, byAgent ? { promptSuggestionsByAgent: { [agent]: next } } : { promptSuggestions: next })} />
       )}
     />
   )

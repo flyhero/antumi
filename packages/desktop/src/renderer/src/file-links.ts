@@ -1,4 +1,6 @@
 import { decodePreviewRequestPath, isNetworkSharePath, isWindowsPath, urlPath } from '@antumi/protocol'
+import type { HostKey } from '../../shared/backend-location'
+import { previewOrigin } from '../../shared/file-preview'
 
 export { urlPath }
 
@@ -10,7 +12,8 @@ const EXTENSIONS = new Set([
   'js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'json', 'jsonc', 'md', 'mdx', 'py', 'go', 'rs', 'java', 'kt', 'kts',
   'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'rb', 'php', 'css', 'scss', 'less', 'html', 'vue', 'svelte',
   'yml', 'yaml', 'toml', 'ini', 'sh', 'bash', 'zsh', 'sql', 'xml', 'gradle', 'txt', 'lock', 'proto',
-  'graphql', 'dart', 'lua', 'ex', 'exs', 'env', 'properties', 'conf'
+  'graphql', 'dart', 'lua', 'ex', 'exs', 'env', 'properties', 'conf',
+  'docx', 'doc', 'xlsx', 'xls', 'xlsm', 'pptx', 'ppt', 'pdf', 'csv'
 ])
 
 export type FileReference = { path: string; line: number | null }
@@ -101,20 +104,18 @@ export function isMarkdownPath(path: string): boolean {
   return /\.(?:md|markdown|mdown|mkd)$/i.test(path)
 }
 
-// main's antumi-preview protocol reads the file at the URL's path.
-function schemeUrl(path: string): string {
-  return `antumi-preview://file${urlPath(path)}`
-}
-
-// Where a picture on the backend's disk is shown from: main's protocol, or the web gateway in a browser.
-export function previewUrl(path: string): string {
+// Where a picture on a host's disk is shown from: main's protocol, or the web gateway in a browser. The
+// host is the one whose reply or file names the picture, never one the text gave: a path that is not absolute must not run on into the host's name.
+export function previewUrl(host: HostKey, path: string): string {
   const encoded = urlPath(path)
-  return typeof window === 'undefined' ? schemeUrl(path) : window.antumi?.web?.fileUrl(encoded) ?? schemeUrl(path)
+  const web = typeof window === 'undefined' ? undefined : window.antumi?.web
+  return web?.fileUrl(encoded) ?? `${previewOrigin(host)}${encoded.startsWith('/') ? '' : '/'}${encoded}`
 }
 
-// Verifies the image path both before and after antumi-preview:// URL normalization and decoding.
+// Verifies the image path both before and after preview URL normalization and decoding, which main does
+// to the path alike for every host.
 export function isSafePreviewImagePath(path: string): boolean {
   if (!isImagePath(path) || isNetworkSharePath(path)) return false
-  const url = schemeUrl(path)
+  const url = `antumi-preview://file${urlPath(path)}`
   return decodePreviewRequestPath(url, false) !== null && decodePreviewRequestPath(url, true) !== null
 }

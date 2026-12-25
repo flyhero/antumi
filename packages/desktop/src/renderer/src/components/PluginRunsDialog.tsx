@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { PluginInfo, PluginRun, PluginRunLog } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { elapsedText } from '../chat-tools'
-import { perform } from '../core-store'
+import { usePerform } from '../core-store'
 import { t } from '../i18n'
 import { messageTime } from '../labels'
 import { pluginName } from '../plugin-name'
@@ -13,6 +13,7 @@ const OUTCOME = { failed: 'PluginRuns.failed', timeout: 'PluginRuns.timeout', ca
 
 // What core remembers of a plugin's calls, asked for when this opens and on refresh, never on its own.
 export function PluginRunsDialog({ plugin, onClose }: { plugin: PluginInfo; onClose: () => void }) {
+  const perform = usePerform()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -24,7 +25,7 @@ export function PluginRunsDialog({ plugin, onClose }: { plugin: PluginInfo; onCl
     const read = await perform((rpc) => rpc.call('plugins.runs', { id: plugin.id }))
     if (read) setLog(read)
     setLoading(false)
-  }, [plugin.id])
+  }, [plugin.id, perform])
   useEffect(() => { void load() }, [load])
   const refresh = loading ? t('PluginRuns.loading') : t('PluginRuns.refresh')
 

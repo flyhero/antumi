@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { PluginCall, PluginInfo, PluginManifest, PluginMessage, pluginSchemas } from './plugin'
 import { isPluginHostMethod, MAX_PLUGIN_STORAGE_VALUE, pluginHostSchemas } from './plugin-host'
-import { acceptsValue, missingSetting, PluginSettingField, pluginSettingValues } from './plugin-settings'
+import { PluginCommandArgs } from './plugin-commands'
+import { acceptsValue, changedBindings, missingSettings, PluginSettingField, pluginSettingValues } from './plugin-settings'
 import { PLUGIN_EVENT_SCOPES, PLUGIN_EVENTS } from './plugin-events'
 
 const base = { id: 'demo.plugin', version: '1.0.0', engines: { antumi: '>=0.1.0' }, entry: { runtime: 'node', main: 'main.mjs' } }
+const READS_BOTH = { engines: { antumi: '>=0.23.4-beta.4' } }
 const page = { id: 'reader', label: 'Reader', entry: 'page/index.html' }
 const parse = (contributes: Record<string, unknown>, extra: Record<string, unknown> = {}) => PluginManifest.safeParse({ ...base, contributes, ...extra })
 const field = (overrides: Record<string, unknown>) => ({ key: 'webhook', type: 'text', label: 'Webhook', required: false, ...overrides })
@@ -45,12 +47,23 @@ describe('plugin manifest declarations', () => {
   })
 
   it('takes commands as buttons with an icon, and an Antumi without a place drops it unread', () => {
-    const contributes = { commands: [{ id: 'run', title: 'Run', icon: { path: 'M4 4h12' } }], menus: { titlebar: ['run'], composer: ['run'] } }
+    const contributes = { commands: [{ id: 'run', title: 'Run', icon: { path: 'M4 4h12' } }], menus: { titlebar: ['run'], composer: ['run'], composerHeader: ['run'], composerActions: ['run'] } }
     expect(parse(contributes).data?.contributes).toMatchObject(contributes)
     expect(parse({ ...contributes, menus: { composer: ['other'] } }).success).toBe(false)
+    expect(parse({ ...contributes, menus: { composerActions: ['other'] } }).success).toBe(false)
     expect(parse({ ...contributes, commands: [{ id: 'run', title: 'Run', icon: { path: 'url(#x)' } }] }).success).toBe(false)
     // What this version does with a later place is what one before titlebar does with it.
     expect(parse({ ...contributes, menus: { task: ['run'], later: ['run'] } }).data?.contributes.menus).toEqual({ task: ['run'] })
+  })
+
+  it('takes a command that reads the draft only with the scope for it, its text outside the size of the rest', () => {
+    const commands = [{ id: 'run', title: 'Run', draft: true }]
+    expect(parse({ commands }).success).toBe(false)
+    expect(parse({ commands }, { access: { antumi: [{ scope: 'composer:draft' }] } }).data?.contributes.commands).toEqual(commands)
+    const draft = { text: '字'.repeat(4000), quotes: Array.from({ length: 10 }, () => ({ text: '字'.repeat(2000), note: '' })), agents: [{ agent: 'claude', modelProvider: 'p1' }] }
+    expect(PluginCommandArgs.safeParse({ draft }).success).toBe(true)
+    expect(PluginCommandArgs.safeParse({ draft, params: { a: 'x'.repeat(17_000) } }).success).toBe(false)
+    expect(PluginCommandArgs.safeParse({ draft: { ...draft, text: '字'.repeat(4001) } }).success).toBe(false)
   })
 
   it('refuses a menu naming a command that is not declared', () => {
@@ -82,12 +95,42 @@ describe('plugin manifest declarations', () => {
     const fields = [field({ type: 'url', required: true }), field({ key: 'on', type: 'boolean' }), field({ key: 'token', type: 'secret', required: true }), field({ key: 'mode', type: 'select', options: [{ value: 'a', label: 'A' }], default: 'a' })].map((entry) => PluginSettingField.parse(entry))
     expect(pluginSettingValues(fields, {})).toEqual({ on: false, mode: 'a' })
     expect(pluginSettingValues(fields, { webhook: 'https://x.test', on: true })).toEqual({ webhook: 'https://x.test', on: true, mode: 'a' })
-    expect(missingSetting(fields, pluginSettingValues(fields, {}), new Set())).toBe('webhook')
-    expect(missingSetting(fields, pluginSettingValues(fields, { webhook: 'https://x.test' }), new Set())).toBe('token')
-    expect(missingSetting(fields, pluginSettingValues(fields, { webhook: 'https://x.test' }), new Set(['token']))).toBeNull()
+    expect(missingSettings(fields, pluginSettingValues(fields, {}), new Set())).toEqual(['webhook', 'token'])
+    expect(missingSettings(fields, pluginSettingValues(fields, { webhook: 'https://x.test' }), new Set())).toEqual(['token'])
+    expect(missingSettings(fields, pluginSettingValues(fields, { webhook: 'https://x.test' }), new Set(['token']))).toEqual([])
     const [url, , , select] = fields
     expect(acceptsValue(url!, 'javascript:alert(1)')).toBe(false)
     expect(acceptsValue(select!, 'b')).toBe(false)
+  })
+
+  it('lets a setting bind the secrets, and tells when one of those changes', () => {
+    const bound = { settings: [field({ key: 'server', type: 'url', bindsCredential: true, default: 'https://a.test' }), field({ key: 'token', type: 'secret' })] }
+    const fields = parse({ ...bound, commands: [{ id: 'run', title: 'Run' }] }, READS_BOTH).data!.contributes.settings!
+    expect(fields[0]).toMatchObject({ bindsCredential: true })
+    expect(PluginSettingField.safeParse(field({ type: 'secret', bindsCredential: true })).error?.issues[0]?.message).toContain('webhook is a secret')
+    expect(changedBindings(fields, { server: 'https://a.test' }, { server: 'https://b.test' })).toEqual(['server'])
+    expect(changedBindings(fields, {}, { server: '' })).toEqual([])
+    expect(changedBindings([PluginSettingField.parse(field({}))], { webhook: 'a' }, { webhook: 'b' })).toEqual([])
+  })
+
+  it('requires a setting only while the one it names is empty', () => {
+    const settings = [field({ key: 'server', type: 'url' }), field({ key: 'token', type: 'secret', required: true, requiredUnless: 'server' }), field({ key: 'loud', type: 'boolean' })]
+    const run = { commands: [{ id: 'run', title: 'Run' }] }
+    const fields = parse({ settings, ...run }, READS_BOTH).data!.contributes.settings!
+    expect(missingSettings(fields, {}, new Set())).toEqual(['token'])
+    expect(missingSettings(fields, { server: '' }, new Set())).toEqual(['token'])
+    expect(missingSettings(fields, { server: 'https://x.test' }, new Set())).toEqual([])
+    expect(missingSettings(fields, {}, new Set(['token']))).toEqual([])
+    // Each unless the other: either will do, a secret counted by whether it is set.
+    const either = parse({ settings: [field({ key: 'user', required: true, requiredUnless: 'token' }), field({ key: 'token', type: 'secret', required: true, requiredUnless: 'user' })], ...run }, READS_BOTH).data!.contributes.settings!
+    expect(missingSettings(either, {}, new Set())).toEqual(['user', 'token'])
+    expect(missingSettings(either, {}, new Set(['token']))).toEqual([])
+    const refusal = (change: Record<string, unknown>) => parse({ settings: [settings[0], { ...settings[1], ...change }, settings[2]], ...run }, READS_BOTH).error?.issues[0]?.message
+    expect(refusal({ requiredUnless: 'host' })).toContain('names host in requiredUnless, which is not a setting')
+    expect(refusal({ requiredUnless: 'token' })).toContain('token names itself')
+    expect(refusal({ requiredUnless: 'loud' })).toContain('names loud in requiredUnless, a boolean')
+    expect(refusal({ required: false })).toContain('needs required: true')
+    expect(refusal({ type: 'boolean' })).toContain('a type other than boolean')
   })
 
   it('shows a client the declarations and leaves older info unchanged', () => {

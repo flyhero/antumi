@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { ErrorToast, ERROR_TOAST_DURATION_MS, scheduleErrorToastDismiss } from './components/ErrorToast'
+import { renderToStaticMarkup } from './test-host'
 
 afterEach(() => {
   vi.useRealTimers()

@@ -1,0 +1,8 @@
+.later-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.squads-tabs:has(> .later-tools) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.squads-tabs > .later-tools { margin: 0; }
+.later-host-heading { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; font-size: 12px; font-weight: 500; }
+.worktree-list + .later-host-heading { margin-block-start: 16px; }
+.later-host-heading .host-mark-name { max-width: none; }
+.later-permission { display: block; }
+.later-permission > .host-mark, .routines-notice > .host-mark, .schedule-meta > .host-mark { margin-inline-end: 6px; }

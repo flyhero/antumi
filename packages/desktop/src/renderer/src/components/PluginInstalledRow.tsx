@@ -1,6 +1,8 @@
 import { useId, useRef, useState } from 'react'
-import type { PetMetadata, PluginContribution, PluginInfo } from '@antumi/protocol'
-import { setSettingsOpen as openSettings, useCore, usePluginPagesSupported, type perform } from '../core-store'
+import type { PetMetadata, PluginContribution, PluginInfo, RpcConnection } from '@antumi/protocol'
+import { useHostKey } from '../host-scope'
+import { useCore, usePluginPagesSupported } from '../core-store'
+import { setSettingsOpen as openSettings } from '../window-store'
 import { contentText, t, translation } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
@@ -10,10 +12,10 @@ import { PLUGIN_QUOTAS_FEATURE } from '../plugin-quotas'
 import { usePluginLooks } from '../plugin-looks'
 import type { PluginPalette } from '../plugin-palettes'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
-import { pluginDescription, pluginName } from '../plugin-name'
+import { pluginDescription, otherPluginName, pluginName } from '../plugin-name'
 import { hasPluginSettings, pluginSettingsParts } from '../plugin-settings-form'
 import { hasPluginButtons } from '../plugin-buttons'
-import { setPreference, usePreferences } from '../preferences'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { settingsSectionOf } from '../source-settings-route'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
@@ -36,7 +38,8 @@ function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[], look
   }
 }
 
-type Run = (action: Parameters<typeof perform>[0], message: string, at?: { pluginId: string }) => Promise<void>
+// message: what to say once it went through, which may depend on what came of it.
+type Run = <T>(action: (rpc: RpcConnection) => Promise<T>, message: string | ((result: T) => string), at?: { pluginId: string }) => Promise<void>
 
 // One installed plugin: name, who it is from, what it is, its marks and access on the left; the
 // menu of what can be done to it and the enable switch on the right. A problem or a flagged
@@ -54,6 +57,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   updatable: boolean
   run: Run
 }) {
+  const host = useHostKey()
   const ids = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<MenuPoint | null>(null)
@@ -70,18 +74,21 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   if (settingsOpen && !hasPluginSettings(settingsParts)) setSettingsOpen(false)
   const eventsOn = useCore((state) => state.rpc?.features.includes('plugin-events') ?? false)
   const looks = usePluginLooks((state) => state)
-  const buttonsHidden = usePreferences((state) => state.hiddenPluginButtons.includes(plugin.id))
+  const buttonsHidden = useHostPreferences((state) => state.hiddenPluginButtons.includes(plugin.id))
   // Its sources core lists (none while it is off), each opening its row under 任务来源.
   const sources = useCore((state) => state.sources)?.filter((source) => plugin.sources.some((own) => own.id === source.provider)) ?? []
   const asksAboutData = plugin.hasData === true
   const promptContextOn = useCore((state) => state.rpc?.features.includes('plugin-prompt-context') ?? false)
+  const memoryOn = useCore((state) => state.rpc?.features.includes('plugin-memory') ?? false)
+  const otherMemory = useCore((state) => plugin.memoryTurnsOff ? state.plugins?.find((each) => each.id === plugin.memoryTurnsOff) : undefined)
   const beforeToolOn = useCore((state) => state.rpc?.features.includes('plugin-before-tool') ?? false)
   const mentionsOn = useCore((state) => state.rpc?.features.includes('plugin-mentions') ?? false)
   const quotasOn = useCore((state) => state.rpc?.features.includes(PLUGIN_QUOTAS_FEATURE) ?? false)
   const checkinsOn = useCore((state) => state.rpc?.features.includes(PLUGIN_CHECKINS_FEATURE) ?? false)
-  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, beforeTool: beforeToolOn, mentions: mentionsOn, quotas: quotasOn, checkins: checkinsOn })
+  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, memory: memoryOn, beforeTool: beforeToolOn, mentions: mentionsOn, quotas: quotasOn, checkins: checkinsOn })
   const at = { pluginId: plugin.id }
   const name = pluginName(plugin)
+  const otherMemoryName = otherMemory ? otherPluginName(otherMemory, plugin) : plugin.memoryTurnsOff ?? ''
   const description = pluginDescription(plugin)
   const origin = pluginOrigin(plugin)
   const scan = marketOn ? installedStatus(plugin) : null
@@ -95,6 +102,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   const marks = <>
     {scan && <span className="plugin-tag" data-scanned={scan.kind === 'scanned' ? '' : undefined}>{statusText(scan)}</span>}
     {plugin.code !== undefined && <span className="plugin-tag">{plugin.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode')}</span>}
+    {memoryOn && plugin.memory && plugin.enabled && !plugin.problem && !plugin.memoryPaused && !plugin.settingsMissing && <span className="plugin-tag">{t('PluginMemory.mark')}</span>}
     {plugin.enabled && plugin.problem && <span className="plugin-tag" data-warn>{t('PluginSettings.failedToStart')}</span>}
     {flag && <span className="plugin-tag" data-warn>{t('PluginMarket.flaggedMark')}</span>}
     {update && <span className="plugin-tag" data-update>{t('PluginSettings.updateMark', { version: update.latestVersion ?? '' })}</span>}
@@ -131,6 +139,11 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           <span className="update-error">{t('PluginPromptContext.paused', { error: plugin.promptContextPaused.error })}</span>
           <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumePromptContext', { id: plugin.id }), t('PluginPromptContext.resumed'), at)}>{t('PluginEvents.resume')}</button>
         </div>}
+        {memoryOn && plugin.memoryPaused && <div className="plugin-paused" role="status">
+          <span className="update-error">{t('PluginMemory.paused', { error: plugin.memoryPaused.error })}</span>
+          <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumeMemory', { id: plugin.id }), t('PluginMemory.resumed'), at)}>{t('PluginEvents.resume')}</button>
+        </div>}
+        {memoryOn && plugin.memoryTurnsOff && <p className="plugin-note">{t('PluginMemory.turnsOff', { name: otherMemoryName })}</p>}
         {beforeToolOn && plugin.beforeToolPaused && <div className="plugin-paused" role="status">
           <span className="update-error">{t('PluginBeforeTool.paused', { error: plugin.beforeToolPaused.error })}</span>
           <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumeBeforeTool', { id: plugin.id }), t('PluginBeforeTool.resumed'), at)}>{t('PluginEvents.resume')}</button>
@@ -169,14 +182,14 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           </MenuSubmenu>}
           {hasPluginButtons(plugin) && <MenuItem label={buttonsHidden ? t('PluginButtons.show') : t('PluginButtons.hide')} onSelect={() => {
             closeMenu()
-            const others = usePreferences.getState().hiddenPluginButtons.filter((id) => id !== plugin.id)
-            setPreference('hiddenPluginButtons', buttonsHidden ? others : [...others, plugin.id])
+            const others = useHostPreferences.of(host).getState().hiddenPluginButtons.filter((id) => id !== plugin.id)
+            setHostPreference(host, 'hiddenPluginButtons', buttonsHidden ? others : [...others, plugin.id])
           }} />}
           {runsServed && plugin.code !== false && <MenuItem label={t('PluginRuns.menu')} onSelect={() => { closeMenu(); setRunsOpen(true) }} />}
           {repository && <MenuItem label={t('PluginSettings.openRepository')} onSelect={() => { closeMenu(); window.open(`https://github.com/${repository}`, '_blank', 'noreferrer') }} />}
           <MenuItem danger label={plugin.dev ? t('PluginDev.remove') : t('PluginSettings.uninstall')} onSelect={() => { closeMenu(); setData(null); setRemoving(true) }} />
         </ContextMenu>}
-        <Toggle labelId={`${ids}-name`} checked={plugin.ownEnabled ?? plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
+        <Toggle labelId={`${ids}-name`} checked={plugin.ownEnabled ?? plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), ({ turnedOff }) => turnedOff ? t('PluginMemory.switched', { name: otherMemoryName || turnedOff }) : enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
       </div>
     </div>
     {settingsOpen && <PluginSettingsDialog plugin={plugin} parts={settingsParts} onClose={() => setSettingsOpen(false)} />}

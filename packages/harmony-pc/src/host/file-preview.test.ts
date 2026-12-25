@@ -4,11 +4,15 @@ import { filePreviewPath, isPreviewUrl, previewHeaders, previewMimeType } from '
 
 describe('filePreviewPath', () => {
   it('names the file the renderer asked for', () => {
-    expect(filePreviewPath('antumi-preview://file/Users/me/My%20Shots/%231.png')).toBe('/Users/me/My Shots/#1.png')
+    expect(filePreviewPath('antumi-preview://local/Users/me/My%20Shots/%231.png')).toBe('/Users/me/My Shots/#1.png')
+  })
+
+  it('names a file of the server the app is on', () => {
+    expect(filePreviewPath('antumi-preview://ssh.x64657640626f78/home/me/a.png?v=1')).toBe('/home/me/a.png')
   })
 
   it('drops the cache-busting query the renderer appends', () => {
-    expect(filePreviewPath('antumi-preview://file/home/me/shot.png?v=1712')).toBe('/home/me/shot.png')
+    expect(filePreviewPath('antumi-preview://local/home/me/shot.png?v=1712')).toBe('/home/me/shot.png')
   })
 
   it('refuses another scheme or another host', () => {
@@ -17,13 +21,16 @@ describe('filePreviewPath', () => {
   })
 
   it('refuses a name that is not an absolute path', () => {
-    expect(filePreviewPath('antumi-preview://file')).toBeNull()
+    expect(filePreviewPath('antumi-preview://local')).toBeNull()
   })
 })
 
 describe('isPreviewUrl', () => {
-  it('matches only the preview scheme and file host', () => {
-    expect(isPreviewUrl('antumi-preview://file/home/me/a.png')).toBe(true)
+  it('matches only the preview scheme and a host the renderer names', () => {
+    expect(isPreviewUrl('antumi-preview://local/home/me/a.png')).toBe(true)
+    expect(isPreviewUrl('antumi-preview://ssh.x64657640626f78/home/me/a.png')).toBe(true)
+    expect(isPreviewUrl('antumi-preview://file/home/me/a.png')).toBe(false)
+    expect(isPreviewUrl('antumi-preview://localhost/home/me/a.png')).toBe(false)
     expect(isPreviewUrl('antumi-preview://elsewhere/home/me/a.png')).toBe(false)
     expect(isPreviewUrl('http://127.0.0.1:1234/')).toBe(false)
   })

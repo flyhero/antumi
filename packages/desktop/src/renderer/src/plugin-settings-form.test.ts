@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { PluginInfo, type PluginSettingsState } from '@antumi/protocol'
 import { setLocale } from './i18n'
-import { errorField, hasPluginSettings, initialForm, localizedField, pluginSettingsParts, settingsChange, settingsDirty, settingsErrors } from './plugin-settings-form'
+import { errorField, hasPluginSettings, initialForm, localizedField, pluginSettingsParts, rebindingFields, requiredFields, settingsChange, settingsDirty, settingsErrors } from './plugin-settings-form'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -50,6 +50,33 @@ describe('plugin settings form', () => {
     expect(Object.keys(settingsErrors(state, form)).sort()).toEqual(['endpoint', 'name', 'token'])
     form.secrets.token = { edit: 'replace', value: 'v' }
     expect(settingsErrors(state, form).token).toBeUndefined()
+  })
+
+  it('asks for a secret again once the field it is bound to differs from what is saved', () => {
+    const bound: PluginSettingsState = { ...state, fields: state.fields.map((field) => (field.key === 'endpoint' ? { ...field, bindsCredential: true } : field)) }
+    const form = initialForm(bound)
+    form.values.name = 'y'
+    expect(rebindingFields(bound, form)).toEqual([])
+    form.values.endpoint = 'https://new.test'
+    expect(rebindingFields(bound, form).map((field) => field.key)).toEqual(['endpoint'])
+    expect(settingsErrors(bound, form)).toHaveProperty('token')
+    form.secrets.token = { edit: 'replace', value: 'new' }
+    expect(settingsErrors(bound, form)).toEqual({})
+    expect(settingsChange(bound, form)).toEqual({ name: 'y', endpoint: 'https://new.test', token: 'new' })
+    // Put back as it was: the saved one is still good.
+    form.values.endpoint = ''
+    form.secrets.token = { edit: 'keep', value: '' }
+    expect(settingsErrors(bound, form)).toEqual({})
+  })
+
+  it('requires a field only while the one it names is empty, as the form stands', () => {
+    const either: PluginSettingsState = { ...state, secrets: { token: false }, fields: state.fields.map((field) => (field.key === 'token' ? { ...field, requiredUnless: 'endpoint' } : field)) }
+    const form = initialForm(either)
+    expect([...requiredFields(either, form)]).toEqual(['name', 'token'])
+    expect(Object.keys(settingsErrors(either, form))).toEqual(['token'])
+    form.values.endpoint = 'https://x.test'
+    expect([...requiredFields(either, form)]).toEqual(['name'])
+    expect(settingsErrors(either, form)).toEqual({})
   })
 
   it('puts a refusal core words by label at its field', () => {

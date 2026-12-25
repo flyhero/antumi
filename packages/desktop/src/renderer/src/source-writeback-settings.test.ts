@@ -1,19 +1,21 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EMPTY_WRITEBACK, createRpcClient, type RpcConnection, type WritebackRuleHints } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { SourceWritebackSettings } from './components/SourceWritebackSettings'
+import { testCore, renderToStaticMarkup } from './test-host'
 
 vi.mock('./core-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./core-store')>()
-  return { ...actual, useCore: Object.assign((selector: (state: import('./core-store').CoreState) => unknown) => selector(actual.useCore.getState()), actual.useCore) }
+  const { coreOf } = await import('./hosts')
+  return { ...actual, useCore: (selector: (state: import('./core-store').CoreState) => unknown) => selector(coreOf('local').getState()) }
 })
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['source-writeback-per-type'], close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
 })
 
 it('lists configured and unconfigured types without a common rule editor', () => {
@@ -53,7 +55,7 @@ it('offers asking on the issue, with who else may answer, only on a core and sou
   }))
   expect(settings(true)).not.toContain('缺信息时在事项上提问')
   const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['source-writeback-per-type', 'source-tracker-questions'], close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc })
+  testCore.setState({ rpc })
   const html = settings(true)
   expect(html).toContain('高级选项<span class="source-writeback-extra-note">在事项上提问</span>')
   expect(html).toMatch(/<input type="checkbox" checked=""\/>缺信息时在事项上提问/)

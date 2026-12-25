@@ -1,4 +1,4 @@
-import { MAX_ENHANCE_REQUIREMENTS, ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
+import { MAX_ENHANCE_REQUIREMENTS, ConversationSort, TranslateLanguage } from '@antumi/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
@@ -11,48 +11,43 @@ import { DanmakuPreferences } from './danmaku-preferences'
 import { VoicePreferences } from './voice/voice-preferences'
 import { COLLAPSED_NAVIGATION_WIDTH, DEFAULT_CONVERSATION_LIST_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
 import { SetupProgress } from './setup-progress'
+import { HOST_PREFERENCES_ITEM, savedOfEachHost } from './host-storage'
 import { ShortcutSettings } from '../../shared/keyboard-shortcuts'
 import { LanguagePreference } from '../../shared/ui-languages'
 
-export const MAX_PROJECT_NAME = 100
 export const MIN_FILE_TREE_WIDTH = 120
 export const MAX_FILE_TREE_WIDTH = 600
 export const DEFAULT_FILE_TREE_WIDTH = 220
-export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status', 'month'] as const
+export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status', 'month', 'host'] as const
 export const CONVERSATION_SORTS = ['recent', 'created', 'title', 'manual'] as const
 export const CONVERSATION_DENSITIES = ['comfortable', 'compact'] as const
 // auto: the project's own icon, else its letters; folder: the folder in its colour, as before letters.
 export const PROJECT_ICON_STYLES = ['auto', 'letters', 'folder'] as const
 export const CONVERSATION_KINDS = ['all', 'conversations', 'discussions', 'tasks'] as const
+// The permission modes a plan can be carried out in, in the order the menu offers them.
+export const PLAN_RUN_MODES = ['auto', 'acceptEdits', 'ask', 'bypass'] as const
+const PlanRunMode = z.enum(PLAN_RUN_MODES)
 export const TASK_SORTS = ['recent', 'created', 'title'] as const
 
 const IslandPreference = z.enum(['off', 'requests', 'always'])
 let defaultIsland: z.infer<typeof IslandPreference> = 'requests'
 
-// This window's UI preferences. They shape how the desktop looks and behaves,
-// not what a task is, so they stay on this client instead of going to core.
-export const ProjectMark = z.object({ name: z.string(), text: z.string().min(1).max(8) })
-export type ProjectMark = z.infer<typeof ProjectMark>
-
-const Preferences = z.object({
+// This computer's UI preferences, the same whichever host is shown. They shape how the desktop looks
+// and behaves, not what a task is, so they stay on this client instead of going to core. What names
+// something of one host (a path, an id, a provider) is in host-preferences.ts instead; the test of
+// saved values asks of each new field which it is.
+export const Preferences = z.object({
   releaseNotesVersion: z.string().nullable().catch(null),
-  ignoredAgentUpdates: z.record(z.string(), z.partialRecord(AgentKind, z.string().min(1))).catch({}),
   panelShortcuts: ShortcutSettings.catch({ version: 1 }),
   language: LanguagePreference.catch('system'),
   theme: z.enum(['system', 'light', 'dark']).catch('system'),
   // The set of colours the interface is drawn in; each has a light and a dark side.
   palette: z.enum(PALETTES).catch('terracotta'),
   // A palette a plugin ships (plugin:<plugin id>:<palette id>), worn instead of `palette` while its
-  // plugin is on. Null, and in storage from before plugins shipped any, the palette above shows.
+  // plugin is on: one look for the window, whichever host the plugin is on. Null, and in storage
+  // from before plugins shipped any, the palette above shows.
   pluginPalette: z.string().regex(PLUGIN_PALETTE_SELECTION).nullable().catch(null),
-  // Plugins whose title bar and composer buttons the user put away, by id.
-  hiddenPluginButtons: z.array(z.string()).catch([]),
-  projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
-  // The letters each project was given when it first showed up, by projectColorKey.
-  projectMarks: z.record(z.string(), ProjectMark).catch({}),
   projectIconStyle: z.enum(PROJECT_ICON_STYLES).catch('auto'),
-  // Names the user gave projects, by projectColorKey, in place of their folder's.
-  projectNames: z.record(z.string(), z.string().max(MAX_PROJECT_NAME)).catch({}),
   markdownTheme: MarkdownThemeSelection.catch('default'),
   markdownThemePacks: MarkdownThemeLibrary,
   backdropMode: z.enum(BACKDROP_MODES).catch('none'),
@@ -107,17 +102,10 @@ const Preferences = z.object({
   // Off, a finished turn's work stays in view rather than behind how long it worked.
   foldTurns: z.boolean().catch(true),
   showUsage: z.boolean().catch(true),
-  // Hidden only from the status bar; quota tracking and agent availability stay unchanged.
-  hiddenUsageAgents: z.array(AgentKind).catch([]),
-  // Model providers (by id) whose plan usage stays off the status bar.
-  hiddenUsageProviders: z.array(z.string()).catch([]),
-  // Quotas plugins read (plugin id/quota id) that stay off the status bar.
-  hiddenUsagePluginQuotas: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
   pauseBackgroundAnimations: z.boolean().catch(true),
   // Ask before switching a runtime location; the dialog's「不再提醒」turns this off.
-  backendSwitchConfirm: z.boolean().catch(true),
   // Where an agent held up on the user shows outside the window: on a card at the top of the
   // screen when its request comes while they are in another app; on macOS always, as an island at
   // the notch that also shows the agents at work (components/RequestPopup.tsx); or nowhere.
@@ -126,31 +114,6 @@ const Preferences = z.object({
   // On, the usage card says how to spend each agent's quota against its clock, pickers mark the
   // agent best used now, and notifications tell of quota about to go unused or running out early.
   quotaAdvice: z.boolean().catch(true),
-  // The permission mode a plan is carried out in, as last picked; where the stage lacks it, auto,
-  // then accepting edits.
-  planRunMode: z.enum(['auto', 'acceptEdits', 'ask', 'bypass']).catch('auto'),
-  // The development permissions each team last started or ran in, by team.
-  squadModes: z.record(z.string(), ChatPermissionMode).catch({}),
-  // The mode each agent looks into an issue in, as last picked; until then, the one it only reads in.
-  investigationModes: z.partialRecord(AgentKind, ChatPermissionMode).catch({}),
-  // What each agent last started with on the new conversation page, on its own account or a provider.
-  defaultProviders: z.partialRecord(AgentKind, ModelProviderId.nullable()).catch({}),
-  draftChoices: z.partialRecord(AgentKind, z.object({
-    mode: ChatPermissionMode.optional().catch(undefined),
-    model: z.string().max(200).optional().catch(undefined),
-    effort: z.string().max(50).optional().catch(undefined)
-  })).catch({}),
-  providerDraftChoices: z.record(z.string(), z.object({
-    mode: ChatPermissionMode.optional().catch(undefined),
-    model: z.string().max(200).optional().catch(undefined),
-    effort: z.string().max(50).optional().catch(undefined)
-  })).catch({}),
-  // Agents the user turned off: found here, but not offered for new tasks and conversations.
-  // Every agent found is on until turned off.
-  disabledAgents: z.array(AgentKind).catch([]),
-  // The order the user dragged the agents into in settings; wherever agents are listed, they
-  // follow it, and those not listed here keep Antumi's own order after them.
-  agentOrder: z.array(AgentKind).catch([]),
   // On, the browser panel appears with the agent's first tab; off, the page's card in the chat
   // offers to open it and the browser works in the background.
   openBrowserOnTab: z.boolean().catch(false),
@@ -161,6 +124,7 @@ const Preferences = z.object({
   // Set once Antumi has decided whether to show the guide at first launch, so it never comes up
   // unasked again.
   guideSeen: z.boolean().catch(false),
+  // The first-launch check, gone through once a computer: a host connected later does not bring it back.
   setup: SetupProgress,
   // Set once the feature tour has shown a step, so it starts by itself no more.
   featureTourSeen: z.boolean().catch(false),
@@ -175,6 +139,7 @@ const Preferences = z.object({
   fileTreeWidth: z.number().int().min(MIN_FILE_TREE_WIDTH).max(MAX_FILE_TREE_WIDTH).catch(DEFAULT_FILE_TREE_WIDTH),
   // The app the file panel's open button uses, by its id; empty until one is picked.
   openWithApp: z.string().max(100).catch(''),
+  // This computer's though they are ids: a pair is the window's layout, and its two may be on two hosts.
   // The two conversations side by side, left then right; empty, one conversation at a time. The
   // last pair is the one put away last, which ⌘\ brings back as it was; the ratio is the right
   // column's share.
@@ -186,8 +151,6 @@ const Preferences = z.object({
   // Creation order preserves the task list's original behavior.
   taskSort: z.enum(TASK_SORTS).catch('created'),
   taskBoardView: z.enum(['board', 'list', 'table', 'swimlanes']).catch('board'),
-  // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
-  gitLastProject: z.string().catch(''),
   gitBranchWidth: z.number().min(160).max(480).catch(240),
   gitDetailWidth: z.number().min(240).max(640).catch(320),
   gitGroupByDirectory: z.boolean().catch(true),
@@ -197,42 +160,35 @@ const Preferences = z.object({
   diffLayout: z.enum(['auto', 'unified', 'split']).catch('auto'),
   gitShowRecent: z.boolean().catch(true),
   gitShowTags: z.boolean().catch(true),
-  gitFoldedGroups: z.record(z.string(), z.array(z.string())).catch({}),
+  // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitPushRejectedUpdate: z.enum(['ask', 'merge', 'rebase']).catch('ask'),
   conversationGroup: z.enum(CONVERSATION_GROUPS).catch('project'),
-  // Saved agents kept atop the conversation list, in its 智能体 section, in the order pinned.
-  pinnedAgentIds: z.array(z.string().uuid()).catch([]),
-  // Pinned agents whose conversations are folded under their row there; the rest show theirs.
-  foldedPinnedAgents: z.array(z.string()).catch([]),
-  // Conversation groups folded in the sidebar, by grouping and group ("project:group:antumi").
-  foldedConversationGroups: z.array(z.string()).catch([]),
-  // Families in the list (a row with what was delegated, forked or drafted from it) opened by the
-  // user, by their root row's id; the rest stay folded.
-  expandedConversationFamilies: z.array(z.string()).catch([]),
   conversationSort: z.enum(CONVERSATION_SORTS).catch('recent'),
-  conversationSidebarOrder: z.object({
-    projects: z.array(z.string()).catch([]),
-    rows: z.record(z.string(), z.array(z.string())).catch({}),
-    children: z.record(z.string(), z.array(z.string())).catch({}),
-  }).catch({ projects: [], rows: {}, children: {} }),
   // Compact, a conversation's row is its title alone; the rest is in the details its row shows on hover.
   conversationDensity: z.enum(CONVERSATION_DENSITIES).catch('comfortable'),
   // Which the conversation list shows: conversations, group chats and started tasks, or one kind of them.
   conversationKinds: z.enum(CONVERSATION_KINDS).catch('all'),
+  // The computers each list leaves out, by key: the conversations, the task board, and the routines and
+  // schedules (host-filter.ts).
+  conversationHiddenHosts: z.array(z.string()).catch([]),
+  boardHiddenHosts: z.array(z.string()).catch([]),
+  laterHiddenHosts: z.array(z.string()).catch([]),
+  // On, routines and schedules are listed under the computer each is on.
+  laterByHost: z.boolean().catch(false),
   // Off, archived conversations and group chats stay out of the sidebar, found only by a search.
   showArchivedConversations: z.boolean().catch(false),
   // Follow the list's sort until a separate order is chosen for the archive.
   archivedConversationSort: ConversationSort.nullable().catch(null),
   archivedConversationsOpen: z.boolean().catch(true),
+  // The permission mode a plan is carried out in, as last picked, on whichever host; where the plan's
+  // agent there lacks it, auto, then accepting edits (ChatPlan).
+  planRunMode: PlanRunMode.catch('auto'),
   // On, a group chat's first round shows its independent answers side by side, for comparing them.
   discussionSideBySide: z.boolean().catch(false),
   // What an agent's reply in another language is translated into, and whether that happens as it
   // comes into view rather than when asked.
   translateTo: TranslateLanguage.catch('zh-CN'),
   autoTranslate: z.boolean().catch(false),
-  // The model each agent does small jobs with (helpers, translation, commit messages), where
-  // the user picked one; otherwise its cheapest.
-  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
   // The composer's enhance button, and how the user wants messages rewritten.
   promptEnhance: z.boolean().catch(true),
   promptEnhanceRequirements: z.string().max(MAX_ENHANCE_REQUIREMENTS).catch(''),
@@ -241,7 +197,8 @@ const Preferences = z.object({
 })
 export type Preferences = z.infer<typeof Preferences>
 
-const STORAGE_KEY = 'antumi.preferences'
+// Up to 0.23.4-beta.3 the fields of host-preferences.ts were in here too, and are left as they were then.
+export const PREFERENCES_KEY = 'antumi.preferences'
 let islandChosen = false
 
 export function migratePreferencesRecord(saved: unknown): unknown {
@@ -290,11 +247,21 @@ export function parsePreferences(saved: unknown): Preferences {
   return parsed.success ? parsed.data : Preferences.parse({})
 }
 
+// Unreadable, it is empty: what this window holds replaces it.
+function storedRecord(): object {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? '{}')
+    return typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? stored : {}
+  } catch {
+    return {}
+  }
+}
+
 // Each field falls back on its own, so one bad or outdated value never resets the rest.
 function load(): Preferences {
   let saved: unknown = {}
   try {
-    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+    saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? '{}')
   } catch {
     // Unreadable storage: start from defaults.
   }
@@ -304,7 +271,7 @@ function load(): Preferences {
   // over would run again on old fields and undo a later change.
   if (saved !== original) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved))
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify(saved))
     } catch {
       // Storage full or blocked: carried over again next time.
     }
@@ -316,7 +283,28 @@ function load(): Preferences {
 // What each preference is before the user changes it, for a setting's 恢复默认.
 export const DEFAULT_PREFERENCES: Preferences = Preferences.parse({})
 
-export const usePreferences = create<Preferences>()(() => load())
+// For a while each host kept its own planRunMode. Taken once, from the host that had what was saved
+// before there were several, else the first that has one, and removed there: that says it was taken.
+function takePlanRunMode(): Partial<Preferences> {
+  const held = savedOfEachHost(HOST_PREFERENCES_ITEM).filter(({ value }) => 'planRunMode' in value)
+  const taken = held.flatMap(({ value }) => {
+    const mode = PlanRunMode.safeParse(Reflect.get(value, 'planRunMode'))
+    return mode.success ? [{ planRunMode: mode.data }] : []
+  })[0] ?? {}
+  if (held.length === 0) return taken
+  try {
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...storedRecord(), ...taken }))
+    for (const { key, value } of held) localStorage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'planRunMode'))))
+  } catch {
+    // Storage full or blocked: taken again next time.
+  }
+  return taken
+}
+
+export const usePreferences = create<Preferences>()(() => {
+  const taken = takePlanRunMode()
+  return { ...load(), ...taken }
+})
 
 let syncingFromStorage = false
 
@@ -331,7 +319,7 @@ export function followPreferences(): void {
     if (!islandChosen) usePreferences.setState({ island: mode })
   }).catch(() => {})
   window.addEventListener('storage', (event) => {
-    if (event.key !== STORAGE_KEY) return
+    if (event.key !== PREFERENCES_KEY) return
     syncingFromStorage = true
     try {
       usePreferences.setState(load())
@@ -348,14 +336,7 @@ usePreferences.subscribe((preferences, previous) => {
   const changed = Object.fromEntries(Object.entries(preferences).filter(([key, value]) => value !== Reflect.get(previous, key)))
   if (Object.keys(changed).length === 0) return
   try {
-    let stored: unknown = {}
-    try {
-      stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
-    } catch {
-      // Unreadable: what this window holds replaces it.
-    }
-    const base = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? stored : {}
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...base, ...changed }))
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...storedRecord(), ...changed }))
   } catch {
     // Storage full or blocked: the change still applies for this session.
   }

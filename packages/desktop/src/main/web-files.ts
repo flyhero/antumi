@@ -1,7 +1,8 @@
 import { access } from 'node:fs/promises'
 import path from 'node:path'
-import type { BackendAccess } from '../shared/backend-location'
-import type { BackendFilePut, BackendFiles } from './linux-backend/backend-elsewhere'
+import type { HostKey } from '../shared/backend-location'
+import type { BackendSessions } from './backend-sessions'
+import type { BackendFilePut } from './linux-backend/backend-elsewhere'
 
 // This app's own interface files: what its window shows, and what a backend on another machine, which
 // has none of its own, is given to serve to browsers (docs/WEB.md, 版本).
@@ -11,18 +12,12 @@ export function rendererFolder(app: { packaged: boolean; resources: string; main
   return app.packaged ? path.join(app.resources, 'renderer') : path.join(app.main, '..', 'renderer')
 }
 
-type Backend = {
-  access(): BackendAccess
-  files(): Pick<BackendFiles, 'put'> | null
-  toBackendPath(local: string): string | null
-}
-
-// Where the backend finds them, once put there; null for a backend on this machine, which has its own.
-export async function putWebFiles(backend: Backend, folder: string): Promise<BackendFilePut | null> {
-  if (backend.access().where === null) return null
+// Where a host's backend finds them, once put there; null for one on this machine, which has its own.
+export async function putWebFiles(sessions: Pick<BackendSessions, 'access' | 'files' | 'toBackendPath'>, host: HostKey, folder: string): Promise<BackendFilePut | null> {
+  if (!sessions.access(host)?.where) return null
   if (!await access(path.join(folder, 'web-build.json')).then(() => true, () => false)) return { kind: 'failed', detail: `${folder}: no web-build.json` }
-  const files = backend.files()
+  const files = sessions.files(host)
   if (files) return files.put(folder, 'web-files')
-  const named = backend.toBackendPath(folder)
+  const named = sessions.toBackendPath(host, folder)
   return named ? { kind: 'ok', path: named } : { kind: 'failed', detail: folder }
 }

@@ -4,6 +4,7 @@ import { runsAtOnce } from '../code-commands'
 import { runInTerminal, type RunScope } from '../code-run'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { ChevronDownIcon, PlayIcon } from './icons'
+import { useHostKey } from '../core-store'
 
 // Where the chat around a reply runs its commands; none outside a conversation's chat (a plan,
 // a subagent's result), and none for a reply still being written.
@@ -13,6 +14,7 @@ export const ChatRunnable = createContext(false)
 // Beside a shell block's copy button: run it in the conversation's terminal tab. A single line runs
 // at once and its menu offers pasting instead; several lines are only ever pasted, for the user's Enter.
 export function ChatCodeRun({ command }: { command: string }) {
+  const host = useHostKey()
   const scope = useContext(ChatRunScope)
   const runnable = useContext(ChatRunnable)
   const more = useRef<HTMLButtonElement>(null)
@@ -27,7 +29,7 @@ export function ChatCodeRun({ command }: { command: string }) {
         className="chat-code-run-button"
         data-tooltip={single ? t('ChatCodeRun.runInThisConversationSTerminal') : t('ChatCodeRun.pasteIntoThisConversationSTerminalThenPress')}
         data-tooltip-side="top-end"
-        onClick={() => void runInTerminal(scope, command)}
+        onClick={() => void runInTerminal(host, scope, command)}
       >
         <PlayIcon />{single ? t('ChatCodeRun.run') : t('ChatCodeRun.pasteIntoTerminal')}
       </button>
@@ -49,7 +51,7 @@ export function ChatCodeRun({ command }: { command: string }) {
       )}
       {at && (
         <ContextMenu at={at} align="end" trigger={more.current} label={t('ChatCodeRun.runOptions')} onClose={close}>
-          <MenuItem label={t('ChatCodeRun.pasteIntoTerminal')} hint={t('ChatCodeRun.pasteOnlyPressEnterAfterReviewing')} onSelect={() => { close(); void runInTerminal(scope, command, false) }} />
+          <MenuItem label={t('ChatCodeRun.pasteIntoTerminal')} hint={t('ChatCodeRun.pasteOnlyPressEnterAfterReviewing')} onSelect={() => { close(); void runInTerminal(host, scope, command, false) }} />
         </ContextMenu>
       )}
     </span>

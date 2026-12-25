@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { VoiceInputHandle } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -35,6 +35,7 @@ function stubVoice(patch: Partial<VoiceInputHandle> = {}): VoiceInputHandle {
     noticeTone: 'warning',
     subscribeMeter: () => () => {},
     getMeter: () => ({ level: 0, speaking: false }),
+    getFrame: () => null,
     async start() { return true },
     async stop() {},
     async cancel() {},

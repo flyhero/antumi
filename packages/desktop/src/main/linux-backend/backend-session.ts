@@ -11,10 +11,13 @@ export type BackendStart<P, E> = { ok: true; place: P; endpoint: CoreEndpoint } 
 
 // What a session runs through; tests stand theirs in.
 export type BackendSessionParts<O, P, E> = {
-  ensure(options: O): Promise<BackendStart<P, E>>
+  // Begins no further step once `stop` is aborted, and may throw then.
+  ensure(options: O, stop: AbortSignal): Promise<BackendStart<P, E>>
   coreEndpoint(place: P): Promise<CoreEndpoint | null>
   replaceDaemon(place: P, version: string): Promise<void>
   link(place: P, log?: (line: string) => void): { connect(ends: BackendLinkEnds): Promise<boolean>; corePort(): number | null; socksPort?(): Promise<number | null>; stop(): void }
+  // A backend that was up could not be brought back, and why; tried again unless the session is stopped.
+  lost?(problem: E): void
   now(): number
 }
 
@@ -33,21 +36,36 @@ export class BackendSession<O extends BackendSessionOptions, P extends LinuxBack
   private known: { endpoint: CoreEndpoint; at: number } | null = null
   private starting: Promise<E | null> | null = null
   private startedAt = 0
-  private stopped = false
+  private readonly stopping = new AbortController()
+  // What is being done to the backend there, for whoever comes after to wait for.
+  private readonly underway = new Set<Promise<unknown>>()
 
   constructor(protected readonly options: O, private readonly parts: BackendSessionParts<O, P, E>) {}
 
   // Installs and starts the backend where it is not there yet. Null once core answers.
   start(): Promise<E | null> {
-    this.starting ??= this.begin().finally(() => { this.starting = null })
+    this.starting ??= this.track(this.begin()).finally(() => { this.starting = null })
     return this.starting
+  }
+
+  private get stopped(): boolean {
+    return this.stopping.signal.aborted
+  }
+
+  private track<T>(work: Promise<T>): Promise<T> {
+    const kept = work.finally(() => this.underway.delete(kept))
+    this.underway.add(kept)
+    return kept
   }
 
   private async begin(): Promise<E | null> {
     this.startedAt = this.parts.now()
-    const started = await this.parts.ensure(this.options)
+    const started = await this.parts.ensure(this.options, this.stopping.signal).catch((error: unknown) => {
+      if (this.stopped) return null
+      throw error
+    })
+    if (!started || this.stopped) return null
     if (!started.ok) return started.problem
-    if (this.stopped) return null
     this.place = started.place
     this.link ??= this.parts.link(started.place, this.options.log)
     this.known = { endpoint: started.endpoint, at: this.parts.now() }
@@ -68,7 +86,7 @@ export class BackendSession<O extends BackendSessionOptions, P extends LinuxBack
     let endpoint = this.known && now - this.known.at < ENDPOINT_FRESH_MS ? this.known.endpoint : await this.parts.coreEndpoint(place)
     if (!endpoint) {
       this.known = null
-      if (now - this.startedAt >= RESTART_EVERY_MS) void this.start()
+      if (now - this.startedAt >= RESTART_EVERY_MS) this.bringBack()
       return null
     }
     if (!this.known || this.known.endpoint !== endpoint) this.known = { endpoint, at: now }
@@ -77,9 +95,12 @@ export class BackendSession<O extends BackendSessionOptions, P extends LinuxBack
     return port === null ? null : { ...endpoint, port }
   }
 
-  // The version of the core last found there, when it said.
-  coreVersion(): string | null {
-    return this.known?.endpoint.version ?? null
+  private bringBack(): void {
+    if (this.starting) return
+    this.start().then(
+      (problem) => { if (problem && !this.stopped) this.parts.lost?.(problem) },
+      (error: unknown) => console.error('[antumi] the backend was not brought back', error)
+    )
   }
 
   // The browser host once it listens here, which core then reaches through the tunnel.
@@ -95,13 +116,19 @@ export class BackendSession<O extends BackendSessionOptions, P extends LinuxBack
   }
 
   async replaceOldDaemon(): Promise<void> {
-    if (this.place && !this.stopped) await this.parts.replaceDaemon(this.place, this.options.version)
+    if (this.place && !this.stopped) await this.track(this.parts.replaceDaemon(this.place, this.options.version))
   }
 
-  // Lets go of the tunnel; daemon and core run on, as they do when a local app quits.
+  // Lets go of the tunnel; daemon and core run on, as they do when a local app quits. An install or
+  // start under way ends with the step it is at.
   stop(): void {
-    this.stopped = true
+    this.stopping.abort()
     this.link?.stop()
     this.link = null
+  }
+
+  // Once nothing it began there is still running.
+  async ended(): Promise<void> {
+    await Promise.allSettled(this.underway)
   }
 }

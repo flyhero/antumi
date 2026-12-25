@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePreferences } from '../preferences'
 import { DEFAULT_VOICE_PREFERENCES } from '../voice/voice-preferences'
 import { VoiceSettings } from './VoiceSettings'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {

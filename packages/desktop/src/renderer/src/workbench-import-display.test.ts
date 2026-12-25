@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { WorkbenchProject } from '@antumi/protocol'
 import { WorkbenchProjectGroup } from './components/WorkbenchImportSettings'
+import { renderToStaticMarkup } from './test-host'
 
 const project: WorkbenchProject = { path: '/code/app', name: 'app', status: 'new', setup: { command: 'pnpm i', variables: [], problem: null }, sessions: [] }
 const render = (shown: WorkbenchProject, chosen: string[] = []) => renderToStaticMarkup(createElement(WorkbenchProjectGroup, { project: shown, chosen: new Set(chosen), busy: false, expanded: true, toggle: () => {}, onExpand: () => {} }))

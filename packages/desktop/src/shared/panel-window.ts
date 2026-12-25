@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BrowserTab, ChatImage, ResolvedFile } from '@antumi/protocol'
+import { HostKey } from './backend-location'
 
 // Browser, files, Git and terminal can leave the main window's dock and fill a window of their own.
 export const PanelKind = z.enum(['browser', 'files', 'terminal', 'git'])
@@ -30,6 +31,10 @@ const FileDraftMessage = z.object({
   mtimeMs: z.number().nullable()
 })
 
+// A plugin's file viewer, by its plugin's id and its own.
+const FileViewerRef = z.object({ plugin: z.string(), viewer: z.string() })
+export type FileViewerRef = z.infer<typeof FileViewerRef>
+
 const FileTabMessage = z.object({
   file: ResolvedFile,
   line: z.number().nullable(),
@@ -37,7 +42,9 @@ const FileTabMessage = z.object({
   scrollTop: z.number(),
   scrollLeft: z.number(),
   dirty: z.boolean(),
-  preview: z.boolean()
+  preview: z.boolean(),
+  viewer: FileViewerRef.optional(),
+  viewerStates: z.record(z.string(), z.unknown()).optional()
 })
 
 const FileTabsMessage = z.object({
@@ -69,18 +76,21 @@ export const PanelContext = z.object({
 })
 export type PanelContext = z.infer<typeof PanelContext>
 
+// The host what is told is on: the one in front in the main window, for its selection.
+const onHost = { host: HostKey.optional() }
+
 // What the main window tells a panel window, and what a panel window applies to its own store.
 export const PanelCommand = z.discriminatedUnion('type', [
-  PanelContext.extend({ type: z.literal('context') }),
+  PanelContext.extend({ ...onHost, type: z.literal('context') }),
   z.object({ type: z.literal('focus-address') }),
-  z.object({ type: z.literal('show-git'), location: GitLocation.nullable() }),
-  z.object({ type: z.literal('focus-conversation'), conversationId: z.string() }),
-  z.object({ type: z.literal('focus-tab'), tabId: z.string() }),
-  z.object({ type: z.literal('select-terminal'), id: z.string().nullable() }),
-  z.object({ type: z.literal('show-files'), scope: FileScopeMessage.nullable().optional() }),
-  z.object({ type: z.literal('open-file'), scope: FileScopeMessage, file: ResolvedFile, line: z.number().nullable() }),
-  z.object({ type: z.literal('reveal-folder'), scope: FileScopeMessage, folder: z.string() }),
-  z.object({ type: z.literal('files-state'), snapshot: FilesSnapshot })
+  z.object({ ...onHost, type: z.literal('show-git'), location: GitLocation.nullable() }),
+  z.object({ ...onHost, type: z.literal('focus-conversation'), conversationId: z.string() }),
+  z.object({ ...onHost, type: z.literal('focus-tab'), tabId: z.string() }),
+  z.object({ ...onHost, type: z.literal('select-terminal'), id: z.string().nullable() }),
+  z.object({ ...onHost, type: z.literal('show-files'), scope: FileScopeMessage.nullable().optional() }),
+  z.object({ ...onHost, type: z.literal('open-file'), scope: FileScopeMessage, file: ResolvedFile, line: z.number().nullable() }),
+  z.object({ ...onHost, type: z.literal('reveal-folder'), scope: FileScopeMessage, folder: z.string() }),
+  z.object({ ...onHost, type: z.literal('files-state'), snapshot: FilesSnapshot })
 ])
 export type PanelCommand = z.infer<typeof PanelCommand>
 
@@ -91,6 +101,7 @@ const GitNavigation = z.discriminatedUnion('type', [
 
 // What a panel window hands back as it closes, so unsaved files are not left behind in it.
 export const PanelHandoff = z.object({
+  ...onHost,
   context: PanelContext,
   gitLocation: GitLocation.nullable().optional(),
   gitNavigation: GitNavigation.optional(),

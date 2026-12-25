@@ -1,9 +1,25 @@
-import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
+import { useId } from 'react'
+import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
+import { pluginOrigin } from '../plugin-installed-view'
 import { pluginName } from '../plugin-name'
-import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
-import { PluginAccessList } from './PluginAccessList'
+import { inspectionApproval, marketApproval, packageChanged, updateApproval, withApproval, withKeptData } from '../plugin-approval'
+import { PluginAccessList, PluginContributionList } from './PluginAccessList'
+
+const NO_ACCESS = { antumi: [], network: [], files: [], processes: [] }
+
+// What a package not installed yet asks for and brings for agents to use. One with code and no access list says so; one
+// of data alone has nothing to declare. Its MCP servers and tools go by where they send what agents
+// give them, so they are not named again among the rest.
+export function PluginReview({ inspection }: { inspection: PluginInspection }) {
+  const { mcpServers } = inspection
+  return <>
+    <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : NO_ACCESS)} />
+    {mcpServers && <PluginAccessList access={{ ...NO_ACCESS, mcpServers }} added />}
+    <PluginContributionList contributions={inspection.contributions.filter((item) => !mcpServers || (item.kind !== 'mcpServer' && item.kind !== 'tool'))} />
+  </>
+}
 
 // Installs a package the user picked after showing what it asks for, holding core to that package
 // (plugin-approval). Core without plugin-access takes it as before. Null: the user declined, so
@@ -21,12 +37,11 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
         title: t('PluginAccess.installTitle', { name }),
         message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }),
         confirm: t('PluginAccess.installConfirm'),
-        // A package with code and no list says so; one of data alone has nothing to declare.
-        content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+        content: <PluginReview inspection={inspection} />
       })
   if (!confirmed) return null
   const approval = { ...inspectionApproval(inspection), ...(added ? { added } : {}) }
-  return withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess) }), askWidened(name, 'install', inspection.version))
+  return withKeptData((keptData) => withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess), ...(keptData ? { keptData } : {}) }), askWidened(name, 'install', inspection.version)), askKeptData(name))
 }
 
 // Registers a directory the author picked, to run from where it is. The access list is shown as for
@@ -37,10 +52,10 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
     title: t('PluginDev.confirmTitle', { name: pluginName(inspection) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
-    content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+    content: <PluginReview inspection={inspection} />
   })
   if (!confirmed) return null
-  return rpc.call('plugins.installDev', { path })
+  return withKeptData((keptData) => rpc.call('plugins.installDev', { path, ...(keptData ? { keptData } : {}) }), askKeptData(pluginName(inspection)))
 }
 
 // Installs what the market lists. A scanned release shows its pinned access list before anything is
@@ -57,7 +72,30 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
     : { title: t('PluginAccess.installTitle', { name: entry.name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
   const approval = isPinnedPluginEntry(entry) ? marketApproval(entry) : undefined
-  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(entry.name, 'install', isPinnedPluginEntry(entry) ? entry.version : ''))
+  return withKeptData((keptData) => withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess), ...(keptData ? { keptData } : {}) }), askWidened(entry.name, 'install', isPinnedPluginEntry(entry) ? entry.version : '')), askKeptData(entry.name))
+}
+
+// Neither is preselected, as when uninstalling; required holds the button until one is picked.
+export function KeptDataChoice({ onPick }: { onPick: (choice: PluginKeptDataChoice) => void }) {
+  const name = useId()
+  return <fieldset className="plugin-data-choice">
+    <legend>{t('PluginKeptData.question')}</legend>
+    <label><input type="radio" name={name} required onChange={() => onPick('use')} />{t('PluginKeptData.use')}<span className="plugin-data-hint">{t('PluginKeptData.useHint')}</span></label>
+    <label><input type="radio" name={name} required onChange={() => onPick('delete')} />{t('PluginKeptData.delete')}<span className="plugin-data-hint">{t('PluginUninstall.deleteHint')}</span></label>
+  </fieldset>
+}
+
+function askKeptData(name: string): (refusal: PluginKeptDataRefusal) => Promise<PluginKeptDataChoice | null> {
+  return async ({ from }) => {
+    let choice: PluginKeptDataChoice | null = null
+    const confirmed = await askConfirm({
+      title: t('PluginKeptData.title', { name }),
+      message: !from ? t('PluginKeptData.bodyUnknown') : t('PluginKeptData.body', { origin: from.kind === 'github' ? from.repository : pluginOrigin({ origin: from }).text }),
+      confirm: t('PluginAccess.installConfirm'),
+      content: <KeptDataChoice onPick={(picked) => { choice = picked }} />
+    })
+    return confirmed ? choice : null
+  }
 }
 
 function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {
@@ -81,7 +119,21 @@ function askWidened(name: string, kind: Kind, version: string): (refusal: Plugin
     : askConfirm({ title: t('PluginAccess.widenedTitle', { version }), message: t('PluginAccess.widenedBody', { name }), confirm: t(CONFIRM[kind]) })
 }
 
+// A release newer than the row's can come out before the click. Core refuses it and lists it instead:
+// go on with that one, asking about whatever it adds. Once only, should it change yet again.
 export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo): Promise<PluginInfo | null> {
+  try {
+    return await updateListed(rpc, plugin)
+  } catch (error) {
+    if (!packageChanged(error)) throw error
+    const listed = (await rpc.call('plugins.list', {})).find((entry) => entry.id === plugin.id)
+    const next = listed && updateApproval(listed)
+    if (!next || next.version === updateApproval(plugin)?.version) throw error
+    return updateListed(rpc, listed)
+  }
+}
+
+async function updateListed(rpc: RpcConnection, plugin: PluginInfo): Promise<PluginInfo | null> {
   const update = (approval: PluginApproval | undefined, acceptAccess: boolean) => rpc.call('plugins.update', { id: plugin.id, ...consent(approval, acceptAccess) })
   // Older core neither reports nor asks: the call goes as it always did.
   if (!rpc.features.includes('plugin-access')) return update(undefined, false)

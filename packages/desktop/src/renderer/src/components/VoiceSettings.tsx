@@ -18,7 +18,7 @@ import {
   type VoiceSecretState
 } from '../../../shared/voice'
 import { askConfirm } from '../confirm-dialog'
-import { setSettingsOpen } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { t } from '../i18n'
 import { currentShortcutLabel } from '../keyboard-shortcuts'
 import { setPreference, usePreferences } from '../preferences'
@@ -382,7 +382,6 @@ export function VoiceSettings() {
         />
         <SettingsRow
           label={t('Voice.deviceLabel')}
-          description={t('Voice.deviceDescription')}
           control={() => (
             <div className="voice-settings-actions">
               <ChatPicker
@@ -412,7 +411,6 @@ export function VoiceSettings() {
       <SettingsGroup title={t('Voice.sectionEngine')} icon={<CloudIcon />}>
         <SettingsRow
           label={t('Voice.engineModeLabel')}
-          description={t('Voice.engineModeDescription')}
           control={(labelId) => (
             <Segmented<VoiceEngineMode>
               labelId={labelId}

@@ -1,23 +1,43 @@
 import type { ReactElement } from 'react'
-import { useBackendLocation } from '../backend-location-state'
+import type { ConnectedHost, HostKey } from '../../../shared/backend-location'
+import { hostLabel, hostLevel, hostStatus } from '../backend-location-labels'
+import { switchHost, useBackendLocation } from '../backend-location-state'
 import { useReducedMotion } from '../reduced-motion'
 import { t } from '../i18n'
+import { setSettingsOpen, useWindow } from '../window-store'
 import { PetSprite } from './PetSprite'
+import { StatusDot } from './RowStatus'
 import './backend-location-overlay.css'
 
-// Covers the page while the backend it shows moves elsewhere: the old one still answers
-// underneath, but what it draws is about to be another place's, so the switch reads as immediate
-// rather than as a page that stays usable until the new backend is ready. Only the Harmony shell
-// moves the backend live; the desktop relaunches the app, so its page never outlives the switch.
+// The hosts the window is waiting for, while there is none to show anything of: each on its way or
+// failed. One out of reach was there before, and what it said is still worth reading. This machine
+// starts in a moment, as it always has, under a page that says it is connecting.
+export function waitingFor(hosts: readonly ConnectedHost[]): readonly ConnectedHost[] {
+  const on = hosts.filter((host) => host.on)
+  const waits = on.every((host) => host.state === 'failed' || (host.state === 'starting' && host.key !== 'local'))
+  return waits && on.some(({ key }) => key !== 'local') ? on : []
+}
+
+// Covers the page while no host is there yet, or while the one it shows gives way to another where the
+// app has one at a time (HarmonyOS): what it draws is about to be another place's. The settings page
+// is above it, as that is where a host is looked into.
 // The scene — 软陶 on a swing strung from a bar between two trees, swinging toward the viewer and
-// back — is the wait; under it, only the wait is named.
+// back — is the wait; under it, what is waited for.
 
 export function BackendLocationOverlay(): ReactElement | null {
-  const switchingTo = useBackendLocation((s) => s.switchingTo)
+  const hosts = useBackendLocation((s) => s.hosts)
+  const movingTo = useBackendLocation((s) => s.movingTo)
+  const settings = useWindow((s) => s.settingsOpen)
   const reduced = useReducedMotion()
-  if (switchingTo === null || window.antumi?.platform !== 'ohos') return null
+  const waiting = movingTo === null ? waitingFor(hosts) : []
+  if (movingTo === null && (waiting.length === 0 || settings)) return null
+  const title = movingTo !== null || waiting.some(({ state }) => state === 'starting') ? t('BackendLocation.waiting') : t('BackendLocation.noneUp')
+  const openSettings = (host: HostKey) => {
+    useBackendLocation.setState({ open: host })
+    setSettingsOpen(true, 'backend-location')
+  }
   return (
-    <div className="backend-location-overlay" role="status" aria-label={t('BackendLocation.switchingOverlay')}>
+    <div className="backend-location-overlay" role="status" aria-label={title}>
       <div className="backend-location-overlay-body">
         <div className="backend-location-overlay-scene" aria-hidden="true">
           <span className="backend-location-overlay-branch" />
@@ -39,7 +59,15 @@ export function BackendLocationOverlay(): ReactElement | null {
             <PetSprite pose="sit" walking={false} lookX={0} lookY={0} reduced={reduced} size={72} />
           </span>
         </div>
-        <div className="backend-location-overlay-title">{t('BackendLocation.switchingOverlay')}</div>
+        <div className="backend-location-overlay-title">{title}</div>
+        {waiting.map((host) => (
+          <div key={host.key} className="backend-location-overlay-host">
+            <span>{hostLabel(host)}</span>
+            <StatusDot status={{ text: hostStatus(host), level: hostLevel(host) }} />
+            {host.state === 'failed' && <button type="button" className="button" onClick={() => void switchHost(host.key, true)}>{t('BackendLocation.retry')}</button>}
+            <button type="button" className="button ghost" onClick={() => openSettings(host.key)}>{t('BackendLocation.see')}</button>
+          </div>
+        ))}
       </div>
     </div>
   )

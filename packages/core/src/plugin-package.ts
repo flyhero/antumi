@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fromBuffer } from 'yauzl'
 import { prerelease, rcompare, satisfies, valid, validRange } from 'semver'
 import { createHash } from 'node:crypto'
-import { checkinEnginesReady, PLUGIN_CHECKINS_SINCE, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
+import { PLUGIN_ENGINE_FLOORS, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginManifest, unmetEngineFloor, type PluginEngineFloor, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
@@ -13,7 +13,12 @@ import { readIconFile } from './plugin-icon-file'
 
 export { packagePath }
 
-export const CHECKIN_ENGINES = `这个插件带签到，但没有限定最低的 Antumi 版本（engines.antumi 要以 >=${PLUGIN_CHECKINS_SINCE} 或更高开头），请安装兼容的版本`
+const FLOOR_NAMES: Record<PluginEngineFloor['id'], string> = {
+  memory: '充当记忆库（memory）', bindsCredential: '的设置用了 bindsCredential', requiredUnless: '的设置用了 requiredUnless', checkins: '带签到'
+}
+const floorProblem = ({ id, since }: PluginEngineFloor) => `这个插件${FLOOR_NAMES[id]}，但没有限定最低的 Antumi 版本（engines.antumi 要以 >=${since} 或更高开头），请安装兼容的版本`
+// Every problem a plugin can have for that reason: only another package of it helps.
+export const ENGINE_FLOOR_PROBLEMS: ReadonlySet<string> = new Set(PLUGIN_ENGINE_FLOORS.map(floorProblem))
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 2048
 
@@ -38,8 +43,9 @@ export async function readPluginPackage(root: string, antumiVersion: string): Pr
   const engines = z.object({ engines: z.object({ antumi: z.string() }) }).parse(raw).engines
   // Beta hosts share the contract with stable releases.
   if (!validRange(engines.antumi) || !satisfies(antumiVersion, engines.antumi, { includePrerelease: true })) throw new Error('插件版本无效或不兼容当前 Antumi')
-  // Said in words: a package an older Antumi took without its check-ins is met here after an update.
-  if (z.object({ contributes: z.object({ checkins: z.array(z.unknown()).min(1) }) }).safeParse(raw).success && !checkinEnginesReady(engines.antumi)) throw new Error(CHECKIN_ENGINES)
+  // Said in words: a package an older Antumi took without one of these is met here after an update.
+  const floor = unmetEngineFloor(z.object({ contributes: z.unknown() }).parse(raw).contributes, engines.antumi)
+  if (floor) throw new Error(floorProblem(floor))
   const manifest = PluginManifest.parse(raw)
   if (!valid(manifest.version)) throw new Error('插件版本无效或不兼容当前 Antumi')
   if (new Set(manifest.contributes.sources.map((source) => source.id)).size !== manifest.contributes.sources.length) throw new Error('插件重复声明了来源')
@@ -47,8 +53,8 @@ export async function readPluginPackage(root: string, antumiVersion: string): Pr
     if (new Set(source.settings.map((field) => field.key)).size !== source.settings.length) throw new Error('插件重复声明了设置字段')
   }
   if (new Set(manifest.contributes.pages.map((page) => page.id)).size !== manifest.contributes.pages.length) throw new Error('插件重复声明了页面')
-  // A frame view's entry is held to a page's rules: its directory is what the frame is served.
-  const framed = [...manifest.contributes.pages, ...(manifest.contributes.views ?? []).flatMap((view) => view.entry ? [{ entry: view.entry }] : [])]
+  // A frame view's or a file viewer's entry is held to a page's rules: its directory is what the frame is served.
+  const framed = [...manifest.contributes.pages, ...(manifest.contributes.views ?? []).flatMap((view) => view.entry ? [{ entry: view.entry }] : []), ...(manifest.contributes.fileViewers ?? [])]
   for (const page of framed) {
     const entry = packagePath(root, page.entry)
     if (!page.entry.endsWith('.html') || !page.entry.includes('/')) throw new Error('插件页面入口必须是子目录中的 HTML')

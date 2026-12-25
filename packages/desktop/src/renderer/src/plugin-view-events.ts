@@ -1,18 +1,19 @@
 import type { PluginViewChanged } from '@antumi/protocol'
+import type { HostKey } from '../../shared/backend-location'
 import { sameTarget } from './plugin-view-surfaces'
 
 // plugins.viewChanged, passed to whatever is showing the view it names. Nothing is kept: a
 // surface that is not on screen learns of the change by its own state (see plugin-view-state.ts)
 // only if it was shown to hear it, and fetches when next shown regardless.
-const listeners = new Set<(change: PluginViewChanged) => void>()
+const listeners = new Set<(host: HostKey, change: PluginViewChanged) => void>()
 
-export function onPluginViewChanged(listener: (change: PluginViewChanged) => void): () => void {
+export function onPluginViewChanged(listener: (host: HostKey, change: PluginViewChanged) => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
 
-export function emitPluginViewChanged(change: PluginViewChanged): void {
-  for (const listener of [...listeners]) listener(change)
+export function emitPluginViewChanged(host: HostKey, change: PluginViewChanged): void {
+  for (const listener of [...listeners]) listener(host, change)
 }
 
 // Whether a change is to the view a surface shows: the plugin's, the view's, and its target's when

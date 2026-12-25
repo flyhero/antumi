@@ -18,9 +18,20 @@ export type BackendLinkOptions = {
   connects?: boolean
   log?: (line: string) => void
   onError?: (detail: string | null) => void
+  // A helper did not come up: how it exited, null for one that had not, and what it said.
+  onRefused?: (refusal: { code: number | null; stderr: string; error: string }) => void
+  // The tunnel came up, or is down and being started again. Not told of one replaced or stopped.
+  onLink?: (up: boolean) => void
   // How long after the helper went before it is started again; doubles up to a minute.
   retryMs?: number
 }
+
+// Only a tunnel that held this long ends the doubling: one that comes up and goes at once is tried
+// ever more slowly, as one that does not come up is.
+const STEADY_MS = 10_000
+// How long a helper that did not come up has to exit and say why.
+const LAST_WORDS_MS = 1000
+const STDERR_KEPT = 8192
 
 const sameEnds = (a: BackendLinkEnds | null, b: BackendLinkEnds) =>
   a !== null && a.corePort === b.corePort && a.browserHost?.port === b.browserHost?.port && a.browserHost?.token === b.browserHost?.token
@@ -59,11 +70,21 @@ export class BackendLink {
     } catch (error) {
       log(`[antumi] the ${label} tunnel did not start: ${String(error)}`)
       this.options.onError?.(String(error))
+      this.options.onRefused?.({ code: null, stderr: '', error: String(error) })
       this.again(run)
       return false
     }
     this.child = child
-    child.stderr?.on('data', (chunk: Buffer) => log(chunk.toString().trimEnd()))
+    let stderr = ''
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr = `${stderr}${chunk.toString()}`.slice(-STDERR_KEPT)
+      log(chunk.toString().trimEnd())
+    })
+    // Its streams may stay open past its exit, held by the connection ssh goes on sharing.
+    const over = new Promise<void>((resolve) => {
+      child.once('close', () => resolve())
+      child.once('error', () => resolve())
+    })
     child.on('error', (error) => log(`[antumi] the ${label} tunnel: ${String(error)}`))
     if (!child.stdout || !child.stdin) return false
     try {
@@ -84,10 +105,12 @@ export class BackendLink {
         return false
       }
       this.link = link
-      this.failures = 0
+      const since = Date.now()
       this.options.onError?.(null)
+      this.options.onLink?.(true)
       void link.closed.then((reason) => {
         if (run !== this.run) return
+        if (Date.now() - since >= STEADY_MS) this.failures = 0
         if (reason) {
           log(`[antumi] the ${label} tunnel broke: ${reason.message}`)
           this.options.onError?.(reason.message)
@@ -100,6 +123,12 @@ export class BackendLink {
       if (run !== this.run) return false
       log(`[antumi] the ${label} tunnel did not come up: ${String(error)}`)
       this.options.onError?.(String(error))
+      child.stdin.end()
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([over, new Promise((resolve) => { timer = setTimeout(resolve, LAST_WORDS_MS) })])
+      clearTimeout(timer)
+      if (run !== this.run) return false
+      this.options.onRefused?.({ code: child.exitCode, stderr, error: String(error) })
       this.drop()
       this.again(run)
       return false
@@ -114,6 +143,10 @@ export class BackendLink {
     this.socks ??= startSocksEntry((host, port, socket) => {
       if (this.link) this.link.connect(host, port, socket)
       else socket.destroy()
+    }).catch((error: unknown) => {
+      // Tried anew when next asked for.
+      this.socks = null
+      throw error
     })
     return this.socks.then((entry) => entry.port)
   }
@@ -123,7 +156,7 @@ export class BackendLink {
     this.stopped = true
     this.run += 1
     this.drop()
-    void this.socks?.then((entry) => entry.close())
+    void this.socks?.then((entry) => entry.close(), () => {})
   }
 
   private drop(): void {
@@ -139,6 +172,7 @@ export class BackendLink {
   private again(run: number): void {
     const ends = this.ends
     if (this.stopped || run !== this.run || !ends) return
+    this.options.onLink?.(false)
     const wait = Math.min((this.options.retryMs ?? 1000) * 2 ** this.failures, 60_000)
     this.failures += 1
     this.retry = setTimeout(() => {

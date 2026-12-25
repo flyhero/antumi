@@ -1,9 +1,14 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, type Peer, type RemoteWork, type RemoteWorkSettings, type RemoteWorkWait, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { coreOf, hostKeys, registerHost, removeHost } from '../hosts'
+import { HostScope } from '../host-scope'
+import type { HostKey } from '../../../shared/backend-location'
+const TEST: HostKey = 'local'
+const scoped = (el: React.ReactElement) => createElement(HostScope, { host: TEST }, el)
+import { useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { NodeActivityView } from './NodeActivityView'
 
@@ -140,12 +145,12 @@ const work = (overrides: Partial<RemoteWork> = {}): RemoteWork => ({
 // the state the effect set shows.
 async function renderSettled(): Promise<string> {
   hooks.cursor = 0
-  renderToStaticMarkup(createElement(NodeActivityView))
+  renderToStaticMarkup(scoped(createElement(NodeActivityView)))
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
   await new Promise((resolve) => setImmediate(resolve))
   hooks.cursor = 0
-  const html = renderToStaticMarkup(createElement(NodeActivityView))
+  const html = renderToStaticMarkup(scoped(createElement(NodeActivityView)))
   // Cards rendered from the loaded waits schedule their own effects (marking the card seen).
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
@@ -164,11 +169,15 @@ beforeEach(() => {
   fake.works = []
   fake.waits = []
   fake.calls = []
-  useCore.setState({
-    ...useCore.getInitialState(),
+  registerHost(TEST)
+  useWindow.setState({ nodeActivityOpen: true })
+afterEach(() => {
+  for (const host of hostKeys()) removeHost(host)
+})
+  coreOf(TEST).setState({
+    ...coreOf(TEST).getInitialState(),
     connection: 'connected',
     rpc: connection(),
-    nodeActivityOpen: true,
     nodeActivityWorks: [],
     nodeActivityAudit: [],
     nodeActivityPeerId: null,
@@ -187,7 +196,7 @@ describe('the node-activity page', () => {
   })
 
   it('lists a running work with the executor\'s refuse and stop buttons', async () => {
-    useCore.setState({ nodeActivityWorks: [work()] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work()] })
     const html = await renderSettled()
     expect(html).toContain('开发机')
     expect(html).toContain('拒绝本次派活')
@@ -197,7 +206,7 @@ describe('the node-activity page', () => {
   })
 
   it('shows a settled work\'s result card read-only, with the git facts (FR-11)', async () => {
-    useCore.setState({ nodeActivityWorks: [work({
+    coreOf(TEST).setState({ nodeActivityWorks: [work({
       state: 'completed',
       result: 'The login flow is fixed.',
       git: { branch: 'antumi/fix-login', head: 'abc123', commits: 2, changes: 0, error: null },
@@ -210,7 +219,7 @@ describe('the node-activity page', () => {
     expect(html).toContain('The login flow is fixed.')
     expect(html).toContain('antumi/fix-login')
     // The result card names the originating team and member from the run snapshot (FR-11).
-    expect(useCore.getState().error).toBeNull()
+    expect(useWindow.getState().error).toBeNull()
     expect(html).toContain('交付团队')
     expect(html).toContain('构建成员')
     expect(html).not.toContain('打回')
@@ -232,9 +241,9 @@ describe('the node-activity page', () => {
         ]
       }
     }]
-    useCore.setState({ nodeActivityWorks: [work({ squadRunId: historicalRunId, state: 'completed', result: 'Done', updatedAt: Date.now() })] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work({ squadRunId: historicalRunId, state: 'completed', result: 'Done', updatedAt: Date.now() })] })
     const html = await renderSettled()
-    expect(useCore.getState().error).toBeNull()
+    expect(useWindow.getState().error).toBeNull()
     expect(html).toContain('历史交付团队')
     expect(html).toContain('构建成员')
     expect(html).not.toContain('未知团队')
@@ -242,14 +251,14 @@ describe('the node-activity page', () => {
 
   it('hides result cards from a peer whose trust was revoked (FR-11)', async () => {
     fake.peers = [peer({ status: 'revoked', revokedAt: Date.now() })]
-    useCore.setState({ nodeActivityWorks: [work({ state: 'completed', result: 'Done', updatedAt: Date.now() })] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work({ state: 'completed', result: 'Done', updatedAt: Date.now() })] })
     const html = await renderSettled()
     expect(html).not.toContain('其他电脑回传的结果')
     expect(html).not.toContain('Done')
   })
 
   it('lists the trail with the connection\'s alarms marked (FR-10)', async () => {
-    useCore.setState({ nodeActivityAudit: [
+    coreOf(TEST).setState({ nodeActivityAudit: [
       { id: '55555555-5555-4555-8555-555555555555', at: Date.now(), kind: 'peer_pair_created', peerId: '11111111-1111-4111-8111-111111111111', data: {} },
       { id: '66666666-6666-4666-8666-666666666666', at: Date.now(), kind: 'rate_limited', peerId: '11111111-1111-4111-8111-111111111111', data: {} }
     ] })
@@ -261,7 +270,7 @@ describe('the node-activity page', () => {
   })
 
   it('narrows the works and the trail by the node filter', async () => {
-    useCore.setState({
+    coreOf(TEST).setState({
       nodeActivityPeerId: '77777777-7777-4777-8777-777777777777',
       nodeActivityWorks: [work()],
       nodeActivityAudit: [{ id: '55555555-5555-4555-8555-555555555555', at: Date.now(), kind: 'peer_pair_created', peerId: '11111111-1111-4111-8111-111111111111', data: {} }]
@@ -274,7 +283,7 @@ describe('the node-activity page', () => {
   })
 
   it('lets the remote owner approve an approval, but never forward it (FR-04)', async () => {
-    useCore.setState({ nodeActivityWorks: [work({ state: 'awaiting' })] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work({ state: 'awaiting' })] })
     fake.waits = [{
       id: '77777777-7777-4777-8777-777777777777', workId: work().id, kind: 'approval', mode: 'wait',
       state: 'waiting', side: 'executor', startedAt: 0, requestedAt: 0, seenAt: null, endedAt: null, autoConfirmedAt: null,
@@ -287,11 +296,11 @@ describe('the node-activity page', () => {
     expect(html).toContain('拒绝')
     expect(html).not.toContain('转交发起方')
     expect(fake.calls.map((call) => call.method)).toContain('remoteWaits.seen')
-    expect(useCore.getState().error).toBeNull()
+    expect(useWindow.getState().error).toBeNull()
   })
 
   it('lets the remote owner answer or forward a question (FR-04)', async () => {
-    useCore.setState({ nodeActivityWorks: [work({ state: 'awaiting' })] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work({ state: 'awaiting' })] })
     fake.waits = [{
       id: '77777777-7777-4777-8777-777777777777', workId: work().id, kind: 'question', mode: 'wait',
       state: 'waiting', side: 'executor', startedAt: 0, requestedAt: 0, seenAt: 1, endedAt: null, autoConfirmedAt: null,
@@ -303,7 +312,7 @@ describe('the node-activity page', () => {
   })
 
   it('shows a question forwarded to the initiator with an answer box and no approval button (FR-04)', async () => {
-    useCore.setState({ nodeActivityWorks: [work({ state: 'awaiting' })] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work({ state: 'awaiting' })] })
     fake.waits = [{
       id: '77777777-7777-4777-8777-777777777777', workId: work().id, kind: 'question', mode: 'wait',
       state: 'waiting', side: 'initiator', startedAt: 0, requestedAt: 0, seenAt: 1, endedAt: null, autoConfirmedAt: null,
@@ -317,7 +326,7 @@ describe('the node-activity page', () => {
   })
 
   it('offers stop-waiting on an unreachable work and the configurable wait settings (FR-06)', async () => {
-    useCore.setState({ nodeActivityWorks: [work({ state: 'unreachable' })] })
+    coreOf(TEST).setState({ nodeActivityWorks: [work({ state: 'unreachable' })] })
     const html = await renderSettled()
     expect(html).toContain('停止等待')
     expect(html).not.toContain('拒绝本次派活')

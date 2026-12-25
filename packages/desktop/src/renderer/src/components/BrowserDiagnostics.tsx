@@ -3,13 +3,15 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { BrowserConsole, BrowserNetworkDetail, BrowserTab } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { sendBrowserContextToComposer } from '../browser-context'
-import { useCore } from '../core-store'
+import { useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { CloseIcon, RefreshIcon } from './icons'
+import { coreOf } from '../hosts'
 
 const BODY_NOTES = { unavailable: 'BrowserActions.bodyUnavailable', binary: 'BrowserActions.bodyBinary', large: 'BrowserActions.bodyLarge', pending: 'BrowserActions.bodyPending', truncated: 'BrowserActions.bodyTruncated' } as const
 
 export function BrowserDiagnostics({ tab, onClose }: { tab: BrowserTab; onClose(): void }) {
+  const host = useHostKey()
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -23,7 +25,7 @@ export function BrowserDiagnostics({ tab, onClose }: { tab: BrowserTab; onClose(
   const fetching = useRef(false)
   const alive = useRef(true)
   const refresh = useCallback(async () => {
-    const rpc = useCore.getState().rpc
+    const rpc = coreOf(host).getState().rpc
     if (!rpc || fetching.current) return
     fetching.current = true
     try {
@@ -31,7 +33,7 @@ export function BrowserDiagnostics({ tab, onClose }: { tab: BrowserTab; onClose(
       if (alive.current) { setData(next); setError(null) }
     } catch (error) { if (alive.current) setError(error instanceof Error ? error.message : String(error)) }
     finally { fetching.current = false }
-  }, [tab.id])
+  }, [tab.id, host])
   useEffect(() => {
     alive.current = true
     dialog.current?.showModal()
@@ -43,7 +45,7 @@ export function BrowserDiagnostics({ tab, onClose }: { tab: BrowserTab; onClose(
     setDetail(null)
     setLoading(false)
     if (!selected) return
-    const rpc = useCore.getState().rpc
+    const rpc = coreOf(host).getState().rpc
     if (!rpc) return
     let current = true
     setLoading(true)
@@ -52,13 +54,13 @@ export function BrowserDiagnostics({ tab, onClose }: { tab: BrowserTab; onClose(
       (error: unknown) => { if (current) setError(error instanceof Error ? error.message : String(error)) }
     ).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [selected, tab.id, detailVersion])
+  }, [selected, tab.id, detailVersion, host])
   const request = data?.network?.find((request) => request.id === selected)
   const consoleText = [...(data?.errors ?? []).map((text) => `[error] ${text}`), ...(data?.messages ?? []).map((entry) => `[${entry.level}] ${entry.text}`), ...(data?.failedRequests ?? []).map((entry) => `${entry.method} ${entry.url} — ${entry.failure}`)].join('\n')
   const send = async () => {
     const text = view === 'console' ? consoleText.slice(-16000) : request && detail ? `${request.method} ${request.url}\nHTTP ${request.status ?? '—'} ${request.statusText}\n\n${JSON.stringify(detail, null, 2).slice(0, 24000)}` : ''
     if (!text) return
-    if (await sendBrowserContextToComposer(tab, `${t(view === 'console' ? 'BrowserActions.console' : 'BrowserActions.network')} · ${tab.title}\n${tab.url}\n\n${text}`)) {
+    if (await sendBrowserContextToComposer(host, tab, `${t(view === 'console' ? 'BrowserActions.console' : 'BrowserActions.network')} · ${tab.title}\n${tab.url}\n\n${text}`)) {
       dialog.current?.close()
       onClose()
     }

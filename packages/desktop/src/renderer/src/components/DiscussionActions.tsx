@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { checkArchiveDiscussion, type Discussion } from '@antumi/protocol'
-import { openDiscussionDraft, openSaveDiscussionPreset, useDiscussionArchiveSupported, useDiscussionPresetsSupported } from '../core-store'
+import { useDiscussionArchiveSupported, useDiscussionPresetsSupported, useHostKey } from '../core-store'
+import { openDiscussionDraft, openSaveDiscussionPreset } from '../window-store'
 import { archiveDiscussion, deleteDiscussion, discussionProgress, setDiscussionPinned } from '../discussions'
 import { agentLabel } from '../labels'
 import { askConfirm } from '../confirm-dialog'
@@ -48,6 +49,7 @@ export function DiscussionMarks({ discussion }: { discussion: Discussion }) {
 // What a group chat's row offers on a right click. An archived one is not pinned or unpinned until
 // it is taken out again, as with conversations.
 export function DiscussionContextMenu({ discussion, at, onClose, onRename }: { discussion: Discussion; at: MenuPoint; onClose: () => void; onRename: () => void }) {
+  const host = useHostKey()
   const archivable = useDiscussionArchiveSupported()
   const presetsSupported = useDiscussionPresetsSupported()
   const archived = discussion.archivedAt !== null
@@ -59,7 +61,7 @@ export function DiscussionContextMenu({ discussion, at, onClose, onRename }: { d
     <ContextMenu at={at} label={t('SidebarDiscussions.actionsForGroupChat', { value1: discussion.title })} onClose={onClose}>
       {!archived && <MenuItem label={discussion.pinnedAt !== null ? t('ConversationActions.unpin') : t('ConversationActions.pin')} icon={<PinIcon />} onSelect={pick(() => void setDiscussionPinned(discussion.id, discussion.pinnedAt === null))} />}
       <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
-      <MenuItem label={t('SidebarDiscussions.newGroupChatWithTheSameMembers')} icon={<GroupChatIcon />} onSelect={pick(() => openDiscussionDraft(discussion))} />
+      <MenuItem label={t('SidebarDiscussions.newGroupChatWithTheSameMembers')} icon={<GroupChatIcon />} onSelect={pick(() => openDiscussionDraft(host, discussion))} />
       {presetsSupported && <MenuItem label={t('DiscussionView.saveAsConfig')} icon={<BookmarkIcon />} onSelect={pick(() => openSaveDiscussionPreset(discussion))} />}
       {archivable && (archived
         ? <MenuItem label={t('ArchivedBar.unarchive')} icon={<ArchiveIcon />} onSelect={pick(() => void archiveDiscussion(discussion.id, false))} />

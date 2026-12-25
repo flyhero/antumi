@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Conversation, DelegationWriter } from '@antumi/protocol'
+import type { HostKey } from '../../../shared/backend-location'
 import { askConfirm } from '../confirm-dialog'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform, useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { reasonText } from '../labels'
 import { projectName } from '../project-names'
@@ -9,22 +10,22 @@ import { ClockIcon } from './icons'
 import './chat-delegation.css'
 import { joinSemicolons } from '../text-punctuation'
 
-function formatWaitingDir(dir: string, projects: readonly string[]): string {
+function formatWaitingDir(host: HostKey, dir: string, projects: readonly string[]): string {
   for (const project of projects) {
-    if (dir === project) return projectName(project)
+    if (dir === project) return projectName(host, project)
     const separator = dir.charAt(project.length)
     if (dir.startsWith(project) && (separator === '/' || separator === '\\')) {
-      return `${projectName(project)}/${dir.slice(project.length + 1)}`
+      return `${projectName(host, project)}/${dir.slice(project.length + 1)}`
     }
   }
-  return projectName(dir)
+  return projectName(host, dir)
 }
 
-export function waitingWritersText(writers: readonly DelegationWriter[], projects: readonly string[]): { short: string; full: string } {
+export function waitingWritersText(host: HostKey, writers: readonly DelegationWriter[], projects: readonly string[]): { short: string; full: string } {
   if (!writers.length) return { short: '', full: '' }
   const short = joinSemicolons(writers.map((writer) => t('DelegationDelivery.writerEditing', {
     name: writer.name,
-    dirs: writer.roots.map((dir) => formatWaitingDir(dir, projects)).join(' · ')
+    dirs: writer.roots.map((dir) => formatWaitingDir(host, dir, projects)).join(' · ')
   })))
   const full = joinSemicolons(writers.map((writer) => t('DelegationDelivery.writerEditing', {
     name: writer.name,
@@ -34,10 +35,11 @@ export function waitingWritersText(writers: readonly DelegationWriter[], project
 }
 
 export function DelegationDeliveryWaiting({ conversation }: { conversation: Conversation }) {
+  const host = useHostKey()
   const waiting = conversation.delegationWaiting
   const external = waiting?.writers.filter((writer) => !writer.own) ?? []
   if (!waiting || !external.length) return null
-  const detail = waitingWritersText(external, conversation.projectPaths)
+  const detail = waitingWritersText(host, external, conversation.projectPaths)
   return (
     <div className="chat-queue chat-queue-one chat-delegation-waiting" data-held role="status">
       <ClockIcon />
@@ -52,11 +54,12 @@ export function DelegationDeliveryWaitingNote({ waiting, callId, projects }: {
   callId: string
   projects: readonly string[]
 }) {
+  const host = useHostKey()
   if (!waiting?.callIds.includes(callId)) return null
   const external = waiting.writers.filter((writer) => !writer.own)
   const own = waiting.writers.filter((writer) => writer.own)
   const shown = external.length ? external : own
-  const detail = waitingWritersText(shown, projects)
+  const detail = waitingWritersText(host, shown, projects)
   const heading = t(external.length || !own.length ? 'DelegationDelivery.waitingForDirectoryCard' : 'DelegationDelivery.waitingForOwnWriterCard')
   return <p className={external.length ? 'chat-delegation-hint chat-delegation-waiting-note' : 'chat-delegation-hint'} role="status" title={detail.full || undefined}>
     {detail.short ? `${heading} · ${detail.short}` : heading}
@@ -64,6 +67,7 @@ export function DelegationDeliveryWaitingNote({ waiting, callId, projects }: {
 }
 
 export function DelegationDelivery({ id, callId }: { id: string; callId: string }) {
+  const perform = usePerform()
   const delivery = useCore((state) => state.conversations[id]?.delegationDelivery)
   const waiting = useCore((state) => state.conversations[id]?.delegationWaiting)
   const projects = useCore((state) => state.conversations[id]?.projectPaths)

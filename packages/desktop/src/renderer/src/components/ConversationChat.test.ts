@@ -1,9 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, handoffMessage, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { useChat } from '../chat-state'
 import { useInitialMessages } from '../initial-messages'
 import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
@@ -12,6 +11,7 @@ import { ConversationChat } from './ConversationChat'
 import { dismissConversationFailure, resetDismissedPetFailures } from '../pet-dismissed-failures'
 import { conversationSurface, readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -36,7 +36,8 @@ const next = message('next', '继续排查')
 const render = (value = conversation) => renderToStaticMarkup(createElement(ConversationChat, { conversation: value }))
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   useChat.setState({ [conversation.id]: { items: [first, next], before: null } }, true)
   useInitialMessages.setState({}, true)
   useChatDeliveries.setState({}, true)
@@ -80,7 +81,7 @@ describe('images in a member’s input', () => {
 
   beforeEach(() => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['chat-images', 'managed-steer-images'], close() {}, closed: Promise.resolve() }
-    useCore.setState({ rpc })
+    testCore.setState({ rpc })
     saveComposerDraft(draftKey, EMPTY_DRAFT)
   })
 
@@ -101,7 +102,7 @@ describe('images in a member’s input', () => {
   })
   it('keeps text steer available on a core without managed image confirmation', () => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['chat-images', 'managed-steer'], close() {}, closed: Promise.resolve() }
-    useCore.setState({ rpc })
+    testCore.setState({ rpc })
     saveComposerDraft(draftKey, { ...EMPTY_DRAFT, text: '继续' })
     const html = renderToStaticMarkup(createElement(ManagedComposer, { conversation: member, way: 'steer' }))
     expect(html).not.toContain('type="file"')
@@ -117,13 +118,103 @@ it('offers edit-to-input among a message\'s icons in both free and task chat', (
   }
 })
 
+describe('quoting a whole reply', () => {
+  const reply = (id: string, text: string, streaming = false): ChatItem => ({ kind: 'assistant', id, stageId: 'first', revision: 1, at: 2, text, streaming })
+  const turn = (id: string): ChatItem => ({ kind: 'turn', id, stageId: 'first', revision: 1, at: 3, state: 'completed', error: null, durationMs: 1000, usage: null })
+  const edit = (id: string, path: string): ChatItem => ({ kind: 'tool', id, stageId: 'first', revision: 1, at: 2, name: 'Edit', title: path, input: null, output: null, status: 'done', diffs: [{ path, change: 'update', patch: '@@ -1 +1 @@\n-a\n+b' }] })
+  const quoteButton = 'aria-label="引用这条回复"'
+  const actionsRow = (html: string, kind: string) => {
+    const at = html.indexOf(`<div class="chat-message-actions${kind}"`)
+    expect(at).toBeGreaterThan(-1)
+    return html.slice(at, html.indexOf('</div>', at))
+  }
+
+  it('offers the reply from its own actions, next to the entry a quote points back to', () => {
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    const html = render()
+    expect(html.match(new RegExp(quoteButton, 'g'))).toHaveLength(1)
+    expect(html).toContain('data-entry-key="item:first/r1"')
+  })
+
+  it('shows it once, in the turn actions, when file changes carry the reply\'s actions', () => {
+    useChat.setState({ [conversation.id]: { items: [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    const html = render()
+    expect(html.match(new RegExp(quoteButton, 'g'))).toHaveLength(1)
+    expect(html.match(/class="chat-message-actions/g)).toHaveLength(1)
+    expect(html).toContain('chat-message-actions chat-turn-actions')
+    expect(html).toContain('aria-label="复制回复"')
+    expect(html).toContain('data-entry-key="item:first/r1"')
+  })
+
+  it('stands beside copy, at the start of the row, where neither moves with the time and the turn', () => {
+    const order = (row: string) => ['aria-label="复制回复"', quoteButton, 'class="chat-message-time"'].map((part) => row.indexOf(part))
+    const inOrder = (at: number[]) => {
+      expect(Math.min(...at)).toBeGreaterThan(-1)
+      expect(at).toEqual([...at].sort((a, b) => a - b))
+    }
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    inOrder(order(actionsRow(render(), '')))
+    useChat.setState({ [conversation.id]: { items: [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')], before: null } }, true)
+    inOrder(order(actionsRow(render(), ' chat-turn-actions')))
+  })
+
+  it('is not offered where there is no input for the quote to wait in', () => {
+    const channel = { channelId: '22222222-2222-4222-8222-222222222222', platform: 'feishu' as const, asker: 'ou_1', place: 'oc_1' }
+    for (const items of [[first, reply('r1', 'the answer'), turn('t1')], [first, edit('e1', 'src/a.ts'), reply('r1', 'the answer'), turn('t1')]]) {
+      useChat.setState({ [conversation.id]: { items, before: null } }, true)
+      expect(render()).toContain(quoteButton)
+      for (const value of [
+        { ...conversation, source: undefined, channel },
+        { ...conversation, parentConversationId: '33333333-3333-4333-8333-333333333333' },
+        { ...conversation, archivedAt: 5 }
+      ]) {
+        const html = render(value)
+        expect(html).toContain('aria-label="复制回复"')
+        expect(html).not.toContain(quoteButton)
+      }
+    }
+  })
+
+  it('offers no quote for a streaming reply or one with only whitespace', () => {
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', 'partial', true)], before: null } }, true)
+    expect(render()).not.toContain('引用这条回复')
+    useChat.setState({ [conversation.id]: { items: [first, reply('r1', '  '), turn('t1')], before: null } }, true)
+    const blank = render()
+    expect(blank).toContain('class="chat-message-actions"')
+    expect(blank).not.toContain('引用这条回复')
+  })
+
+  it('quotes a reply in a compact helper chat, and not while it streams', () => {
+    const helper: Conversation = { ...conversation, id: '44444444-4444-4444-8444-444444444444', helperOf: conversation.id, source: null }
+    testCore.setState({ conversations: { [helper.id]: helper } })
+    const renderHelper = () => renderToStaticMarkup(createElement(ConversationChat, { conversation: helper, variant: 'compact' }))
+    useChat.setState({ [helper.id]: { items: [first, reply('r1', 'helper answer'), turn('t1')], before: null } }, true)
+    const html = renderHelper()
+    expect(html.match(new RegExp(quoteButton, 'g'))).toHaveLength(1)
+    expect(html).toContain('引用到主会话')
+    useChat.setState({ [helper.id]: { items: [first, reply('r1', 'partial', true)], before: null } }, true)
+    expect(renderHelper()).not.toContain('引用这条回复')
+  })
+})
+
+describe('the list of sent messages', () => {
+  it('is a tick each along the edge once there are two', () => {
+    useChat.setState({ [conversation.id]: { items: [first], before: null } }, true)
+    expect(render()).not.toContain('chat-message-tick')
+    useChat.setState({ [conversation.id]: { items: [first, next], before: null } }, true)
+    const html = render()
+    expect(html.match(/class="chat-message-tick"/g)).toHaveLength(2)
+    expect(html).toContain('aria-label="继续排查"')
+  })
+})
+
 describe('outgoing messages', () => {
   const ref = '22222222-2222-4222-8222-222222222222'
   const outgoing = { ref, text: '立即发送的内容', images: [], stageId: 'pending', at: 2 }
 
   it('shows the skeleton instead of an old failure until the first page arrives', () => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: [], close() {}, closed: Promise.resolve() }
-    useCore.setState({ rpc })
+    testCore.setState({ rpc })
     useChat.setState({}, true)
     useChatDeliveries.setState({ [conversation.id]: [{ ...outgoing, phase: 'failed', error: '网络断开' }] })
     const loading = render()
@@ -140,7 +231,7 @@ describe('outgoing messages', () => {
   it('shows the local bubble with sending status before any server message', () => {
     keepChatDelivery(conversation.id, outgoing)
     const html = render()
-    expect(html.match(/立即发送的内容/g)).toHaveLength(1)
+    expect(html.match(/>[^<]*立即发送的内容/g)).toHaveLength(1)
     expect(html).toContain('发送中…')
   })
 
@@ -149,7 +240,7 @@ describe('outgoing messages', () => {
     useChatDeliveries.setState({ [conversation.id]: [{ ...outgoing, phase: 'failed', error: '网络断开' }] })
     useChat.setState({ [conversation.id]: { items: [first, message(`u:${ref}`, outgoing.text)], before: null } }, true)
     const html = render()
-    expect(html.match(/立即发送的内容/g)).toHaveLength(1)
+    expect(html.match(/>[^<]*立即发送的内容/g)).toHaveLength(1)
     expect(html).toContain('发送失败')
     expect(html).toContain('查看详情')
     expect(html).toContain('aria-expanded="false"')
@@ -184,7 +275,7 @@ it.each([true, false])('negotiates both task turn retry entries (supported=%s)',
     kind: 'notice', id, stageId: 'first', revision: 0, at: 2, level: 'error', text: id, action: { kind: 'retryTurn', userItemId }
   })
   useChat.setState({ [conversation.id]: { items: [first, notice('inline', first.id), notice('history', 'off-page')], before: null } })
-  useCore.setState({ rpc, conversations: { [conversation.id]: taskConversation } })
+  testCore.setState({ rpc, conversations: { [conversation.id]: taskConversation } })
   const html = render(taskConversation)
   expect(html.match(/重新连接并重试/g) ?? []).toHaveLength(supported ? 2 : 0)
   expect(html.match(/请在任务页的输入框发送新消息/g) ?? []).toHaveLength(supported ? 0 : 2)
@@ -512,7 +603,7 @@ describe('unexpected exit recovery notice', () => {
 
   it('offers restart, archive and dismiss actions on a crashed conversation and hides once dismissed', () => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['conversation-archive'], close() {}, closed: Promise.resolve() }
-    useCore.setState({ rpc })
+    testCore.setState({ rpc })
 
     const html = render(crashed)
     expect(html).toContain('chat-exit-notice')
@@ -530,7 +621,7 @@ describe('unexpected exit recovery notice', () => {
 
   it('stays hidden for normal exits, archived chats, compact helper views and locked channel chats', () => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['conversation-archive'], close() {}, closed: Promise.resolve() }
-    useCore.setState({ rpc })
+    testCore.setState({ rpc })
 
     expect(render({ ...crashed, lastExit: { code: 0, at: 500 } })).not.toContain('chat-exit-notice')
     expect(render({ ...crashed, archivedAt: 600 })).not.toContain('chat-exit-notice')

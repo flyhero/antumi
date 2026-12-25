@@ -104,6 +104,11 @@ function chatReasons(conversation: Conversation | undefined): ActionableReason[]
   return []
 }
 
+// What holds work up most first, then what waits longest.
+export const byUrgency = (a: ActionableItem, b: ActionableItem): number =>
+  REASON_PRIORITY[a.primaryReason] - REASON_PRIORITY[b.primaryReason] || a.updatedAt - b.updatedAt ||
+  targetKey(a.target).localeCompare(targetKey(b.target)) || (a.conversationId ?? '').localeCompare(b.conversationId ?? '')
+
 // Limited cores must not depend on which task chats this window happened to open.
 export function actionableItems(s: Pick<Snapshot, 'tasks' | 'conversations' | 'squadRuns'> & { schedules?: readonly ScheduledRun[] }, includeTaskSummaries = true): ActionableItem[] {
   const items: ActionableItem[] = []
@@ -162,10 +167,7 @@ export function actionableItems(s: Pick<Snapshot, 'tasks' | 'conversations' | 's
       primaryReason, reasons, request: requestOf(conversation, reasons), updatedAt: conversation.updatedAt
     })
   }
-  return items.sort((a, b) =>
-    REASON_PRIORITY[a.primaryReason] - REASON_PRIORITY[b.primaryReason] || a.updatedAt - b.updatedAt ||
-    targetKey(a.target).localeCompare(targetKey(b.target)) || (a.conversationId ?? '').localeCompare(b.conversationId ?? '')
-  )
+  return items.sort(byUrgency)
 }
 
 // The tasks the user must act on for work to go on: an agent asking or waiting for a reply, or one

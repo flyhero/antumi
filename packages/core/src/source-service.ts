@@ -295,6 +295,12 @@ export class SourceService {
     })
   }
 
+  // Signs every instance of a provider out, whether or not anything serves it now: its next plugin is
+  // not the one the user signed in to.
+  async forgetCredentials(id: string): Promise<void> {
+    for (const instance of this.credentials.instances(id)) await this.credentials.delete(id, instance)
+  }
+
   // Internal integrations may reuse a connected source's credentials; never returned by RPC.
   credentialsFor(id: string): { instance: string; credential: SourceCredential }[] {
     if (this.paused.has(id)) return []

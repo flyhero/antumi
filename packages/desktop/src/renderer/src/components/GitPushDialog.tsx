@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { trackedBranch, type GitOutgoing, type GitStatus, type GitTarget } from '@antumi/protocol'
+import { useHostKey } from '../host-scope'
 import { getLanguage, t } from '../i18n'
 import { useCore } from '../core-store'
 import { setPreference, usePreferences } from '../preferences'
@@ -18,6 +19,7 @@ export function GitPushDialog({ target, status, busy, push, close }: {
   push: (remote: string, name: string, force: boolean) => void
   close: () => void
 }) {
+  const host = useHostKey()
   useOccludesBrowser()
   const rpc = useCore((s) => s.rpc)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -56,7 +58,7 @@ export function GitPushDialog({ target, status, busy, push, close }: {
 
   return <dialog ref={dialog} className="modal branch-dialog git-dialog git-push-dialog" onCancel={(event) => { event.preventDefault(); if (!busy) close() }}>
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); if (enabled) push(remote, trimmed, force) }}>
-      <h2>Push</h2><p className="muted">{projectName(target.project)}</p>
+      <h2>Push</h2><p className="muted">{projectName(host, target.project)}</p>
       <div className="git-push-route">
         <span className="mono">{branch}</span>
         <span className="muted" aria-hidden="true">→</span>

@@ -103,7 +103,8 @@ export function ImageViewer({
   const fit = () => setView((view) => ({ ...view, zoom: 1, pan: { x: 0, y: 0 } }))
   const movable = natural !== null && overhangs(natural, stage, view)
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!movable || event.button !== 0 || event.target !== event.currentTarget.querySelector('img')) return
+    // Control-click is macOS's right click: a drag would take its menu, and never see the button come up.
+    if (!movable || event.button !== 0 || event.ctrlKey || event.target !== event.currentTarget.querySelector('img')) return
     event.currentTarget.setPointerCapture(event.pointerId)
     setDrag({ pointer: event.pointerId, from: { x: event.clientX, y: event.clientY }, pan: view.pan })
   }
@@ -139,6 +140,8 @@ export function ImageViewer({
         onClose()
       }}
       onClick={(event) => event.target === dialog.current && onClose()}
+      // The image's own menu is the system's; the chat's must not open behind the dialog.
+      onContextMenu={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLInputElement) {
           return
@@ -228,20 +231,20 @@ export function ImageViewer({
       </div>
       <footer className="image-viewer-footer">
         <div className="image-viewer-tools" role="toolbar" aria-label={t('ImageViewer.zoomAndRotate')}>
-          <button type="button" className="icon-button" aria-label={t('ImageViewer.zoomOut')} data-tooltip={t('ImageViewer.zoomOut_1114')} disabled={!natural || scale <= MIN_SCALE} onClick={() => zoom(1 / ZOOM_STEP)}>
+          <button type="button" className="icon-button" aria-label={t('ImageViewer.zoomOut')} data-tooltip-side="top" data-tooltip={t('ImageViewer.zoomOut_1114')} disabled={!natural || scale <= MIN_SCALE} onClick={() => zoom(1 / ZOOM_STEP)}>
             <ZoomOutIcon />
           </button>
-          <button type="button" className="image-viewer-scale" aria-label={t('ImageViewer.fitToWindow')} data-tooltip={t('ImageViewer.fitToWindow0')} disabled={!natural} onClick={fit}>
+          <button type="button" className="image-viewer-scale" aria-label={t('ImageViewer.fitToWindow')} data-tooltip-side="top" data-tooltip={t('ImageViewer.fitToWindow0')} disabled={!natural} onClick={fit}>
             {Math.round(scale * 100)}%
           </button>
-          <button type="button" className="icon-button" aria-label={t('ChatImages.zoomIn')} data-tooltip={t('ImageViewer.zoomIn')} disabled={!natural || scale >= MAX_SCALE} onClick={() => zoom(ZOOM_STEP)}>
+          <button type="button" className="icon-button" aria-label={t('ChatImages.zoomIn')} data-tooltip-side="top" data-tooltip={t('ImageViewer.zoomIn')} disabled={!natural || scale >= MAX_SCALE} onClick={() => zoom(ZOOM_STEP)}>
             <ZoomInIcon />
           </button>
           <span className="image-viewer-tools-gap" />
-          <button type="button" className="icon-button" aria-label={t('ImageViewer.rotateLeft')} data-tooltip={t('ImageViewer.rotateLeftShiftR')} disabled={!natural} onClick={() => rotate(-1)}>
+          <button type="button" className="icon-button" aria-label={t('ImageViewer.rotateLeft')} data-tooltip-side="top" data-tooltip={t('ImageViewer.rotateLeftShiftR')} disabled={!natural} onClick={() => rotate(-1)}>
             <RotateLeftIcon />
           </button>
-          <button type="button" className="icon-button" aria-label={t('ImageViewer.rotateRight')} data-tooltip={t('ImageViewer.rotateRightR')} disabled={!natural} onClick={() => rotate(1)}>
+          <button type="button" className="icon-button" aria-label={t('ImageViewer.rotateRight')} data-tooltip-side="top" data-tooltip={t('ImageViewer.rotateRightR')} disabled={!natural} onClick={() => rotate(1)}>
             <RotateRightIcon />
           </button>
         </div>

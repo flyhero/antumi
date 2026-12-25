@@ -1,4 +1,4 @@
-import { acceptsValue, translatedText, type PluginInfo, type PluginPage, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState } from '@antumi/protocol'
+import { acceptsValue, changedBindings, missingSettings, settingRequired, translatedText, type PluginInfo, type PluginPage, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState } from '@antumi/protocol'
 import { t } from './i18n'
 import { pluginSettingsPage } from './plugin-pages'
 
@@ -31,8 +31,26 @@ export function initialForm(state: PluginSettingsState): SettingsForm {
   return { values, secrets }
 }
 
-const secretIsSet = (state: PluginSettingsState, key: string, draft: SecretDraft | undefined): boolean =>
-  draft?.edit === 'replace' ? draft.value !== '' : draft?.edit === 'clear' ? false : state.secrets[key] === true
+// The fields whose edit makes saving clear the secrets (bindsCredential), so each must be entered again.
+export function rebindingFields(state: PluginSettingsState, form: SettingsForm): PluginSettingField[] {
+  const changed = changedBindings(state.fields, state.values, form.values)
+  return state.fields.filter((field) => changed.includes(field.key))
+}
+
+const secretIsSet = (state: PluginSettingsState, form: SettingsForm, key: string): boolean => {
+  const draft = form.secrets[key]
+  if (draft?.edit === 'replace') return draft.value !== ''
+  return draft?.edit !== 'clear' && state.secrets[key] === true && rebindingFields(state, form).length === 0
+}
+
+const setSecrets = (state: PluginSettingsState, form: SettingsForm): Set<string> =>
+  new Set(state.fields.filter((field) => field.type === 'secret' && secretIsSet(state, form, field.key)).map((field) => field.key))
+
+// The fields that may not be left empty as the form stands: one may be required only while another is empty.
+export function requiredFields(state: PluginSettingsState, form: SettingsForm): Set<string> {
+  const secrets = setSecrets(state, form)
+  return new Set(state.fields.filter((field) => settingRequired(field, form.values, secrets)).map((field) => field.key))
+}
 
 // Only what differs from what core holds; a key left out keeps its value.
 export function settingsChange(state: PluginSettingsState, form: SettingsForm): PluginSettingsChange {
@@ -54,16 +72,10 @@ export const settingsDirty = (state: PluginSettingsState, form: SettingsForm): b
 
 // What core would refuse, by field, so it is said at the field before anything is sent.
 export function settingsErrors(state: PluginSettingsState, form: SettingsForm): Record<string, string> {
-  const errors: Record<string, string> = {}
+  const errors: Record<string, string> = Object.fromEntries(missingSettings(state.fields, form.values, setSecrets(state, form)).map((key) => [key, t('PluginSettingsForm.required')]))
   for (const field of state.fields) {
-    if (field.type === 'secret') {
-      if (field.required && !secretIsSet(state, field.key, form.secrets[field.key])) errors[field.key] = t('PluginSettingsForm.required')
-      continue
-    }
-    const value = form.values[field.key]
-    if (value === undefined) continue
-    if (field.type !== 'boolean' && field.required && value === '') errors[field.key] = t('PluginSettingsForm.required')
-    else if (!acceptsValue(field, value)) errors[field.key] = field.type === 'url' ? t('PluginSettingsForm.invalidUrl') : t('PluginSettingsForm.invalidValue')
+    const value = field.type === 'secret' ? undefined : form.values[field.key]
+    if (value !== undefined && !acceptsValue(field, value)) errors[field.key] = field.type === 'url' ? t('PluginSettingsForm.invalidUrl') : t('PluginSettingsForm.invalidValue')
   }
   return errors
 }

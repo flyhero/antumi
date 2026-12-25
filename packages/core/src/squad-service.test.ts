@@ -7,6 +7,7 @@ import { AgentProfile, AutoInvestigationConfig, agentDescriptor, conversationAle
 import { automaticInstructions, investigationBrief } from './investigation-brief'
 import { sourceHubLaunch } from './source-hub'
 import { investigationRef } from './source-investigation-service'
+import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import { AttachmentStore } from './attachment-store'
@@ -1011,8 +1012,8 @@ describe('squad execution', () => {
     })
 
     it('saves only a mode the developer\'s agent offers', async () => {
-      await expect(squads.update(squad.id, developers({}, { agent: 'cursor', permissionMode: 'acceptEdits' }))).rejects.toMatchObject({ reason: 'chat-option-invalid' })
-      await expect(squads.update(squad.id, developers({ permissionMode: 'plan' }))).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(squads.update(squad.id, developers({}, { agent: 'cursor', permissionMode: 'acceptEdits' }))).rejects.toMatchObject({ reason: 'squad-member-mode-unsupported', message: expect.stringContaining('成员「') })
+      await expect(squads.update(squad.id, developers({ permissionMode: 'plan' }))).rejects.toMatchObject({ reason: 'squad-member-mode-unsupported', message: expect.stringContaining('成员「') })
       const saved = await squads.update(squad.id, developers({ permissionMode: 'bypass' }, { agent: 'cursor', permissionMode: 'ask' }))
       expect(saved.members.map((member) => member.permissionMode)).toEqual([undefined, 'bypass', 'ask', undefined])
       // A reader's is not its to use, so not checked.
@@ -1024,6 +1025,33 @@ describe('squad execution', () => {
       // held to what the local agents offer.
       const saved = await squads.update(squad.id, developers({}, { agent: 'cursor', nodeId: id(9), permissionMode: 'acceptEdits' }))
       expect(saved.members.map((member) => member.permissionMode)).toEqual([undefined, undefined, 'acceptEdits', undefined])
+    })
+
+    it('saves a DeepSeek Harness developer in its own modes, or the common ones of a team from before', async () => {
+      for (const permissionMode of ['workspace-write', 'danger-full-access', 'ask', 'bypass'] as const) {
+        expect((await squads.update(squad.id, developers({ agent: 'dsh', permissionMode }))).members[1]?.permissionMode).toBe(permissionMode)
+      }
+      await expect(squads.update(squad.id, developers({ agent: 'dsh', permissionMode: 'read-only' }))).rejects.toMatchObject({ reason: 'squad-member-mode-unsupported' })
+      await expect(squads.update(squad.id, developers({ permissionMode: 'workspace-write' }))).rejects.toMatchObject({ reason: 'squad-member-mode-unsupported' })
+    })
+
+    it('switches a DeepSeek Harness member between its own modes, full access only with leave', async () => {
+      const run = await start()
+      const work = await dispatch(id(2))
+      await releaseLeader()
+      const conversationId = current().works.find((each) => each.id === work.id)!.conversationId!
+      const member = chats.get(conversationId)
+      const get = chats.get.bind(chats)
+      vi.spyOn(chats, 'get').mockImplementation((each) => each === conversationId ? { ...member, agent: 'dsh' } : get(each))
+      const setOption = vi.spyOn(chats, 'setOption').mockResolvedValue(undefined)
+      await expect(squads.setMemberMode(conversationId, 'danger-full-access')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(squads.setMemberMode(conversationId, 'read-only')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      expect(setOption).not.toHaveBeenCalled()
+      expect((await squads.setMemberMode(conversationId, 'ask')).memberModes?.[id(2)]).toBe('workspace-write')
+      expect(setOption).toHaveBeenLastCalledWith(conversationId, 'permissionMode', 'workspace-write', true)
+      vi.spyOn(chats, 'allowsBypass').mockReturnValue(true)
+      expect((await squads.setMemberMode(conversationId, 'danger-full-access')).memberModes?.[id(2)]).toBe('danger-full-access')
+      expect(current().id).toBe(run.id)
     })
   })
 
@@ -1481,7 +1509,7 @@ describe('squad execution', () => {
     expect(api.scope).toEqual([path.join(service.get(taskId).repos[0]!.path, 'src', 'api')])
     await releaseLeader()
     await waitFor(() => current().works.filter((work) => work.state === 'running').length === 2)
-    const brief = JSON.stringify(userFrames(workSession(current().works.find((work) => work.id === web.id)!)))
+    const brief = JSON.stringify(userFrames(workSession(current().works.find((work) => work.id === web.id)!))).replaceAll('\\\\', '/')
     expect(brief).toContain('你只能修改这些目录里的文件：src/web')
     expect(brief).toContain('正同时在这个工作区改文件的成员：Build（src/api）')
   })
@@ -1520,6 +1548,19 @@ describe('squad execution', () => {
     await expect(steer()).rejects.toMatchObject({ reason: 'squad-managed' })
     expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
     expect(current().works).toHaveLength(1)
+  })
+
+  it.each([[false, REMEMBERED], [true, undefined]])('gives the team what the memory store has on its work, unless the task is not the user\'s (%s)', async (outside, block) => {
+    const store2 = memoryFixture({ conversation: (id) => chats.get(id), squadRun: (id) => squads.runOf(id), outsideTask: () => outside })
+    service.setMemory(store2.additions); squads.setMemory(store2.additions)
+    await squads.start(taskId, false, { permissionMode: 'ask', recall: true })
+    const expected = block ? [block] : []
+    expect(memoriesIn(chats.chatPage(leaderId()).items)).toEqual([expected])
+    const work = await dispatch(id(2))
+    await releaseLeader()
+    await squads.steer(leaderId(), work.id, 'Keep the API')
+    expect(memoriesIn(chats.chatPage(current().works[0]!.conversationId!).items)).toEqual([expected, expected])
+    expect(store2.asked()).toEqual(outside ? [] : ['Feature\n\nAcceptance criteria', 'Do this part and report validation', 'Keep the API'])
   })
 
   it('takes the user\'s message into a member\'s running turn, and nothing else from them', async () => {
@@ -2071,6 +2112,7 @@ describe('squad execution', () => {
     const planning = chats.get(conversationId).sessionId!
     const brief = JSON.stringify(daemon.written(planning))
     expect(brief).toContain('你是队长')
+    expect(brief).toContain('可以联网查阅资料，但不要修改任何远程数据')
     expect(brief).toContain('Second build')
     const planningArgs = daemon.spawns.at(-1)!.args
     const providerSession = planningArgs[planningArgs.indexOf('--session-id') + 1]

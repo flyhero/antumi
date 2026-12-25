@@ -1,11 +1,11 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { UsageTotals } from '@antumi/protocol'
 import { USAGE_CARD_KINDS } from '../usage-card'
 import type { DashboardSnapshot } from '../usage-report'
 import { USAGE_CARD_VARIABLES, UsageCard } from './UsageCard'
+import { renderToStaticMarkup } from '../test-host'
 
 const totals = (tokens: number): UsageTotals => ({ requests: 2, input: tokens, output: 0, cacheRead: tokens / 2, cacheWrite: 0, costUsd: 12.5, reportedUsd: null, estimatedUsd: 12.5, priced: 2 })
 const span = { runs: 0, decided: 0, accepted: 0, medianRunMs: null, turns: 0, failedTurns: 0, interruptedTurns: 0, tokens: 0 }

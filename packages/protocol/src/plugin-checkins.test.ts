@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { PluginInfo, PluginManifest } from './plugin'
-import { checkinEnginesReady, PLUGIN_CHECKINS_SINCE, PluginCheckinInspection, PluginCheckinReceipt, PluginCheckins } from './plugin-checkins'
+import { enginesStartAt } from './plugin-engines'
+import { PLUGIN_CHECKINS_SINCE, PluginCheckinInspection, PluginCheckinReceipt, PluginCheckins } from './plugin-checkins'
 import { PluginQuotaReading } from './plugin-quotas'
 import { CORE_FEATURES, MOBILE_METHODS, MOBILE_NOTIFICATIONS, PluginQuotas } from './index'
 
+const checkinEnginesReady = (range: string) => enginesStartAt(range, PLUGIN_CHECKINS_SINCE)
 const checkin = { id: 'daily', target: { quota: 'plan' }, timeZone: 'Asia/Shanghai' }
 const manifest = (checkins: unknown[], antumi = `>=${PLUGIN_CHECKINS_SINCE} <1.0.0`) => ({
   id: 'demo.plan', version: '1.0.0', engines: { antumi }, entry: { runtime: 'node', main: 'main.mjs' },

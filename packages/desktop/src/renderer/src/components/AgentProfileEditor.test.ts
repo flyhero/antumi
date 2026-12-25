@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { AgentProfile, Conversation, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { AgentsView, editAgentProfile, openAgentProfile } from './AgentProfiles'
+import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -31,12 +31,13 @@ const current = (markup: string) => /<button type="button" aria-current="page">.
 const EVERY = ['配置', '常驻会话', '工作', '定时任务', '平台接入', '记忆']
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
-  useCore.setState({ rpc, agentProfiles: { [profile.id]: profile } })
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
+  testCore.setState({ rpc, agentProfiles: { [profile.id]: profile } })
 })
 
 it('shows an agent being made as one form with its other settings folded, and a saved one with every section', () => {
-  editAgentProfile({ name: '新的', agent: 'claude' })
+  editAgentProfile(TEST_HOST, { name: '新的', agent: 'claude' })
   const made = page()
   expect(listed(made)).toEqual([])
   expect(made).toContain('更多设置')
@@ -44,7 +45,7 @@ it('shows an agent being made as one form with its other settings folded, and a 
   expect(made).toContain('接到聊天平台、定时任务、记忆，保存后再设置。')
   expect(made).toContain('保存并试一下')
   expect(made).not.toContain('这个智能体给谁用')
-  openAgentProfile(profile.id)
+  openAgentProfile(TEST_HOST, profile.id)
   const saved = page()
   expect(listed(saved)).toEqual(EVERY)
   expect(current(saved)).toBe('配置')
@@ -58,7 +59,7 @@ const folds = (markup: string) => { const at = markup.indexOf('class="profile-ed
 const summary = (markup: string) => /class="profile-editor-more-summary"[^>]*>([^<]*)</.exec(markup)?.[1]
 
 it('shows a saved agent’s everyday settings at once and folds the rest under what was changed there', () => {
-  openAgentProfile(profile.id)
+  openAgentProfile(TEST_HOST, profile.id)
   const untouched = folds(page())
   for (const label of ['名称', '它做什么', '什么时候找它', '能不能改文件', '用哪个 AI 工具和模型', '技能', 'MCP']) expect(untouched.shown).toContain(label)
   for (const label of ['执行时要不要问我', '找别人帮忙', '可以调用的智能体', '我不在时也可以找']) {
@@ -69,14 +70,14 @@ it('shows a saved agent’s everyday settings at once and folds the rest under w
   expect(summary(page())).toBe('执行时要不要问我 · 找别人帮忙')
 
   const helper = AgentProfile.parse({ ...profile, id: '33333333-3333-4333-8333-333333333333', name: '帮手' })
-  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, permissions: { mode: 'bypass', unattendedDelegation: true }, callableProfiles: [helper.id] }, [helper.id]: helper } })
-  openAgentProfile(profile.id)
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, permissions: { mode: 'bypass', unattendedDelegation: true }, callableProfiles: [helper.id] }, [helper.id]: helper } })
+  openAgentProfile(TEST_HOST, profile.id)
   expect(summary(page())).toBe('执行时：全部放行 · 找别人帮忙：1 个智能体')
 })
 
 it('heads a saved agent’s page with its face, its name and what it runs on', () => {
-  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, permissions: { mode: 'bypass' } } } })
-  openAgentProfile(profile.id)
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, permissions: { mode: 'bypass' } } } })
+  openAgentProfile(TEST_HOST, profile.id)
   const header = /<header class="worktrees-header agents-page-header">.*?<\/header>/.exec(page())?.[0] ?? ''
   expect(header).toContain('agents-page-mark')
   expect(header).toContain('<h2>值班</h2>')
@@ -85,18 +86,18 @@ it('heads a saved agent’s page with its face, its name and what it runs on', (
 })
 
 it('warns an agent that only dispatches that it has no one to dispatch to', () => {
-  useCore.setState({ rpc: { ...rpc, features: [...features, 'agent-coordinator'] }, agentProfiles: { [profile.id]: { ...profile, coordinator: true } } })
-  openAgentProfile(profile.id)
+  testCore.setState({ rpc: { ...rpc, features: [...features, 'agent-coordinator'] }, agentProfiles: { [profile.id]: { ...profile, coordinator: true } } })
+  openAgentProfile(TEST_HOST, profile.id)
   expect(page()).toContain('下面还没选智能体或团队')
   expect(summary(page())).toBe('找别人帮忙：只分派给别人 · 还没选人')
   const helper = AgentProfile.parse({ ...profile, id: '33333333-3333-4333-8333-333333333333', name: '帮手', coordinator: false })
-  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, coordinator: true, callableProfiles: [helper.id] }, [helper.id]: helper } })
-  openAgentProfile(profile.id)
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, coordinator: true, callableProfiles: [helper.id] }, [helper.id]: helper } })
+  openAgentProfile(TEST_HOST, profile.id)
   expect(page()).not.toContain('下面还没选智能体或团队')
 })
 
 it('keeps each permission with what it governs: the mode by the agent and model, delegating unattended by the agents it may call, saving to memory in memory', () => {
-  openAgentProfile(profile.id)
+  openAgentProfile(TEST_HOST, profile.id)
   const markup = page()
   const at = (text: string) => markup.indexOf(text)
   expect(at('执行时要不要问我')).toBeGreaterThan(at('它做什么'))
@@ -104,15 +105,15 @@ it('keeps each permission with what it governs: the mode by the agent and model,
   expect(markup).not.toContain('恢复默认')
   // Saving to memory sits among its memory's switches, shown once they are read; an agent being
   // made sets it after its first save, with its memory.
-  editAgentProfile({ name: '新的', agent: 'claude' })
+  editAgentProfile(TEST_HOST, { name: '新的', agent: 'claude' })
   const made = page()
   expect(made).toContain('我不在时也可以找')
   expect(made).not.toContain('记下的直接生效')
 })
 
 it('opens on the home conversation where it has one, and says how it stands', () => {
-  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, homeConversationId: HOME } }, conversations: { [HOME]: home } })
-  openAgentProfile(profile.id)
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, homeConversationId: HOME } }, conversations: { [HOME]: home } })
+  openAgentProfile(TEST_HOST, profile.id)
   const markup = page()
   expect(listed(markup)).toEqual(EVERY)
   expect(current(markup)).toBe('常驻会话')
@@ -120,8 +121,8 @@ it('opens on the home conversation where it has one, and says how it stands', ()
 })
 
 it('keeps every section for an agent that only answers on chat platforms, pointing at where it is used', () => {
-  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, audience: 'channels' } } })
-  openAgentProfile(profile.id, 'home')
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, audience: 'channels' } } })
+  openAgentProfile(TEST_HOST, profile.id, 'home')
   const markup = page()
   expect(listed(markup)).toEqual(['配置', '常驻会话', '工作', '定时任务', '平台接入'])
   expect(current(markup)).toBe('常驻会话')
@@ -134,15 +135,15 @@ it('keeps every section for an agent that only answers on chat platforms, pointi
 it('says an agent cannot take library skills rather than offer a picker that does nothing, and marks a picked skill that is gone', () => {
   const repo = { id: 'tools', url: 'https://example.com/tools', commit: 'a'.repeat(40), previousCommit: null, installedAt: 1, updatedAt: 1, plugin: null, skills: [{ name: 'kept', description: '', dir: 'kept', problem: null }] }
   const gemini = AgentProfile.parse({ ...profile, agent: 'gemini', skills: [{ repo: 'tools', skill: 'kept' }] })
-  useCore.setState({ agentProfiles: { [gemini.id]: gemini }, skillRepos: [repo] })
-  openAgentProfile(gemini.id)
+  testCore.setState({ agentProfiles: { [gemini.id]: gemini }, skillRepos: [repo] })
+  openAgentProfile(TEST_HOST, gemini.id)
   const unsupported = page()
   expect(unsupported).toContain('Gemini CLI 暂不支持技能库里的技能')
   expect(unsupported).not.toContain('和 Gemini CLI 里的一样</label><div class="grouped-checklist"')
 
   const claude = AgentProfile.parse({ ...profile, skills: [{ repo: 'tools', skill: 'kept' }, { repo: 'tools', skill: 'gone' }] })
-  useCore.setState({ agentProfiles: { [claude.id]: claude } })
-  openAgentProfile(claude.id)
+  testCore.setState({ agentProfiles: { [claude.id]: claude } })
+  openAgentProfile(TEST_HOST, claude.id)
   const markup = page()
   expect(markup).toContain('tools/gone（已不可用）')
   expect(markup).not.toContain('kept（已不可用）')

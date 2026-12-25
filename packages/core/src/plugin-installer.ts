@@ -3,13 +3,13 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginSwitched, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
 import { renameWhenFree } from './patient-rename'
 import type { PluginData } from './plugin-data'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
 import { githubPluginPackages, readManifest, readPluginPackage, stagePinnedPlugin, stagePlugin } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
-import { ACCESS_WIDENED, legacyManifest, MANIFEST_CHANGED, PACKAGE_CHANGED, type PluginLifecycle, type PluginRegistry } from './plugin-registry'
+import { ACCESS_WIDENED, KEPT_DATA, legacyManifest, MANIFEST_CHANGED, PACKAGE_CHANGED, type PluginLifecycle, type PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
 import snapshot from './plugins-market-snapshot.json' with { type: 'json' }
 import { Rejection } from './rejection'
@@ -18,12 +18,13 @@ import { Rejection } from './rejection'
 const SWEEP_AFTER_MS = 30_000
 // What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
 // client before approvals, which accepts what core last reported (or, kept: what a version on disk adds).
-type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean }
+// keptData: what becomes of data another plugin of the id left (foreignData).
+type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean; keptData?: PluginKeptDataChoice }
 // A record this version cannot read still names its plugin, whose folders the sweep leaves alone.
 const UnreadRecord = z.object({ manifest: z.object({ id: z.string() }) })
 const STAGING = /^\.(?:install|inspect|check)-/
 
-export type InstallerRegistry = Pick<PluginRegistry, 'plugins' | 'unread' | 'requireOn' | 'find' | 'record' | 'closing' | 'serialize' | 'directoryOf' | 'prepare' | 'validateSettings' | 'checkOwners' | 'activate' | 'commit' | 'publish' | 'remove'>
+export type InstallerRegistry = Pick<PluginRegistry, 'plugins' | 'unread' | 'requireOn' | 'find' | 'record' | 'closing' | 'serialize' | 'directoryOf' | 'prepare' | 'validateSettings' | 'checkOwners' | 'activate' | 'commit' | 'publish' | 'remove' | 'returns' | 'departedOrigin'>
 // listing: the plugins as clients list them, and telling clients they changed. requireDevMode:
 // refuses unless the developer switch is on, which running a dev plugin's files again needs.
 // lifecycle, settings and data: told of an uninstall, and what of the plugin goes with it.
@@ -35,7 +36,7 @@ export type PluginInstallerOptions = {
   requireDevMode: () => void
   lifecycle?: Pick<PluginLifecycle, 'uninstalling'>
   settings?: Pick<PluginSettingsStore, 'remove'>
-  data?: Pick<PluginData, 'remove'>
+  data?: Pick<PluginData, 'remove' | 'left'>
   sweepAfterMs?: number
 }
 
@@ -73,6 +74,17 @@ export class PluginInstaller {
 
   // The versions the market flags, as the listing shows them.
   flagged() { return this.index.current().flagged }
+
+  // The update to offer: opening the market can bring a newer index than the last check saw, and
+  // updating installs what the index lists now. An index no newer than the check changes nothing.
+  updateOf(record: Installed): Installed['update'] {
+    const checked = record.update
+    if (!checked || record.dev) return checked
+    const { entries, flagged } = this.index.current()
+    const entry = marketEntryFor(record.manifest.id, record.origin, entries)
+    if (!entry || (checked.latestVersion && rcompare(entry.version, checked.latestVersion) >= 0)) return checked
+    return marketUpdate(record.manifest, record.versions, entry, flagged, checked.checkedAt)
+  }
 
   canVerify(record: Installed): boolean {
     const { entries, flagged } = this.index.current()
@@ -159,15 +171,15 @@ export class PluginInstaller {
 
   // An installed plugin moves to the listed release as any update would, unless it came from
   // elsewhere (a fork), which the market's entry is not.
-  installMarket(id: string, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
+  installMarket(id: string, acceptAccess = false, approval?: PluginApproval, keptData?: PluginKeptDataChoice): Promise<PluginInfo> {
     return this.registry.serialize(async () => {
       await this.index.ready()
       const entry = this.marketEntry(id, '这个插件不在插件市场中')
       this.refuseDevClash(id)
       const record = this.registry.find(id)
-      if (!isPinnedPluginEntry(entry)) return record ? this.listing.info(id) : this.installInner(this.recommendedSource(entry), id)
+      if (!isPinnedPluginEntry(entry)) return record ? this.listing.info(id) : this.installInner(this.recommendedSource(entry), id, { keptData })
       if (record && !marketEntryFor(id, record.origin, [entry])) return this.listing.info(id)
-      return this.installPinned(entry, { acceptAccess, approval })
+      return this.installPinned(entry, { acceptAccess, approval, keptData })
     })
   }
 
@@ -193,8 +205,18 @@ export class PluginInstaller {
     return this.installInner(this.recommendedSource(entry), entry.id, consent, entry)
   }
 
-  install(source: PluginInstallSource, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
-    return this.registry.serialize(() => this.installInner(source, undefined, { acceptAccess, approval }))
+  install(source: PluginInstallSource, acceptAccess = false, approval?: PluginApproval, keptData?: PluginKeptDataChoice): Promise<PluginInfo> {
+    return this.registry.serialize(() => this.installInner(source, undefined, { acceptAccess, approval, keptData }))
+  }
+
+  // Whether data is kept under the id of a plugin about to be installed by one that came from
+  // elsewhere. Only the user can hand it over or delete it, so without a choice this refuses.
+  async foreignData(id: string, origin: Installed['origin'], choice: PluginKeptDataChoice | undefined): Promise<boolean> {
+    if (this.registry.find(id) || this.registry.returns(id, origin) || !await this.data?.left(id)) return false
+    if (choice) return true
+    const from = this.registry.departedOrigin(id) ?? null
+    const payload: PluginKeptDataRefusal = { from }
+    throw new Rejection(KEPT_DATA, `之前卸载的插件 ${id}（${from ? `来自${originText(from)}` : '来处未知'}）留有数据，这个包来自别处，需要你选择接着用还是删除这些数据。看不到这个选择时，请升级 Antumi 应用后再安装`, undefined, payload)
   }
 
   // Reads a package's manifest the way install would, without keeping it or running any of it.
@@ -307,19 +329,19 @@ export class PluginInstaller {
     return { ...origin, tag: undefined }
   }
 
-  setEnabled(id: string, enabled: boolean): Promise<PluginInfo> {
+  // turnedOff: the other memory store that went off for this one.
+  setEnabled(id: string, enabled: boolean): Promise<PluginSwitched> {
     return this.registry.serialize(async () => {
       const record = this.registry.record(id)
+      const switched = (turnedOff: string | undefined): PluginSwitched => ({ ...this.listing.info(id), ...(turnedOff ? { turnedOff } : {}) })
       // Turning one off is always allowed; running the author's files again needs the switch.
       if (record.dev && enabled) this.requireDevMode()
       const candidate = enabled ? await this.registry.prepare(this.registry.directoryOf(record), false, record.dev ? undefined : record.manifest) : undefined
       if (record.dev) {
         if (candidate && candidate.manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${id} 不一致`)
-        await this.registry.activate({ ...record, enabled, manifest: candidate?.manifest ?? record.manifest }, candidate)
-        return this.listing.info(id)
+        return switched(await this.registry.activate({ ...record, enabled, manifest: candidate?.manifest ?? record.manifest }, candidate, candidate, enabled))
       }
-      await this.registry.activate({ ...record, enabled }, candidate)
-      return this.listing.info(id)
+      return switched(await this.registry.activate({ ...record, enabled }, candidate, candidate, enabled))
     })
   }
 
@@ -419,6 +441,7 @@ export class PluginInstaller {
         throw new Error('这个版本已经安装，请选择切换版本')
       }
       try { this.checkWidening(current, manifest, consent) } catch (error) { throw await refused(error) }
+      const foreignData = await this.foreignData(manifest.id, origin, consent.keptData)
       const preview = await this.registry.prepare(staging)
       await this.registry.validateSettings(preview)
       const directory = path.join(this.root, manifest.id)
@@ -437,6 +460,8 @@ export class PluginInstaller {
       const candidate = await this.registry.prepare(destination)
       const verified = pinned ? withVerified(current, pinned) : current?.verified
       const record: Installed = { manifest, enabled: current?.enabled ?? true, versions: [...(current?.versions ?? []), manifest.version], origin, ...(verified ? { verified } : {}) }
+      // Last, with nothing left to refuse the package.
+      if (foreignData && consent.keptData === 'delete') await this.data?.remove(manifest.id)
       await this.registry.activate(record, record.enabled ? candidate : undefined, candidate)
       return this.listing.info(manifest.id)
     } finally {
@@ -471,10 +496,11 @@ export class PluginInstaller {
   private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
     const added = current ? pluginAccessAdded(current.manifest, next) : null
     if (!current || !added) return
+    const offered = this.updateOf(current)
     const seen = consent.approval ? consent.approval.added
       : !consent.acceptAccess ? undefined
       : consent.kept ? added
-      : current.update?.latestVersion === next.version ? current.update.accessAdded : undefined
+      : offered?.latestVersion === next.version ? offered.accessAdded : undefined
     if (seen && accessCovered(added, seen)) return
     const payload: PluginWidenedRefusal = { version: next.version, added }
     throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 需要更多访问权限，请确认后再切换`, undefined, payload)
@@ -495,7 +521,7 @@ export class PluginInstaller {
   // Whether a package from `to` may take over a plugin installed from `from`: the same repository,
   // or two the market's entry names as its own (it moved); or the user's own files both times, which
   // carry no origin to tell apart.
-  private sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
+  sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
     if (to.kind === 'local' || from.kind === 'local') return to.kind === from.kind
     const entry = this.index.current().entries.find((candidate) => candidate.id === id)
     const listed = (repository: string) => Boolean(entry && [entry.repository, ...(entry.previousRepositories ?? [])].some((known) => known.toLowerCase() === repository.toLowerCase()))

@@ -15,10 +15,10 @@ describe('which surface a view change is for', () => {
 
   it('reaches those listening, until they stop', () => {
     const heard: string[] = []
-    const stop = onPluginViewChanged((change) => heard.push(change.view))
-    emitPluginViewChanged({ plugin: 'a.one', view: 'x' })
+    const stop = onPluginViewChanged((host, change) => heard.push(`${host} ${change.view}`))
+    emitPluginViewChanged('local', { plugin: 'a.one', view: 'x' })
     stop()
-    emitPluginViewChanged({ plugin: 'a.one', view: 'y' })
-    expect(heard).toEqual(['x'])
+    emitPluginViewChanged('local', { plugin: 'a.one', view: 'y' })
+    expect(heard).toEqual(['local x'])
   })
 })

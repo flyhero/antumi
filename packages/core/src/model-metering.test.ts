@@ -31,6 +31,14 @@ describe('model metering', () => {
     expect(meter.turn(frame([4, 1], { opus: total(4, 1, 0.25) }, 0.25), 'opus')).toMatchObject({ reportedCostUsd: 0.25, models: [{ input: 4 }] })
   })
 
+  it('goes on from the last real total after a run that broke off reported none', () => {
+    const meter = new ClaudeTurnMeter()
+    const sonnet = (input: number) => ({ sonnet: { inputTokens: input, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })
+    meter.turn({ usage: { input_tokens: 10, output_tokens: 1 }, modelUsage: sonnet(10), total_cost_usd: 4 }, 'sonnet')
+    meter.turn({ subtype: 'error_during_execution', usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, total_cost_usd: 0 }, 'sonnet')
+    expect(meter.turn({ usage: { input_tokens: 5, output_tokens: 1 }, modelUsage: sonnet(15), total_cost_usd: 4.5 }, 'sonnet')).toMatchObject({ reportedCostUsd: 0.5, models: [{ input: 5 }] })
+  })
+
   it('leaves out what a resumed session had used before its first turn', () => {
     const meter = new ClaudeTurnMeter()
     const total = (input: number) => ({ opus: { inputTokens: input, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 9 } })

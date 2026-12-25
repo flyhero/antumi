@@ -1,14 +1,16 @@
 import { t } from '../i18n'
 import { useState } from 'react'
 import { RpcError } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { reasonText } from '../labels'
 import { SettingsRow } from './SettingsControls'
+import { coreOf } from '../hosts'
 
 // Where new worktrees go; those laid out before stay where they are. Hidden against a core that
 // would drop the pick without a word. A refusal shows here, by the row, rather than as a toast.
 export function WorktreeRootSettings() {
+  const host = useHostKey()
   const rpc = useCore((state) => state.rpc)
   const root = useCore((state) => state.chatSettings?.worktreeRoot)
   const [problem, setProblem] = useState<string | null>(null)
@@ -16,13 +18,13 @@ export function WorktreeRootSettings() {
   const set = async (worktreeRoot: string | null) => {
     setProblem(null)
     try {
-      useCore.setState({ chatSettings: await rpc.call('system.setChatSettings', { worktreeRoot }) })
+      coreOf(host).setState({ chatSettings: await rpc.call('system.setChatSettings', { worktreeRoot }) })
     } catch (error) {
       setProblem(error instanceof RpcError && error.reason ? reasonText(error.reason, error.message) : error instanceof Error ? error.message : String(error))
     }
   }
   const browse = async () => {
-    const picked = await pickFolder(root ?? rpc.worktreesDefault, t('WorktreeRootSettings.choose'))
+    const picked = await pickFolder(host, root ?? rpc.worktreesDefault, t('WorktreeRootSettings.choose'))
     if (picked) await set(picked)
   }
   const shown = root ?? rpc.worktreesDefault

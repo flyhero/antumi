@@ -1,4 +1,4 @@
-import type { AgentKind } from '@antumi/protocol'
+import { MAX_DISCUSSION_MEMBER_NAME, type AgentKind } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog } from '../agent-models'
 import { useCore, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionProfilesSupported } from '../core-store'
 import { defaultMemberName, memberAsJoining, memberProfileUnavailable, type DiscussionMemberDraft } from '../discussions'
@@ -140,7 +140,7 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
           <input
             aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
             value={shownName}
-            maxLength={60}
+            maxLength={MAX_DISCUSSION_MEMBER_NAME}
             disabled={busy}
             readOnly={Boolean(member.profileId)}
             onChange={(event) => onChange({ ...picked, name: event.target.value })}

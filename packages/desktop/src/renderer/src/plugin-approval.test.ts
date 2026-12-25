@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { PluginInstalledRow } from './components/PluginInstalledRow'
 import { describe, expect, it, vi } from 'vitest'
 import { RpcError, type PluginApproval, type PluginInfo, type PluginWidenedRefusal } from '@antumi/protocol'
-import { inspectionApproval, updateApproval, withApproval } from './plugin-approval'
+import { inspectionApproval, updateApproval, withApproval, withKeptData } from './plugin-approval'
+import { renderToStaticMarkup } from './test-host'
 
 const none = { antumi: [], network: [], files: [], processes: [] }
 const info = (patch: Partial<PluginInfo> = {}): PluginInfo => ({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], pages: [], versions: ['1.0.0'], origin: { kind: 'local', path: '/p' }, problem: null, ...patch })
@@ -70,5 +70,21 @@ describe('plugin approvals', () => {
     expect(ask).toHaveBeenCalledWith(null)
     expect(calls).toEqual([false, true])
     await expect(withApproval('demo.plugin', undefined, async () => { throw new RpcError('changed', -32000, 'plugin-package-changed') }, ask)).rejects.toMatchObject({ reason: 'plugin-package-changed' })
+  })
+
+  it('asks what becomes of data another plugin left, and installs only with an answer', async () => {
+    const from = { kind: 'github' as const, repository: 'acme/plugins' }
+    const install = vi.fn(async (keptData?: 'use' | 'delete') => {
+      if (!keptData) throw new RpcError('kept data', -32000, 'plugin-kept-data', { from })
+      return info()
+    })
+    const ask = vi.fn(async (): Promise<'use' | 'delete' | null> => 'delete')
+    await expect(withKeptData(install, ask)).resolves.toMatchObject({ id: 'demo.plugin' })
+    expect(ask).toHaveBeenCalledWith({ from })
+    expect(install.mock.calls).toEqual([[], ['delete']])
+    install.mockClear()
+    await expect(withKeptData(install, async () => null)).resolves.toBeNull()
+    expect(install).toHaveBeenCalledTimes(1)
+    await expect(withKeptData(async () => { throw widened() }, ask)).rejects.toMatchObject({ reason: 'plugin-access-widened' })
   })
 })

@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { ChannelRequest } from '@antumi/protocol'
 import { ChannelRequestDetailContent } from './ChannelRequestDetail'
+import { renderToStaticMarkup } from '../test-host'
 
 const request: ChannelRequest = {
   id: 'r', channelId: 'c', asker: 'user', place: 'chat', direct: true, text: '你能读什么项目？', images: 0,

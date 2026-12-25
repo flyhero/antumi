@@ -1,7 +1,6 @@
 import type { RpcConnection } from '@antumi/protocol'
 import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
-import { useCore } from '../core-store'
 import { createTerminalSessionState, type TerminalSessionState } from './terminal-session'
 import {
   attachWebglRenderer,
@@ -11,6 +10,8 @@ import {
   unregisterShownTerminal,
   type WebglHandle
 } from './terminal-surface'
+import { coreOf, perHost } from '../hosts'
+import type { HostKey } from '../../../shared/backend-location'
 
 // Keeps recently used terminals warm across panel hides and tab switches so reopening is instant.
 const MAX_POOLED_TERMINALS = 12
@@ -26,6 +27,7 @@ type SavedScroll = {
 
 export type PooledTerminal = {
   readonly sessionId: string
+  readonly hostKey: HostKey
   readonly rpc: RpcConnection
   readonly host: HTMLDivElement
   readonly term: Terminal
@@ -55,9 +57,9 @@ export type AcquiredTerminal = {
 }
 
 const pool = new Map<string, PooledTerminal>()
-let poolRpc: RpcConnection | null = null
+// The connection each host's terminals are on.
+const poolRpcs = new Map<HostKey, RpcConnection | null>()
 let useSeq = 0
-let stopStoreWatcher: (() => void) | null = null
 
 function disposeEntry(entry: PooledTerminal): void {
   if (pool.get(entry.sessionId) === entry) pool.delete(entry.sessionId)
@@ -98,29 +100,34 @@ function trimPoolSize(): void {
   }
 }
 
-function ensureStoreWatcher(): void {
-  if (stopStoreWatcher) return
-  stopStoreWatcher = useCore.subscribe((next, previous) => {
-    if (next.rpc !== previous.rpc && next.rpc !== poolRpc) {
-      retireAll()
-      poolRpc = next.rpc
-      return
-    }
-    if (next.terminals !== previous.terminals && pool.size > 0) {
-      const live = new Set(next.terminals.map((terminal) => terminal.sessionId))
-      for (const entry of [...pool.values()]) {
-        if (live.has(entry.sessionId)) continue
-        if (entry.active) entry.evicted = true
-        else disposeEntry(entry)
-      }
-    }
-  })
-}
+// Follows a host from its first terminal on, until it leaves with all of them.
+const watchHost = perHost((hostKey) => {
+  const off = follow(hostKey)
+  return () => {
+    off()
+    retire(hostKey)
+    poolRpcs.delete(hostKey)
+  }
+}, (end) => end())
+
+const follow = (hostKey: HostKey) => coreOf(hostKey).subscribe((next, previous) => {
+  // Out of reach, what they show is kept for as long as it is all there is.
+  if (next.rpc !== null && next.rpc !== previous.rpc && next.rpc !== poolRpcs.get(hostKey)) {
+    retire(hostKey)
+    poolRpcs.set(hostKey, next.rpc)
+    return
+  }
+  if (next.terminals !== previous.terminals && pool.size > 0) {
+    const live = new Set(next.terminals.map((terminal) => terminal.sessionId))
+    retire(hostKey, (entry) => !live.has(entry.sessionId))
+  }
+})
 
 // A terminal still on screen goes when it is released: disposing it now would leave its
 // SessionTerminal cleaning up a dead xterm.
-function retireAll(): void {
+function retire(hostKey: HostKey, which: (entry: PooledTerminal) => boolean = () => true): void {
   for (const entry of [...pool.values()]) {
+    if (entry.hostKey !== hostKey || !which(entry)) continue
     if (entry.active) entry.evicted = true
     else disposeEntry(entry)
   }
@@ -130,18 +137,21 @@ export function disposeAllPooledTerminals(): void {
   for (const entry of [...pool.values()]) {
     disposeEntry(entry)
   }
-  poolRpc = null
+  poolRpcs.clear()
 }
+
+// The connection a terminal kept here was drawn over, for showing it again while there is no other.
+export const pooledRpc = (sessionId: string): RpcConnection | null => pool.get(sessionId)?.rpc ?? null
 
 export function pooledTerminalCount(): number {
   return pool.size
 }
 
-export function acquirePooledTerminal(rpc: RpcConnection, sessionId: string, slot: Pick<HTMLElement, 'replaceChildren'>): AcquiredTerminal {
-  ensureStoreWatcher()
-  if (poolRpc !== rpc) {
-    retireAll()
-    poolRpc = rpc
+export function acquirePooledTerminal(hostKey: HostKey, rpc: RpcConnection, sessionId: string, slot: Pick<HTMLElement, 'replaceChildren'>): AcquiredTerminal {
+  watchHost(hostKey)
+  if (poolRpcs.get(hostKey) !== rpc) {
+    retire(hostKey)
+    poolRpcs.set(hostKey, rpc)
   }
 
   const existing = pool.get(sessionId)
@@ -168,6 +178,7 @@ export function acquirePooledTerminal(rpc: RpcConnection, sessionId: string, slo
     const webgl = attachWebglRenderer(term)
     const created: PooledTerminal = {
       sessionId,
+      hostKey,
       rpc,
       host,
       term,
@@ -217,6 +228,26 @@ export function acquirePooledTerminal(rpc: RpcConnection, sessionId: string, slo
     void rpc.call('sessions.resize', { sessionId, cols, rows }).catch(() => {})
   }
 
+  const atEnd = () => {
+    const { viewportY, baseY } = current.term.buffer.active
+    return viewportY >= baseY
+  }
+
+  // Output that lands before xterm has drawn its new size leaves the view a row or two short of the
+  // end, which xterm takes for the user scrolling up. Two frames on, the size is drawn.
+  let endFrame: number | null = null
+  const stayAtEnd = () => {
+    if (endFrame !== null) cancelAnimationFrame(endFrame)
+    endFrame = requestAnimationFrame(() => {
+      endFrame = requestAnimationFrame(() => {
+        endFrame = null
+        // Not when it is there: with the scrollback full, xterm's scrollbar may still be a row short
+        // of an end whose number did not change, and being sent there would move the view up to it.
+        if (!atEnd()) current.term.scrollToBottom()
+      })
+    })
+  }
+
   const fitIfNeeded = (): boolean => {
     const width = current.host.clientWidth
     const height = current.host.clientHeight
@@ -225,15 +256,19 @@ export function acquirePooledTerminal(rpc: RpcConnection, sessionId: string, slo
     current.lastWidth = width
     current.lastHeight = height
     current.needsRefit = false
+    const wasAtEnd = endFrame !== null || atEnd()
     current.fit.fit()
+    if (wasAtEnd) stayAtEnd()
     return true
   }
 
   const resizedOnAcquire = fitIfNeeded()
   if (reused) {
     // Removing a scrollable element from the DOM resets scrollTop to 0; restore xterm's viewport.
-    if (current.savedScroll.atBottom) current.term.scrollToBottom()
-    else current.term.scrollToLine(current.savedScroll.viewportY)
+    if (current.savedScroll.atBottom) {
+      current.term.scrollToBottom()
+      stayAtEnd()
+    } else current.term.scrollToLine(current.savedScroll.viewportY)
     current.term.refresh(0, Math.max(0, current.term.rows - 1))
   }
   if (resizedOnAcquire) sendSize(true)
@@ -279,11 +314,11 @@ export function acquirePooledTerminal(rpc: RpcConnection, sessionId: string, slo
       clearTimeout(resizeTimer)
       observer.disconnect()
       current.onActiveLayoutChange = null
-      const buffer = current.term.buffer.active
       current.savedScroll = {
-        viewportY: buffer.viewportY,
-        atBottom: buffer.viewportY >= buffer.baseY
+        viewportY: current.term.buffer.active.viewportY,
+        atBottom: endFrame !== null || atEnd()
       }
+      if (endFrame !== null) cancelAnimationFrame(endFrame)
       unregisterShownTerminal(sessionId, current.term)
       current.host.remove()
       current.active = false

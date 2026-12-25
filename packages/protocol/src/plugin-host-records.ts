@@ -24,6 +24,7 @@ export const PLUGIN_DIFF_BYTES = 256 * 1024
 export const PLUGIN_CHANGED_FILES_LIMIT = 500
 export const PLUGIN_PROMPT_LIMIT = 16_000
 export const PLUGIN_ANSWER_LIMIT = 8000
+export const PLUGIN_ANSWER_TOKENS_MAX = 8192
 export const PLUGIN_SOURCE_MARKDOWN_LIMIT = 64 * 1024
 export const PLUGIN_SOURCE_COMMENTS_LIMIT = 50
 export const PLUGIN_SOURCE_COMMENT_LIMIT = 4000
@@ -255,9 +256,11 @@ export const pluginDataMethods = {
     params: z.object({ id: z.string().uuid() }),
     result: pluginWriteResult({ run: z.object({ id: Id, status: z.string().max(40), conversationId: Id.nullable() }) }), scope: 'routines:run'
   },
-  // On the model the user picked for small jobs of agent (else of the agent last started).
+  // On the model the user picked for small jobs of agent (else of the agent last started), or with
+  // modelProvider on that provider's small model, as a draft's agents name one (PluginDraft).
+  // maxTokens: how long the answer may get on a model provider, which cuts it there; 2048 when absent.
   'model.ask': {
-    params: z.object({ prompt: z.string().trim().min(1).max(PLUGIN_PROMPT_LIMIT), agent: AgentKind.optional() }),
+    params: z.object({ prompt: z.string().trim().min(1).max(PLUGIN_PROMPT_LIMIT), agent: AgentKind.optional(), modelProvider: z.string().min(1).max(200).optional(), maxTokens: z.number().int().min(1).max(PLUGIN_ANSWER_TOKENS_MAX).optional() }).refine((ask) => !ask.modelProvider || ask.agent, { message: 'modelProvider goes with agent' }),
     result: z.object({ text: z.string().max(PLUGIN_ANSWER_LIMIT), truncated: z.boolean(), model: z.string().max(200).nullable() }), scope: 'model:quick'
   },
   // A system notification on the computer; a click opens the task or conversation. shown: how many

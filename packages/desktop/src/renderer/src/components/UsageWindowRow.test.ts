@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { agentAdvice, forecastUsage, type AgentUsage, type QuotaAdvice, type UsageForecast, type UsageWindow } from '@antumi/protocol'
 import { MeterHint, UsageWindowRow } from './UsageBar'
+import { renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} })

@@ -1,19 +1,26 @@
 import { localized, t, tr, useLocale } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openConversationDraft, openGuide, openStats, setAwakeMode, setSchedulesOpen, setOverviewView, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePluginPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useDashboardSupported, useSchedulesOpen, useSchedulesSupported, useStatsOpen, useWorktreesSupported, useProductHelpEnabled, type ConnectionState } from '../core-store'
+import { keepsAwake, openConversationDraft, setAwakeMode, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useDashboardSupported, useSchedulesSupported, useWorktreesSupported, useProductHelpEnabled, useHostKey } from '../core-store'
+import { HostScope, useHostKeys } from '../host-scope'
+import { hostName, useSeveralHosts } from '../host-links'
+import { openHostSettings } from '../front-host'
+import type { ConnectionState } from '../host-store'
+import { openGuide, openStats, setOverviewView, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleDevicesPanel, toggleFilesPanel, toggleGitPanel, togglePluginPanel, togglePortsPanel, useSchedulesOpen, useStatsOpen, useWindow } from '../window-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
 import { useWorktrees } from '../worktree-store'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { usePanelShortcut } from '../panel-shortcuts'
 import { useCompactToolbar } from '../toolbar-layout'
-import { BoltIcon, BookIcon, BugIcon, ChartIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, SparkIcon, TerminalIcon } from './icons'
+import { useDevicesHere } from '../devices'
+import { BoltIcon, BookIcon, BugIcon, ChartIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, EmulatorIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, SparkIcon, TerminalIcon } from './icons'
 import { pluginOwnerName } from '../plugin-owner-name'
 import { PLUGIN_VIEWS_FEATURE, pluginViewEntries, viewMark } from '../plugin-view-surfaces'
 import { pluginPanelKind } from '../utility-panel-order'
 import { setPreference, usePreferences } from '../preferences'
 import { usePorts } from '../port-state'
 import { PluginButtons } from './PluginButtons'
+import { PluginMarketButton } from './PluginMarketButton'
 import { UsageBar } from './UsageBar'
 import { ProviderQuotaAlert } from './ProviderQuotaAlert'
 import { useFolderChanges } from './ConversationInspector'
@@ -25,13 +32,13 @@ import { useInstalledAgents } from '../installed-agents'
 import { openSetup } from '../setup-controller'
 import { startFeatureTour } from '../feature-tour-controller'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
+import { BarHostMark, HostMark, Mark } from './HostMark'
+import { EachHost } from './HostScopes'
 import { useOccludesBrowser } from '../browser-occlusion'
 import wechatGroup from '../assets/wechat-group.png'
 import { useSupportIssueUrl } from './ContactAuthor'
 import { SponsorDialog } from './SponsorDialog'
-import type { SshStartupProgress } from '../../../shared/backend-location'
-import { watchSshStartup } from '../desktop-bridge'
-import { SshConnectionStatus } from './SshConnectionStatus'
+import { SshConnectionStatus, useSshStartup } from './SshConnectionStatus'
 import { joinClauses } from '../text-punctuation'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
@@ -50,15 +57,17 @@ const CONNECTION_HINT: Record<ConnectionIssue, string> = localized(() => ({
 function ConnectionStatus() {
   const connection = useCore((s) => s.connection)
   const failure = useCore((s) => s.connectionError)
-  const [ssh, setSsh] = useState<SshStartupProgress | null>(null)
+  const ssh = useSshStartup(useHostKey())
+  // Also one that never answered, which has nothing else in the window to be told by.
+  const named = useHostKeys().length > 1
   const [connectedAttempt, setConnectedAttempt] = useState<number | null>(null)
   const attempt = ssh?.steps[0].at ?? null
-  useEffect(() => watchSshStartup(setSsh), [])
   useEffect(() => {
     if (connection === 'connected') setConnectedAttempt(attempt)
   }, [attempt, connection])
-  if (ssh && (connection !== 'connected' || ssh.failure?.fellBack)) {
-    return <SshConnectionStatus progress={ssh} reconnecting={!ssh.failure?.fellBack && attempt === connectedAttempt} rpcError={failure} />
+  if (ssh && connection !== 'connected') {
+    const status = <SshConnectionStatus progress={ssh} reconnecting={attempt === connectedAttempt} rpcError={failure} />
+    return named ? <>{status}<Mark /></> : status
   }
   if (connection === 'connected') return null
   const hint = failure && connection === 'connecting' ? `${CONNECTION_HINT[connection]}\n${t('StatusBar.lastConnectionFailure', { value1: failure })}` : CONNECTION_HINT[connection]
@@ -72,13 +81,14 @@ function ConnectionStatus() {
     >
       <span className="connection-dot" aria-hidden="true" />
       <span>{CONNECTION_LABEL[connection]}</span>
+      {named && <Mark />}
     </span>
   )
 }
 
 function SettingsButton() {
   const shortcut = useShortcutLabel('open-settings')
-  const open = useCore((s) => s.settingsOpen)
+  const open = useWindow((s) => s.settingsOpen)
   return (
     <button
       type="button"
@@ -114,6 +124,7 @@ function StatsButton() {
 }
 
 function HelpButton() {
+  const host = useHostKey()
   const helpSupported = useProductHelpEnabled()
   const helpAgent = useInstalledAgents().find(supportsProductHelp)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -140,10 +151,10 @@ function HelpButton() {
       </button>
       {at && <ContextMenu at={at} above trigger={trigger.current} label={t('StatusBar.help')} onClose={() => setAt(null)}>
         {helpSupported && helpAgent && <MenuItem icon={<ChatIcon />} label={t('ProductHelp.ask')} onSelect={() => select(() => {
-          openConversationDraft([], null, null, null, { text: '', projects: [], agent: helpAgent, model: null, productHelp: true })
+          openConversationDraft(host, [], null, null, null, { text: '', projects: [], agent: helpAgent, model: null, productHelp: true })
         })} />}
         <MenuItem icon={<BookIcon />} label={t('GuideView.guide')} onSelect={() => select(openGuide)} />
-        <MenuItem icon={<SparkIcon />} label={t('FeatureTour.title')} onSelect={() => select(startFeatureTour)} />
+        <MenuItem icon={<SparkIcon />} label={t('FeatureTour.title')} onSelect={() => select(() => startFeatureTour(host))} />
         <MenuItem icon={<PulseIcon />} label={t('SetupGuide.title')} onSelect={() => select(openSetup)} />
         <MenuItem icon={<BoltIcon />} label={t('KeyboardShortcuts.title')} onSelect={() => select(() => setSettingsOpen(true, 'keyboard-shortcuts'))} />
         <div className="menu-separator" role="separator" />
@@ -220,7 +231,7 @@ function SupportButton() {
 function BrowserButton({ side }: { side?: TooltipSide }) {
   const shortcut = usePanelShortcut('toggle-browser')
   const supported = useBrowserSupported()
-  const open = useCore((s) => s.browserPanelOpen || s.panelWindows.includes('browser'))
+  const open = useWindow((s) => s.browserPanelOpen || s.panelWindows.includes('browser'))
   const count = useBrowserTabs((s) => s[ALL_TABS]?.tabs.length ?? 0)
   if (!supported) return null
   return (
@@ -261,7 +272,7 @@ function useUncommittedFiles(): number {
 
 function FilesButton({ side }: { side?: TooltipSide }) {
   const shortcut = usePanelShortcut('toggle-files')
-  const open = useCore((s) => s.filesPanelOpen || s.panelWindows.includes('files'))
+  const open = useWindow((s) => s.filesPanelOpen || s.panelWindows.includes('files'))
   const count = useUncommittedFiles()
   return (
     <button
@@ -286,7 +297,7 @@ function FilesButton({ side }: { side?: TooltipSide }) {
 function GitButton({ side }: { side?: TooltipSide }) {
   const shortcut = useShortcutLabel('toggle-git')
   const supported = useCore((s) => s.rpc?.features.includes('git-projects') ?? false)
-  const open = useCore((s) => s.gitPanelOpen || s.panelWindows.includes('git'))
+  const open = useWindow((s) => s.gitPanelOpen || s.panelWindows.includes('git'))
   if (!supported) return null
   return (
     <button
@@ -307,8 +318,9 @@ function GitButton({ side }: { side?: TooltipSide }) {
 }
 
 function TerminalButton({ side }: { side?: TooltipSide }) {
+  const host = useHostKey()
   const shortcut = usePanelShortcut('toggle-terminal')
-  const open = useCore((s) => s.terminalPanelOpen || s.panelWindows.includes('terminal'))
+  const open = useWindow((s) => s.terminalPanelOpen || s.panelWindows.includes('terminal'))
   const count = useCore((s) => s.terminals.length)
   const running = useCore((s) => s.terminals.some((terminal) => !terminal.exited))
   return (
@@ -321,7 +333,7 @@ function TerminalButton({ side }: { side?: TooltipSide }) {
       data-active={running}
       data-tooltip={[open ? t('TerminalPanel.hideTerminal') : t('SettingsPage.terminal'), shortcut].filter(Boolean).join(' ')}
       data-tooltip-side={side}
-      onClick={() => void toggleTerminalPanel()}
+      onClick={() => void toggleTerminalPanel(host)}
     >
       <TerminalIcon />
       <span className="statusbar-label">{t('SettingsPage.terminal')}</span>
@@ -332,7 +344,7 @@ function TerminalButton({ side }: { side?: TooltipSide }) {
 
 function PortsButton({ side }: { side?: TooltipSide }) {
   const supported = useCore((s) => s.rpc?.features.includes('ports') ?? false)
-  const open = useCore((s) => s.portsPanelOpen)
+  const open = useWindow((s) => s.portsPanelOpen)
   const count = usePorts((s) => s.list.ports.length)
   if (!supported) return null
   return (
@@ -354,15 +366,41 @@ function PortsButton({ side }: { side?: TooltipSide }) {
   )
 }
 
+function DevicesButton({ side }: { side?: TooltipSide }) {
+  const supported = useDevicesHere()
+  const enabled = useCore((s) => s.devices?.enabled ?? false)
+  const open = useWindow((s) => s.devicesPanelOpen)
+  if (!supported || !enabled) return null
+  return (
+    <button
+      type="button"
+      className="tool-button utility-panel-button statusbar-devices"
+      data-tour-target="panels"
+      aria-label={t('DevicePanel.title')}
+      aria-pressed={open}
+      data-active={open}
+      data-tooltip={open ? t('DevicePanel.hide') : t('DevicePanel.title')}
+      data-tooltip-side={side}
+      onClick={toggleDevicesPanel}
+    >
+      <EmulatorIcon />
+      <span className="statusbar-label">{t('DevicePanel.title')}</span>
+    </button>
+  )
+}
+
 // One switch per panel a plugin's view declares, after the built-in ones.
 function PluginPanelButtons({ side }: { side?: TooltipSide }) {
+  const host = useHostKey()
   const supported = useCore((s) => s.rpc?.features.includes(PLUGIN_VIEWS_FEATURE) ?? false)
   const plugins = useCore((s) => s.plugins)
-  const order = useCore((s) => s.utilityPanelOrder)
+  const order = useWindow((s) => s.utilityPanelOrder)
+  const panelHosts = useWindow((s) => s.pluginPanelHosts)
   const language = useLocale((s) => s.language)
   if (!supported) return null
   return <>{pluginViewEntries(plugins, 'panel', language).map((entry) => {
-    const open = order.includes(pluginPanelKind(entry.plugin, entry.view.id))
+    const kind = pluginPanelKind(entry.plugin, entry.view.id)
+    const open = order.includes(kind) && panelHosts[kind] === host
     const owner = pluginOwnerName(plugins, entry.plugin)
     return <button
       key={`${entry.plugin}/${entry.view.id}`}
@@ -372,7 +410,7 @@ function PluginPanelButtons({ side }: { side?: TooltipSide }) {
       aria-pressed={open}
       data-tooltip={`${open ? t('PluginView.hidePanel', { title: entry.title }) : entry.title} · ${owner}`}
       data-tooltip-side={side}
-      onClick={() => togglePluginPanel(entry.plugin, entry.view.id)}
+      onClick={() => togglePluginPanel(host, entry.plugin, entry.view.id)}
     >
       <span className="statusbar-plugin-mark" aria-hidden="true">{viewMark(entry.title)}</span>
       <span className="statusbar-label">{entry.title}</span>
@@ -394,6 +432,7 @@ export function UtilityPanelButtons({ side }: { side?: TooltipSide }) {
       <BrowserButton side={side} />
       <TerminalButton side={side} />
       <PortsButton side={side} />
+      <DevicesButton side={side} />
       <PluginPanelButtons side={side} />
     </>
   )
@@ -401,11 +440,20 @@ export function UtilityPanelButtons({ side }: { side?: TooltipSide }) {
 
 const AWAKE_LABEL = localized(() => ({ on: t('SettingsPage.always'), auto: t('SettingsPage.whileAgentsWorkOrSchedulesArePending'), off: t('BackdropPicker.close') } as const))
 
+// This computer's, whichever is in front: a server in front does not keep this one from sleeping.
+function AwakeControl() {
+  const front = useHostKey()
+  const here = useHostKeys().includes('local')
+  return <HostScope host={here ? 'local' : front}><AwakeButton /></HostScope>
+}
+
 function AwakeButton() {
+  const host = useHostKey()
   const supported = useAwakeSupported()
+  const several = useSeveralHosts()
   const status = useCore((s) => s.awake)
   const [open, setOpen] = useState(false)
-  if (!supported || !status) return null
+  if (!keepsAwake(host) || !supported || !status || !status.supported) return null
   const reasons = [
     status.workingAgents > 0 && t('StatusBar.agentsWorking', { value1: status.workingAgents }),
     (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns ?? 0 })
@@ -414,7 +462,8 @@ function AwakeButton() {
   // Lit while there is work the computer should stay up for, even with keeping awake off; the dot
   // says whether it actually is.
   const busy = status.active || status.workingAgents + (status.scheduledRuns ?? 0) > 0
-  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasonsText ? ` · ${reasonsText}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
+  const said = status.problem !== null ? t('StatusBar.awakeFailed') : status.active ? t('StatusBar.keepingAwake', { value1: reasonsText ? ` · ${reasonsText}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] })
+  const detail = several ? t('HostMark.of', { text: said, host: hostName(host) }) : said
   return (
     <span className="menu-anchor statusbar-awake-anchor">
       <button
@@ -433,14 +482,14 @@ function AwakeButton() {
       </button>
       {open && (
         <Popover label={t('SettingsPage.keepComputerAwake')} onClose={() => setOpen(false)}>
-          <div className="menu-label">{t('SettingsPage.keepComputerAwake')}</div>
+          <div className="menu-label">{t('SettingsPage.keepComputerAwake')} <HostMark /></div>
           {(['on', 'auto', 'off'] as const).map((mode) => (
-            <button key={mode} type="button" className="menu-item" onClick={() => { void setAwakeMode(mode); setOpen(false) }}>
+            <button key={mode} type="button" className="menu-item" onClick={() => { void setAwakeMode(host, mode); setOpen(false) }}>
               <span>{AWAKE_LABEL[mode]}</span>
               <span className="menu-check">{status.mode === mode && <CheckIcon />}</span>
             </button>
           ))}
-          {status.problem && <div className="menu-note">{status.problem}</div>}
+          {status.problem !== null && <div className="menu-note">{t('StatusBar.awakeFailed')}</div>}
         </Popover>
       )}
     </span>
@@ -453,7 +502,7 @@ function WorktreeButton() {
   const supported = useWorktreesSupported()
   const list = useWorktrees((s) => s.list)
   const tasks = useCore((s) => s.tasks)
-  const open = useCore((s) => s.worktreesOpen)
+  const open = useWindow((s) => s.worktreesOpen)
   if (!supported || !list || list.length === 0) return null
   const { count, bytes, cleanable } = worktreeSummary(worktreeRows(list, tasks))
   return (
@@ -501,6 +550,7 @@ function ScheduleButton() {
 }
 
 function DanmakuButton() {
+  const host = useHostKey()
   const danmaku = usePreferences((s) => s.danmaku)
   const [open, setOpen] = useState(false)
   const patch = (next: Partial<typeof danmaku>) => setPreference('danmaku', { ...usePreferences.getState().danmaku, ...next })
@@ -557,7 +607,7 @@ function DanmakuButton() {
             </button>
           ))}
           <div className="menu-separator" role="separator" />
-          <button type="button" className="menu-item" onClick={() => { setOpen(false); setSettingsOpen(true, 'danmaku') }}>
+          <button type="button" className="menu-item" onClick={() => { setOpen(false); openHostSettings(host, 'danmaku') }}>
             <span>{t('Danmaku.openSettings')}</span>
           </button>
         </Popover>
@@ -573,16 +623,18 @@ export function StatusBar({ panelsInTitleBar }: { panelsInTitleBar: boolean }) {
       <SettingsButton />
       <HelpButton />
       <StatsButton />
-      <ConnectionStatus />
+      <PluginMarketButton />
+      <EachHost><ConnectionStatus /></EachHost>
       <UpdatesButton />
+      <BarHostMark />
       <UsageBar />
-      <ProviderQuotaAlert />
+      <EachHost><ProviderQuotaAlert /></EachHost>
       <ScheduleButton />
       <WorktreeButton />
       {!panelsInTitleBar && <UtilityPanelButtons side="top-end" />}
       {!panelsInTitleBar && <PluginButtons place="titlebar" side="top-end" />}
       <DanmakuButton />
-      <AwakeButton />
+      <AwakeControl />
       <SupportButton />
     </footer>
   )

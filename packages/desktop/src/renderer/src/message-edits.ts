@@ -1,14 +1,14 @@
 import { create } from 'zustand'
-import { chatReferencesIn, type ChatItem, type FileRewind } from '@antumi/protocol'
+import { chatReferencesIn, withoutAddedContext, type ChatItem, type FileRewind } from '@antumi/protocol'
 import { perform } from './core-store'
 import { readMentionedText } from './chat-mentions'
 import { identifyQuotes, parseQuotes } from './chat-quotes'
-import { withoutAddedContext } from './added-context'
 import { saidText } from './chat-state'
 import type { ComposerDraft } from './composer-drafts'
 import { forkConversation } from './components/ConversationActions'
 import { askConfirm } from './confirm-dialog'
 import { t } from './i18n'
+import { hostOf } from './hosts'
 
 // A message of the user's being edited where it is, in a chat's input: which one, and whether its
 // agent can put back the files it changed since (files), with what that would change where it
@@ -45,8 +45,9 @@ export function endMessageEdit(conversationId: string): void {
 // Where core can take the chat back to just before the message, it goes into the input to change
 // and send again in its place; elsewhere the chat forks before it, the message in the new input.
 export async function editMessage(conversationId: string, item: Extract<ChatItem, { kind: 'user' }>): Promise<void> {
+  const host = hostOf(conversationId)
   if (messageEditOf(conversationId)) return
-  const check = await perform((rpc) => rpc.call('conversations.rewindCheck', { id: conversationId, stageId: item.stageId, itemId: item.id }))
+  const check = await perform(host, (rpc) => rpc.call('conversations.rewindCheck', { id: conversationId, stageId: item.stageId, itemId: item.id }))
   if (!check || messageEditOf(conversationId)) return
   if (!check.inPlace) {
     // Where the fork's agent starts on the chat as a handoff, it runs the moment it is made.

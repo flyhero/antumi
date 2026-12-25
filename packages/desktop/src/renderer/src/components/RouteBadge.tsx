@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import type { Conversation } from '@antumi/protocol'
+import { inShort, useHostPlace, type HostPlace } from '../host-place'
 import { agentLabel } from '../labels'
 import { LockIcon } from './icons'
 
@@ -7,14 +8,14 @@ import { LockIcon } from './icons'
 // name, fixed for the conversation; dimmed where the agent now runs on its own account, and a
 // warning where the provider can no longer be reached.
 // The route's name, short, and what it means, for the badge and for the composer's agent button.
-export function routeText(conversation: Pick<Conversation, 'agent' | 'route'>): { name: string; short: string; title: string } | null {
+export function routeText(conversation: Pick<Conversation, 'agent' | 'route'>, at: HostPlace): { name: string; short: string; title: string } | null {
   const { route } = conversation
   if (!route) return null
   const name = route.name ?? t('RouteBadge.removedProvider')
   const title = route.reason === 'served' ? t('RouteBadge.onProvider', { value1: name })
-    : route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccount', { value1: agentLabel(conversation.agent), value2: name })
+    : route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccount', { ...at, value1: agentLabel(conversation.agent), value2: name })
     : t('RouteBadge.unavailable', { value1: name })
-  return { name, short: route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccountShort') : name, title }
+  return { name, short: route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccountShort', inShort(at)) : name, title }
 }
 
 export function RouteBadge({ conversation, locked = false, tooltipSide }: {
@@ -23,7 +24,7 @@ export function RouteBadge({ conversation, locked = false, tooltipSide }: {
   tooltipSide?: 'top' | 'top-end'
 }) {
   const { route } = conversation
-  const text = routeText(conversation)
+  const text = routeText(conversation, useHostPlace())
   if (!route || !text) return null
   const { title } = text
   return (

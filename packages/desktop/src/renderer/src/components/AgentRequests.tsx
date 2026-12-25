@@ -7,7 +7,7 @@ import { tasksWaitingOnYou, useTaskCalls } from '../task-calls'
 import { useTeamCalls } from '../team-calls'
 import { pathShortener } from '../chat-state'
 import { useWatchedChat } from '../chat-watch'
-import { loadConversation, selectConversation, selectTask, useCore } from '../core-store'
+import { loadConversation, selectConversation, selectTask, useCore, useHostKey } from '../core-store'
 import { conversationSurface, ChatSurfaceContext } from './chat-surface'
 import { PendingRequests } from './ChatDock'
 import { ChatRoots } from './ChatMarkdown'
@@ -17,6 +17,8 @@ import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon } from './icons'
 import { AgentCallQuestions } from './AgentCallQuestions'
 import { waiterShows } from '../agent-requests'
+import { coreOf } from '../hosts'
+import type { HostKey } from '../../../shared/backend-location'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
@@ -35,8 +37,8 @@ function WaiterAvatar({ waiter }: { waiter: Pick<Waiter, 'profile' | 'profileId'
 
 // A member's own conversation, where all of its turn is: it is kept out of the list, so it may need
 // fetching before it can be shown.
-export async function openMember(member: DiscussionMember): Promise<void> {
-  if (!useCore.getState().conversations[member.conversationId]) await loadConversation(member.conversationId)
+export async function openMember(host: HostKey, member: DiscussionMember): Promise<void> {
+  if (!coreOf(host).getState().conversations[member.conversationId]) await loadConversation(host, member.conversationId)
   selectConversation(member.conversationId)
 }
 
@@ -71,14 +73,15 @@ function WaiterRequest({ waiter, conversation }: { waiter: Waiter & { conversati
 // The agents waiting on the user, above the page's composer: one at a time, a tab for each when
 // several wait, so nothing needs their own conversations opened to be answered.
 export function AgentRequests({ waiting, label }: { waiting: readonly Waiter[]; label: string }) {
+  const host = useHostKey()
   const conversations = useCore((s) => s.conversations)
   const [picked, setPicked] = useState<string | null>(null)
   const shown = waiting.find((waiter) => waiter.id === picked) ?? waiting[0]
   const conversation = shown?.conversationId ? conversations[shown.conversationId] : undefined
   // Their conversations are out of the list, so one may not be here yet.
   useEffect(() => {
-    if (shown?.conversationId && !conversation) void loadConversation(shown.conversationId)
-  }, [shown, conversation])
+    if (shown?.conversationId && !conversation) void loadConversation(host, shown.conversationId)
+  }, [shown, conversation, host])
   if (!shown) return null
   return (
     <section className="agent-requests" aria-label={label}>
@@ -104,9 +107,10 @@ export function AgentRequests({ waiting, label }: { waiting: readonly Waiter[]; 
 
 // A group chat's members waiting on the user.
 export function DiscussionRequests({ discussion }: { discussion: Discussion }) {
+  const host = useHostKey()
   const waiting = useMemo(() => discussion.members.filter((member) => member.status === 'awaiting').map((member): Waiter => ({
-    id: member.id, name: member.name, agent: member.agent, profileId: member.profileId, conversationId: member.conversationId, open: () => void openMember(member)
-  })), [discussion.members])
+    id: member.id, name: member.name, agent: member.agent, profileId: member.profileId, conversationId: member.conversationId, open: () => void openMember(host, member)
+  })), [discussion.members, host])
   return <AgentRequests waiting={waiting} label={t('AgentRequests.membersLabel')} />
 }
 

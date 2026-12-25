@@ -2,16 +2,20 @@ import { t } from './i18n'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { RpcError } from '@antumi/protocol'
-import { useCore } from './core-store'
+import { useWindow } from './window-store'
 import { reasonText } from './labels'
+import { coreOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 // Task text typed here that core hasn't confirmed yet. It is kept in localStorage and resent
 // until core takes it, so a save that fails (core down, connection dropped) is not lost, even
 // when the editor closes or the window reloads before it goes through.
+// host: where the task is. One kept before edits had it goes to the host the window starts with.
 
 const Field = z.enum(['title', 'details'])
 type Field = z.infer<typeof Field>
-const Edit = z.object({ taskId: z.string(), field: Field, value: z.string() })
+const Host = z.union([z.literal('local'), z.templateLiteral(['wsl:', z.string()]), z.templateLiteral(['ssh:', z.string()])])
+const Edit = z.object({ taskId: z.string(), field: Field, value: z.string(), host: Host.optional() })
 type Edit = z.infer<typeof Edit>
 export type SaveState = 'saving' | 'saved' | 'failed'
 
@@ -63,7 +67,7 @@ const inFlight = new Set<string>()
 async function send(key: string): Promise<void> {
   const edit = useUnsavedEdits.getState().edits[key]
   if (!edit || inFlight.has(key)) return
-  const { rpc } = useCore.getState()
+  const { rpc } = coreOf(edit.host ?? null).getState()
   if (!rpc) {
     setSaveState(key, 'failed')
     return
@@ -85,7 +89,7 @@ async function send(key: string): Promise<void> {
       drop(key)
       setSaveState(key, null)
       if (error.reason !== 'task-not-found') {
-        useCore.setState({ error: t('unsavedEdits.couldNotSave', { value1: reasonText(error.reason ?? '', error.message) }) })
+        useWindow.setState({ error: t('unsavedEdits.couldNotSave', { value1: reasonText(error.reason ?? '', error.message) }) })
       }
     } else {
       setSaveState(key, 'failed')
@@ -98,9 +102,9 @@ async function send(key: string): Promise<void> {
   if (latest && latest.value !== edit.value) void send(key)
 }
 
-export function saveTaskText(taskId: string, field: Field, value: string): void {
+export function saveTaskText(host: HostKey, taskId: string, field: Field, value: string): void {
   const key = keyOf(taskId, field)
-  useUnsavedEdits.setState((s) => ({ edits: { ...s.edits, [key]: { taskId, field, value } } }))
+  useUnsavedEdits.setState((s) => ({ edits: { ...s.edits, [key]: { taskId, field, value, host } } }))
   void send(key)
 }
 
@@ -117,15 +121,17 @@ export function useTaskSaveState(taskId: string): SaveState | null {
   })
 }
 
-// Resends whatever is waiting once core is back, and every few seconds while it keeps failing.
-export function startUnsavedEditRetries(): void {
-  const retryAll = () => Object.keys(useUnsavedEdits.getState().edits).forEach((key) => void send(key))
-  useCore.subscribe((next, previous) => {
-    if (next.rpc && next.rpc !== previous.rpc) retryAll()
+// Resends what is waiting for a host once its core is back, and every few seconds while it keeps
+// failing. An edit for a host this window does not show waits for one that does.
+export function startUnsavedEditRetries(host: HostKey): () => void {
+  useUnsavedEdits.setState(({ edits }) => Object.values(edits).some((edit) => !edit.host)
+    ? { edits: Object.fromEntries(Object.entries(edits).map(([key, edit]) => [key, edit.host ? edit : { ...edit, host }])) } : {})
+  const retry = (which: (key: string) => boolean = () => true) => Object.entries(useUnsavedEdits.getState().edits)
+    .forEach(([key, edit]) => { if (edit.host === host && which(key)) void send(key) })
+  const offCore = coreOf(host).subscribe((next, previous) => {
+    if (next.rpc && next.rpc !== previous.rpc) retry()
   })
-  setInterval(() => {
-    const { edits, states } = useUnsavedEdits.getState()
-    Object.keys(edits).filter((key) => states[key] !== 'saving').forEach((key) => void send(key))
-  }, RETRY_MS)
-  retryAll()
+  const timer = setInterval(() => retry((key) => useUnsavedEdits.getState().states[key] !== 'saving'), RETRY_MS)
+  retry()
+  return () => { offCore(); clearInterval(timer) }
 }

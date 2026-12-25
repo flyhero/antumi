@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginManifest, type PluginsState } from '@antumi/protocol'
+import { resolveUiLocale, type InterfaceLanguage, type PluginBrowserSite, type PluginIconImage, type PluginInstallSource, type PluginManifest, type PluginsState } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
+import type { BrowserService } from './browser-service'
+import { pluginBrowserKey } from './plugin-browser'
+import type { PluginData } from './plugin-data'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
 import { PluginProcessSlots } from './plugin-process-slots'
@@ -30,6 +34,7 @@ export type PluginLifecycle = {
 
 export const ACCESS_WIDENED = 'plugin-access-widened'
 export const PACKAGE_CHANGED = 'plugin-package-changed'
+export const KEPT_DATA = 'plugin-kept-data'
 export const RECORDS_UNREADABLE = 'plugins-unreadable'
 export const ALL_OFF = 'plugins-all-off'
 export const MANIFEST_CHANGED = '已安装插件的 manifest 发生改变，请从可信来源重新安装'
@@ -46,7 +51,7 @@ function checkManifest(expected: PluginManifest, actual: PluginManifest): void {
   if (!isDeepStrictEqual(expected, actual)) throw new Error(legacyManifest(expected, actual) ? LEGACY_MANIFEST : MANIFEST_CHANGED)
 }
 // Refusals a client acts on by their reason, passed through serialize as they are.
-const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, RECORDS_UNREADABLE, ALL_OFF, 'plugin-dev-disabled'])
+const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, KEPT_DATA, RECORDS_UNREADABLE, ALL_OFF, 'plugin-dev-disabled'])
 
 // What activating or removing a plugin sets off outside the registry: its data contributions taken
 // in or withdrawn (forget: uninstalled, not just off), and published, once its records and
@@ -58,13 +63,18 @@ export type PluginRegistryHooks = {
 }
 
 export type PluginRegistryOptions = {
-  sources: Pick<SourceService, 'pause' | 'replaceProviders'>
+  sources: Pick<SourceService, 'pause' | 'replaceProviders' | 'forgetCredentials'>
   config: Pick<SourceConfigStore, 'list'>
   builtins: readonly SourceProvider[]
   settings?: Pick<PluginSettingsStore, 'retain' | 'secrets'>
   lifecycle?: PluginLifecycle
   promptContext?: { reset(id: string): void }
+  memory?: { reset(id: string): void }
   beforeTool?: { reset(id: string): void }
+  browser?: Pick<BrowserService, 'pluginSession'>
+  data?: Pick<PluginData, 'refresh'>
+  // Whether a package of this id from `to` may take over from the one installed from `from`.
+  sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean
   hooks: PluginRegistryHooks
 }
 
@@ -122,6 +132,11 @@ export class PluginRegistry {
     return record
   }
 
+  // The plugin declaring memory whose own switch is on: at most one's is, being the user's choice of store.
+  memoryOn(): Installed | undefined {
+    return this.registry.plugins.find((record) => record.enabled && record.manifest.contributes.memory)
+  }
+
   record(id: string): Installed {
     this.requireReadable()
     const record = this.find(id)
@@ -141,6 +156,12 @@ export class PluginRegistry {
 
   directoryOf(record: Installed): string {
     return record.dev && record.origin.kind === 'local' ? record.origin.path : path.join(this.root, record.manifest.id, record.manifest.version)
+  }
+
+  // What a plugin's browser sessions are named after, beside its id and the site.
+  browserNamespace(id: string): string {
+    const own = this.registry.browserSessions?.[id]
+    return own ? `${this.root}\0${own}` : this.root
   }
 
   private get pointer(): string { return path.join(this.root, 'active.json') }
@@ -192,6 +213,7 @@ export class PluginRegistry {
   private async loadAll(): Promise<void> {
     this.problems.clear()
     const marked = new Set<string>()
+    await this.keepOneMemory()
     for (const record of [...this.registry.plugins]) {
       try {
         const directory = this.directoryOf(record)
@@ -205,6 +227,13 @@ export class PluginRegistry {
           // The files are the author's and may have changed since: what they say now is what runs.
           const candidate = await this.prepare(directory)
           if (candidate.manifest.id !== record.manifest.id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${record.manifest.id} 不一致`)
+          // Its author may have made it a memory store since, beside another that is on.
+          if (candidate.manifest.contributes.memory && this.registry.plugins.some((entry) => entry !== record && entry.enabled && entry.manifest.contributes.memory)) {
+            const off = { ...record, manifest: candidate.manifest, enabled: false }
+            this.registry = { ...this.registry, plugins: this.registry.plugins.map((entry) => entry === record ? off : entry) }
+            this.keepIcon(record.manifest.id, candidate.icon)
+            continue
+          }
           const adopted = { ...record, manifest: candidate.manifest }
           this.registry = { ...this.registry, plugins: this.registry.plugins.map((entry) => entry === record ? adopted : entry), owners: withOwners(this.registry.owners, adopted) }
           this.loaded.set(record.manifest.id, candidate)
@@ -226,12 +255,23 @@ export class PluginRegistry {
     }
   }
 
+  // Two plugins declaring memory found on (a file edited by hand): the first by id stays on.
+  private async keepOneMemory(): Promise<void> {
+    const on = this.registry.plugins.filter((record) => record.enabled && record.manifest.contributes.memory).map((record) => record.manifest.id).sort()
+    if (on.length < 2) return
+    const off = new Set(on.slice(1))
+    this.registry = { ...this.registry, plugins: this.registry.plugins.map((record) => off.has(record.manifest.id) ? { ...record, enabled: false } : record) }
+    console.error(`[plugins] only one memory store may be on: ${on[0]} stays on, turned off ${[...off].join(', ')}`)
+    // In force either way; unsaved, it is found and said again at the next start.
+    await this.save(this.registry).catch((error: unknown) => console.error(`[plugins] could not record it: ${message(error)}`))
+  }
+
   // The switch over all of them, kept with the records; each one's own is left as it is. On (off):
   // every process stops, sources pause and contributions are held for the return, not forgotten.
   // Its caller brings contributions back when the plugins are.
   async setAllOff(off: boolean): Promise<void> {
     if (this.allOff === off) return
-    const { sources, hooks, lifecycle, promptContext, beforeTool } = this.options
+    const { sources, hooks, lifecycle, promptContext, memory, beforeTool } = this.options
     const next = { ...this.registry, allOff: off || undefined }
     await this.save(next)
     this.registry = next
@@ -244,6 +284,7 @@ export class PluginRegistry {
       for (const { manifest: { id } } of next.plugins) {
         lifecycle?.reset(id)
         promptContext?.reset(id)
+        memory?.reset(id)
         beforeTool?.reset(id)
         if (off) await hooks.withdraw(id, false)
       }
@@ -273,8 +314,8 @@ export class PluginRegistry {
     this.registry = next
   }
 
-  // Core has no interface language of its own: events and schedules involve no client, so the
-  // language is the one a client last sent, kept in the registry file to survive a restart.
+  // Core has no interface language of its own: events, schedules, tools and the memory store involve
+  // no client, so the language is the one a client last sent (plugins.list and calls that show something), kept in the registry file to survive a restart.
   rememberLocale(locale: InterfaceLanguage | undefined): void {
     if (!locale || locale === this.lastLanguage) return
     this.lastLanguage = locale
@@ -320,39 +361,61 @@ export class PluginRegistry {
 
   // candidate: what runs now, none while it is off; checked: the version whose settings are held to
   // the saved ones, which is the candidate unless one prepared while off is given.
-  async activate(record: Installed, candidate?: Loaded, checked: Loaded | undefined = candidate): Promise<void> {
-    const { settings, lifecycle, promptContext, beforeTool, hooks } = this.options
+  // Of the plugins declaring memory only one is ever on. switchedOn: the user turned this one on, which
+  // turns the other off in the same step; its id is returned. Coming in any other way (installed, or
+  // updated into declaring memory) beside one that is on, it comes in off.
+  async activate(record: Installed, candidate?: Loaded, checked: Loaded | undefined = candidate, switchedOn = false): Promise<string | undefined> {
+    const { settings, data, lifecycle, promptContext, memory, beforeTool, hooks } = this.options
     const id = record.manifest.id
     const before = this.find(id)
     if (before?.manifest.version !== record.manifest.version) record = { ...record, update: undefined }
     if (checked?.handshaken) record = { ...record, handshakeVersion: record.manifest.version }
-    const ids = record.manifest.contributes.sources.map((source) => source.id)
+    const on = record.manifest.contributes.memory && record.enabled ? this.registry.plugins.find((entry) => entry.manifest.id !== id && entry.enabled && entry.manifest.contributes.memory) : undefined
+    const other = switchedOn ? on : undefined
+    if (on && !other) {
+      record = { ...record, enabled: false }
+      candidate = undefined
+    }
+    const ids = [record, ...(other ? [other] : [])].flatMap((each) => each.manifest.contributes.sources.map((source) => source.id))
     await this.options.sources.pause(ids)
     try {
       // A dev plugin's settings change as it is written: saved ones are not held to the old shape.
       if (checked && !record.dev) await this.validateSettings(checked)
+      const parted = !before && await this.partFromLast(record)
+      const { [id]: _back, ...departed } = this.registry.departed ?? {}
+      const { [id]: sites = [], ...departedSites } = this.registry.departedSites ?? {}
+      const lastNamespace = this.browserNamespace(id)
       const next: Registry = {
         ...this.registry,
+        departed,
+        departedSites,
+        // New sessions, not only cleared ones: the app that holds the old may be closed now.
+        ...(parted ? { browserSessions: { ...this.registry.browserSessions, [id]: randomUUID() } } : {}),
         // An update or a switch keeps the plugin where it was; only a new one goes last.
         plugins: this.registry.plugins.some((entry) => entry.manifest.id === id)
-          ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry)
+          ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry === other ? { ...entry, enabled: false } : entry)
           : [...this.registry.plugins, record],
         owners: withOwners(this.registry.owners, record)
       }
       await this.save(next)
       this.registry = next
+      if (parted) this.clearBrowserSessions(id, [...sites, ...record.manifest.browserSites ?? []], lastNamespace)
       // A new version's settings: what it no longer declares goes.
       await settings?.retain(id, record.manifest.contributes.settings ?? []).catch((error: unknown) => console.error(`[plugins] settings of ${id} could not be updated: ${message(error)}`))
       this.loaded.get(id)?.process?.stop()
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
+      if (other) await this.turnedOff(other.manifest.id)
       // checked was read from record's manifest; without it (turned off) the manifest is unchanged.
       if (checked) this.keepIcon(id, checked.icon)
       this.problems.delete(id)
       // Turned on or off, or a new version: what failed before no longer counts against delivery.
       lifecycle?.reset(id)
       promptContext?.reset(id)
+      memory?.reset(id)
       beforeTool?.reset(id)
+      // What an earlier install of it left, so that uninstalling asks about it.
+      if (!before) await data?.refresh([id])
       if (this.isOn(record)) await hooks.apply(record)
       else await hooks.withdraw(id, false)
     } finally { this.publish(ids) }
@@ -362,6 +425,53 @@ export class PluginRegistry {
         if (!before) lifecycle?.installed(id)
         else if (!record.dev && before.manifest.version !== record.manifest.version) lifecycle?.updated(id, before.manifest.version)
       } catch (error) { console.error(`[plugins] telling ${id} it was installed or updated failed: ${message(error)}`) }
+    }
+    return other?.manifest.id
+  }
+
+  // What activate does for one turned off, for one that goes off with another's change.
+  private async turnedOff(id: string): Promise<void> {
+    const { lifecycle, promptContext, memory, beforeTool, hooks } = this.options
+    this.loaded.get(id)?.process?.stop()
+    this.loaded.delete(id)
+    this.problems.delete(id)
+    lifecycle?.reset(id)
+    promptContext?.reset(id)
+    memory?.reset(id)
+    beforeTool?.reset(id)
+    await hooks.withdraw(id, false)
+  }
+
+  // Where the plugin last uninstalled under an id came from; undefined when that was not kept.
+  departedOrigin(id: string): Installed['origin'] | undefined { return this.registry.departed?.[id] }
+
+  // Whether a package comes from where the last plugin of its id did. One whose origin was not kept
+  // (removed by an older core, or built into Antumi then) counts as bundled: only the market's own
+  // takes over.
+  returns(id: string, origin: Installed['origin']): boolean {
+    return origin.kind !== 'bundled' && this.options.sameOrigin(id, this.departedOrigin(id) ?? { kind: 'bundled' }, origin)
+  }
+
+  // Sources outlive their plugin with the user's sign-in on them. The next plugin of that id gets it
+  // only when it comes from where the last one did; any other starts signed out.
+  // True when it does not come from there.
+  private async partFromLast(record: Installed): Promise<boolean> {
+    const { manifest: { id, contributes }, origin } = record
+    if (this.returns(id, origin)) return false
+    // Those it leaves out too: a later version of it could name them, and would then match its own origin.
+    const owned = Object.keys(this.registry.owners).filter((source) => this.registry.owners[source] === id)
+    for (const source of new Set([...owned, ...contributes.sources.map((each) => each.id)])) await this.options.sources.forgetCredentials(source)
+    return true
+  }
+
+  // Signs the plugins that had this id before out of the built-in browser. Not waited for: nothing
+  // names these sessions any more, so with no app open they are only left on disk.
+  private clearBrowserSessions(id: string, sites: readonly PluginBrowserSite[], namespace: string): void {
+    const { browser } = this.options
+    if (!browser) return
+    for (const [key, site] of new Map(sites.map((site) => [pluginBrowserKey(id, site, namespace), site]))) {
+      void browser.pluginSession({ key, site, request: { action: 'disconnect', site: site.id } })
+        .catch((error: unknown) => console.error(`[plugins] an earlier ${id}'s browser sign-in to ${site.origin} could not be cleared: ${message(error)}`))
     }
   }
 
@@ -386,7 +496,9 @@ export class PluginRegistry {
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.options.sources.pause(ids)
     try {
-      await this.commit(this.registry.plugins.filter((plugin) => plugin.manifest.id !== id))
+      const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id), departed: { ...this.registry.departed, [id]: record.origin }, departedSites: { ...this.registry.departedSites, [id]: record.manifest.browserSites ?? [] } }
+      await this.save(next)
+      this.registry = next
       this.loaded.get(id)?.process?.stop()
       this.loaded.delete(id)
       this.problems.delete(id)

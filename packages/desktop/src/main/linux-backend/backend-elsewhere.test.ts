@@ -44,6 +44,8 @@ describe('a backend elsewhere', () => {
     expect(backendAccess(session)).toEqual({ where: { kind: 'ssh', host: 'dev@box' }, filesHere: false })
     expect(session.toBackendPath('/Users/me/a.ts')).toBeNull()
     expect(session.fromBackendPath('/home/dev/a.ts')).toBeNull()
+    // No proxy is a failure here, not leave to go out from this machine.
+    await expect(session.socksPort()).rejects.toThrow('no proxy')
     const files = session.files()
     expect(files.editors).toEqual(['vscode', 'cursor', 'zed'])
     expect(files.editorUrl('cursor', '/home/dev/a.ts', true)).toBe('cursor://vscode-remote/ssh-remote+dev%40box/home/dev/a.ts:1:1')

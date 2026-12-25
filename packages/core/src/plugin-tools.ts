@@ -16,10 +16,15 @@ const failed = (text: string): Outcome => ({ text, isError: true })
 export class PluginTools {
   constructor(
     private readonly servers: Pick<McpServerStore, 'list' | 'forAgent'>,
-    private readonly plugins: Pick<PluginService, 'toolsOf' | 'tool'>,
+    private readonly plugins: Pick<PluginService, 'toolsOf' | 'tool' | 'declaresMemory'>,
     // What a conversation's agent may use now; null when it is given none (locked down, not running, gone).
     private readonly useOf: (conversationId: string) => PluginToolUse | null
   ) {}
+
+  private servesOthers: (conversationId: string) => boolean = () => true
+  // Whether a conversation's work is asked for by others than the user (PluginMemory.servesOthers);
+  // until it is set, every one counts as theirs.
+  setServesOthers(servesOthers: (conversationId: string) => boolean): void { this.servesOthers = servesOthers }
 
   // The records an agent is given, as it would be the user's own servers.
   private records({ agent, selected }: PluginToolUse): McpServer[] {
@@ -27,9 +32,13 @@ export class PluginTools {
     return this.servers.forAgent(agent).filter((server) => isPluginToolsServer(server) && (selected === null || selected.includes(server.name)))
   }
 
-  private offered(use: PluginToolUse): Offered[] {
+  // A memory plugin's tools look the user's memory up by what is asked, exactly as recall does, so
+  // where recall is kept from others these are too. conversationId: null for no conversation in particular.
+  private offered(use: PluginToolUse, conversationId: string | null): Offered[] {
     const taken = new Set<string>()
-    return this.records(use).flatMap(({ pluginId }) => pluginId === undefined ? [] : this.plugins.toolsOf(pluginId).flatMap((tool) => {
+    let others: boolean | undefined
+    const withheld = (pluginId: string) => conversationId !== null && this.plugins.declaresMemory(pluginId) && (others ??= this.servesOthers(conversationId))
+    return this.records(use).flatMap(({ pluginId }) => pluginId === undefined || withheld(pluginId) ? [] : this.plugins.toolsOf(pluginId).flatMap((tool) => {
       const name = pluginToolName(pluginId, tool.name)
       if ((use.readOnly && !tool.readOnly) || taken.has(name)) return []
       taken.add(name)
@@ -38,17 +47,17 @@ export class PluginTools {
   }
 
   // Whether an agent starting so has any, so one that has none is started without the server.
-  any(use: PluginToolUse): boolean { return this.offered(use).length > 0 }
+  any(conversationId: string, use: PluginToolUse): boolean { return this.offered(use, conversationId).length > 0 }
 
   // The names of the records whose tools it gets, as a saved agent picks them.
   recordNames(use: PluginToolUse): string[] {
-    const giving = new Set(this.offered(use).map(({ pluginId }) => pluginId))
+    const giving = new Set(this.offered(use, null).map(({ pluginId }) => pluginId))
     return this.records(use).filter(({ pluginId }) => pluginId !== undefined && giving.has(pluginId)).map(({ name }) => name)
   }
 
   list(conversationId: string): PluginToolSpec[] {
     const use = this.useOf(conversationId)
-    return use ? this.offered(use).map(({ tool, name }) => ({ name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema, readOnly: tool.readOnly === true })) : []
+    return use ? this.offered(use, conversationId).map(({ tool, name }) => ({ name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema, readOnly: tool.readOnly === true })) : []
   }
 
   // Never throws: what went wrong is the agent's to read. Checked against what it may use now, not
@@ -56,7 +65,7 @@ export class PluginTools {
   async call(conversationId: string, name: string, args: PluginToolArgs, signal: AbortSignal): Promise<Outcome> {
     const use = this.useOf(conversationId)
     if (!use) return failed('这个会话不能使用插件的工具')
-    const found = this.offered(use).find((each) => each.name === name)
+    const found = this.offered(use, conversationId).find((each) => each.name === name)
     if (!found) return failed(`工具 ${name} 现在不可用：它的插件可能已停用、卸载或更新，或者这个工具没有开放给当前会话。请不要重试，换别的办法或告诉用户`)
     try {
       const { text, isError } = await this.plugins.tool(found.pluginId, found.tool.name, args, conversationId, signal)

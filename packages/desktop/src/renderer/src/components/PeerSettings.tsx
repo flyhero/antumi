@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { PeerTarget, type Peer } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
-import { loadPeers, perform, setNodeActivityOpen, useCore } from '../core-store'
+import { coreOf } from '../hosts'
+import { useHostKey } from '../host-scope'
+import { loadPeers, setNodeActivityOpen, useCore, usePerform } from '../core-store'
 import { t } from '../i18n'
 import { agoText } from '../labels'
 import { SettingsGroup, SettingsRow } from './SettingsControls'
@@ -20,6 +22,8 @@ export function useFederatedSquadsSupported(): boolean {
 }
 
 export function PeerSettings() {
+  const host = useHostKey()
+  const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const federated = useFederatedSquadsSupported()
   // The records live in the store, kept current by core's peers.changed; this page only edits.
@@ -32,12 +36,12 @@ export function PeerSettings() {
   // "no nodes" while the pairing itself stands (the add check looks the record up directly).
   // A change arriving while the read runs wins: it is newer than what the listing answers with.
   useEffect(() => {
-    if (!rpc?.features.includes('federated-squads') || useCore.getState().peers !== null) return
+    if (!rpc?.features.includes('federated-squads') || coreOf(host).getState().peers !== null) return
     let listed = false
     const off = rpc.on('peers.changed', () => { listed = true })
-    loadPeers(rpc, () => listed)
+    loadPeers(host, rpc, () => listed)
     return () => { off() }
-  }, [rpc])
+  }, [rpc, host])
 
   const add = async (fields: { name: string; target: string; autoAccept: boolean; callbackTarget?: string; password?: string }) => {
     // The password, typed once, only installs this machine's public key on the far node — it is
@@ -211,6 +215,8 @@ type WorkRootState = { workRoot: string | null; allowedRepoUrls: string[] }
 // that path back via `projects.list`. Only paths ever cross the peer channel; the URL stays local
 // on this node. Existing explicit folder declarations remain supported.
 function DeclaredProjects() {
+  const perform = usePerform()
+  const host = useHostKey()
   const rpc = useCore((s) => s.rpc)
   const [paths, setPaths] = useState<string[]>([])
   const [repos, setRepos] = useState<DeclaredRepoRow[]>([])
@@ -265,7 +271,7 @@ function DeclaredProjects() {
   }
   const plainPaths = paths.filter((item) => !repos.some((repo) => repo.path === item))
   const add = async () => {
-    const folder = await pickFolder(undefined, t('PeerSettings.declaredProjectsPickTitle'))
+    const folder = await pickFolder(host, undefined, t('PeerSettings.declaredProjectsPickTitle'))
     if (!folder) return
     const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: [...plainPaths, folder] }))
     if (next) { setPaths(next); void reload() }
@@ -313,7 +319,7 @@ function DeclaredProjects() {
             />
             {canPickFolder() && (
               <button type="button" className="button ghost" onClick={async () => {
-                const folder = await pickFolder(rootInput.trim() || undefined, t('PeerSettings.workRootPickTitle'))
+                const folder = await pickFolder(host, rootInput.trim() || undefined, t('PeerSettings.workRootPickTitle'))
                 if (folder) setRootInput(folder)
               }}>{t('PeerSettings.declaredRepoBrowse')}</button>
             )}

@@ -93,3 +93,24 @@ export async function snapshotSkillFolder(dir: string, folder: string): Promise<
   })
   return writeGit(dir, ['--git-dir=.git', 'rev-parse', 'refs/antumi/preview'])
 }
+
+// A learned skill is a single SKILL.md held as text, so the snapshot is built from the string
+// directly. The fixed identity and date mean the same text always produces the same pin.
+export async function snapshotSkillText(dir: string, text: string): Promise<string> {
+  const data = Buffer.from(text, 'utf8')
+  const snapshot = Buffer.concat([
+    Buffer.from('commit refs/antumi/preview\ncommitter Antumi <skills@antumi.local> 1 +0000\ndata 5\nSkill\n'),
+    Buffer.from(`M 100644 inline ${JSON.stringify('SKILL.md')}\ndata ${data.length}\n`),
+    data,
+    Buffer.from('\n'),
+    Buffer.from('\ndone\n')
+  ])
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile('git', ['-C', dir, '--git-dir=.git', 'fast-import', '--quiet', '--force', '--done'], { windowsHide: true, timeout: 120_000 }, (error) => {
+      if (error) reject(new Rejection('git-operation-failed', gitMissing(error) ? GIT_MISSING_DETAIL : '无法保存技能快照'))
+      else resolve()
+    })
+    child.stdin?.on('error', reject).end(snapshot)
+  })
+  return writeGit(dir, ['--git-dir=.git', 'rev-parse', 'refs/antumi/preview'])
+}

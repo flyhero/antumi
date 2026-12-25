@@ -1,10 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { AgentCall, AgentMemory, CallerQuestion, ChatItem, createRpcClient, Task, type Conversation, type ConversationDoing, type RpcConnection } from '@antumi/protocol'
 import { isAgentCallResult, showAgentCalls, useAgentCalls } from '../agent-calls'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { pathShortener, useChat } from '../chat-state'
 import { setOpened } from '../chat-disclosure'
 import { AgentDelegationResult } from './AgentDelegation'
@@ -18,6 +17,7 @@ import { ChatDelegationCard } from './ChatDelegationCard'
 import { ChatDelegationGroup } from './ChatDelegationGroup'
 import { ConversationView } from './ConversationView'
 import { ConversationPaneContext } from './conversation-pane'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.mock('../agent-calls', async (importOriginal) => ({
   ...await importOriginal<typeof import('../agent-calls')>(),
@@ -43,14 +43,15 @@ const task = Task.parse({ id: 'task', title: 'Task', details: '', repos: [], dep
 function connect(features = ['agent-profiles']) {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = { ...client, features, close() {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc, conversations: { [parent.id]: parent }, tasks: { [task.id]: task } })
+  testCore.setState({ rpc, conversations: { [parent.id]: parent }, tasks: { [task.id]: task } })
 }
 const call = AgentCall.parse({ result: null, error: null, delivered: false, id: '33333333-3333-4333-8333-333333333333', parentId: parent.id, conversationId: '44444444-4444-4444-8444-444444444444', profile: { id: '55555555-5555-4555-8555-555555555555', name: '审查员', agent: 'codex', archivedAt: null, createdAt: 0, updatedAt: 0 }, instruction: '检查变更', state: 'queued', readOnly: true, permissionMode: 'readOnly', createdAt: 10, updatedAt: 20 })
 const renderGroup = (calls: AgentCall[]) => renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: conversationSurface(parent) }, createElement(ChatDelegationGroup, { calls })))
 const renderCard = (patch: Partial<AgentCall>) => renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: conversationSurface(parent) }, createElement(ChatDelegationCard, { call: { ...call, ...patch } })))
 
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
+  testCore.setState(testCore.getInitialState(), true)
+  useWindow.setState(useWindow.getInitialState(), true)
   useChat.setState({}, true)
   connect()
   vi.mocked(useAgentCalls).mockReturnValue({ calls: null, error: null })
@@ -73,7 +74,7 @@ describe('delegation surfaces', () => {
   })
 
   it('says since when a running member has been silent, still as running, until it has output again or ends', () => {
-    const member = (silentSince?: number) => useCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, chat: { turn: 'running', ...(silentSince === undefined ? {} : { silentSince }) } } } }))
+    const member = (silentSince?: number) => testCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, chat: { turn: 'running', ...(silentSince === undefined ? {} : { silentSince }) } } } }))
     member(new Date(2026, 11, 22, 14, 32).getTime())
     const silent = renderCard({ state: 'running' })
     expect(silent).toContain('自 14:32 起没有新的输出')
@@ -89,7 +90,7 @@ describe('delegation surfaces', () => {
 
   it('shows what a running member is currently doing on the card and inspector detail, yielding to silence and non-running states', () => {
     const setMember = (chat: { turn: 'running' | 'awaiting' | 'idle'; doing?: ConversationDoing | null; silentSince?: number }) =>
-      useCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, workspacePath: '/w/app', projectPaths: ['/w/app'], chat } } }))
+      testCore.setState((state) => ({ conversations: { ...state.conversations, [call.conversationId]: { ...parent, id: call.conversationId, workspacePath: '/w/app', projectPaths: ['/w/app'], chat } } }))
     const renderWithPaths = (patch: Partial<AgentCall>) => renderToStaticMarkup(
       createElement(ChatPaths.Provider, { value: pathShortener(['/w/app']) },
         createElement(ChatSurfaceContext.Provider, { value: conversationSurface(parent) },
@@ -171,10 +172,10 @@ describe('delegation surfaces', () => {
 
   it('opens the inspector on the very call a card names, and marks that card', () => {
     showAgentCalls('conversation', call.id)
-    expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'delegation', agentCallFocus: call.id })
+    expect(useWindow.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'delegation', agentCallFocus: call.id })
     expect(renderCard({ state: 'running' })).toContain('data-focused="true"')
     showAgentCalls('conversation')
-    expect(useCore.getState().agentCallFocus).toBeNull()
+    expect(useWindow.getState().agentCallFocus).toBeNull()
   })
 
   it('draws a batch as one fan-out from the caller, counting how it stands only when there are several', () => {
@@ -192,7 +193,7 @@ describe('delegation surfaces', () => {
   })
 
   it('hides delegation tabs and empty inspector entries before the first record arrives', () => {
-    useCore.setState({ conversationInspectorTab: 'delegation', taskInspectorTab: 'delegation' })
+    useWindow.setState({ conversationInspectorTab: 'delegation', taskInspectorTab: 'delegation' })
     for (const calls of [null, []]) {
       vi.mocked(useAgentCalls).mockReturnValue({ calls, error: null })
       for (const html of [
@@ -209,7 +210,7 @@ describe('delegation surfaces', () => {
 
   it('keeps existing history reachable in both inspectors even without git, todos or a helper', () => {
     vi.mocked(useAgentCalls).mockReturnValue({ calls: [{ ...call, state: 'completed' }], error: null })
-    useCore.setState({ conversationInspectorTab: 'delegation', taskInspectorTab: 'delegation' })
+    useWindow.setState({ conversationInspectorTab: 'delegation', taskInspectorTab: 'delegation' })
     const conversation = renderToStaticMarkup(createElement(ConversationInspector, { conversation: parent, widthRatio: 0.35, onWidthRatioChange() {} }))
     const taskPanel = renderToStaticMarkup(createElement(TaskInspector, { task, widthRatio: 0.35, onWidthRatioChange() {} }))
     for (const html of [conversation, taskPanel]) {
@@ -248,11 +249,11 @@ describe('delegation surfaces', () => {
   })
 
   it('routes history to its owning inspector without changing the other inspector', () => {
-    useCore.setState({ taskInspectorTab: 'branch', inspectorOpen: false })
+    useWindow.setState({ taskInspectorTab: 'branch', inspectorOpen: false })
     showAgentCalls('conversation')
-    expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'delegation', taskInspectorTab: 'branch', inspectorOpen: false })
+    expect(useWindow.getState()).toMatchObject({ conversationInspectorOpen: true, conversationInspectorTab: 'delegation', taskInspectorTab: 'branch', inspectorOpen: false })
     showAgentCalls('task')
-    expect(useCore.getState()).toMatchObject({ inspectorOpen: true, taskInspectorTab: 'delegation' })
+    expect(useWindow.getState()).toMatchObject({ inspectorOpen: true, taskInspectorTab: 'delegation' })
   })
 
   it('recognizes delivery refs independently of user text and sums up whose results came back in one row', () => {
@@ -297,7 +298,7 @@ describe('a delegation and its agent\'s memory', () => {
     AgentMemory.parse({ id, profileId: call.profile.id, project: null, text: id, origin: 'agent', status: 'active', source: { conversationId: call.conversationId, callId: call.id }, createdAt: 1, updatedAt: 1, ...fields })
   const done = { state: 'completed', result: 'Everything passed', delivered: true } as const
   // The agent is one the user saved, and core has listed what it remembers.
-  const remember = (memories: AgentMemory[], enabled = true) => useCore.setState({ agentProfiles: { [call.profile.id]: call.profile }, agentMemories: { [call.profile.id]: { memories, enabled } } })
+  const remember = (memories: AgentMemory[], enabled = true) => testCore.setState({ agentProfiles: { [call.profile.id]: call.profile }, agentMemories: { [call.profile.id]: { memories, enabled } } })
   beforeEach(() => connect(['agent-profiles', 'agent-memory']))
 
   it('says on the card what the call left in its agent\'s memory, and offers to leave it an entry once it has ended', () => {
@@ -325,13 +326,13 @@ describe('a delegation and its agent\'s memory', () => {
 
   it('shows neither for a direct call of an external agent, on a core that keeps no memory, or before core has listed it', () => {
     remember([memory('a')])
-    useCore.setState({ agentProfiles: {} })
+    testCore.setState({ agentProfiles: {} })
     for (const text of ['记住了', '给它留一条记忆']) expect(renderCard(done)).not.toContain(text)
     remember([memory('a')])
     connect()
     for (const text of ['记住了', '给它留一条记忆']) expect(renderCard(done)).not.toContain(text)
     connect(['agent-profiles', 'agent-memory'])
-    useCore.setState({ agentMemories: {} })
+    testCore.setState({ agentMemories: {} })
     for (const text of ['记住了', '给它留一条记忆']) expect(renderCard(done)).not.toContain(text)
   })
 
@@ -366,7 +367,7 @@ describe('delegated conversation view', () => {
   })
   const renderView = (conversation: Conversation, steerable = true, pane?: { index: 0 | 1; active: boolean; focus: () => void; onClose: () => void }) => {
     connect(['agent-profiles', 'managed-steer', 'agent-call-redirect'])
-    useCore.setState((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } }))
+    testCore.setState((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } }))
     useChat.setState({ [conversation.id]: { items: [stateItem(steerable)], before: null } }, true)
     const view = createElement(ConversationView, { id: conversation.id, ...(pane ? { pane } : {}) })
     return renderToStaticMarkup(pane ? createElement(ConversationPaneContext.Provider, { value: pane }, view) : view)
@@ -394,7 +395,7 @@ describe('delegated conversation view', () => {
 
     const waiting: Conversation = { ...child, chat: { turn: 'awaiting' } }
     connect(['agent-profiles', 'managed-steer', 'agent-call-redirect'])
-    useCore.setState((state) => ({ conversations: { ...state.conversations, [waiting.id]: waiting } }))
+    testCore.setState((state) => ({ conversations: { ...state.conversations, [waiting.id]: waiting } }))
     useChat.setState({
       [waiting.id]: {
         items: [

@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { PluginCheckin, RpcConnection } from '@antumi/protocol'
-import { perform, setSettingsOpen, useCore } from '../core-store'
+import { perform, useCore, useHostKey, usePerform } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { t } from '../i18n'
 import { checkinLook, checkinOn, receivePluginCheckins, usePluginCheckins, type CheckinAction } from '../plugin-checkins'
 import type { ShownPluginQuota } from '../plugin-quotas'
 import { Spinner } from './Spinner'
+import type { HostKey } from '../../../shared/backend-location'
+import { useHostPlace } from '../host-place'
 
 const ACTIONS = { enable: 'PluginCheckin.enable', claim: 'PluginCheckin.claim', inspect: 'PluginCheckin.inspect' } as const satisfies Record<CheckinAction, string>
 
@@ -16,6 +19,9 @@ export function ignoreHeldKey(event: KeyboardEvent): void {
 // The daily check-in of a plugin's quota, under its balance: in the status bar's card and in the
 // settings alike. actions: false while the card is only hovered.
 export function PluginCheckinRow({ quota, checkin, place, actions = true, onManage }: { quota: ShownPluginQuota; checkin: PluginCheckin; place: 'card' | 'settings'; actions?: boolean; onManage?: () => void }) {
+  const at = useHostPlace()
+  const host = useHostKey()
+  const perform = usePerform()
   const { plugin, id, dayEndsAt, revision } = checkin
   const row = useRef<HTMLDivElement>(null)
   const noteId = useId()
@@ -24,7 +30,7 @@ export function PluginCheckinRow({ quota, checkin, place, actions = true, onMana
   const [asking, setAsking] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const look = checkinLook(checkin, quota.identity, Date.now())
+  const look = checkinLook(checkin, quota.identity, Date.now(), at)
   const confirming = actions && look.action === 'enable' && asking === revision
 
   const run = async (call: (rpc: RpcConnection) => Promise<unknown>) => {
@@ -35,7 +41,7 @@ export function PluginCheckinRow({ quota, checkin, place, actions = true, onMana
     setWorking(true)
     const done = await perform(call, setError)
     // Refused as out of date, perhaps: with what it is now, the next press can be right.
-    if (done === null) await reload()
+    if (done === null) await reload(host)
     setWorking(false)
   }
   const inspect = (force: boolean) => run((rpc) => rpc.call('plugins.inspectCheckin', { plugin, id, force }))
@@ -50,7 +56,7 @@ export function PluginCheckinRow({ quota, checkin, place, actions = true, onMana
   const lookNow = place === 'card' && actions && connected && checkinOn(checkin)
   useEffect(() => {
     if (lookNow) void perform((rpc) => rpc.call('plugins.inspectCheckin', { plugin, id }), () => {})
-  }, [lookNow, plugin, id])
+  }, [lookNow, plugin, id, perform])
   const revealed = usePluginCheckins((s) => place === 'settings' && s.revealed === quota.key)
   useEffect(() => {
     if (!revealed) return
@@ -58,16 +64,16 @@ export function PluginCheckinRow({ quota, checkin, place, actions = true, onMana
     const frame = requestAnimationFrame(() => {
       row.current?.scrollIntoView({ block: 'center' })
       row.current?.focus({ preventScroll: true })
-      usePluginCheckins.setState({ revealed: null })
+      usePluginCheckins.of(host).setState({ revealed: null })
     })
     return () => cancelAnimationFrame(frame)
-  }, [revealed])
+  }, [revealed, host])
   // The day ends while this is on screen, or ended before it was.
   useEffect(() => {
     if (!connected) return
-    const timer = setTimeout(() => void reload(), Math.max(0, dayEndsAt - Date.now()) + 50)
+    const timer = setTimeout(() => void reload(host), Math.max(0, dayEndsAt - Date.now()) + 50)
     return () => clearTimeout(timer)
-  }, [connected, dayEndsAt])
+  }, [connected, dayEndsAt, host])
 
   return (
     <div ref={row} className="plugin-checkin" data-place={place} role="group" aria-label={t('PluginCheckin.of', { name: quota.name })} tabIndex={-1}>
@@ -93,7 +99,7 @@ export function PluginCheckinRow({ quota, checkin, place, actions = true, onMana
       {place === 'card' ? (
         <div className="plugin-checkin-line plugin-checkin-origin">
           <span>{t('PluginOriginPill.fromPlugin', { name: quota.pluginName })}</span>
-          {actions && <button type="button" className="link-button" onClick={() => { onManage?.(); usePluginCheckins.setState({ revealed: quota.key }); setSettingsOpen(true, 'usage') }}>{t('PluginCheckin.manage')}</button>}
+          {actions && <button type="button" className="link-button" onClick={() => { onManage?.(); usePluginCheckins.of(host).setState({ revealed: quota.key }); openHostSettings(host, 'usage') }}>{t('PluginCheckin.manage')}</button>}
         </div>
       ) : checkin.phase !== 'off' && (
         <button type="button" className="link-button plugin-checkin-off" disabled={!connected || working} onKeyDown={ignoreHeldKey} onClick={() => turn('off')}>{t('PluginCheckin.turnOff')}</button>
@@ -102,9 +108,9 @@ export function PluginCheckinRow({ quota, checkin, place, actions = true, onMana
   )
 }
 
-async function reload(): Promise<void> {
-  const listed = await perform((rpc) => rpc.call('plugins.checkins', {}), () => {})
-  if (listed) receivePluginCheckins(listed.checkins)
+async function reload(host: HostKey): Promise<void> {
+  const listed = await perform(host, (rpc) => rpc.call('plugins.checkins', {}), () => {})
+  if (listed) receivePluginCheckins(host, listed.checkins)
 }
 
 export function useQuotaCheckin(quota: Pick<ShownPluginQuota, 'plugin' | 'id'> | undefined): PluginCheckin | undefined {

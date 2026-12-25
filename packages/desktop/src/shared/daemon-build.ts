@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AgentKind } from '@antumi/protocol'
+import { HostKey } from './backend-location'
 
 export const DaemonBuildState = z.object({
   stale: z.boolean(),
@@ -18,3 +19,7 @@ export const StaleDaemonStop = z.discriminatedUnion('stopped', [
   z.object({ stopped: z.literal(false), blockers: z.null(), process: z.enum(['daemon', 'core']) })
 ])
 export type StaleDaemonStop = z.infer<typeof StaleDaemonStop>
+
+// Of each host whose daemon this app can tell the build of.
+export const HostDaemonBuild = z.object({ host: HostKey, state: DaemonBuildState })
+export type HostDaemonBuild = z.infer<typeof HostDaemonBuild>

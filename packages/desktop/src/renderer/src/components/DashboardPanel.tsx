@@ -1,7 +1,7 @@
 import { getLanguage, localized, t, tr } from '../i18n'
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { AGENT_KINDS, TASK_STATUSES, type AgentKind } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { DASHBOARD_RANGES, type DashboardRange } from '../dashboard-model'
 import { STATUS_LABEL } from '../labels'
 import { percent } from '../stat-format'
@@ -66,8 +66,9 @@ function TaskStatuses() {
 
 // What the page is narrowed to beyond an agent: a project, or one of the agent's models or accounts.
 function DrillChip({ drill, onClear }: { drill: UsageDrill; onClear: () => void }) {
+  const host = useHostKey()
   const name = useAccountName()
-  const parts = [...(drill.project !== undefined ? [projectLabel(drill.project)] : []), ...(drill.agent !== undefined && drill.account !== undefined ? [name(drill.agent, drill.account, drill.identity)] : []), ...(drill.model !== undefined ? [drill.model ?? t('UsageAnalytics.unknownModel')] : [])]
+  const parts = [...(drill.project !== undefined ? [projectLabel(host, drill.project)] : []), ...(drill.agent !== undefined && drill.account !== undefined ? [name(drill.agent, drill.account, drill.identity)] : []), ...(drill.model !== undefined ? [drill.model ?? t('UsageAnalytics.unknownModel')] : [])]
   if (parts.length === 0) return null
   return (
     <span className="dashboard-drill">

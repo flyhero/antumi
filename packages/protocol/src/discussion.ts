@@ -11,6 +11,7 @@ import { MAX_TASK_REPOS } from './task'
 
 export const MIN_DISCUSSION_MEMBERS = 2
 export const MAX_DISCUSSION_MEMBERS = 5
+export const MAX_DISCUSSION_MEMBER_NAME = 60
 export const MAX_DISCUSSION_ROUNDS = 5
 export const DEFAULT_DISCUSSION_ROUNDS = 3
 export const MAX_DISCUSSION_REQUIREMENTS = 10000
@@ -76,7 +77,7 @@ export const DiscussionMemberFields = z.object({
   // pick the least asking one (feature discussion-member-modes). Staying read-only is the prompt's
   // rule whatever the mode.
   permissionMode: ChatPermissionMode.optional(),
-  name: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(MAX_DISCUSSION_MEMBER_NAME),
   // The stance or angle it is to take, in the user's words; empty for none.
   role: z.string().trim().max(2000).default('')
 })

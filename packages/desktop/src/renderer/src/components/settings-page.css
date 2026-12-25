@@ -29,20 +29,27 @@
 .settings .settings-nav-item { min-height: 36px; padding: 8px 12px; gap: 12px; border-radius: var(--radius-sm); }
 .settings .settings-nav-item[aria-current='page'] { background: var(--accent-bg); color: var(--accent); box-shadow: none; }
 .settings .settings-nav-item[aria-current='page'] svg { color: var(--accent); }
+/* With several computers: the one shown, over the list and out of what scrolls. */
+.settings-place { display: flex; align-items: center; gap: 12px; padding: 0 16px 12px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 12px; }
+.settings-place > span:first-child { flex-shrink: 0; }
+.settings-place .configuration-host { flex: 1; min-width: 0; }
+.settings-nav-item > .this-computer-mark { margin-left: auto; }
+/* How the chosen computer stands, in place of its rows among this one's. */
+.settings .settings-card .host-away:not(:first-child), .settings .settings-card .host-away + .settings-row { border-top: 1px solid var(--border); }
+.settings .settings-subsection ~ .host-away, .settings .host-away ~ .settings-subsection { margin-top: var(--settings-section-gap); }
 .settings-nav-footer { display: flex; justify-content: space-between; gap: 8px; margin: 0 20px; padding: 16px 0; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
 .settings-nav-footer > :last-child { font-family: var(--mono); }
 .settings .settings-inner { padding: 48px 40px 80px; }
 .settings .settings-inner[data-section='appearance'] { max-width: var(--settings-workspace-width); padding: 32px; }
 .settings .settings-section-header { padding: 0; margin-bottom: 28px; border: 0; }
 .settings .settings-section-header h2 { margin-bottom: 8px; font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.02em; text-wrap: balance; }
-.settings .settings-section-header p { max-width: 65ch; color: var(--text-muted); }
+.settings .settings-section-header p { max-width: 65ch; color: var(--text-muted); text-wrap: pretty; }
 /* Rows sit in a card a shade off the page, so each group reads as one thing. */
 .settings .settings-card { padding: 0 16px; border: 1px solid var(--border-2); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg) 45%, var(--surface)); }
 .settings-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .settings-panel-tabs { margin-bottom: 24px; }
 .settings-panel-tabs .segmented { width: fit-content; max-width: 100%; flex-wrap: wrap; }
 .notification-settings-tabs { margin-bottom: 24px; }
-.notification-settings-tabs button[aria-selected='true'] { background: var(--accent-bg); color: var(--accent); font-weight: 500; }
 .settings .settings-card .settings-card { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .settings .settings-card > .settings-note:first-child { padding-top: 14px; }
 .settings .settings-card > p.muted:only-child { margin: 0; padding: 14px 0; }
@@ -50,6 +57,8 @@
 .settings .settings-note + .settings-subsection { margin-top: 16px; }
 .settings .settings-subsection + .settings-subsection { margin-top: var(--settings-section-gap); }
 .settings .settings-subsection-title { display: flex; align-items: center; gap: 8px; padding: 0 2px 10px; margin: 0; border: 0; font-size: 14px; color: var(--text); font-weight: 600; }
+/* A group whose every row this core leaves out says nothing. */
+.settings .settings-subsection:has(> .settings-card:empty) { display: none; }
 .settings .settings-subsection-title > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-muted); }
 .settings .pet-style-section > .settings-subsection-title { margin-bottom: 0; }
 .settings .settings-row { padding: 14px 0; gap: 12px 24px; }
@@ -119,6 +128,8 @@
 .theme-miniature-body b { height: 16px; margin-top: auto; border: 1px solid var(--border-2); border-radius: var(--radius-xs); }
 
 .appearance-preview { position: sticky; top: 24px; min-width: 0; max-height: calc(100dvh - 160px); overflow-y: auto; scrollbar-gutter: stable; }
+/* The Markdown sample alone scrolls: it gives up the height the preview's other parts take. */
+.appearance-preview .markdown-theme-preview { max-height: min(640px, calc(100dvh - 344px)); }
 .appearance-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
 .appearance-preview-heading h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .appearance-preview-heading > span { font-size: 12px; color: var(--text-muted); }
@@ -264,6 +275,11 @@
 .settings-disclosure > summary { padding: 16px 0; color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
 .settings-disclosure > p { margin: 0 0 16px; color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
 .settings-disclosure > .settings-subsection { margin-top: 0; }
+.settings .settings-card.settings-disclosure { margin-top: 12px; }
+.settings .settings-subsection + .settings-card.settings-disclosure { margin-top: var(--settings-section-gap); }
+.settings-card.settings-disclosure[open] > summary { border-bottom: 1px solid var(--border); }
+.settings-card.settings-disclosure > summary + p { margin-top: 14px; }
+.settings-card.settings-disclosure form > button[type='submit'] { margin-bottom: 14px; }
 .settings-loading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 20px 0; color: var(--text-muted); font-size: 14px; }
 .settings-loading p { margin: 0; }
 .settings-state-pill { display: inline-flex; padding: 2px 8px; border-radius: var(--radius-xs); background: var(--fill); color: var(--text-muted); font-size: 12px; font-weight: 400; }
@@ -279,6 +295,7 @@
 .settings-filter-empty { display: flex; align-items: center; gap: 16px; padding: 24px 0; color: var(--text-muted); }
 .settings-filter-empty p { margin: 0; }
 .command-library-row { padding: 20px 0; border-bottom: 1px solid var(--border); }
+.command-library-row:last-child { border-bottom: 0; }
 .command-library-main, .skill-library-overview { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .command-library-copy { flex: 1; min-width: 0; }
 .chat-command-pin { gap: 4px; }
@@ -292,7 +309,9 @@
 .command-library-copy .command-library-prompt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.6; white-space: pre-wrap; }
 .command-starters { margin-top: var(--settings-section-gap); }
 .command-starters h3 { margin: 0 0 8px; padding: 0 2px; font-size: 14px; font-weight: 600; }
-.command-starter { display: flex; align-items: center; gap: 16px; width: 100%; min-width: 0; padding: 16px 0; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; cursor: pointer; }
+.settings .settings-card.command-starter-list { padding: 0; overflow: hidden; }
+.command-starter { display: flex; align-items: center; gap: 16px; width: 100%; min-width: 0; padding: 16px; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; cursor: pointer; }
+.command-starter:last-child { border-bottom: 0; }
 .command-starter:hover { background: var(--fill); }
 .command-starter > :first-child { width: 112px; flex-shrink: 0; font-size: 14px; font-weight: 500; }
 .command-starter > :last-child { margin-left: auto; color: var(--text-muted); font-size: 12px; }
@@ -326,6 +345,19 @@
   .command-starter { flex-wrap: wrap; gap: 8px 12px; }
   .skills-library .settings-skill-tabs .segmented > button { white-space: normal; }
 }
+.settings .config-transfer-categories { margin-bottom: 14px; }
+.settings .config-transfer-actions { padding-bottom: 14px; }
+/* A legend ignores its fieldset's padding unless it floats. */
+.settings .settings-card .markdown-theme-picker legend { float: left; width: 100%; margin-bottom: 8px; }
+.settings .settings-card .markdown-theme-picker legend + * { clear: both; }
+.settings .skills-library .settings-skill-install { padding-top: 14px; }
+.skill-repo-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.settings .settings-card > .settings-inline-actions.knowledge-choose { padding: 4px 0 14px; }
+.settings .settings-card > .update-actions { padding: 0 0 14px; }
+.settings .settings-card > .update-actions + .settings-row { border-top: 1px solid var(--border); }
+.settings .settings-row:has(.quick-models) { flex-wrap: wrap; }
+.settings .settings-row:has(.quick-models) .settings-row-text { flex-basis: 100%; }
+.settings .settings-row:has(.quick-models) .settings-row-control { flex: 1 1 100%; margin-left: 0; }
 .settings-quota-note { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 .settings-quota-note[data-problem] { color: var(--danger); }
 .account-checkin-feedback { display: inline; margin-left: 8px; color: var(--text); }
@@ -349,6 +381,7 @@
 .quota-agent-identity > div { min-width: 0; overflow-wrap: anywhere; }
 .quota-agent-identity .settings-quota-note { font-weight: 400; margin-top: 4px; }
 .account-agent-group { margin-top: var(--settings-section-gap); }
+.account-settings > .settings-note { padding: var(--settings-section-gap) 0 0; }
 .account-agent-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 0 2px 10px; }
 .account-agent-heading h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; }
 .account-agent-heading .agent-mark { width: 16px; height: 16px; }
@@ -362,7 +395,6 @@
 .account-sign-in-link { display: flex; align-items: center; gap: 8px; }
 .account-sign-in-link:has(> p) { flex-wrap: wrap; justify-content: flex-end; }
 .account-sign-in-link > p { flex-basis: 100%; margin: 0; max-width: none; text-align: right; }
-.account-sign-in-link a.button { text-decoration: none; }
 .account-entry > .account-sign-in-link { justify-content: flex-start; margin-top: 12px; }
 .account-entry > .account-sign-in-link > p { text-align: left; }
 .account-add-browser { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; min-width: 0; max-width: 100%; }
@@ -494,10 +526,9 @@
 .mobile-field-error { color: var(--danger); }
 .mobile-state-failed { color: var(--danger); font-size: 12px; }
 .mobile-empty { padding: 12px 0; }
-.mobile-connection-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--border); }
-.mobile-connection-tabs button { padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; }
-.mobile-connection-tabs button:hover { background: var(--fill); color: var(--text); }
-.mobile-connection-tabs button[aria-selected='true'] { background: var(--accent-bg); color: var(--accent); }
+.mobile-connection-tabs { flex-wrap: wrap; max-width: 100%; margin: 12px 0 4px; }
+/* The card already draws the line under a panel's last block. */
+[role='tabpanel'] > .mobile-relay:last-child { border-bottom: 0; }
 .mobile-app-settings { margin-top: var(--settings-section-gap); }
 .mobile-pairing { display: flex; gap: 20px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--border); }
 .mobile-pairing[role='alertdialog'] { flex-direction: column; align-items: flex-start; gap: 8px; }
@@ -515,7 +546,7 @@
 .mobile-relay-codes figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; }
 .mobile-relay-reveal { width: 168px; height: 168px; }
 .settings .mobile-bridge-lead { max-width: none; margin: 0; }
-.mobile-bridge-card { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.mobile-bridge-card { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .mobile-bridge-card h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; }
 .settings .mobile-bridge-card header p, .settings .mobile-bridge-facts + p { margin: 4px 0 0; }
 .mobile-bridge-facts { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.5; }
@@ -548,10 +579,18 @@
 .backend-location-command { display: flex; align-items: center; gap: 4px; max-width: 100%; }
 .backend-location-command code { min-width: 0; padding: 2px 8px; border-radius: var(--radius-xs); background: var(--fill); user-select: text; }
 .backend-location-detail { align-self: stretch; max-height: 160px; overflow: auto; margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--fill-2); color: var(--text); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.backend-location-running { display: inline-flex; align-items: center; gap: 6px; }
-.backend-location-running[data-fell-back] { color: var(--warning); }
-.backend-location-running svg { width: 14px; height: 14px; }
-/* The new-server form: host, whether to keep it, its name, then connect. */
+.backend-location-list { border-bottom: 0; }
+.backend-location-list .agent-list-refresh { flex-shrink: 0; }
+/* One requirement to a line: a distro's and a server's are different things to read. */
+.backend-location-requirements { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.backend-location-meta { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.backend-location-error { margin: 0; padding: 0 0 10px 40px; color: var(--danger); font-size: 12px; }
+.backend-location-body .backend-location-block { padding: 6px 0; border-top: 0; }
+.backend-location-body .ssh-connection-steps { justify-self: start; }
+.backend-location-body .backend-location-connect-actions { padding-bottom: 0; }
+.backend-location-add { margin: 4px 0 14px; }
+.backend-location-add svg { width: 14px; height: 14px; }
+/* The new-server form: host, its name, then connect. */
 .backend-location-connect { border-top: 1px solid var(--border); }
 .backend-location-connect-input { width: 220px; max-width: 100%; }
 .backend-location-connect-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 2px 0 14px; }
@@ -610,9 +649,9 @@
 .proxy-cli-row { align-items: center; }
 .proxy-cli-row .settings-row-description[data-warning] { color: var(--warning); }
 .proxy-cli-row .segmented { flex-shrink: 0; }
-.proxy-missing-clis { margin-top: 0; }
-.proxy-missing-clis > summary { font-size: 12px; color: var(--text-muted); padding: 12px 0; }
-.proxy-missing-clis > .proxy-cli-row:first-of-type { border-top: 1px solid var(--border); }
+.settings-missing-agents { margin-top: 0; }
+.settings-missing-agents > summary { font-size: 12px; color: var(--text-muted); padding: 12px 0; }
+.settings-missing-agents > .settings-row:first-of-type { border-top: 1px solid var(--border); }
 @media (max-width: 760px) {
   .proxy-advanced-grid { grid-template-columns: minmax(0, 1fr); }
 }

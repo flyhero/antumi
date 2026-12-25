@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useCore } from '../core-store'
-import { acquirePooledTerminal, type AcquiredTerminal } from './terminal-pool'
+import type { RpcConnection } from '@antumi/protocol'
+import { useCore, useHostKey } from '../core-store'
+import { useInterruptedHosts } from '../host-links'
+import { coreOf } from '../hosts'
+import { t } from '../i18n'
+import { acquirePooledTerminal, pooledRpc, type AcquiredTerminal } from './terminal-pool'
 import { attachTerminalSession } from './terminal-session'
 import { terminalSelectionPlace, trackTerminalSelection, type TerminalSelectionPoint } from './terminal-selection'
 
@@ -10,10 +14,16 @@ const ignore = () => {}
 // scrolls or the user types; dismiss puts it away. hidden keeps the terminal, and what it shows, for
 // when it is shown again.
 export function SessionTerminal({ sessionId, hidden = false, selectionAction }: { sessionId: string; hidden?: boolean; selectionAction?: (dismiss: () => void) => ReactNode }) {
+  const hostKey = useHostKey()
   const slot = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const acquiredRef = useRef<AcquiredTerminal | null>(null)
-  const rpc = useCore((s) => s.rpc)
+  const live = useCore((s) => s.rpc)
+  const away = useInterruptedHosts()(hostKey)
+  // Beside other hosts, one out of reach keeps its last screen, over the connection that drew it.
+  const held = useRef<RpcConnection | null>(null)
+  if (live || !away) held.current = live
+  const rpc = held.current ?? (away ? pooledRpc(sessionId) : null)
   const [picked, setPicked] = useState<TerminalSelectionPoint | null>(null)
   const dismiss = useCallback(() => setPicked(null), [])
 
@@ -25,15 +35,17 @@ export function SessionTerminal({ sessionId, hidden = false, selectionAction }: 
     if (!slotElement || !bounds || !rpc) {
       return
     }
-    const acquired = acquirePooledTerminal(rpc, sessionId, slotElement)
+    const acquired = acquirePooledTerminal(hostKey, rpc, sessionId, slotElement)
     acquiredRef.current = acquired
     const { host, term, sessionState, sendSize } = acquired
     // Opened by the user, so keystrokes should reach the shell at once.
     if (!hidden) term.focus()
 
-    const stopSession = attachTerminalSession({ rpc, term, sessionId, state: sessionState, sendSize })
+    const lost = () => coreOf(hostKey).getState().rpc !== rpc
+    const stopSession = lost() ? ignore : attachTerminalSession({ rpc, term, sessionId, state: sessionState, sendSize, lost })
     const input = term.onData((data) => {
       setPicked(null)
+      if (lost()) return
       void rpc.call('sessions.write', { sessionId, data }).catch(ignore)
     })
     const stopPicking = trackTerminalSelection({ element: host, frame: bounds, getSelection: () => term.getSelection(), onPicked: setPicked })
@@ -48,7 +60,13 @@ export function SessionTerminal({ sessionId, hidden = false, selectionAction }: 
       acquired.release()
       acquiredRef.current = null
     }
-  }, [rpc, sessionId])
+  }, [rpc, sessionId, hostKey])
+
+  // Nothing typed reaches it, and nothing typed is to come out later.
+  useLayoutEffect(() => {
+    const term = acquiredRef.current?.term
+    if (term) term.options.disableStdin = away
+  }, [away, rpc, sessionId, hostKey])
 
   useEffect(() => {
     if (hidden) {
@@ -61,8 +79,9 @@ export function SessionTerminal({ sessionId, hidden = false, selectionAction }: 
   // FitAddon sizes rows from the host's box and ignores its padding, so the
   // padding and background live on a frame around a padding-free host.
   return (
-    <div className="terminal-frame" ref={frame} hidden={hidden}>
+    <div className="terminal-frame" ref={frame} hidden={hidden} data-interrupted={away || undefined}>
       <div className="terminal-slot" ref={slot} />
+      {away && <span className="host-mark-state terminal-away" role="status">{t('HostMark.interrupted')}</span>}
       {picked && selectionAction && <SelectionAction at={picked} frame={frame.current}>{selectionAction(dismiss)}</SelectionAction>}
     </div>
   )

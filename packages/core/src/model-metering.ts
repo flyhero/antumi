@@ -89,7 +89,8 @@ export class ClaudeTurnMeter {
       }] as const]
     })
     const spent = cost === undefined ? undefined : cost < this.cost ? cost : cost - this.cost
-    if (cost !== undefined) this.cost = cost
+    // A run that broke off reports nothing spent at all; the next turn goes on from the last real total.
+    if (cost) this.cost = cost
     const first = !this.started
     this.started = true
     // What a resumed session had used before is unknown at its first turn, so totals beyond the

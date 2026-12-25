@@ -456,12 +456,13 @@ vi.mock('./CopyButton', async (importOriginal) => {
   }
 })
 
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from '../discussion-composer-drafts'
 import { receiveDiscussionPosts, useDiscussionPosts } from '../discussions'
 import { setLocale, t } from '../i18n'
 import { DEFAULT_PREFERENCES, setPreference, usePreferences } from '../preferences'
 import { DiscussionView } from './DiscussionView'
+import { inTestHost, testCore } from '../test-host'
 
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const DISC_1 = uuid(1)
@@ -573,7 +574,7 @@ function mount(element: ReturnType<typeof createElement>) {
   document.body.appendChild(container)
   root = createRoot(container)
   act(() => {
-    root?.render(element)
+    root?.render(inTestHost(element))
   })
   return container
 }
@@ -587,14 +588,15 @@ beforeEach(() => {
   useDiscussionPosts.setState({}, true)
   saveDiscussionComposerDraft(DISC_1, EMPTY_DISCUSSION_DRAFT)
   saveDiscussionComposerDraft(DISC_2, EMPTY_DISCUSSION_DRAFT)
-  useCore.setState({
-    ...useCore.getInitialState(),
+  testCore.setState({
+    ...testCore.getInitialState(),
     rpc: makeConnection(),
     discussions: {
       [DISC_1]: makeDiscussion(DISC_1),
       [DISC_2]: makeDiscussion(DISC_2)
     }
   }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
 })
 
 afterEach(() => {
@@ -697,7 +699,7 @@ describe('DiscussionView typing performance and reactivity', () => {
           text: '终稿与汇总结论', mentions: [], state: 'done', error: null, createdAt: 4, updatedAt: 4
         })
       ]
-      useCore.setState({ discussions: { ...useCore.getState().discussions, [DISC_1]: discussion } })
+      testCore.setState({ discussions: { ...testCore.getState().discussions, [DISC_1]: discussion } })
       useDiscussionPosts.setState({ [DISC_1]: formatPosts }, true)
       saveDiscussionComposerDraft(DISC_1, EMPTY_DISCUSSION_DRAFT)
 
@@ -726,7 +728,7 @@ describe('DiscussionView typing performance and reactivity', () => {
       id: uuid(6000 + sequence), discussionId: DISC_1, sequence, round: 1, memberId, kind: 'rebuttal',
       text: `回答 ${sequence}`, mentions: [], state: 'done', error: null, createdAt: sequence, updatedAt: sequence, ...patch
     })
-    useCore.setState({ discussions: { ...useCore.getState().discussions, [DISC_1]: discussion } })
+    testCore.setState({ discussions: { ...testCore.getState().discussions, [DISC_1]: discussion } })
     useDiscussionPosts.setState({ [DISC_1]: [answer(1, MEMBER_2), answer(2, MEMBER_3, { text: '[跳过]', skipped: true }), answer(3, MEMBER_1, { state: 'pending', text: '' })] }, true)
     const host = mount(createElement(DiscussionView, { id: DISC_1 }))
     const text = host.textContent ?? ''
@@ -827,11 +829,11 @@ describe('DiscussionView typing performance and reactivity', () => {
     const baselineMarkdown = domEnv.markdownCalls.length
 
     // 1. Member status transitions to awaiting -> PendingPost updates without re-parsing historical Markdown.
-    const current = useCore.getState().discussions[DISC_1]!
+    const current = testCore.getState().discussions[DISC_1]!
     act(() => {
-      useCore.setState({
+      testCore.setState({
         discussions: {
-          ...useCore.getState().discussions,
+          ...testCore.getState().discussions,
           [DISC_1]: {
             ...current,
             state: 'running',
@@ -930,7 +932,7 @@ describe('DiscussionView typing performance and reactivity', () => {
     expect(firstInput.value).toBe('群聊一的草稿')
 
     // Switch to discussion 2 and type another draft.
-    act(() => { root?.render(createElement(DiscussionView, { id: DISC_2 })) })
+    act(() => { root?.render(inTestHost(createElement(DiscussionView, { id: DISC_2 }))) })
     const secondInput = host.querySelector('textarea')
     if (!(secondInput instanceof HTMLTextAreaElement)) throw new Error('Expected textarea')
     expect(secondInput.value).toBe('')
@@ -938,7 +940,7 @@ describe('DiscussionView typing performance and reactivity', () => {
     expect(secondInput.value).toBe('群聊二的草稿')
 
     // Switch back to discussion 1: original draft is restored intact.
-    act(() => { root?.render(createElement(DiscussionView, { id: DISC_1 })) })
+    act(() => { root?.render(inTestHost(createElement(DiscussionView, { id: DISC_1 }))) })
     const restoredInput = host.querySelector('textarea')
     if (!(restoredInput instanceof HTMLTextAreaElement)) throw new Error('Expected textarea')
     expect(restoredInput.value).toBe('群聊一的草稿')
@@ -949,7 +951,7 @@ describe('DiscussionView typing performance and reactivity', () => {
     useDiscussionPosts.setState({ [DISC_1]: posts }, true)
     const sent = Promise.withResolvers<DiscussionPost>()
     const calls: Array<{ method: string; params: unknown }> = []
-    useCore.setState({
+    testCore.setState({
       rpc: makeConnection((method, params) => {
         calls.push({ method, params })
         if (method === 'discussions.post') return sent.promise

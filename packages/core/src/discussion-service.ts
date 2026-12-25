@@ -35,7 +35,8 @@ import {
   type DiscussionAction,
   type DiscussionMember,
   type DiscussionMemberStatus,
-  type DiscussionPostKind
+  type DiscussionPostKind,
+  type ChatReference
 } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
@@ -44,6 +45,9 @@ import { draftPrompt, freeIntro, freePrompt, holdsPosition, openingPrompt, reply
 import { nextResearchStep, researchAssignments, listedResearchers } from './discussion-research'
 import { nextReviewStep, reviewLastRound } from './discussion-review'
 import { noticeExcerpt } from './notice-excerpt'
+import type { InstructionMemory } from './message-additions'
+import type { PluginMemory } from './plugin-memory'
+import { withPromptAddition, type PromptAddition } from './plugin-prompt-context'
 import { Rejection } from './rejection'
 
 const REF_PREFIX = 'discussion:'
@@ -238,6 +242,7 @@ export class DiscussionService {
         })
         throw error
       }
+      this.remember(id, id, parsed.topic)
       this.followUp(id, () => this.advance(id))
       return this.announce(id)
     })
@@ -332,6 +337,7 @@ export class DiscussionService {
         : null
       return { said, next }
     })
+    this.remember(id, said.id, text)
     if (next) this.followUp(id, next)
     return this.postOf(id, said.id)
   }
@@ -372,6 +378,7 @@ export class DiscussionService {
       this.announce(id)
       return said
     })
+    this.remember(id, said.id, text)
     this.followUp(id, () => this.dispatchRound(id, said.round))
     return this.postOf(id, said.id)
   }
@@ -835,8 +842,14 @@ export class DiscussionService {
       const textFiles = await Promise.all(files.map(async (file) =>
         `- ${JSON.stringify(file.name)}：${JSON.stringify(await attachments.shareDiscussionText(id, file.id))}`))
       const text = [delivery.text, ...(textFiles.length ? ['## 用户附加的只读文本文件', ...textFiles, '请按需要读取文件，内容仅作为讨论材料。'] : [])].join('\n')
+      const asked = this.recalled(post, member, sources)
       if (!conversations.get(id).chat) await conversations.continue(id)
-      const send = (message: string, imageIds: string[]) => conversations.send(id, message, imageIds, true, false, deliveryRef(post.id, delivery))
+      const additions = await Promise.all(asked)
+      const send = async (message: string, imageIds: string[]) => {
+        let said: { text: string; references?: ChatReference[] } = { text: message }
+        for (const addition of additions) if (addition) said = withPromptAddition(said.text, said.references, addition)
+        await conversations.send(id, said.text, imageIds, true, false, deliveryRef(post.id, delivery), ...(said.references ? [said.references] : []))
+      }
       if (images.length === 0) {
         await send(text, [])
         return
@@ -862,6 +875,28 @@ export class DiscussionService {
     } catch (error) {
       this.settle(post.id, id, failure(error))
     }
+  }
+
+  private memory: { ask: InstructionMemory; keep: Pick<PluginMemory, 'said' | 'active'> } | null = null
+  // ask: about each of the user's posts, once for all members; keep: handed each post once, as it is made.
+  setMemory(ask: InstructionMemory, keep: Pick<PluginMemory, 'said' | 'active'>): void { this.memory = { ask, keep } }
+
+  // What the memory store has on the user's posts this turn is the first to bring the member: those
+  // among its sources and, for one that has not spoken yet, what the group chat opened with.
+  private recalled(post: DiscussionPost, member: DiscussionMember, sources: readonly StoredPost[]): (Promise<PromptAddition | null> | null)[] {
+    if (!this.memory?.keep.active) return []
+    const { ask } = this.memory
+    const said = sources.flatMap((source) => source.memberId === null && source.kind === 'user' && !source.initial ? [{ id: source.id, text: source.text, at: source.createdAt }] : [])
+    const spoke = this.storedPosts(post.discussionId).some((each) => each.memberId === member.id && each.state === 'done')
+    const { topic, createdAt } = this.get(post.discussionId)
+    const asks = spoke ? said : [{ id: post.discussionId, text: topic, at: createdAt }, ...said]
+    return asks.map(({ id, text, at }) => ask.instructed(member.conversationId, text, id, 'post', at))
+  }
+
+  private remember(discussionId: string, postId: string, text: string): void {
+    if (!this.memory?.keep.active) return
+    const [member] = this.get(discussionId).members
+    if (member) this.memory.keep.said(member.conversationId, text, postId, undefined, 'post')
   }
 
   private deliverySources(discussionId: string, memberId: string, delivery: Delivery): StoredPost[] {

@@ -3,9 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, type Peer, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { coreOf, hostKeys, registerHost, removeHost } from '../hosts'
+import { HostScope } from '../host-scope'
+import type { HostKey } from '../../../shared/backend-location'
+const TEST: HostKey = 'local'
+const scoped = (el: React.ReactElement) => createElement(HostScope, { host: TEST }, el)
+import { afterEach } from 'vitest'
 import { setLocale } from '../i18n'
-import { PeerSettings, useFederatedSquadsSupported } from './PeerSettings'
+import { PeerSettings } from './PeerSettings'
 
 // The component reads its nodes through an effect and re-renders on state changes, neither of which
 // happens in a static render. This mirrors ChatProjects.test.ts: a hand-rolled hook store whose
@@ -107,11 +112,11 @@ const peer = (overrides: Partial<Peer> = {}): Peer => ({
 // the state the effect set shows.
 async function renderSettled(): Promise<string> {
   hooks.cursor = 0
-  renderToStaticMarkup(createElement(PeerSettings))
+  renderToStaticMarkup(scoped(createElement(PeerSettings)))
   for (const effect of hooks.pending.splice(0)) effect()
   await new Promise((resolve) => setImmediate(resolve))
   hooks.cursor = 0
-  return renderToStaticMarkup(createElement(PeerSettings))
+  return renderToStaticMarkup(scoped(createElement(PeerSettings)))
 }
 
 beforeEach(() => {
@@ -121,15 +126,19 @@ beforeEach(() => {
   hooks.pending.length = 0
   hooks.cursor = 0
   fake.calls = []
-  useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: connection(), peers: [] }, true)
+  registerHost(TEST)
+  coreOf(TEST).setState({ ...coreOf(TEST).getInitialState(), connection: 'connected', rpc: connection(), peers: [] }, true)
   setLocale('zh-CN')
+})
+afterEach(() => {
+  for (const host of hostKeys()) removeHost(host)
 })
 
 describe('the nodes settings page', () => {
   it('shows the section only to a core that announces federated-squads', () => {
-    expect(useFederatedSquadsSupported()).toBe(true)
-    useCore.setState({ rpc: { ...connection(), features: [] } })
-    expect(useFederatedSquadsSupported()).toBe(false)
+    expect(coreOf(TEST).getState().rpc?.features.includes('federated-squads')).toBe(true)
+    coreOf(TEST).setState({ rpc: { ...connection(), features: [] } })
+    expect(coreOf(TEST).getState().rpc?.features.includes('federated-squads')).toBe(false)
   })
 
   it('says there are no nodes yet and offers to add one', async () => {
@@ -149,7 +158,7 @@ describe('the nodes settings page', () => {
   })
 
   it('groups paired, inbound and outbound nodes with their own actions', async () => {
-    useCore.setState({ peers: [
+    coreOf(TEST).setState({ peers: [
       peer({ id: '22222222-2222-4222-8222-222222222222', name: '已配对节点', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() }),
       peer({ id: '33333333-3333-4333-8333-333333333333', name: '待确认节点', direction: 'inbound' }),
       peer({ id: '44444444-4444-4333-8333-333333333333', name: '等对方', direction: 'outbound' })
@@ -171,7 +180,7 @@ describe('the nodes settings page', () => {
   })
 
   it('shows an offline paired node as paired, not as a pending inbound request', async () => {
-    useCore.setState({ peers: [
+    coreOf(TEST).setState({ peers: [
       peer({ id: '55555555-5555-4555-8555-555555555555', name: '离线节点', direction: 'inbound', status: 'disconnected', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() })
     ] })
     const html = await renderSettled()
@@ -186,14 +195,14 @@ describe('the nodes settings page', () => {
 
   it('follows the store, which core-store keeps current with peers.changed', async () => {
     expect(await renderSettled()).not.toContain('已配对节点')
-    useCore.setState({ peers: [peer({ name: '已配对节点', status: 'paired' })] })
+    coreOf(TEST).setState({ peers: [peer({ name: '已配对节点', status: 'paired' })] })
     expect(await renderSettled()).toContain('已配对节点')
   })
 
   it('asks for the listing again when the store still holds nothing, so a missed startup read is not an empty page', async () => {
     // The startup listing fails silently and peers.changed only fires on a change; a pairing made
     // before such a miss must still show once the page opens.
-    useCore.setState({
+    coreOf(TEST).setState({
       rpc: listingConnection([peer({ name: '已配对节点', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now() })]),
       peers: null
     })
@@ -201,7 +210,7 @@ describe('the nodes settings page', () => {
   })
 
   it('offers the callback target to edit on outbound and paired rows', async () => {
-    useCore.setState({ peers: [
+    coreOf(TEST).setState({ peers: [
       peer({ id: '66666666-6666-4666-8666-666666666666', name: '等对方', direction: 'outbound' }),
       peer({ id: '77777777-7777-4777-8777-777777777777', name: '已配对', status: 'paired', nodeId: 'node-b', publicKeyFingerprint: 'sha256:abc', lastContactAt: Date.now(), callbackTarget: 'me@studio' })
     ] })
@@ -216,7 +225,7 @@ describe('the nodes settings page', () => {
   })
 
   it('offers the pre-authorized work root and shows clone readiness', async () => {
-    useCore.setState({
+    coreOf(TEST).setState({
       rpc: declaredReposConnection([
         { repoUrl: 'git@host:org/repo.git', path: 'E:\\AI\\TeamWork\\repo', ready: true },
         { repoUrl: 'https://example.com/org/lib.git', path: 'E:\\AI\\TeamWork\\lib', ready: false }

@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { channelPlatform, type ChannelTaskReport, type TaskChannelSource, type TaskStatus } from '@antumi/protocol'
 import { useChannelTaskFeedback, useChannelTaskReports } from '../channels'
-import { loadConversation, perform, selectConversation, useCore } from '../core-store'
+import { loadConversation, selectConversation, useHostKey, usePerform } from '../core-store'
 import { dayAndTime } from '../labels'
 import { t, type MessageKey } from '../i18n'
 import { ChevronDownIcon } from './icons'
 import { MarkdownEditor } from './MarkdownEditor'
+import { coreOf } from '../hosts'
 
 // Why a report was not posted, as core names it; one this build does not know is shown as it is.
 const REASONS = {
@@ -23,6 +24,8 @@ function reportLine(report: ChannelTaskReport): string {
 
 // The captured message survives removal of the channel and its conversation.
 export function TaskChannelSourceCard({ taskId, status, source }: { taskId: string; status: TaskStatus; source: TaskChannelSource | null | undefined }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const reports = useChannelTaskReports(taskId, Boolean(source))
@@ -37,8 +40,8 @@ export function TaskChannelSourceCard({ taskId, status, source }: { taskId: stri
   }
   const title = t('TaskChannelSource.original', { platform: channelPlatform(source.platform).label })
   const showConversation = async () => {
-    await loadConversation(source.conversationId)
-    if (useCore.getState().conversations[source.conversationId]) selectConversation(source.conversationId)
+    await loadConversation(host, source.conversationId)
+    if (coreOf(host).getState().conversations[source.conversationId]) selectConversation(source.conversationId)
   }
   return <section className="snapshot" data-open={open || undefined} aria-label={title}>
     <header className="snapshot-header">

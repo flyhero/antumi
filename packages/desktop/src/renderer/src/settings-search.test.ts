@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale } from './i18n'
-import { searchPanel, sectionPanels, type SearchablePanel, type SectionParts } from './settings-search'
+import { matches, matchesOwnOnly, searchPanel, sectionPanels, type SearchablePanel, type SectionParts } from './settings-search'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -37,4 +37,12 @@ describe('settings search', () => {
     const tabbed = { id: 'a', title: 'A', tabs: [{ id: 'a1', title: 'A1' }], action: { id: 'a2', title: 'A2' }, rows: [{ id: 'a3', title: 'A3' }] }
     expect(sectionPanels(tabbed).map((panel) => panel.id)).toEqual(['a1', 'a2', 'a3'])
   })
+})
+
+it('finds this computer\'s rows by their own words, and says when nothing else was found', () => {
+  const mixed = { id: 'browser', title: 'Browser', keywords: ['chromium'], own: ['side panel'] }
+  expect(matches(mixed, 'panel')).toBe(true)
+  expect(matchesOwnOnly(mixed, 'panel')).toBe(true)
+  expect(matchesOwnOnly(mixed, 'chromium')).toBe(false)
+  expect(matchesOwnOnly({ ...mixed, tabs: [{ id: 'other', title: 'Panels' }] }, 'panel')).toBe(false)
 })

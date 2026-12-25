@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as privateFiles from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
+import type { BrowserService } from './browser-service'
 import { CredentialStore } from './credential-store'
 import { LoginFlows } from './source-login-flow'
 import { SourceConfigStore } from './source-config'
@@ -39,7 +40,7 @@ describe('plugin installation and activation', () => {
   let sources: SourceService
   let plugins: PluginService
   const none = { antumi: [], network: [], files: [], processes: [] }
-  const createService = (version = '0.15.11', options: PluginServiceOptions = {}) => new PluginService(path.join(root, 'plugins'), version, sources, config, [], undefined, undefined, options)
+  const createService = (version = '0.15.11', options: PluginServiceOptions = {}, browser?: Pick<BrowserService, 'pluginSession'>) => new PluginService(path.join(root, 'plugins'), version, sources, config, [], undefined, browser, options)
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'antumi-plugin-service-'))
@@ -424,6 +425,102 @@ describe('plugin installation and activation', () => {
     expect(await readFile(path.join(root, 'plugins/active.json'), 'utf8')).toBe(pointer)
     expect(plugins.list()[0]?.version).toBe('1.0.0')
     expect(sources.list()[0]?.instances[0]?.settings.query).toBe('mine')
+  })
+
+  it('gives a source\'s sign-in back only to the plugin that comes from where the last one did', async () => {
+    const pointer = path.join(root, 'plugins/active.json')
+    const signedIn = () => credentials.get('demo', 'default') !== null
+    const reinstallAfter = async (change: (saved: { departed?: Record<string, unknown> }) => void, reinstall: () => Promise<unknown> = () => install('1.0.0')) => {
+      await credentials.set('demo', 'default', { kind: 'token', payload: { token: 'saved-token' }, account: 'Ann', updatedAt: 1 })
+      await plugins.uninstall('demo.source')
+      await plugins.close()
+      const saved = JSON.parse(await readFile(pointer, 'utf8'))
+      change(saved)
+      await writeFile(pointer, JSON.stringify(saved))
+      plugins = createService()
+      await plugins.load()
+      expect(signedIn()).toBe(true)
+      await reinstall()
+    }
+    await install('1.0.0')
+    await reinstallAfter((saved) => { expect(saved.departed).toEqual({ 'demo.source': { kind: 'local', path: expect.any(String) } }) })
+    expect(signedIn()).toBe(true)
+    await reinstallAfter((saved) => { saved.departed = { 'demo.source': { kind: 'github', repository: 'acme/plugins' } } })
+    expect(signedIn()).toBe(false)
+    // Uninstalled by a core that kept no origin.
+    await reinstallAfter((saved) => { delete saved.departed })
+    expect(signedIn()).toBe(false)
+    // One from elsewhere that leaves the source out, for a later version of it to name.
+    await reinstallAfter((saved) => { saved.departed = { 'demo.source': { kind: 'github', repository: 'acme/plugins' } } }, installPage)
+    expect(signedIn()).toBe(false)
+  })
+
+  it('gives a plugin\'s browser sign-in back only to the plugin that comes from where the last one did', async () => {
+    const pointer = path.join(root, 'plugins/active.json')
+    const signedIn = new Set<string>()
+    let appOpen = true
+    const pluginSession = vi.fn<BrowserService['pluginSession']>(async ({ key, request }) => {
+      if (!appOpen) throw new Error('app closed')
+      if (request.action === 'open') signedIn.add(key)
+      if (request.action === 'disconnect') signedIn.delete(key)
+      return { connected: signedIn.has(key) }
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const start = async () => {
+      await plugins.close()
+      plugins = createService(undefined, {}, { pluginSession })
+      await plugins.load()
+    }
+    const forum = { id: 'forum', origin: 'https://forum.example', loginPath: '/login' }
+    const shop = { id: 'shop', origin: 'https://shop.example', loginPath: '/login' }
+    const installReader = async (sites: typeof forum[], action = 'status') => {
+      const from = path.join(root, `reader-${action}`)
+      await pluginFixture(from, { source: null, pages: [{ id: 'demo', label: 'Demo', entry: 'page/index.html' }], behavior: { browser: { action, site: 'forum' } }, extra: { browserSites: sites } })
+      await plugins.install({ kind: 'local', path: from })
+    }
+    const connected = async () => (await plugins.pageCall('demo.source', 'demo', 'any', null)).result
+    const leave = async (from?: Record<string, unknown>) => {
+      await plugins.uninstall('demo.source')
+      if (!from) return
+      await plugins.close()
+      const saved = JSON.parse(await readFile(pointer, 'utf8'))
+      await writeFile(pointer, JSON.stringify({ ...saved, departed: { 'demo.source': from } }))
+      await start()
+    }
+    const elsewhere = { kind: 'github', repository: 'acme/plugins' }
+    await start()
+    await installReader([forum, shop], 'open')
+    expect(await connected()).toEqual({ connected: true })
+    await leave()
+    pluginSession.mockClear()
+    await installReader([forum])
+    expect(await connected()).toEqual({ connected: true })
+    expect(pluginSession.mock.calls.map(([{ request }]) => request.action)).toEqual(['status'])
+
+    // From elsewhere: signed out, of the sites it leaves out too.
+    await leave()
+    await installReader([forum, shop], 'open')
+    await connected()
+    await leave(elsewhere)
+    pluginSession.mockClear()
+    await installReader([forum])
+    expect(await connected()).toEqual({ connected: false })
+    await vi.waitFor(() => expect(signedIn.size).toBe(0))
+    expect(pluginSession.mock.calls.flatMap(([{ site, request }]) => request.action === 'disconnect' ? [site.origin] : []).sort()).toEqual([forum.origin, shop.origin])
+
+    // With no app open to clear them, the old session is still never the new plugin's.
+    await leave()
+    await installReader([forum], 'open')
+    await connected()
+    await leave(elsewhere)
+    appOpen = false
+    await installReader([forum])
+    appOpen = true
+    expect(signedIn.size).toBe(1)
+    expect(await connected()).toEqual({ connected: false })
+    // Its own sessions stay its own over a restart.
+    await start()
+    expect(await connected()).toEqual({ connected: false })
   })
 
   it('preserves source settings on uninstall and retains ownership against another package', async () => {
@@ -1025,6 +1122,22 @@ describe('plugin installation and activation', () => {
     expect((await plugins.rollback('antumi.github', '1.0.0')).scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
     // The newer one is kept on disk: the version menu switches to it, so no update offers it again.
     expect((await plugins.checkUpdates(true))[0]?.update).toMatchObject({ availability: 'current' })
+  })
+
+  it('offers the release a refreshed market lists, not the one the last check found', async () => {
+    const one = await marketRelease('1.0.0')
+    serveMarket([one.entry], [one])
+    await plugins.market()
+    await plugins.installMarket('antumi.github')
+    const two = await marketRelease('1.1.0')
+    serveMarket([two.entry], [two])
+    expect((await plugins.checkUpdates(true))[0]?.update?.latestVersion).toBe('1.1.0')
+    const three = await marketRelease('1.2.0', { network: ['https://api.github.com', 'https://b.example.com'] })
+    serveMarket([three.entry], [three])
+    await plugins.market(true)
+    const update = plugins.list()[0]?.update
+    expect(update).toMatchObject({ availability: 'available', latestVersion: '1.2.0', accessAdded: { network: ['https://b.example.com'] } })
+    expect(await plugins.update('antumi.github', true, { id: 'antumi.github', version: '1.2.0', added: update?.accessAdded })).toMatchObject({ version: '1.2.0' })
   })
 
   it('holds off the contributions of an enabled plugin refused at load until it loads again', async () => {

@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { AgentProfile, AgentProfileFields, DiscussionPreset, DiscussionPresetFields, Routine, RoutineFields, Squad, SquadFields } from '@antumi/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { profileCopyDraftKey, readProfileDraft, saveProfileDraft, useAgentProfileDraft } from './agent-profile-drafts'
 import { agentProfileCopySeed, discussionPresetCopySeed, routineCopySeed, squadCopySeed } from './configuration-copy'
 import { setLocale } from './i18n'
+import { renderToStaticMarkup, TEST_HOST } from './test-host'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const metadata = { id: id(1), archivedAt: 3, createdAt: 1, updatedAt: 2 }
@@ -86,7 +86,7 @@ const draftKeys = [copyKey, source.id, 'new:blank', 'new:reviewer']
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
-  draftKeys.forEach((key) => saveProfileDraft(key, null))
+  draftKeys.forEach((key) => saveProfileDraft(TEST_HOST, key, null))
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -100,14 +100,14 @@ it('recovers only the selected draft and starts a fresh copy after cancellation'
     return renderToStaticMarkup(createElement(Draft))
   }
   expect(renderDraft({})).toBe('<span></span>')
-  for (const [index, key] of draftKeys.entries()) saveProfileDraft(key, { ...seed, name: `Draft ${index}` })
+  for (const [index, key] of draftKeys.entries()) saveProfileDraft(TEST_HOST, key, { ...seed, name: `Draft ${index}` })
   expect(renderDraft({ seed, copyFrom: source.id })).toContain('Draft 0')
   expect(renderDraft({ profile: source })).toContain('Draft 1')
   expect(renderDraft({})).toContain('Draft 2')
   expect(renderDraft({ seed, template: 'reviewer' })).toContain('Draft 3')
-  saveProfileDraft(copyKey, null)
+  saveProfileDraft(TEST_HOST, copyKey, null)
   expect(renderDraft({ seed, copyFrom: source.id })).toContain(seed.name)
-  expect(readProfileDraft(source.id)?.name).toBe('Draft 1')
+  expect(readProfileDraft(TEST_HOST, source.id)?.name).toBe('Draft 1')
 })
 
 it('copies saved group chat configs with unique localized names, preserves member order and settings, and leaves the source untouched', () => {

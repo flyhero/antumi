@@ -1,5 +1,6 @@
 import type { Peer } from '@antumi/protocol'
-import { perform, setSettingsOpen, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
+import { setSettingsOpen } from '../window-store'
 import { t } from '../i18n'
 import { pendingPeerRequests } from '../peer-requests'
 import { LaptopIcon } from './icons'
@@ -21,6 +22,7 @@ export function PeerRequestToast() {
 }
 
 function PeerRequestCard({ request }: { request: Peer }) {
+  const perform = usePerform()
   const confirm = () => {
     // The other node's identity rides in the pairing request; the owner only says yes or no.
     void perform((rpc) => rpc.call('peers.confirm', {

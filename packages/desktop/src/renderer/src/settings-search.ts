@@ -1,7 +1,8 @@
 import { messageSearchText } from './i18n'
 
-// What settings search reads of a page or a tab.
-export type SearchablePanel = { id: string; title: string; description?: string; keywords?: readonly string[] }
+// What settings search reads of a page or a tab. own: the keywords that name this computer's rows, on
+// one that has the chosen computer's too.
+export type SearchablePanel = { id: string; title: string; description?: string; keywords?: readonly string[]; own?: readonly string[] }
 
 // tabs show as a switch above the page; rows are parts of one page, each with an id of its own
 // (a task source's row): search and links reach them, and the page opens that row.
@@ -12,7 +13,14 @@ export function matchesTerms(terms: readonly string[], needle: string): boolean 
 }
 
 export function matches(panel: SearchablePanel, needle: string): boolean {
-  return matchesTerms([panel.title, panel.description ?? '', ...(panel.keywords ?? [])], needle)
+  return matchesTerms([panel.title, panel.description ?? '', ...(panel.keywords ?? []), ...(panel.own ?? [])], needle)
+}
+
+// Whether a search finds nothing in a section but rows of this computer's.
+export function matchesOwnOnly<P extends SearchablePanel>(section: P & SectionParts<P>, needle: string): boolean {
+  const panels = [section, ...sectionPanels(section)]
+  return matchesTerms(panels.flatMap((panel) => panel.own ?? []), needle)
+    && !matchesTerms(panels.flatMap((panel) => [panel.title, ...(panel.keywords ?? [])]), needle)
 }
 
 export function sectionPanels<P extends SearchablePanel>(section: P & SectionParts<P>): readonly P[] {

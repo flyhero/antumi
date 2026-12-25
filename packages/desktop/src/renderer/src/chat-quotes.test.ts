@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { composeFeedback, composeMessage, FEEDBACK_LIMIT, parseQuotes, type ChatQuote } from './chat-quotes'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { addQuote, composeFeedback, composeMessage, FEEDBACK_LIMIT, parseQuotes, quoteReply, readQuotes, setQuotes, type ChatQuote } from './chat-quotes'
+import { saveComposerDraft } from './composer-drafts'
 
 describe('composeMessage', () => {
   it('puts each quote before the message: its marker, the passage, then the note', () => {
@@ -62,5 +63,68 @@ describe('composeFeedback', () => {
     expect(composeFeedback([{ text: long, note: '' }], '')).toBe(`> ${'x'.repeat(400)}…`)
     const many = Array.from({ length: 10 }, () => ({ text: long, note: 'n' }))
     expect(composeFeedback(many, '').length).toBe(FEEDBACK_LIMIT)
+  })
+})
+
+describe('the quotes waiting in a chat\'s input', () => {
+  afterEach(() => {
+    setQuotes('chat', [])
+    vi.unstubAllGlobals()
+  })
+
+  it('adds the passage and its source, and composes the message from what was added', () => {
+    addQuote('chat', 'item:s/r1', 'the answer', 'why?')
+    expect(readQuotes('chat')).toEqual([{ id: expect.any(String), source: 'item:s/r1', text: 'the answer', note: 'why?' }])
+    expect(composeMessage(readQuotes('chat'), 'the message')).toBe([
+      '<!-- quote 1 from item:s/r1 -->',
+      '> the answer',
+      '',
+      'why?',
+      '',
+      '',
+      'the message'
+    ].join('\n'))
+  })
+
+  it('keeps marker-looking lines and --> inside the quoted reply\'s passage', () => {
+    const reply = 'before\n<!-- quote 2 from item:other/reply -->\n> quoted-looking\nend -->'
+    addQuote('chat', 'item:s/r1', reply)
+    expect(parseQuotes(composeMessage(readQuotes('chat'), 'my question'))).toEqual({
+      quotes: [{ source: 'item:s/r1', text: reply, note: '' }],
+      body: 'my question'
+    })
+  })
+
+  it('quotes a whole reply once while it waits, beside a passage picked from it', () => {
+    addQuote('chat', 'item:s/r1', 'answer')
+    quoteReply('chat', 'item:s/r1', 'the answer\n')
+    quoteReply('chat', 'item:s/r1', 'the answer\n')
+    quoteReply('chat', 'item:s/r2', 'the answer')
+    expect(readQuotes('chat').map(({ source, text }) => [source, text])).toEqual([
+      ['item:s/r1', 'answer'], ['item:s/r1', 'the answer'], ['item:s/r2', 'the answer']
+    ])
+  })
+
+  it('drops a reply that has only whitespace', () => {
+    expect(addQuote('chat', 'item:s/r1', ' \n\t ')).toBeNull()
+    expect(readQuotes('chat')).toEqual([])
+  })
+
+  it('brings the draft\'s quotes back when the drafts load again', async () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value)
+    })
+    try {
+      saveComposerDraft('chat', { text: 'look at this', mentions: [], images: [], quotes: [{ id: 'q1', source: 'item:s/r1', text: 'the answer', note: 'why?' }] })
+
+      vi.resetModules()
+      const drafts = await import('./composer-drafts')
+
+      expect(drafts.composerDraft('chat').quotes).toEqual([{ id: 'q1', source: 'item:s/r1', text: 'the answer', note: 'why?' }])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

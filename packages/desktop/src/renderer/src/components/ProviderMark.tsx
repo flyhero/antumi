@@ -6,6 +6,7 @@ import deepseekLogo from '../assets/deepseek.svg'
 import minimaxLogo from '../assets/providers/minimax.svg'
 import volcengineLogo from '../assets/providers/volcengine.svg'
 import zhipuLogo from '../assets/providers/zhipu.svg'
+import { CloudIcon } from './icons'
 
 // The vendors' logos from LobeHub's icon set (lobehub/lobe-icons, @lobehub/icons-static-svg, MIT);
 // each logo is its vendor's trademark. Multicolour ones are files, so each keeps its gradient ids to
@@ -39,10 +40,10 @@ const LOGOS = {
   deepseek: image(deepseekLogo)
 } satisfies Record<ProviderLogo, () => ReactElement>
 
-// A preset's mark is its vendor's logo. A custom provider has a + and a local proxy its initial, as
-// there is no vendor to show.
+// A preset's mark is its vendor's logo. A custom provider has a cloud and a local proxy its initial,
+// as there is no vendor to show.
 export function ProviderMark({ preset }: { preset: ModelProviderPreset | 'local' }) {
-  if (preset === 'custom') return <span className="provider-mark" data-vendor="custom" aria-hidden="true">+</span>
+  if (preset === 'custom') return <span className="provider-mark" data-vendor="custom" aria-hidden="true"><CloudIcon /></span>
   if (preset === 'local') return <span className="provider-mark" data-vendor="local" aria-hidden="true">C</span>
   const { vendor, logo } = PRESET_VENDOR[preset]
   const Logo = LOGOS[logo]

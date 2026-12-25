@@ -6,7 +6,7 @@ import { antumiToolPresentation, antumiToolTitle, type SavedAgents } from '../an
 import { choiceAction, choiceText, chosenText, isPlainDeny } from '../approval-choice-text'
 import { extractApprovalDocument, type ApprovalDocument } from '../approval-document'
 import { questionAnswers } from '../chat-state'
-import { perform, useCore } from '../core-store'
+import { useCore, usePerform } from '../core-store'
 import { commandKeyword, isCommandTool, toolLabel } from '../chat-tools'
 import { ChatPaths } from './ChatToolCard'
 import { DiffLines } from './DiffLines'
@@ -59,6 +59,7 @@ const RESOLUTION_TEXT: Record<NonNullable<ApprovalItem['resolution']>, string> =
 }))
 
 export function useResponder(conversationId: string, requestId: string) {
+  const perform = usePerform()
   const [busy, setBusy] = useState(false)
   // Whether the answer went through.
   const respond = async (decision: ChatDecision, extra: { choice?: string; mode?: ChatPermissionMode; message?: string; answers?: Record<string, string[]> } = {}): Promise<boolean> => {

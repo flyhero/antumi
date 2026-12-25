@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { setLocale } from '../i18n'
 import { ChatModelMenu, filterPickerOptions, firstMatchingOption, keepPickerSections, matchesPickerSearch, PickerChoices, shouldSubmitPickerSearch, type ModelOption, type PickerOption } from './ChatPicker'
+import { renderToStaticMarkup } from '../test-host'
 
 const opus: ModelOption = {
   value: 'anthropic/claude-opus-4-6',

@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { DashboardModel } from '@antumi/protocol'
 import { ModelBreakdown, modelDetails } from './ModelBreakdown'
+import { renderToStaticMarkup } from '../test-host'
 
 const row = (fields: Partial<DashboardModel>): DashboardModel => ({
   agent: 'claude', model: 'opus', runs: 0, decided: 0, accepted: 0, medianRunMs: null, turns: 0, tokens: 0, ...fields

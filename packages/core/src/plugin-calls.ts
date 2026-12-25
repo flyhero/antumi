@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCheckinClaim, type PluginCheckinInspection, type PluginCheckinReceipt, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginQuotaReading, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
+import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCheckinClaim, type PluginCheckinInspection, type PluginCheckinReceipt, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMemoryAnswer, type PluginMemoryDeclaration, type PluginMemoryMessage, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginQuotaReading, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -29,10 +29,16 @@ const MAX_PLUGIN_TOOL_CALLS = 2
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
+// An enabled plugin that can be the memory store, as PluginMemory picks one.
+// readsConversations: it has conversations:read, and so may be told the project a message is about.
+export type PluginMemoryTarget = { id: string; declaration: PluginMemoryDeclaration; readsConversations: boolean }
+// What it is asked about or handed; it is told the conversation only when it may read that one.
+export type PluginMemoryAsk = { conversationId: string; text: string; at: number; project?: string }
+
 // An enabled plugin asked before agents act, as PluginBeforeTool matches it.
 export type PluginBeforeToolTarget = { id: string; name: string; declaration: PluginBeforeToolDeclaration }
 
-export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
+export type CallRegistry = Pick<PluginRegistry, 'root' | 'browserNamespace' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
 // host, data and settings: the host channel, each plugin's data and its settings (features
 // plugin-host and plugin-settings). Without them calls carry no context and offer no host.
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
@@ -46,7 +52,7 @@ export type PluginCallsOptions = {
 }
 
 // What runs in an enabled plugin's files once loaded: its pages and their calls, its style files,
-// and its backend's views, commands, mentions, tools, prompt context, quotas, check-ins, events and schedules, each checked
+// and its backend's views, commands, mentions, tools, prompt context, memory, quotas, check-ins, events and schedules, each checked
 // against its manifest and bounded per plugin. It only reads the registry, but for the last
 // interface language a client used.
 export class PluginCalls {
@@ -70,16 +76,30 @@ export class PluginCalls {
     this.browser = options.browser
   }
 
+  // A page, or a frame view, which is framed as a page is, by its id.
   private page(id: string, page: string) {
-    if (this.registry.closing) throw new Error('插件服务正在关闭')
-    const record = this.registry.onRecord(id)
-    // A frame view is framed as a page is, by its id.
+    const record = this.framing(id)
     const frame = record.manifest.contributes.views?.find((view) => view.id === page && view.render === 'frame')
     const declaration = record.manifest.contributes.pages.find((entry) => entry.id === page) ?? (frame?.entry ? { entry: frame.entry } : undefined)
     if (!declaration) throw new Error('插件未声明这个页面')
     const runtime = this.registry.process(id)
     if (!runtime) throw new Error(this.registry.problem(id) ?? '插件未加载')
     return { record, declaration, runtime }
+  }
+
+  private framing(id: string) {
+    if (this.registry.closing) throw new Error('插件服务正在关闭')
+    return this.registry.onRecord(id)
+  }
+
+  // A file viewer, which runs without a backend: only a plugin core refused to load has none to show.
+  private viewer(id: string, page: string) {
+    const record = this.framing(id)
+    const declaration = record.manifest.contributes.fileViewers?.find((viewer) => viewer.id === page)
+    if (!declaration) return null
+    const problem = this.registry.problem(id)
+    if (problem) throw new Error(problem)
+    return { record, declaration }
   }
 
   // The themes and palettes the plugin declares, for a client to take in (feature plugin-styles).
@@ -95,7 +115,8 @@ export class PluginCalls {
 
   async pageFiles(id: string, page: string): Promise<PluginPageFiles> {
     try {
-      const { record, declaration } = this.page(id, page)
+      const viewer = this.viewer(id, page)
+      const { record, declaration } = viewer ?? this.page(id, page)
       const root = record.dev ? await realpath(this.registry.directoryOf(record)) : path.join(await realpath(this.registry.root), id, record.manifest.version)
       if (await realpath(root) !== root) throw new Error('插件页面路径越界')
       const directory = path.dirname(packagePath(root, declaration.entry))
@@ -120,7 +141,7 @@ export class PluginCalls {
         }
       }
       await walk(directory, '')
-      return { version: record.manifest.version, entry: path.basename(declaration.entry), files }
+      return { version: record.manifest.version, entry: path.basename(declaration.entry), ...(viewer ? { viewer: true as const } : {}), files }
     } catch (error) {
       // The plugin's folder went while it was read: removed or replaced mid-call.
       if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) throw sourceRejection(new Error('插件页面文件不可用，请重试'))
@@ -142,7 +163,7 @@ export class PluginCalls {
       const context = await this.callContext(record.manifest, locale)
       return await runtime.call('page', { page, method, params, ...(context ? { context } : {}) }, undefined, undefined, browser ? async (request, signal) => {
         signal.throwIfAborted()
-        const resolved = pluginBrowserRequest(record.manifest, request, this.registry.root)
+        const resolved = pluginBrowserRequest(record.manifest, request, this.registry.browserNamespace(id))
         const result = await browser.pluginSession(resolved)
         if (!signal.aborted && result.tabId && request.action === 'open') showTab?.(result.tabId)
         return result
@@ -210,6 +231,32 @@ export class PluginCalls {
   // A matching message, for context to add to it; PluginPromptContext bounds it with signal.
   askPromptContext(id: string, conversationId: string, text: string, signal: AbortSignal): Promise<PluginPromptContextAnswer> {
     return this.backendCall(id, (runtime, context, host) => runtime.call('context', { conversationId, text, context }, signal, undefined, undefined, host))
+  }
+
+  // The memory store: the one plugin declaring memory that is on (PluginRegistry sees to there being no
+  // second), told apart as promptContextTargets does. Null while it lacks a setting it requires (its
+  // service's key, say); none is looked for in its place.
+  memoryStore(): PluginMemoryTarget | null {
+    const manifest = this.registry.plugins.find((record) => this.registry.isOn(record) && record.manifest.contributes.memory)?.manifest
+    const declaration = manifest?.contributes.memory
+    const process = manifest && this.registry.process(manifest.id)
+    if (!declaration || !process || (process.announced && !process.announced.includes('memoryRecall')) || this.settings?.missing(manifest.id, manifest.contributes.settings ?? [])) return null
+    return { id: manifest.id, declaration, readsConversations: manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ?? false }
+  }
+
+  // A message the store is asked about; PluginMemory bounds it with signal.
+  recallMemory(id: string, ask: PluginMemoryAsk, signal: AbortSignal): Promise<PluginMemoryAnswer> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('memoryRecall', { ...this.memoryMessage(id, ask), context }, signal, undefined, undefined, host))
+  }
+
+  // One it is handed to keep.
+  rememberMessage(id: string, ask: PluginMemoryAsk, signal: AbortSignal): Promise<void> {
+    return this.backendCall(id, async (runtime, context, host) => { await runtime.call('memoryRemember', { ...this.memoryMessage(id, ask), context }, signal, undefined, undefined, host) })
+  }
+
+  private memoryMessage(id: string, { conversationId, ...message }: PluginMemoryAsk): PluginMemoryMessage {
+    const readable = this.targets?.(this.registry.onRecord(id).manifest, { kind: 'conversation', id: conversationId }) === null
+    return { ...message, ...(readable ? { conversationId } : {}) }
   }
 
   // The enabled plugins to ask before an agent acts, told apart as promptContextTargets does.
@@ -365,7 +412,11 @@ export class PluginCalls {
     let counted = false
     try {
       const record = this.registry.onRecord(id)
-      if (!record.manifest.contributes.commands?.some((each) => each.id === command)) throw new Error('插件没有声明这个命令')
+      const declared = record.manifest.contributes.commands?.find((each) => each.id === command)
+      if (!declared) throw new Error('插件没有声明这个命令')
+      // What the user has not sent goes only to a command that says it reads it.
+      const { draft, ...rest } = args ?? {}
+      const given = args && { ...rest, ...(draft && declared.draft ? { draft } : {}) }
       if (args?.view && !record.manifest.contributes.views?.some((each) => each.id === args.view?.id)) throw new Error('插件没有声明这个视图')
       // Unknown until core first starts it (startup defers that): then try, and the handshake refuses what it does not answer.
       const refusal = () => new Error('这个插件的版本不处理命令，请更新插件')
@@ -376,7 +427,8 @@ export class PluginCalls {
       this.commandCalls.set(id, running + 1)
       counted = true
       try {
-        return await this.backendCall(id, (runtime, context, host) => runtime.call('command', { id: command, ...(args ? { args } : {}), context }, undefined, undefined, undefined, host), locale)
+        const { draft: rewritten, ...result } = await this.backendCall(id, (runtime, context, host) => runtime.call('command', { id: command, ...(given ? { args: given } : {}), context }, undefined, undefined, undefined, host), locale)
+        return { ...result, ...(rewritten && given?.draft ? { draft: rewritten } : {}) }
       } catch (error) {
         // The handshake just told what it answers: say it as a refusal up front would have.
         const learned = this.registry.process(id)?.announced

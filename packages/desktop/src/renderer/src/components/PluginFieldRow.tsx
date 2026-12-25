@@ -6,8 +6,10 @@ import { Toggle } from './SettingsControls'
 // One field a plugin declares, as the settings dialog and a view's form both draw it: its label,
 // the control its type calls for, its hint and what is wrong with its value. A secret is not one of
 // these: it never comes back to be shown, and only the settings dialog has any.
-export function PluginFieldRow({ field, value, error, disabled, idPrefix, onChange }: {
+export function PluginFieldRow({ field, required = field.required, value, error, disabled, idPrefix, onChange }: {
   field: PluginSettingField
+  // As the form stands, where that depends on another field.
+  required?: boolean
   value: string | boolean | undefined
   error?: string
   disabled?: boolean
@@ -34,7 +36,7 @@ export function PluginFieldRow({ field, value, error, disabled, idPrefix, onChan
     input = <textarea {...common} className={`${className} settings-textarea`} rows={4} value={text} placeholder={own.placeholder} spellCheck={false} onChange={(event) => onChange(event.target.value)} />
   } else if (field.type === 'select') {
     input = <select {...common} className="input" value={text} onChange={(event) => onChange(event.target.value)}>
-      {!field.required && <option value="" />}
+      {(!field.required || field.requiredUnless !== undefined) && <option value="" />}
       {text !== '' && !own.options?.some((option) => option.value === text) && <option value={text}>{text}</option>}
       {own.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select>
@@ -42,7 +44,7 @@ export function PluginFieldRow({ field, value, error, disabled, idPrefix, onChan
     input = <input {...common} className={className} type={field.type === 'url' ? 'url' : 'text'} value={text} placeholder={own.placeholder} autoComplete="off" spellCheck={false} onChange={(event) => onChange(event.target.value)} />
   }
   return <div className="settings-field">
-    <label className="settings-field-label" htmlFor={id}>{own.label}{field.required && <span className="plugin-setting-required" aria-hidden="true"> *</span>}</label>
+    <label className="settings-field-label" htmlFor={id}>{own.label}{required && <span className="plugin-setting-required" aria-hidden="true"> *</span>}</label>
     {input}
     {own.hint && <p id={described} className="settings-field-hint">{own.hint}</p>}
     {error && <p className="settings-field-hint plugin-setting-error" role="alert">{error}</p>}

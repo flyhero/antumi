@@ -2,7 +2,9 @@ import { getLanguage } from './i18n'
 import { useMemo } from 'react'
 import { AGENT_KINDS, type AgentKind, type Environment } from '@antumi/protocol'
 import { useCore } from './core-store'
-import { setPreference, usePreferences } from './preferences'
+import { setHostPreference, takeMirrored, useHostPreferences } from './host-preferences'
+import { coreOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 // The agents core found on its path, in Antumi's own order. Before core says, or on a core that
 // does not look, every agent Antumi knows, as before. None found also offers every one: the user
@@ -14,7 +16,7 @@ export function detectedAgents(environment: Environment | null): readonly AgentK
   return found.length > 0 ? found : AGENT_KINDS
 }
 
-// The agents in the order the user dragged them into in settings (Preferences.agentOrder), with
+// The agents in the order the user dragged them into in settings (HostPreferences.agentOrder), with
 // those they never moved after them in Antumi's own order.
 export function agentsInOrder(kinds: readonly AgentKind[], order: readonly AgentKind[] = []): AgentKind[] {
   const moved = [...new Set(order)]
@@ -25,9 +27,9 @@ export function agentsInOrder(kinds: readonly AgentKind[], order: readonly Agent
 
 // Records the order the user dragged the installed agents into, leaving the ones it does not list
 // where they were.
-export function reorderAgents(next: readonly AgentKind[]): void {
-  const current = agentsInOrder(AGENT_KINDS, usePreferences.getState().agentOrder)
-  setPreference('agentOrder', [...next, ...current.filter((kind) => !next.includes(kind))])
+export function reorderAgents(host: HostKey, next: readonly AgentKind[]): void {
+  const current = agentsInOrder(AGENT_KINDS, useHostPreferences.of(host).getState().agentOrder)
+  setHostPreference(host, 'agentOrder', [...next, ...current.filter((kind) => !next.includes(kind))])
 }
 
 // The agents Antumi offers here: those found, less the ones the user turned off, in the order the
@@ -40,9 +42,9 @@ export function installedAgents(environment: Environment | null, disabled: reado
 }
 
 // The same, read outside a component.
-export function currentInstalledAgents(): readonly AgentKind[] {
-  const { disabledAgents, agentOrder } = usePreferences.getState()
-  return installedAgents(useCore.getState().environment, disabledAgents, agentOrder)
+export function currentInstalledAgents(host: HostKey | null): readonly AgentKind[] {
+  const { disabledAgents, agentOrder } = useHostPreferences.of(host).getState()
+  return installedAgents(coreOf(host).getState().environment, disabledAgents, agentOrder)
 }
 
 // The agent a conversation could hand off to, or be told has room: another one that is here.
@@ -53,23 +55,29 @@ export function otherInstalledAgent(agent: AgentKind, installed: readonly AgentK
 // Core delegates to no agent turned off here, so it keeps the list too (ChatSettings.disabledAgents):
 // sent on connecting and on each change, where it differs. A send that fails is not retried until
 // the list or the connection changes.
-export function startDisabledAgentsMirror(): void {
+export function startDisabledAgentsMirror(host: HostKey): () => void {
   let sent: { rpc: unknown; key: string } | null = null
+  let met: unknown = null
   const mirror = () => {
-    const { rpc, chatSettings } = useCore.getState()
-    const wanted = [...usePreferences.getState().disabledAgents].sort()
+    const { rpc, chatSettings } = coreOf(host).getState()
+    if (rpc && chatSettings && met !== rpc) {
+      met = rpc
+      takeMirrored(host, chatSettings)
+    }
+    const wanted = [...useHostPreferences.of(host).getState().disabledAgents].sort()
     const key = wanted.join(',')
     if (!rpc || !chatSettings?.disabledAgents || key === [...chatSettings.disabledAgents].sort().join(',') || (sent?.rpc === rpc && sent.key === key)) return
     sent = { rpc, key }
-    rpc.call('system.setChatSettings', { disabledAgents: wanted }).then((settings) => useCore.setState({ chatSettings: settings }), () => {})
+    rpc.call('system.setChatSettings', { disabledAgents: wanted }).then((settings) => coreOf(host).setState({ chatSettings: settings }), () => {})
   }
-  useCore.subscribe(mirror)
-  usePreferences.subscribe(mirror)
+  const offCore = coreOf(host).subscribe(mirror)
+  const offPreferences = useHostPreferences.of(host).subscribe(mirror)
+  return () => { offCore(); offPreferences() }
 }
 
 export function useInstalledAgents(): readonly AgentKind[] {
   const environment = useCore((s) => s.environment)
-  const disabled = usePreferences((s) => s.disabledAgents)
-  const order = usePreferences((s) => s.agentOrder)
+  const disabled = useHostPreferences((s) => s.disabledAgents)
+  const order = useHostPreferences((s) => s.agentOrder)
   return useMemo(() => installedAgents(environment, disabled, order), [environment, disabled, order, getLanguage()])
 }

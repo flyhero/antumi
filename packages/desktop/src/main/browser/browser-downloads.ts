@@ -41,7 +41,10 @@ export class BrowserDownloads {
   private readonly localPaths = new Map<string, string>()
   private timer: NodeJS.Timeout | null = null
 
-  constructor(private readonly directory: string, private readonly changed: (downloads: BrowserDownload[]) => void, private readonly mirror: DownloadMirror | null = null) {}
+  constructor(private readonly directory: string, private readonly changed: (downloads: BrowserDownload[]) => void, private mirror: DownloadMirror | null = null) {}
+
+  // For the downloads that finish from now on.
+  setMirror(mirror: DownloadMirror | null): void { this.mirror = mirror }
 
   list(): BrowserDownload[] { return [...this.records.values()].reverse().map((record) => ({ ...record })) }
 

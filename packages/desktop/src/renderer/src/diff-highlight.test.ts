@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DiffCode } from './components/DiffCode'
 import { highlightDiff } from './diff-highlight'
 import { diffRows } from './unified-diff'
+import { renderToStaticMarkup } from './test-host'
 
 describe('diff syntax highlighting', () => {
   it.each([

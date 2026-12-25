@@ -3,8 +3,9 @@ import type { DanmakuDensity, DanmakuItemSkin, DanmakuPreferences, DanmakuPresen
 import { t } from '../i18n'
 import { useReducedMotion } from '../reduced-motion'
 import type { DanmakuPatch } from './DanmakuSettings'
-import { SparkIcon } from './icons'
+import { SlidersIcon, SparkIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow } from './SettingsControls'
+import { RowMark } from './ThisComputersRows'
 
 const SWATCH_TEXT: Record<DanmakuItemSkin, string> = {
   glass: 'Glass',
@@ -63,6 +64,7 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
         <h3 id={skinLabelId} className="settings-subsection-title">
           <SparkIcon />
           {t('Danmaku.skinTitle')}
+          <RowMark />
         </h3>
         <div className="danmaku-skin-grid" role="radiogroup" aria-labelledby={skinLabelId}>
           {skinCards.map((card) => (
@@ -89,7 +91,7 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
         </div>
       </section>
 
-      <SettingsGroup title={t('Danmaku.layoutGroup')}>
+      <SettingsGroup title={t('Danmaku.layoutGroup')} icon={<SlidersIcon />}>
         <SettingsRow
           label={t('Danmaku.presentation')}
           description={reduced && prefs.presentation === 'mixed' ? t('Danmaku.presentationReducedMotion') : t('Danmaku.presentationDescription')}
@@ -108,7 +110,6 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
         />
         <SliderRow
           label={t('Danmaku.areaPercent')}
-          description={t('Danmaku.areaDescription')}
           min={20}
           max={90}
           step={1}
@@ -128,7 +129,6 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
         />
         <SettingsRow
           label={t('Danmaku.density')}
-          description={t('Danmaku.densityDescription')}
           control={(labelId) => (
             <Segmented<DanmakuDensity>
               labelId={labelId}
@@ -145,7 +145,6 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
         />
         <SettingsRow
           label={t('Danmaku.sizePreset')}
-          description={t('Danmaku.sizePresetDescription')}
           control={(labelId) => (
             <Segmented<DanmakuSizePreset>
               labelId={labelId}

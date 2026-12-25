@@ -1,11 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, type PluginInfo, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { PluginSettings } from './PluginSettings'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -30,17 +29,17 @@ const switches = (html: string) => [...html.matchAll(/<(?:input|button)[^>]*role
 
 describe('the switch over every plugin', () => {
   beforeEach(() => setLocale('en'))
-  afterEach(() => { useCore.setState({ rpc: null, plugins: null, pluginsState: null }); setLocale('zh-CN') })
+  afterEach(() => { testCore.setState({ rpc: null, plugins: null, pluginsState: null }); setLocale('zh-CN') })
 
   it('is on while all are off, each plugin still showing its own switch', () => {
-    useCore.setState({ rpc: connection(['plugins', 'plugin-state', 'plugin-all-off']), pluginsState: { allOff: true }, plugins: [plugin('demo.off', false), plugin('demo.on', true)] })
+    testCore.setState({ rpc: connection(['plugins', 'plugin-state', 'plugin-all-off']), pluginsState: { allOff: true }, plugins: [plugin('demo.off', false), plugin('demo.on', true)] })
     const html = renderToStaticMarkup(createElement(PluginSettings))
     expect(html).toContain('Turn all plugins off')
     expect(switches(html)).toEqual([true, false, true])
   })
 
   it('is not offered by a core without it', () => {
-    useCore.setState({ rpc: connection(['plugins']), plugins: [] })
+    testCore.setState({ rpc: connection(['plugins']), plugins: [] })
     expect(renderToStaticMarkup(createElement(PluginSettings))).not.toContain('Turn all plugins off')
   })
 })

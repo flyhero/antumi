@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import { t } from '../i18n'
-import { openOverview, openSearch, setNewTaskOpen, useOverview } from '../core-store'
+import { useOverview } from '../core-store'
+import { hostForNew } from '../front-host'
+import { openOverview, openSearch, openNewTask } from '../window-store'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { useCompactToolbar } from '../toolbar-layout'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
@@ -76,8 +78,8 @@ function NewMenu() {
         <PlusIcon />
       </button>
       {at && <ContextMenu at={at} align="end" trigger={trigger.current} label={t('TitleBar.new')} onClose={() => setAt(null)}>
-        <MenuItem icon={<ChatIcon />} label={t('ConversationList.newConversation')} onSelect={() => select(() => newConversation())} />
-        <MenuItem icon={<BoardIcon />} label={t('SettingsPage.newTask')} hint={taskShortcut} onSelect={() => select(() => setNewTaskOpen(true))} />
+        <MenuItem icon={<ChatIcon />} label={t('ConversationList.newConversation')} onSelect={() => select(() => newConversation(hostForNew()))} />
+        <MenuItem icon={<BoardIcon />} label={t('SettingsPage.newTask')} hint={taskShortcut} onSelect={() => select(() => openNewTask(hostForNew()))} />
       </ContextMenu>}
     </>
   )

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { create } from 'zustand'
 import type { DesktopPetGeometry, PetEdge, PetMode, PetOverlayKind } from '../../../shared/desktop-pet'
 import type { ActionableTarget } from '../attention'
-import { useCore } from '../core-store'
+import { useLatestWorkFailure, useMerged } from '../merged-hosts'
 import {
   dragDesktopPet,
   layoutDesktopPetOverlay,
@@ -27,6 +27,7 @@ import { useReducedMotion } from '../reduced-motion'
 import { popupKey, type PopupEntry } from '../request-popup'
 import { PopOutIcon } from './icons'
 import type { PetPose } from './pet-skin'
+import { NewScope } from './HostScopes'
 import { PetContextMenu } from './PetContextMenu'
 import { PetEventToast } from './PetEventToast'
 import { PetHud } from './PetHud'
@@ -34,6 +35,7 @@ import { PetPermissionBubble } from './PetPermissionBubble'
 import { usePetSkin } from './PetSprite'
 import { PetStatusBadge } from './PetStatusBadge'
 import './desktop-pet.css'
+import { coreOf, hostKeys } from '../hosts'
 
 const useDesktopPetGeometry = create<DesktopPetGeometry | null>()(() => null)
 const useDesktopPetUnseen = create<Readonly<Record<string, true>>>()(() => ({}))
@@ -47,7 +49,7 @@ export function followDesktopPet(): () => void {
     for (const id of ids) next[id] = true
     useDesktopPetUnseen.setState(next, true)
     // Authoritative unseen state from the main window supersedes any local fallback accumulated while main was closed.
-    useCore.setState({ unseen: {} })
+    for (const host of hostKeys()) coreOf(host).setState({ unseen: {} })
   })
   const unsubViewing = onDesktopPetViewing((ids) => useDesktopPetViewing.setState(new Set(ids), true))
   const unsubMainState = onDesktopPetMainState((alive) => {
@@ -110,7 +112,7 @@ export function DesktopPetWindow() {
   const hostUnseen = useDesktopPetUnseen()
   const viewing = useDesktopPetViewing()
   const mainAlive = useDesktopPetMainAlive()
-  const coreUnseen = useCore((s) => s.unseen)
+  const coreUnseen = useMerged((s) => s.unseen)
   const unseen = useMemo(
     () => mergeDesktopPetUnseen(mainAlive, hostUnseen, coreUnseen),
     [mainAlive, hostUnseen, coreUnseen]
@@ -127,11 +129,11 @@ export function DesktopPetWindow() {
   const petMiniEdge = usePreferences((s) => s.petMiniEdge)
   const reduced = useReducedMotion()
 
-  const tasks = useCore((s) => s.tasks)
-  const conversations = useCore((s) => s.conversations)
-  const squadRuns = useCore((s) => s.squadRuns)
-  const agentProfiles = useCore((s) => s.agentProfiles)
-  const workFailure = useCore((s) => s.workFailure)
+  const tasks = useMerged((s) => s.tasks)
+  const conversations = useMerged((s) => s.conversations)
+  const squadRuns = useMerged((s) => s.squadRuns)
+  const agentProfiles = useMerged((s) => s.agentProfiles)
+  const workFailure = useLatestWorkFailure()
   const dismissedFailures = useDismissedPetFailures((s) => s.keys)
 
   const skin = usePetSkin(petStyle, petSize, false)
@@ -691,7 +693,7 @@ export function DesktopPetWindow() {
           onPointerLeave={handleOverlayLeave}
         >
           {overlayKind === 'menu' && (
-            <PetContextMenu
+            <NewScope><PetContextMenu
               mode="desktop"
               pendingCount={allPendingSummary.pendingQueue.length}
               hudOpen={hudMode !== 'closed'}
@@ -707,7 +709,7 @@ export function DesktopPetWindow() {
               onSwitchMode={switchMode}
               onOpenSettings={openSettings}
               onClose={() => setMenuOpen(false)}
-            />
+            /></NewScope>
           )}
           {overlayKind === 'permission' && (
             <PetPermissionBubble

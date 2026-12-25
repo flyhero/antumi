@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { generate, parse, walk } from 'css-tree'
 import { describe, expect, it, vi } from 'vitest'
-import { liftMenuPopover, menuItems, menuPortalHost, originScrollers, placeContextMenu, placeSubmenu, shouldHandleMenuKey } from './ContextMenu'
+import { firstFocused, liftMenuPopover, menuItems, menuKeyTarget, menuPortalHost, originScrollers, placeContextMenu, placeSubmenu, shouldHandleMenuKey } from './ContextMenu'
 
 function menuElement({ isConnected = true, open = false } = {}) {
   return {
@@ -317,5 +317,25 @@ describe('menuItems', () => {
     expect(queries).toEqual([
       ':scope > [role^="menuitem"]:not(:disabled), :scope > [data-menu-scroll] > [role^="menuitem"]:not(:disabled), :scope > .menu-row > [role^="menuitem"]:not(:disabled), :scope > :not([role="menu"]) > [data-menu-group] > [role^="menuitem"]:not(:disabled)'
     ])
+  })
+})
+
+describe('the keyboard in a menu', () => {
+  const item = (role: string, checked?: boolean) => ({ getAttribute: (name: string) => name === 'role' ? role : checked === undefined ? null : String(checked) })
+
+  it('starts at the choice made, and at the first item where none is or the menu is of actions', () => {
+    const [one, two, three] = [item('menuitemradio', false), item('menuitemradio', true), item('menuitem')]
+    expect(firstFocused([one, two, three])).toBe(two)
+    expect(firstFocused([one, three])).toBe(one)
+    expect(firstFocused([three, one, two])).toBe(three)
+    expect(firstFocused([])).toBeUndefined()
+  })
+
+  it('goes round with the arrows and to the ends with Home and End', () => {
+    expect([0, 2, -1].map((from) => menuKeyTarget('ArrowDown', from, 3))).toEqual([1, 0, 0])
+    expect([0, 2, -1].map((from) => menuKeyTarget('ArrowUp', from, 3))).toEqual([2, 1, 2])
+    expect(menuKeyTarget('Home', 2, 3)).toBe(0)
+    expect(menuKeyTarget('End', 0, 3)).toBe(2)
+    expect(menuKeyTarget('a', 0, 3)).toBeNull()
   })
 })

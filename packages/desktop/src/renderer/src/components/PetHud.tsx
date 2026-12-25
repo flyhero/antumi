@@ -2,6 +2,8 @@ import type { PetEdge } from '../../../shared/desktop-pet'
 import type { ActionableTarget } from '../attention'
 import { t, useLocale } from '../i18n'
 import type { CompanionSessionEntry, CompanionSummary } from '../pet-companion-state'
+import { hostOf } from '../hosts'
+import { RowHostMark } from './HostMark'
 import { AgentIcon, BellIcon, CloseIcon, GearIcon, LockIcon, PauseIcon, PlusIcon, PopInIcon, PopOutIcon } from './icons'
 import './pet-companion.css'
 
@@ -161,6 +163,7 @@ export function PetHud({
                       <span className="pet-hud-row-project" title={entry.projectPath ?? undefined}>
                         {entry.projectName ?? t('Pet.hudManagedWorkspace')}
                       </span>
+                      <RowHostMark host={hostOf(entry.conversationId) ?? undefined} />
                     </span>
                   </span>
                   <span className="pet-hud-row-state" data-state={entry.state} title={entry.activityText ?? stateText}>

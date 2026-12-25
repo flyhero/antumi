@@ -1,4 +1,4 @@
-import { ChildProcess } from 'node:child_process'
+import { ChildProcess, execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,6 +88,16 @@ describe('putOnServer', () => {
     expect(put.kind).toBe('ok')
     // A tar's first header names its first member.
     expect(calls[0]?.input.subarray(0, 100).toString()).toContain('antumi-drop-')
+  })
+
+  it.runIf(process.platform === 'darwin')('leaves out what macOS keeps beside a file', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'antumi-drop-'))
+    writeFileSync(join(folder, 'a.txt'), 'a')
+    execFileSync('/usr/bin/xattr', ['-w', 'antumi.test', 'x', join(folder, 'a.txt')])
+    const { host, calls } = server(() => ({ code: 0 }))
+    await putOnServer(host, 'box', '/home/dev', folder)
+    expect(calls[0]?.input.toString('latin1')).toContain('a.txt')
+    expect(calls[0]?.input.toString('latin1')).not.toContain('._')
   })
 
   it('sends the interface files compressed', async () => {

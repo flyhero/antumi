@@ -16,6 +16,10 @@ describe('fileReference', () => {
     expect(fileReference('/etc/hosts')).toEqual({ path: '/etc/hosts', line: null })
   })
 
+  it('reads a document by its bare name', () => {
+    for (const name of ['report.docx', '季度 报表.xlsx', 'out/slides.PPTX', 'paper.pdf', 'rows.csv', 'old.doc', 'old.xls', 'macro.xlsm', 'old.ppt']) expect(fileReference(name)).toEqual({ path: name, line: null })
+  })
+
   it('leaves code that only looks a little like a path alone', () => {
     for (const text of ['module.exports', 'v1.2.3', 'origin/main', 'hello()', 'git status', 'https://example.com/a.js']) {
       expect(fileReference(text)).toBeNull()
@@ -75,12 +79,18 @@ describe('images', () => {
   })
 
   it('escapes each part of the path for the preview protocol', () => {
-    expect(previewUrl('/Users/me/My Shots/#1.png')).toBe('antumi-preview://file/Users/me/My%20Shots/%231.png')
-    expect(previewUrl('C:\\Users\\me\\My Shots\\#1.png')).toBe('antumi-preview://file/C:/Users/me/My%20Shots/%231.png')
+    expect(previewUrl('local', '/Users/me/My Shots/#1.png')).toBe('antumi-preview://local/Users/me/My%20Shots/%231.png')
+    expect(previewUrl('local', 'C:\\Users\\me\\My Shots\\#1.png')).toBe('antumi-preview://local/C:/Users/me/My%20Shots/%231.png')
+  })
+
+  it('names the host a picture is on, whatever the path says', () => {
+    expect(previewUrl('ssh:dev@box', '/repo/a.png')).toBe('antumi-preview://ssh.x64657640626f78/repo/a.png')
+    expect(previewUrl('ssh:dev@box', 'antumi-preview://local/etc/a.png')).toMatch(/^antumi-preview:\/\/ssh\.x64657640626f78\//)
+    expect(previewUrl('ssh:dev@box', '61/a.png')).toBe('antumi-preview://ssh.x64657640626f78/61/a.png')
   })
 
   it('reads through the web gateway in a browser', () => {
     vi.stubGlobal('window', { antumi: { web: { fileUrl: (path: string) => `/files/key${path}` } } })
-    expect(previewUrl('/Users/me/My Shots/#1.png')).toBe('/files/key/Users/me/My%20Shots/%231.png')
+    expect(previewUrl('local', '/Users/me/My Shots/#1.png')).toBe('/files/key/Users/me/My%20Shots/%231.png')
   })
 })

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SourceDescriptor, SourceInbox, SourceIssue } from '@antumi/protocol'
 import { activeInboxes, inboxTab, inboxTypeFilter, investigationMode, issueTypes, setInboxTypeFilter, investigationProjects, rememberInvestigationProjects } from './source-inboxes'
+import { TEST_HOST } from './test-host'
 
 const issue = (key: string): SourceIssue => ({
   key, title: key, url: `https://demo.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null
@@ -50,11 +51,11 @@ describe('source inboxes', () => {
 
 describe('investigation projects', () => {
   it('remembers per inbox where its issues were last looked into', () => {
-    expect(investigationProjects('github/default')).toEqual([])
-    rememberInvestigationProjects('github/default', ['/code/app', '/code/lib'])
-    rememberInvestigationProjects('jira/default', ['/code/api'])
-    expect(investigationProjects('github/default')).toEqual(['/code/app', '/code/lib'])
-    expect(investigationProjects('jira/default')).toEqual(['/code/api'])
+    expect(investigationProjects(TEST_HOST, 'github/default')).toEqual([])
+    rememberInvestigationProjects(TEST_HOST, 'github/default', ['/code/app', '/code/lib'])
+    rememberInvestigationProjects(TEST_HOST, 'jira/default', ['/code/api'])
+    expect(investigationProjects(TEST_HOST, 'github/default')).toEqual(['/code/app', '/code/lib'])
+    expect(investigationProjects(TEST_HOST, 'jira/default')).toEqual(['/code/api'])
   })
 })
 
@@ -77,10 +78,10 @@ describe('investigationMode', () => {
   })
 
   it('keeps each inbox\'s type filter apart', () => {
-    setInboxTypeFilter('github/default', 'Issue')
-    expect(inboxTypeFilter('github/default')).toBe('Issue')
-    expect(inboxTypeFilter('jira/default')).toBeNull()
-    setInboxTypeFilter('github/default', null)
-    expect(inboxTypeFilter('github/default')).toBeNull()
+    setInboxTypeFilter(TEST_HOST, 'github/default', 'Issue')
+    expect(inboxTypeFilter(TEST_HOST, 'github/default')).toBe('Issue')
+    expect(inboxTypeFilter(TEST_HOST, 'jira/default')).toBeNull()
+    setInboxTypeFilter(TEST_HOST, 'github/default', null)
+    expect(inboxTypeFilter(TEST_HOST, 'github/default')).toBeNull()
   })
 })

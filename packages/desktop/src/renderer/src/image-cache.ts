@@ -15,7 +15,8 @@ export class ImageCache {
 
   acquire(id: string): { url: Promise<string | null>; release(): void } {
     let entry = this.entries.get(id)
-    if (!entry) {
+    // One that failed is asked for again, though something may still be showing that it did.
+    if (!entry || entry.failed) {
       const created: Entry = { url: Promise.resolve(null), refs: 0, used: 0, failed: false }
       created.url = this.load(id)
         .catch(() => null)
@@ -41,6 +42,12 @@ export class ImageCache {
         }
       }
     }
+  }
+
+  // Lets go of all of them, shown or not: where they came from is gone.
+  clear(): void {
+    for (const { url } of this.entries.values()) void url.then((made) => made && this.revoke(made))
+    this.entries.clear()
   }
 
   // How many URLs are held right now, for tests.

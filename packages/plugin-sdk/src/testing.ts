@@ -9,6 +9,7 @@ import { PLUGIN_EVENT_DATA, type PluginEventData, type PluginEventName } from '.
 import { isPluginHostMethod, MAX_PLUGIN_STORAGE_BYTES, PLUGIN_HOST_FEATURE, PLUGIN_HOST_UNSAID_METHODS, pluginHostSchemas, pluginJsonBytes, type PluginCallContext, type PluginHostAnswer, type PluginHostMethod, type PluginHostResult } from '../../protocol/src/plugin-host.js'
 import { PluginMentionResolved, PluginMentionResults, type PluginMentionItem } from '../../protocol/src/plugin-mentions.js'
 import type { PluginBeforeToolAnswer, PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
+import type { PluginMemoryAnswer, PluginMemoryMessage } from '../../protocol/src/plugin-memory.js'
 import type { PluginPromptContextAnswer } from '../../protocol/src/plugin-prompt-context.js'
 import type { PluginQuotaReading } from '../../protocol/src/plugin-quotas.js'
 import type { PluginCheckinClaim, PluginCheckinInspection, PluginCheckinReceipt } from '../../protocol/src/plugin-checkins.js'
@@ -56,6 +57,10 @@ export type TestPlugin = {
   searchMentions(source: string, query: string, conversationId?: string): Promise<PluginMentionItem[]>
   resolveMention(source: string, item: string, conversationId?: string): Promise<PluginMentionResolved>
   promptContext(message: PluginPromptContextMessage): Promise<PluginPromptContextAnswer>
+  // The memory store. The conversation and the project reach it only with conversations:read, as from
+  // Antumi; at is now unless given.
+  recall(message: PluginMemoryMessage): Promise<PluginMemoryAnswer>
+  remember(message: PluginMemoryMessage): Promise<void>
   // Asked whether or not the call matches the manifest, as promptContext is.
   beforeTool(call: PluginToolCall): Promise<PluginBeforeToolAnswer>
   // name as the manifest has it, without the plugin's prefix an agent sees. The conversation reaches
@@ -129,6 +134,9 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     runtime.receive(hello).then(() => runtime.receive(wire(call))).catch(stop).finally(() => signal?.removeEventListener('abort', cancel))
   })
 
+  const readsConversations = manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read')
+  const said = ({ text, conversationId, at = Date.now(), project }: PluginMemoryMessage): PluginMemoryMessage => ({ text, at, ...(readsConversations ? { conversationId, project } : {}) })
+
   return {
     calls, storage,
     async event(name, data, at = Date.now()) {
@@ -148,11 +156,13 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     searchMentions: async (source, query, conversationId) => PluginMentionResults.parse(await run('mention', { action: 'search', source, query, conversationId })).items,
     resolveMention: async (source, item, conversationId) => PluginMentionResolved.parse(await run('mention', { action: 'resolve', source, item, conversationId })),
     promptContext: async (message) => run('context', message),
+    recall: async (message) => run('memoryRecall', said(message)),
+    remember: async (message) => { await run('memoryRemember', said(message)) },
     beforeTool: async (call) => run('beforeTool', call),
     quota: async (id) => run('quota', { id }),
     inspectCheckin: async (id) => run('checkinInspect', { id }),
     claimCheckin: async (id, claim) => run('checkinClaim', { attemptId: crypto.randomUUID(), ...claim, id }),
-    tool: async (name, args = {}, conversationId) => run('tool', { name, args, ...(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ? { conversationId } : {}) })
+    tool: async (name, args = {}, conversationId) => run('tool', { name, args, ...(readsConversations ? { conversationId } : {}) })
   }
 }
 

@@ -3,8 +3,8 @@ import { z } from 'zod'
 const SSH_DESTINATION = /^[^-\s][^\s]*$/
 
 // Where the app's backend (daemon and core) runs: on this machine, inside a WSL distro, or on a
-// server reached over SSH, with the app as its client (docs/WSL.md, docs/REMOTE.md). Chosen in
-// Settings, kept by main, applied at the next start.
+// server reached over SSH, with the app as its client (docs/WSL.md, docs/REMOTE.md). Each place is a
+// host, switched on and off in Settings; the app is connected to all that are on.
 export const BackendLocation = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local') }),
   z.object({ kind: z.literal('wsl'), distro: z.string().min(1).max(200) }),
@@ -18,31 +18,52 @@ export const BackendLocation = z.discriminatedUnion('kind', [
 ])
 export type BackendLocation = z.infer<typeof BackendLocation>
 
-// Two names of the same place: this machine, one distro, or one ssh destination.
-export function sameLocation(a: BackendLocation, b: BackendLocation): boolean {
-  if (a.kind === 'local' || b.kind === 'local') return a.kind === b.kind
-  if (a.kind === 'ssh' || b.kind === 'ssh') return a.kind === 'ssh' && b.kind === 'ssh' && a.host === b.host
-  return a.distro === b.distro
+// One place a backend runs, as main and the renderer name it at run time. It comes from the location
+// alone, so it is there before any connection, and a consent given later does not change it.
+export type HostKey = 'local' | `wsl:${string}` | `ssh:${string}`
+
+export function hostKey(location: BackendLocation): HostKey {
+  switch (location.kind) {
+    case 'local': return 'local'
+    case 'wsl': return `wsl:${location.distro}`
+    case 'ssh': return `ssh:${location.host}`
+  }
 }
 
-// A server the user kept in the runtime location picker, with the shared-storage consent it was
-// last used with, so switching back to it needs no new prompt.
+// The place a key names; null for what is no key, as a window may send.
+export function hostLocation(key: unknown): BackendLocation | null {
+  if (key === 'local') return { kind: 'local' }
+  const [, kind, name] = (typeof key === 'string' && /^(wsl|ssh):(.+)$/s.exec(key)) || []
+  const parsed = BackendLocation.safeParse(kind === 'wsl' ? { kind, distro: name } : { kind, host: name })
+  return parsed.success ? parsed.data : null
+}
+
+export const HostKey = z.custom<HostKey>((key) => hostLocation(key) !== null)
+
+// A server the user added, with the shared-storage consent given for it.
 export const SavedSshServer = z.object({
   host: z.string().min(1).max(255).regex(SSH_DESTINATION),
-  // What the user calls it in the picker, in place of the ssh destination.
+  // What the user calls it, in place of the ssh destination.
   name: z.string().trim().max(60).optional(),
   allowSharedStorage: z.boolean().optional()
 })
 export type SavedSshServer = z.infer<typeof SavedSshServer>
 
-// The renderer asking main to keep or forget a server; saving does not change the running backend.
-export const SaveBackendServer = z.object({
-  host: z.string().min(1).max(255).regex(SSH_DESTINATION),
-  name: z.string().trim().max(60).optional(),
-  allowSharedStorage: z.boolean().optional(),
-  saved: z.boolean()
-})
-export type SaveBackendServer = z.infer<typeof SaveBackendServer>
+// The renderer asking main to connect to a host, or to let go of it.
+export const HostSwitch = z.object({ host: HostKey, on: z.boolean() })
+export type HostSwitch = z.infer<typeof HostSwitch>
+
+// The renderer asking main to add a server, which switches it on, and to change one it has: a name
+// left out is kept, an empty one taken away.
+export const NewServer = SavedSshServer.pick({ host: true, name: true })
+export type NewServer = z.infer<typeof NewServer>
+export const ServerEdit = SavedSshServer.omit({ host: true }).extend({ key: HostKey })
+export type ServerEdit = z.infer<typeof ServerEdit>
+
+// What came of a change to the hosts. `last` is the only one switched on, which stays; `full` is no
+// room for another server; `unavailable` a place this app cannot connect to.
+export const HostChange = z.enum(['done', 'last', 'full', 'unavailable', 'failed'])
+export type HostChange = z.infer<typeof HostChange>
 
 // Why a backend on another Linux machine did not start, whichever reaches it: what that machine
 // lacks, or what went wrong putting the backend there.
@@ -76,12 +97,18 @@ export const WslBackendProblem = z.discriminatedUnion('kind', [
 ])
 export type WslBackendProblem = z.infer<typeof WslBackendProblem>
 
+// The old key of a server whose key changed, as ssh has it on record: under which name, null where ssh
+// did not say, and in which file, null for the usual one.
+export const ChangedHostKey = z.object({ name: z.string().nullable(), file: z.string().nullable() })
+export type ChangedHostKey = z.infer<typeof ChangedHostKey>
+
 // Why a backend on an SSH host did not start.
 export const SshBackendProblem = z.discriminatedUnion('kind', [
   // No ssh client on this machine.
   z.object({ kind: z.literal('ssh-unavailable') }),
-  // The host's key is unknown or changed: the user checks it in a terminal once.
-  z.object({ kind: z.literal('ssh-host-key'), detail: z.string() }),
+  // The host's key is unknown, which the user checks in a terminal once, or `changed`, which ssh accepts
+  // nowhere until the old one is removed.
+  z.object({ kind: z.literal('ssh-host-key'), detail: z.string(), changed: ChangedHostKey.optional() }),
   // No key ssh could log in with and no prompt to ask for one.
   z.object({ kind: z.literal('ssh-auth'), detail: z.string() }),
   z.object({ kind: z.literal('ssh-unreachable'), detail: z.string() }),
@@ -101,12 +128,29 @@ const SshStartupStep = z.object({ stage: SshStartupStage, at: z.number() })
 export const SshStartupProgress = z.object({
   host: z.string(),
   steps: z.tuple([SshStartupStep]).rest(SshStartupStep),
-  failure: z.object({ problem: SshBackendProblem, at: z.number(), fellBack: z.boolean() }).nullable(),
+  failure: z.object({ problem: SshBackendProblem, at: z.number() }).nullable(),
   tunnelError: z.string().nullable()
 })
 export type SshStartupProgress = z.infer<typeof SshStartupProgress>
 
-export type BackendProblem = WslBackendProblem | SshBackendProblem
+export const BackendProblem = z.union([WslBackendProblem, SshBackendProblem])
+export type BackendProblem = z.infer<typeof BackendProblem>
+
+// Whether a backend that was up and could not be brought back over this stays away until the user does
+// something. A network that is down, or a step cut short by one, may pass by itself.
+export function needsTheUser({ kind }: BackendProblem): boolean {
+  switch (kind) {
+    case 'ssh-unreachable':
+    case 'wsl-unknown':
+    case 'login-environment':
+    case 'node-download':
+    case 'install':
+    case 'start':
+      return false
+    default:
+      return true
+  }
+}
 
 // Where a backend runs that is not on this machine.
 export const RemoteBackend = z.discriminatedUnion('kind', [
@@ -121,22 +165,50 @@ export type RemoteBackend = z.infer<typeof RemoteBackend>
 export const BackendAccess = z.object({ where: RemoteBackend.nullable(), filesHere: z.boolean() })
 export type BackendAccess = z.infer<typeof BackendAccess>
 
-export const BackendLocationState = z.object({
-  // Whether this app can run its backend in WSL at all: Windows, installed, carrying the archive.
-  wsl: z.boolean(),
-  // Whether it can run it on an SSH host: installed, carrying the archives, with an ssh client.
-  ssh: z.boolean(),
-  chosen: BackendLocation,
-  // Where the backend this app talks to runs now: the chosen place, or this machine when the one
-  // chosen did not start.
-  running: z.enum(['local', 'wsl', 'ssh']),
-  // The distros to choose from; null when wsl.exe would not say.
-  distros: z.array(z.object({ name: z.string(), version: z.union([z.literal(1), z.literal(2)]), isDefault: z.boolean() })).nullable(),
-  problem: z.union([WslBackendProblem, SshBackendProblem]).nullable(),
-  // Servers kept for the location picker, most recent first. Optional only for a main of before it.
-  servers: z.array(SavedSshServer).optional(),
-  // A server's backend newer than this app, kept for the other computers using it: this app is
-  // the one to update. Null otherwise. Optional only for a main of before it.
-  newerBackend: z.string().nullable().optional()
+// Not connected; being installed, started or reached; answering; up before and out of reach now, while
+// it is reached for again; or not started, with `problem` saying why.
+export const HostState = z.enum(['off', 'starting', 'up', 'interrupted', 'failed'])
+export type HostState = z.infer<typeof HostState>
+
+// A host the app can be connected to, switched on or not, as main tells of it.
+export const ConnectedHost = z.object({
+  key: HostKey,
+  location: BackendLocation,
+  // What the user calls it; null where they named nothing.
+  name: z.string().nullable(),
+  // Whether the user has it switched on, connected or not.
+  on: z.boolean(),
+  state: HostState,
+  problem: BackendProblem.nullable(),
+  // Null until its backend is reached.
+  access: BackendAccess.nullable(),
+  // While it is interrupted: what the last attempt to reach it again said, once one has failed.
+  interruption: z.string().optional(),
+  // The version of its backend, once it has said.
+  version: z.string().nullable(),
+  // A server's backend newer than this app, kept for the other computers using it.
+  newer: z.boolean(),
+  // Which side is to be updated before the two can talk.
+  mismatch: z.enum(['app', 'backend']).nullable(),
+  // What wsl.exe says of a distro; null for one it has not listed, and for any other place.
+  distro: z.object({ version: z.union([z.literal(1), z.literal(2)]), isDefault: z.boolean() }).nullable(),
+  // The host connected before it that is the same computer, by what its core says; this one is on and
+  // not connected then, and takes over once that one is off. Left out for a computer of its own.
+  sameAs: HostKey.optional(),
+  // Why its agents have no built-in browser though it is connected; left out where nothing is wrong.
+  browserProblem: z.string().optional()
 })
-export type BackendLocationState = z.infer<typeof BackendLocationState>
+export type ConnectedHost = z.infer<typeof ConnectedHost>
+
+// How far one server's startup has got, and which host that is.
+export const HostStartup = z.object({ host: HostKey, progress: SshStartupProgress })
+export type HostStartup = z.infer<typeof HostStartup>
+
+// Where this app can connect to a backend besides this machine.
+export const HostPlaces = z.object({
+  // Installed, carrying the archives, with an ssh client.
+  ssh: z.boolean(),
+  // Windows only, installed, carrying the archive; `unlisted` where wsl.exe would not say which distros there are.
+  wsl: z.enum(['no', 'listed', 'unlisted'])
+})
+export type HostPlaces = z.infer<typeof HostPlaces>

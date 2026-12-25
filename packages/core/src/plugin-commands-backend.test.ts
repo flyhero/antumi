@@ -3,9 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PluginCommandArgs, PluginManifest, resolveUiLocale, type PluginInfo, type UiLocale } from '@antumi/protocol'
+import { pluginRpcHandlers } from './plugin-rpc-handlers'
 import { backendService, pluginFixture } from './plugin-fixtures'
 
-const ACCESS = { antumi: [{ scope: 'tasks:read' }] }
+const ACCESS = { antumi: [{ scope: 'tasks:read' }, { scope: 'composer:draft' }] }
 const COMMANDS = [{ id: 'open-it', title: 'Open it' }, { id: 'slow', title: 'Slow' }]
 
 describe('running a plugin command through a real plugin process', () => {
@@ -43,6 +44,16 @@ describe('running a plugin command through a real plugin process', () => {
     expect(call?.params.args).toEqual({ params: { job: 'test', retries: 2, tags: ['a'] }, target: { kind: 'conversation', id: 'c1' } })
   })
 
+  it('gives what is not sent yet only to a command that reads it, and takes a rewriting only from that', async () => {
+    const info = await install('acme.draft', { commandResult: { draft: 'better', notice: 'done' } }, { commands: [{ id: 'open-it', title: 'Open it' }, { id: 'rewrite', title: 'Rewrite', draft: true }] })
+    const draft = { text: 'fix it', agents: [{ agent: 'claude' as const }] }
+    const target = { kind: 'conversation' as const, id: 'c1' }
+    expect(await backend.plugins.command(info.id, 'rewrite', { target, draft }, 'en')).toEqual({ draft: 'better', notice: 'done' })
+    expect(await backend.plugins.command(info.id, 'rewrite', { target }, 'en')).toEqual({ notice: 'done' })
+    expect(await backend.plugins.command(info.id, 'open-it', { target, draft }, 'en')).toEqual({ notice: 'done' })
+    expect((await log(info.id)).map((call) => call.params.args)).toEqual([{ target, draft }, { target }, { target }])
+  })
+
   it('gives calls with no client the language a client last used, across a restart', async () => {
     const info = await install('acme.cmd', { features: ['command', 'schedule'] })
     // The one the machine does not speak, so the system's fallback cannot pass for it.
@@ -54,6 +65,17 @@ describe('running a plugin command through a real plugin process', () => {
     await backend.plugins.deliverSchedule(info.id, 'tock')
     const locales = (await log(info.id)).map((call) => call.params.context.locale)
     expect(locales).toEqual([seen, seen, seen])
+  })
+
+  it('takes the language from a client that lists the plugins, and from the next one it names', async () => {
+    const info = await install('acme.cmd', { features: ['command', 'schedule'] })
+    const list = pluginRpcHandlers(backend.plugins, undefined)['plugins.list']
+    const connection = { reads: new Set<string>() } as never
+    for (const language of ['zh-CN', undefined, 'pt-BR']) {
+      expect(await list({ language }, connection)).toHaveLength(1)
+      await backend.plugins.deliverSchedule(info.id, 'tick')
+    }
+    expect((await log(info.id)).map((call) => call.params.context.language)).toEqual(['zh-CN', 'zh-CN', 'pt-BR'])
   })
 
   it('gives a plugin any interface language a client runs in beside its Chinese or English, which older SDKs and cores read', async () => {

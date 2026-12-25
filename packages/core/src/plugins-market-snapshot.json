@@ -311,6 +311,189 @@
       "icon": {
         "data": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJHaXRlYSI+CiAgPHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1NiIgZmlsbD0iIzYwOTkyNiIvPgogIDxwYXRoIGQ9Ik01MCAxODZoMTU2YzAgMjAtMTYgMzYtMzYgMzZIODZjLTIwIDAtMzYtMTYtMzYtMzZ6IiBmaWxsPSIjZTlmM2RkIi8+CiAgPHBhdGggZD0iTTYyIDk2aDEzMnY1MGMwIDI3LTIyIDQ5LTQ5IDQ5aC0zNGMtMjcgMC00OS0yMi00OS00OVY5NnoiIGZpbGw9IiNmZmZmZmYiLz4KICA8cGF0aCBkPSJNMTk0IDExNGgxOGMxOCAwIDMyIDE0IDMyIDMycy0xNCAzMi0zMiAzMmgtMjJ2LTIwaDIwYzggMCAxNC01IDE0LTEycy02LTEyLTE0LTEyaC0xNnYtMjB6IiBmaWxsPSIjZmZmZmZmIi8+CiAgPHBhdGggZD0iTTk4IDc4Yy0xMy0xMy0xMy0zMCAwLTQzTTEyOCA3OGMtMTMtMTMtMTMtMzAgMC00M00xNTggNzhjLTEzLTEzLTEzLTMwIDAtNDMiIHN0cm9rZT0iI2U5ZjNkZCIgc3Ryb2tlLXdpZHRoPSIxMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTEyOCAxMTJjMTAtMTYgMjgtMTggMzgtMTAtNCAxOC0yMiAyOC0zOCAxMHoiIGZpbGw9IiM2MDk5MjYiLz4KPC9zdmc+Cg=="
       }
+    },
+    {
+      "id": "antumi.hindsight",
+      "name": "Hindsight",
+      "description": "把 Hindsight 接成记忆库：发消息前带上相关记忆，并保存你说的话。",
+      "descriptionEn": "Use Hindsight as your memory store: bring relevant memories along before a message is sent, and keep what you say.",
+      "author": "flyhero",
+      "repository": "flyhero/antumi-plugins",
+      "tagPrefix": "hindsight-v",
+      "tag": "hindsight-v0.1.0",
+      "version": "0.1.0",
+      "asset": "antumi-plugin-hindsight-0.1.0.zip",
+      "sha256": "d02be95a723f665b31de222ba179a698d89993c3a703a16a0be2831b7dc53edb",
+      "code": true,
+      "contributes": [
+        "memory",
+        "settings",
+        "tools"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "conversations:content",
+            "why": "读取你发出的消息，用来查找相关记忆并保存它"
+          },
+          {
+            "scope": "conversations:read",
+            "why": "知道消息属于哪个项目，用来按项目分开保存记忆"
+          },
+          {
+            "scope": "conversations:send",
+            "why": "把找到的记忆附在消息后面"
+          }
+        ],
+        "network": [
+          "https://api.hindsight.ai"
+        ],
+        "files": [],
+        "processes": [],
+        "networkFromSettings": true
+      },
+      "scanned": {
+        "at": "2026-12-24",
+        "rules": 16
+      },
+      "icon": {
+        "data": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzIwIiBoZWlnaHQ9IjMyMCIgdmlld0JveD0iMCAwIDMyMCAzMjAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHg9IjI0IiB5PSIyNCIgd2lkdGg9IjI3MiIgaGVpZ2h0PSIyNzIiIHJ4PSI2NCIgZmlsbD0iI0I0NTQxQSIvPgo8cGF0aCBkPSJNOTYgMTE4QTgwIDgwIDAgMSAxIDg0IDE4OCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHBhdGggZD0iTTkyIDY4VjEyMkgxNDYiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLXdpZHRoPSIyNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxjaXJjbGUgY3g9IjE2MiIgY3k9IjE2NCIgcj0iMjAiIGZpbGw9IiNGRkZGRkYiLz4KPC9zdmc+Cg=="
+      }
+    },
+    {
+      "id": "antumi.mem0",
+      "name": "Mem0",
+      "description": "把 Mem0 接成记忆库：发消息前带上相关记忆，并保存你说的话。",
+      "descriptionEn": "Use Mem0 as your memory store: bring relevant memories along before a message is sent, and keep what you say.",
+      "author": "flyhero",
+      "repository": "flyhero/antumi-plugins",
+      "tagPrefix": "mem0-v",
+      "tag": "mem0-v0.1.0",
+      "version": "0.1.0",
+      "asset": "antumi-plugin-mem0-0.1.0.zip",
+      "sha256": "de0241193f2f712f4127f53e381183f1620cae1c83dea17a23b0f94ecc604a77",
+      "code": true,
+      "contributes": [
+        "memory",
+        "settings",
+        "tools"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "conversations:content",
+            "why": "读取你发出的消息，用来查找相关记忆并保存它"
+          },
+          {
+            "scope": "conversations:send",
+            "why": "把找到的记忆附在消息后面"
+          }
+        ],
+        "network": [
+          "https://api.mem0.ai"
+        ],
+        "files": [],
+        "processes": [],
+        "networkFromSettings": true
+      },
+      "scanned": {
+        "at": "2026-12-24",
+        "rules": 16
+      },
+      "icon": {
+        "data": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzIwIiBoZWlnaHQ9IjMyMCIgdmlld0JveD0iMCAwIDMyMCAzMjAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xMjQgMjRWNjhNMTk2IDI0VjY4TTEyNCAyNTJWMjk2TTE5NiAyNTJWMjk2TTI0IDEyNEg2OE0yNCAxOTZINjhNMjUyIDEyNEgyOTZNMjUyIDE5NkgyOTYiIHN0cm9rZT0iIzBFOEE4MCIgc3Ryb2tlLXdpZHRoPSIyMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CjxyZWN0IHg9IjYwIiB5PSI2MCIgd2lkdGg9IjIwMCIgaGVpZ2h0PSIyMDAiIHJ4PSI0NCIgZmlsbD0iIzBFOEE4MCIvPgo8cGF0aCBkPSJNMTIyIDEwOEgxOThWMjEyTDE2MCAxODRMMTIyIDIxMloiIGZpbGw9IiNGRkZGRkYiLz4KPC9zdmc+Cg=="
+      }
+    },
+    {
+      "id": "forever999.thinking-translate",
+      "name": "对话与思考转译润色",
+      "description": "在跟随会话的面板中将英文回复、工具步骤摘要、会话标题与粘贴的思考链转译为中文或其他目标语言，默认关闭，支持免费机翻（Google Translate / MyMemory）、Antumi 小模型与自定义 OpenAI 兼容渠道。",
+      "descriptionEn": "Translates and polishes conversation replies, tool summaries, session titles, and pasted reasoning chains in a session-following panel. Off by default; supports free machine translation (Google Translate / MyMemory), Antumi small models, or custom OpenAI-compatible endpoints.",
+      "author": "QH4Ze",
+      "repository": "QH4Ze/antumi-plugin-thinking-translate",
+      "tag": "v0.1.1",
+      "version": "0.1.1",
+      "asset": "antumi-plugin-thinking-translate-0.1.1.zip",
+      "sha256": "f4112617322511d296cb362134c2e8e8ac02db6ccea1a04590fecea2f2cc5fd1",
+      "code": true,
+      "contributes": [
+        "events",
+        "pages",
+        "views"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "conversations:content",
+            "why": "读取当前会话的回复内容与工具步骤摘要以进行转译"
+          },
+          {
+            "scope": "conversations:read",
+            "why": "读取当前会话标题与状态，并监听回合结束事件刷新转译面板"
+          },
+          {
+            "scope": "model:quick",
+            "why": "在「Antumi 小模型」模式下调用宿主小模型进行翻译与润色"
+          },
+          {
+            "scope": "tasks:read",
+            "why": "在任务面板中定位关联的会话以便读取待转译内容"
+          }
+        ],
+        "network": [
+          "https://api.mymemory.translated.net",
+          "https://translate.googleapis.com"
+        ],
+        "files": [],
+        "processes": [],
+        "networkFromSettings": true
+      },
+      "scanned": {
+        "at": "2026-12-24",
+        "rules": 14
+      },
+      "icon": {
+        "path": "M3 5h8M7 3v2M5 5c.6 2.6 2.1 4.8 4.4 6.2M9.5 5c-.7 2.8-2.5 5.1-5.5 6.6M11 17l3.2-8 3.2 8M12.1 14.5h4.2"
+      }
+    },
+    {
+      "id": "pixel-office.ai",
+      "name": "AI 办公室",
+      "description": "在办公室里实时查看会话状态，或按团队查看导入的成员名单。",
+      "descriptionEn": "Watch live conversation activity or browse imported team rosters in the office.",
+      "author": "f-e-n-g-0531",
+      "repository": "f-e-n-g-0531/antumi-plugin-pixel-office",
+      "tag": "v0.4.1",
+      "version": "0.4.1",
+      "asset": "antumi-plugin-pixel-office-0.4.1.zip",
+      "sha256": "6378e11cc9b2275d02b7f1695aaa35f830e335efc16c4eb46aef71cd9df2546c",
+      "code": true,
+      "contributes": [
+        "events",
+        "pages"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "agents:read",
+            "why": "读取智能体名称，给办公室员工显示正确的名字"
+          },
+          {
+            "scope": "conversations:read",
+            "why": "读取普通会话的标题和工作状态，显示办公室里的员工"
+          }
+        ],
+        "network": [],
+        "files": [],
+        "processes": []
+      },
+      "scanned": {
+        "at": "2026-12-24",
+        "rules": 14
+      },
+      "icon": {
+        "path": "M4 6h12v8H4zM7 18h6M9 14v4M11 14v4"
+      }
     }
   ],
   "flagged": []

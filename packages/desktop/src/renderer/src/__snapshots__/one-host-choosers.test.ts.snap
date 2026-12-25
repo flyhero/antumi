@@ -1,0 +1,996 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a window on one host > draws the agents page discussions as before 1`] = `
+"<section class="agents-hub">
+<nav class="agents-tabs" aria-label="Agents">
+<div class="agents-tabs-inner">
+<button type="button" class="button ghost" aria-pressed="true">My agents</button>
+<button type="button" class="button ghost" aria-pressed="false">Teams</button>
+</div>
+</nav>
+<section class="worktrees-page agents-page agent-profiles-page" aria-label="My agents">
+<header class="worktrees-header agents-page-header">
+<div class="worktrees-heading">
+<h2>My agents</h2>
+</div>
+<div class="agent-profiles-actions">
+<button type="button" class="button">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Import Markdown</button>
+<button type="button" class="button primary" data-tour-target="new-agent">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">New agent</button>
+</div>
+<button type="button" class="tool-button" aria-label="Close" data-tooltip="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<section class="agent-profiles-section" aria-label="My agents">
+<div class="squads-tabs">
+<span id="id0" class="visually-hidden">Show</span>
+<div class="segmented" role="radiogroup" aria-labelledby="id0">
+<button type="button" role="radio" aria-checked="true" tabindex="0">In use · 1</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">Archived · 0</button>
+</div>
+</div>
+<label class="list-search">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<input class="input" type="search" placeholder="Search by name or description" aria-label="Search my agents" spellCheck="false" autoComplete="off" value=""/>
+</label>
+<ul class="squad-cards agent-profile-list">
+<li>
+<article class="squad-card agent-profile-card">
+<button type="button" class="agent-profile-card-main">
+<span class="squad-card-top">
+<span class="agent-badge-photo">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="squad-card-name">Reviewer</span>
+</span>
+<span class="squad-card-description" data-empty="true">No description</span>
+<span class="squad-card-members">
+<span class="squad-card-member">Read only</span>
+</span>
+<span class="agent-profile-engine" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span>Claude Code</span>
+</span>
+</button>
+<button type="button" class="tool-button agent-profile-more" aria-label="More actions" data-tooltip="More actions" aria-haspopup="menu" aria-expanded="false">
+<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+</button>
+<footer class="agent-profile-card-actions">
+<button type="button" class="tool-button" aria-label="Start conversation" data-tooltip="Start conversation">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="tool-button" aria-label="Pin under Agents" data-tooltip="Pin under Agents" aria-pressed="false">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="tool-button" aria-label="Edit" data-tooltip="Edit">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="tool-button" aria-label="Copy" data-tooltip="Copy">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</footer>
+</article>
+</li>
+<li>
+<button type="button" class="squad-card squad-card-new">
+<span class="squad-card-plus">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>New agent</button>
+</li>
+</ul>
+</section>
+</section>
+</section>"
+`;
+
+exports[`a window on one host > draws the agents page profiles as before 1`] = `
+"<section class="agents-hub">
+<nav class="agents-tabs" aria-label="Agents">
+<div class="agents-tabs-inner">
+<button type="button" class="button ghost" aria-pressed="true">My agents</button>
+<button type="button" class="button ghost" aria-pressed="false">Teams</button>
+</div>
+</nav>
+<section class="worktrees-page agents-page agent-profiles-page" aria-label="My agents">
+<header class="worktrees-header agents-page-header">
+<div class="worktrees-heading">
+<h2>My agents</h2>
+</div>
+<div class="agent-profiles-actions">
+<button type="button" class="button">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Import Markdown</button>
+<button type="button" class="button primary" data-tour-target="new-agent">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">New agent</button>
+</div>
+<button type="button" class="tool-button" aria-label="Close" data-tooltip="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<section class="agent-profiles-section" aria-label="My agents">
+<div class="squads-tabs">
+<span id="id0" class="visually-hidden">Show</span>
+<div class="segmented" role="radiogroup" aria-labelledby="id0">
+<button type="button" role="radio" aria-checked="true" tabindex="0">In use · 1</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">Archived · 0</button>
+</div>
+</div>
+<label class="list-search">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<input class="input" type="search" placeholder="Search by name or description" aria-label="Search my agents" spellCheck="false" autoComplete="off" value=""/>
+</label>
+<ul class="squad-cards agent-profile-list">
+<li>
+<article class="squad-card agent-profile-card">
+<button type="button" class="agent-profile-card-main">
+<span class="squad-card-top">
+<span class="agent-badge-photo">
+<img class="agent-avatar" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22b%22%20gradientUnits%3D%22userSpaceOnUse%22%20cx%3D%2224%22%20cy%3D%2218%22%20r%3D%2250%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffb9d5%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23ff7fb2%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c7638b%22%2F%3E%3C%2FradialGradient%3E%3CradialGradient%20id%3D%22h%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%22.85%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23fff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M9%2036C9%2019%2019%207%2032%207C45%207%2055%2019%2055%2036V45C55%2051%2051%2053%2048%2050C47%2057%2040%2058%2038%2052C36%2059%2028%2059%2026%2052C24%2058%2017%2057%2016%2050C13%2053%209%2051%209%2045Z%22%20fill%3D%22url(%23b)%22%2F%3E%3Cellipse%20cx%3D%2221%22%20cy%3D%2218%22%20rx%3D%228%22%20ry%3D%225%22%20fill%3D%22url(%23h)%22%2F%3E%3Cellipse%20cx%3D%2224%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2222.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2225.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2240%22%20cy%3D%2231%22%20rx%3D%223.6%22%20ry%3D%224.6%22%20fill%3D%22%232b2433%22%2F%3E%3Ccircle%20cx%3D%2238.848%22%20cy%3D%2229.16%22%20r%3D%221.512%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2241.26%22%20cy%3D%2232.61%22%20r%3D%220.648%22%20fill%3D%22%23fff%22%20opacity%3D%22.8%22%2F%3E%3Cellipse%20cx%3D%2216%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2248%22%20cy%3D%2239%22%20rx%3D%223.6%22%20ry%3D%222.2%22%20fill%3D%22%23ff5c86%22%20opacity%3D%22.32%22%2F%3E%3Cellipse%20cx%3D%2232%22%20cy%3D%2240%22%20rx%3D%222.2%22%20ry%3D%222.6%22%20fill%3D%22%232b2433%22%2F%3E%3C%2Fsvg%3E" alt="" draggable="false"/>
+</span>
+<span class="squad-card-name">Reviewer</span>
+</span>
+<span class="squad-card-description" data-empty="true">No description</span>
+<span class="squad-card-members">
+<span class="squad-card-member">Read only</span>
+</span>
+<span class="agent-profile-engine" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span>Claude Code</span>
+</span>
+</button>
+<button type="button" class="tool-button agent-profile-more" aria-label="More actions" data-tooltip="More actions" aria-haspopup="menu" aria-expanded="false">
+<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+</button>
+<footer class="agent-profile-card-actions">
+<button type="button" class="tool-button" aria-label="Start conversation" data-tooltip="Start conversation">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="tool-button" aria-label="Pin under Agents" data-tooltip="Pin under Agents" aria-pressed="false">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="tool-button" aria-label="Edit" data-tooltip="Edit">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="tool-button" aria-label="Copy" data-tooltip="Copy">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</footer>
+</article>
+</li>
+<li>
+<button type="button" class="squad-card squad-card-new">
+<span class="squad-card-plus">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>New agent</button>
+</li>
+</ul>
+</section>
+</section>
+</section>"
+`;
+
+exports[`a window on one host > draws the agents page squads as before 1`] = `
+"<section class="agents-hub">
+<nav class="agents-tabs" aria-label="Agents">
+<div class="agents-tabs-inner">
+<button type="button" class="button ghost" aria-pressed="false">My agents</button>
+<button type="button" class="button ghost" aria-pressed="true">Teams</button>
+</div>
+</nav>
+<section class="worktrees-page agents-page squads-page" aria-label="Teams">
+<header class="worktrees-header agents-page-header">
+<div class="worktrees-heading">
+<h2>Teams</h2>
+<p class="muted">A read-only team lead breaks down tasks, assigns work, and summarizes results. Choose “Assign to team” when starting a task, or select the team as its assignee.</p>
+</div>
+<button type="button" class="button primary">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">New team</button>
+<button type="button" class="tool-button" aria-label="Close" data-tooltip="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<section class="squads-section" aria-label="Teams">
+<div class="squads-tabs">
+<span id="id0" class="visually-hidden">Show</span>
+<div class="segmented" role="radiogroup" aria-labelledby="id0">
+<button type="button" role="radio" aria-checked="true" tabindex="0">In use · 0</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">Archived · 0</button>
+</div>
+</div>
+<label class="list-search">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<input class="input" type="search" placeholder="Search by name or description" aria-label="Search teams" spellCheck="false" autoComplete="off" value=""/>
+</label>
+<ul class="squad-cards squad-org-list">
+<li>
+<button type="button" class="squad-card squad-card-new">
+<span class="squad-card-plus">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>New team<span class="squad-card-new-hint">Start with a team lead, developer and reviewer</span>
+</button>
+</li>
+</ul>
+</section>
+</section>
+</section>"
+`;
+
+exports[`a window on one host > draws the new conversation page as before 1`] = `
+"<section class="detail terminal-view conversation-view" aria-label="New conversation">
+<header class="detail-header conversation-header">
+<span class="terminal-view-title">New conversation</span>
+<div class="toolbar">
+<button type="button" class="tool-button" aria-label="Close" data-tooltip="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+</header>
+<div class="terminal-body">
+<div class="chat-view chat-draft-view" data-width="narrow" data-font-size="14" data-font="system">
+<div class="chat-list chat-draft">
+<div class="segmented chat-draft-mode" role="radiogroup" aria-label="Start">
+<button type="button" role="radio" aria-checked="true">One agent</button>
+<button type="button" role="radio" aria-checked="false" data-tour-target="group-chat" data-tooltip="Several agents discuss it, read-only">Group chat</button>
+</div>
+<div class="chat-draft-start">
+<h2 class="chat-draft-title">It’s late. What shall we work on?</h2>
+<div class="chat-draft-agents" role="radiogroup" aria-label="Choose Agent">
+<button type="button" role="radio" aria-checked="true" aria-label="Claude Code" class="chat-draft-agent" data-level="normal">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+<span class="chat-draft-agent-name">Claude Code</span>
+</button>
+<button type="button" role="radio" aria-checked="false" aria-label="Codex" class="chat-draft-agent" data-level="normal">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+<span class="chat-draft-agent-name">Codex</span>
+</button>
+</div>
+<p class="chat-draft-tip">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<span>Once the conversation starts, @ one of your agents in a message to hand it a subtask.</span>
+</p>
+</div>
+</div>
+<div class="chat-dock">
+<div class="chat-dock-header chat-draft-projects">
+<div class="chip-field">
+<span class="chip project-chip" data-primary="true" title="Primary project: /code/app">
+<span class="chip-main chip-static">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>
+<span class="project-name">app</span>
+<span class="visually-hidden">(Primary project)</span>
+</span>
+<button type="button" class="chip-remove" title="Remove project (keeps directory and existing worktrees)" aria-label="Remove app">×</button>
+</span>
+<span class="menu-anchor">
+<button type="button" class="chip chip-add-button" aria-haspopup="dialog" aria-expanded="false">＋ Add project</button>
+</span>
+</div>
+<label class="chat-draft-worktree" data-tooltip-side="top" data-tooltip="Create a branch and worktree from each project&#x27;s current commit. Uncommitted changes are excluded. Uncheck to work in the project directories directly">
+<input type="checkbox"/>New worktree</label>
+</div>
+<div class="chat-input-card" data-tour-target="composer">
+<div aria-autocomplete="list" aria-expanded="false" aria-label="First message" class="chat-input-field">
+</div>
+<div class="chat-options">
+<span class="menu-anchor">
+<button type="button" class="chat-add-button" aria-label="Add content" data-tooltip="Add images" data-tooltip-side="top" aria-haspopup="dialog" aria-expanded="false">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<input type="file" hidden="" multiple="" accept="image/png,image/jpeg,image/gif,image/webp"/>
+</span>
+<button type="button" class="chat-picker" data-kind="route" aria-haspopup="menu" aria-expanded="false" aria-label="Agent, account and provider: Claude Code">
+<span class="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="chat-picker-value">
+<span class="chat-picker-agent-name">Claude Code</span>
+</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="chat-picker" data-kind="route-model" aria-haspopup="menu" aria-expanded="false" aria-label="Model: Loading models…">
+<span class="chat-picker-value">Loading models…</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<span class="chat-dock-spacer">
+</span>
+<button type="button" class="chat-picker" aria-haspopup="menu" aria-expanded="false" aria-label="Permission mode: Ask each time" title="Ask before editing files or running commands">
+<span class="chat-picker-value">
+<span class="chat-picker-button-icon-value">
+<span aria-hidden="true">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span>Ask each time</span>
+</span>
+</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="chat-input-button" data-tooltip-side="top-end" aria-label="Send · Enter" data-tooltip="Send · Enter" disabled="">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+</div>
+</div>
+<div class="chat-draft-tail" aria-hidden="true">
+</div>
+</div>
+</div>
+</section>"
+`;
+
+exports[`a window on one host > draws the new group chat page as before 1`] = `
+"<section class="detail terminal-view conversation-view" aria-label="New group chat">
+<header class="detail-header conversation-header">
+<span class="terminal-view-title">New group chat</span>
+<div class="toolbar">
+<button type="button" class="tool-button" aria-label="Close" data-tooltip="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+</header>
+<div class="terminal-body">
+<div class="chat-view chat-draft-view" data-width="narrow" data-font-size="14" data-font="system">
+<div class="chat-list chat-draft">
+<div class="segmented chat-draft-mode" role="radiogroup" aria-label="Start">
+<button type="button" role="radio" aria-checked="false">One agent</button>
+<button type="button" role="radio" aria-checked="true" data-tour-target="group-chat" data-tooltip="Several agents discuss it, read-only">Group chat</button>
+</div>
+<div class="chat-draft-start discussion-draft-start">
+<section class="discussion-draft-section">
+<div class="discussion-draft-section-head">
+<h3 class="discussion-draft-section-label">Format</h3>
+</div>
+<div class="discussion-draft-formats" role="radiogroup" aria-label="Format">
+<button type="button" role="radio" aria-checked="true" tabindex="0" class="discussion-draft-format-card" data-tooltip="Picks the one your question suits">
+<span class="discussion-draft-format-icon" aria-hidden="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="discussion-draft-format-name">Auto · Round table</span>
+<span class="visually-hidden">Picks the one your question suits</span>
+</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1" class="discussion-draft-format-card" data-tooltip="Sort out agreement and disagreement">
+<span class="discussion-draft-format-icon" aria-hidden="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="discussion-draft-format-name">Round table</span>
+<span class="visually-hidden">Sort out agreement and disagreement</span>
+</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1" class="discussion-draft-format-card" data-tooltip="Draft a document and have it reviewed">
+<span class="discussion-draft-format-icon" aria-hidden="true">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="discussion-draft-format-name">Draft and review</span>
+<span class="visually-hidden">Draft a document and have it reviewed</span>
+</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1" class="discussion-draft-format-card" data-tooltip="Look into parts separately, then report">
+<span class="discussion-draft-format-icon" aria-hidden="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<span class="discussion-draft-format-name">Split research</span>
+<span class="visually-hidden">Look into parts separately, then report</span>
+</button>
+</div>
+<p class="discussion-draft-about">Picks one from what you write, then a member&#x27;s small model checks it.</p>
+</section>
+<section class="discussion-draft-section">
+<h3 class="discussion-draft-section-label">Members<span class="discussion-draft-count">2 / 5</span>
+</h3>
+<ul class="discussion-draft-cards" aria-label="Members">
+<li class="discussion-draft-card menu-anchor">
+<button type="button" class="discussion-draft-card-main" aria-haspopup="dialog" aria-expanded="false">
+<span class="discussion-draft-face">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="discussion-draft-card-text">
+<span class="discussion-draft-card-name">
+<span class="discussion-draft-card-label">Claude Code</span>
+<span class="discussion-draft-badge" data-lead="true">Chair</span>
+</span>
+<span class="discussion-draft-card-sub">Claude Code · read-only</span>
+</span>
+</button>
+</li>
+<li class="discussion-draft-card menu-anchor">
+<button type="button" class="discussion-draft-card-main" aria-haspopup="dialog" aria-expanded="false">
+<span class="discussion-draft-face">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+<span class="discussion-draft-card-text">
+<span class="discussion-draft-card-name">
+<span class="discussion-draft-card-label">Codex</span>
+</span>
+<span class="discussion-draft-card-sub">Codex · read-only</span>
+</span>
+</button>
+<button type="button" class="discussion-draft-card-lead">Make chair</button>
+</li>
+<li>
+<button type="button" class="discussion-draft-card-add">＋ Add member</button>
+</li>
+</ul>
+</section>
+<section class="discussion-draft-section">
+<h3 class="discussion-draft-section-label">How it goes</h3>
+<ol class="discussion-draft-flow" aria-label="How it goes">
+<li class="discussion-draft-flow-step">
+<span>You raise a topic</span>
+</li>
+<li class="discussion-draft-flow-step">
+<span class="discussion-draft-flow-faces">
+<span class="discussion-draft-face" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="discussion-draft-face" title="Codex">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+</span>
+<span>Round 1, all at once</span>
+</li>
+<li class="discussion-draft-flow-step">
+<span class="discussion-draft-flow-faces">
+<span class="discussion-draft-face" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+<span class="discussion-draft-face" title="Codex">
+<svg class="agent-mark agent-mark-codex" viewBox="138 138 440 440" fill="currentColor" aria-hidden="true">
+</span>
+</span>
+<span>Respond to each other × 2 rounds</span>
+</li>
+<li class="discussion-draft-flow-step">
+<span class="discussion-draft-flow-faces">
+<span class="discussion-draft-face" title="Claude Code">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>
+</span>
+<span>The chair sums up</span>
+</li>
+</ol>
+</section>
+</div>
+</div>
+<div class="chat-dock">
+<div class="chat-dock-header chat-draft-projects">
+<div class="chip-field">
+<span class="menu-anchor">
+<button type="button" class="chip chip-add-button" aria-haspopup="dialog" aria-expanded="false">＋ Add project</button>
+</span>
+</div>
+<button type="button" class="chat-picker" aria-haspopup="menu" aria-expanded="false" aria-label="Maximum rounds: Up to 3 rounds" title="Sums up early once positions stop changing">
+<span class="chat-picker-value">Up to 3 rounds</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="chat-picker" aria-pressed="false" data-tooltip="Use “Member A / B” without revealing Agent or model names to reduce brand bias">Anonymous review: off</button>
+<span class="menu-anchor">
+<button type="button" class="chat-picker" aria-haspopup="dialog" aria-expanded="false">
+<span class="chat-picker-value">Requirements: default</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</span>
+</div>
+<div class="chat-input-card">
+<textarea class="chat-input" rows="3" autofocus="" aria-label="Topic" placeholder="What should be discussed? Describe the question and context, e.g. should this repository&#x27;s chat-host be split into two layers? What are the tradeoffs?">
+</textarea>
+<div class="chat-options">
+<span class="menu-anchor">
+<button type="button" class="chat-add-button" aria-label="Add content" data-tooltip="Add images or text files" data-tooltip-side="top" aria-haspopup="dialog" aria-expanded="false">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<input type="file" hidden="" multiple="" accept="image/png,image/jpeg,image/gif,image/webp,.txt,.text,.log,.md,.markdown"/>
+</span>
+<span class="chat-dock-spacer">
+</span>
+<span class="discussion-draft-readonly" data-tooltip="The discussion&#x27;s rules keep members read-only: they read the projects&#x27; code but do not edit files or run plans. The permission mode only decides whether they ask you first" data-tooltip-side="top-end">Read-only members</span>
+<button type="button" class="button primary discussion-draft-start" data-tooltip="Start discussion · Enter" data-tooltip-side="top-end" disabled="">Start discussion<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+</div>
+</div>
+<div class="chat-draft-tail" aria-hidden="true">
+</div>
+</div>
+</div>
+</section>"
+`;
+
+exports[`a window on one host > draws the new task dialog as before 1`] = `
+"<dialog class="modal new-task-dialog" aria-labelledby="id0-heading">
+<div class="modal-body new-task-body">
+<header class="new-task-header">
+<div class="new-task-breadcrumb">
+<span>Antumi</span>
+<span class="new-task-breadcrumb-separator" aria-hidden="true">›</span>
+<h2 id="id0-heading">Created manually</h2>
+</div>
+<div class="new-task-window-actions">
+<button type="button" class="icon-button" aria-label="Expand window">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="icon-button" aria-label="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+</header>
+<div class="new-task-editor">
+<input class="new-task-title" aria-label="Task title" placeholder="Task title" maxLength="200" value="A task"/>
+<textarea>
+</textarea>
+</div>
+<div class="new-task-properties">
+<div class="chip-field">
+<span class="chip project-chip" data-primary="true" title="Primary project: /code/app">
+<span class="chip-main chip-static">
+<span class="project-icon" data-project-color="pink" data-wide="true" aria-hidden="true">AP</span>
+<span class="project-name">app</span>
+<span class="visually-hidden">(Primary project)</span>
+</span>
+<button type="button" class="chip-remove" title="Remove project (keeps directory and existing worktrees)" aria-label="Remove app">×</button>
+</span>
+<span class="menu-anchor">
+<button type="button" class="chip chip-add-button" aria-haspopup="dialog" aria-expanded="false">＋ Add project</button>
+</span>
+</div>
+<span class="new-task-agent-chip">
+<button type="button" class="chat-picker" data-size="large" aria-haspopup="menu" aria-expanded="false" aria-label="Assignee: Claude Code">
+<span class="chat-picker-value">
+<span class="chat-picker-icon" aria-hidden="true">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>Claude Code</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</span>
+<button type="button" class="chat-picker" data-size="large" aria-haspopup="menu" aria-expanded="false" aria-label="Provider: Local configuration">
+<span class="chat-picker-value">Local configuration</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<span class="menu-anchor">
+<button type="button" class="new-task-property-chip" aria-label="More options" aria-haspopup="dialog" aria-expanded="false">
+<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+</button>
+</span>
+</div>
+<footer class="modal-footer new-task-footer">
+<button type="button" class="new-task-attach" aria-label="Add images" title="Add images, or paste or drag them here">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<input type="file" hidden="" multiple="" accept="image/png,image/jpeg,image/gif,image/webp"/>
+<span class="new-task-footer-spacer">
+</span>
+<label class="switch">
+<input type="checkbox" role="switch"/>
+<span class="switch-track" aria-hidden="true">
+</span>Create more</label>
+<button type="button" class="button primary modal-submit">Create task<kbd>⌘Enter</kbd>
+</button>
+</footer>
+</div>
+</dialog>"
+`;
+
+exports[`a window on one host > draws the quick add as before 1`] = `
+"<div class="task-quick-add" aria-busy="false">
+<textarea class="task-quick-add-title" rows="1" aria-label="New task title" placeholder="What needs doing? One sentence is enough" maxLength="200">
+</textarea>
+<div class="task-quick-add-picks">
+<button type="button" class="chat-picker" aria-haspopup="menu" aria-expanded="false" aria-label="Projects for new task: app">
+<span class="chat-picker-value">
+<span class="chat-picker-icon" aria-hidden="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>app</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="chat-picker" aria-haspopup="menu" aria-expanded="false" aria-label="Assignee: Claude Code">
+<span class="chat-picker-value">
+<span class="chat-picker-icon" aria-hidden="true">
+<svg class="agent-mark agent-mark-claude" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+</span>Claude Code</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+<button type="button" class="chat-picker" aria-haspopup="menu" aria-expanded="false" aria-label="Provider: Local configuration">
+<span class="chat-picker-value">Local configuration</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</div>
+<div class="task-quick-add-hint">
+<span>
+<kbd>Enter</kbd> Create</span>
+<span>
+<kbd>⇧Enter</kbd> More options</span>
+<span>
+<kbd>Esc</kbd> Collapse</span>
+</div>
+</div>"
+`;
+
+exports[`a window on one host > draws the settings navigation as before 1`] = `
+"<div class="settings">
+<aside class="settings-nav" aria-label="Settings categories" style="--sidebar-width:320px">
+<div class="settings-nav-top">
+<h1>Settings</h1>
+<button type="button" class="settings-back">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Back</button>
+</div>
+<div class="settings-search">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<input class="input" type="search" placeholder="Search settings" aria-label="Search settings" value=""/>
+</div>
+<nav class="settings-groups">
+<div class="settings-group">
+<p class="settings-group-title">Interface</p>
+<button type="button" class="settings-nav-item" aria-current="page">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Appearance</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Pet</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Quota</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Notifications</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Keyboard shortcuts</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">General</button>
+</div>
+<div class="settings-group">
+<p class="settings-group-title">Agents</p>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">External agents</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Accounts</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Model providers</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Run &amp; permissions</button>
+</div>
+<div class="settings-group">
+<p class="settings-group-title">Workspace</p>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Chats</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Project</button>
+</div>
+<div class="settings-group">
+<p class="settings-group-title">Integrations</p>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Plugins</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Task sources</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Knowledge base</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Browser</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Phone</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Web access</button>
+</div>
+<div class="settings-group">
+<p class="settings-group-title">Extensions</p>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Skills</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">MCP</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Transfer settings</button>
+</div>
+<div class="settings-group">
+<p class="settings-group-title">Other</p>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Updates</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Support &amp; feedback</button>
+<button type="button" class="settings-nav-item">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Debug</button>
+</div>
+</nav>
+<footer class="settings-nav-footer">
+<span>Antumi</span>
+<span>v<version></span>
+</footer>
+</aside>
+"
+`;
+
+exports[`a window on one host > draws the settings page about as before 1`] = `
+" class="settings-content">
+<div class="titlebar-drag" aria-hidden="true">
+</div>
+<div class="settings-inner" data-section="about">
+<section aria-labelledby="settings-about">
+<header class="settings-section-header">
+<div class="settings-heading">
+<h2 id="settings-about">Updates</h2>
+</div>
+<p>Versions, updates, connection status and Git.</p>
+</header>
+<div class="settings-card">
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id0" class="settings-row-label">Desktop version</div>
+</div>
+<div class="settings-row-control">
+<span class="mono"><version></span>
+</div>
+</div>
+<div class="update-actions">
+<button type="button" class="button">What’s new</button>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id1" class="settings-row-label">Protocol version</div>
+</div>
+<div class="settings-row-control">
+<span class="mono">20</span>
+</div>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id2" class="settings-row-label">Antumi core</div>
+</div>
+<div class="settings-row-control">
+<span class="connection" data-state="connected">
+<span class="connection-dot" aria-hidden="true">
+</span>Connected</span>
+</div>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id3" class="settings-row-label">Git</div>
+<p class="settings-row-description">/usr/bin/git</p>
+</div>
+<div class="settings-row-control">
+<span class="git-status">
+<span class="environment-pill" data-level="ok">Installed 2.50.0</span>
+</span>
+</div>
+</div>
+</div>
+</section>
+</div>
+</main>
+</div>"
+`;
+
+exports[`a window on one host > draws the settings page general as before 1`] = `
+" class="settings-content">
+<div class="titlebar-drag" aria-hidden="true">
+</div>
+<div class="settings-inner" data-section="general">
+<section aria-labelledby="settings-general">
+<header class="settings-section-header">
+<div class="settings-heading">
+<h2 id="settings-general">General</h2>
+</div>
+<p>Manage the interface language and everyday Antumi preferences.</p>
+</header>
+<section class="settings-subsection">
+<div class="settings-card">
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id0" class="settings-row-label">Interface language</div>
+<p class="settings-row-description">Interface language only; Agent replies are unaffected.</p>
+</div>
+<div class="settings-row-control">
+<div class="segmented" role="radiogroup" aria-labelledby="id0">
+<button type="button" role="radio" aria-checked="true" tabindex="0">System</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">简体中文</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">English</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">Português (Brasil)</button>
+</div>
+</div>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id1" class="settings-row-label">Pause background animations</div>
+<p class="settings-row-description">Uses fewer resources.</p>
+</div>
+<div class="settings-row-control">
+<label class="switch">
+<input type="checkbox" role="switch" aria-labelledby="id1" checked=""/>
+<span class="switch-track" aria-hidden="true">
+</span>
+</label>
+</div>
+</div>
+</div>
+</section>
+<section class="settings-subsection" aria-labelledby="id2">
+<h3 id="id2" class="settings-subsection-title">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Storage</h3>
+<div class="settings-card">
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id3" class="settings-row-label">Attachments and images</div>
+<p class="settings-row-description">Counting… this reads every conversation&#x27;s history and may take a few seconds.</p>
+</div>
+<div class="settings-row-control">
+<button type="button" class="button" disabled="">Clear unused</button>
+</div>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id4" class="settings-row-label">Automatic clearing</div>
+<p class="settings-row-description">Deleting a conversation or task also deletes attachments only it used, except those used in the last week.</p>
+</div>
+<div class="settings-row-control">
+</div>
+</div>
+</div>
+</section>
+</section>
+</div>
+</main>
+</div>"
+`;
+
+exports[`a window on one host > draws the settings page notifications as before 1`] = `
+" class="settings-content">
+<div class="titlebar-drag" aria-hidden="true">
+</div>
+<div class="settings-inner" data-section="notifications">
+<section aria-labelledby="settings-notifications">
+<header class="settings-section-header">
+<div class="settings-heading">
+<h2 id="settings-notifications">Notifications</h2>
+</div>
+<p>Report task and conversation progress as danmaku.</p>
+</header>
+<div class="segmented notification-settings-tabs" role="tablist" aria-label="Notifications">
+<button id="id0-tab-danmaku" type="button" role="tab" aria-selected="true" aria-controls="id0-panel-danmaku" tabindex="0">Danmaku</button>
+<button id="id0-tab-webhooks" type="button" role="tab" aria-selected="false" aria-controls="id0-panel-webhooks" tabindex="-1">Webhook</button>
+</div>
+<div id="id0-panel-danmaku" role="tabpanel" aria-labelledby="id0-tab-danmaku" tabindex="0">
+</div>
+<div id="id0-panel-webhooks" role="tabpanel" aria-labelledby="id0-tab-webhooks" hidden="" tabindex="0">
+</div>
+</section>
+</div>
+</main>
+</div>"
+`;
+
+exports[`a window on one host > draws the settings page usage as before 1`] = `
+" class="settings-content">
+<div class="titlebar-drag" aria-hidden="true">
+</div>
+<div class="settings-inner" data-section="usage">
+<section aria-labelledby="settings-usage">
+<header class="settings-section-header">
+<div class="settings-heading">
+<h2 id="settings-usage">Quota</h2>
+</div>
+<p>Agent subscription quota in the status bar.</p>
+</header>
+<div class="quota-settings">
+<section class="settings-subsection" aria-labelledby="id0">
+<h3 id="id0" class="settings-subsection-title">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Display</h3>
+<div class="settings-card">
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id1" class="settings-row-label">Show usage</div>
+<p class="settings-row-description">Show subscription quota in the bottom status bar.</p>
+</div>
+<div class="settings-row-control">
+<label class="switch">
+<input type="checkbox" role="switch" aria-labelledby="id1" checked=""/>
+<span class="switch-track" aria-hidden="true">
+</span>
+</label>
+</div>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id2" class="settings-row-label">Percentage display</div>
+<p class="settings-row-description">Changes the displayed number only; low-quota warning colors stay the same.</p>
+</div>
+<div class="settings-row-control">
+<div class="segmented" role="radiogroup" aria-labelledby="id2">
+<button type="button" role="radio" aria-checked="true" tabindex="0">Used</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1">Remaining</button>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section class="quota-agent-section" aria-labelledby="quota-agent-heading">
+<div class="settings-section-toolbar">
+<div>
+<h3 id="quota-agent-heading">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Agent quota and status bar visibility</h3>
+<p>Enabled ones show in the status bar.</p>
+</div>
+<button type="button" class="button ghost">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Refresh now</button>
+</div>
+<div class="settings-empty-state">
+<span class="settings-empty-state-icon" aria-hidden="true">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+<div>
+<h3>No usage yet</h3>
+<p>Sign in to an external agent that supports quota readings to see its usage here.</p>
+<div class="settings-empty-state-actions">
+<button type="button" class="button">Manage accounts…</button>
+</div>
+</div>
+</div>
+</section>
+<details class="settings-card settings-disclosure">
+<summary>Quota advice and alerts</summary>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id3" class="settings-row-label">Quota advice and alerts</div>
+<p class="settings-row-description">Estimate usage pace against reset times, with advice and notifications.</p>
+</div>
+<div class="settings-row-control">
+<label class="switch">
+<input type="checkbox" role="switch" aria-labelledby="id3" checked=""/>
+<span class="switch-track" aria-hidden="true">
+</span>
+</label>
+</div>
+</div>
+</details>
+</div>
+</section>
+</div>
+</main>
+</div>"
+`;
+
+exports[`a window on one host > draws the settings page webhooks as before 1`] = `
+" class="settings-content">
+<div class="titlebar-drag" aria-hidden="true">
+</div>
+<div class="settings-inner" data-section="notifications">
+<section aria-labelledby="settings-notifications">
+<header class="settings-section-header">
+<div class="settings-heading">
+<h2 id="settings-notifications">Notifications</h2>
+</div>
+<p>How to notify you when Agents need you.</p>
+</header>
+<div class="segmented notification-settings-tabs" role="tablist" aria-label="Notifications">
+<button id="id0-tab-danmaku" type="button" role="tab" aria-selected="false" aria-controls="id0-panel-danmaku" tabindex="-1">Danmaku</button>
+<button id="id0-tab-webhooks" type="button" role="tab" aria-selected="true" aria-controls="id0-panel-webhooks" tabindex="0">Webhook</button>
+</div>
+<div id="id0-panel-danmaku" role="tabpanel" aria-labelledby="id0-tab-danmaku" hidden="" tabindex="0">
+</div>
+<div id="id0-panel-webhooks" role="tabpanel" aria-labelledby="id0-tab-webhooks" tabindex="0">
+<section class="settings-subsection">
+<div class="settings-card">
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id1" class="settings-row-label">Webhook</div>
+<p class="settings-row-description">Platform administrators may see and retain messages. Choose “Event only” to hide conversation titles.</p>
+</div>
+<div class="settings-row-control">
+<button type="button" class="button">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Add webhook</button>
+</div>
+</div>
+</div>
+</section>
+</div>
+</section>
+</div>
+</main>
+</div>"
+`;
+
+exports[`a window on one host > draws the worktrees page as before 1`] = `
+"<section class="worktrees-page" aria-label="Worktree">
+<header class="worktrees-header">
+<div class="worktrees-heading">
+<h2>Worktree</h2>
+<p class="muted">0 total · 0 KB used · 0 cleanable</p>
+<p class="muted">By default, cleanup deletes only worktree directories. Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory.</p>
+</div>
+<button type="button" class="button primary worktrees-clean" disabled="">Clean selected (0)</button>
+<button type="button" class="tool-button" aria-label="Close" data-tooltip="Close">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</header>
+<p class="worktrees-empty muted">Loading…</p>
+</section>"
+`;

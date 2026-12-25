@@ -1,6 +1,8 @@
 import { t } from '../i18n'
 import { tasksWaitingOnUser } from '../attention'
-import { selectTask, setNewTaskOpen, useActionableItems, useTaskBoardOpen } from '../core-store'
+import { selectTask, useActionableItems } from '../core-store'
+import { hostForNew } from '../front-host'
+import { openNewTask, useTaskBoardOpen } from '../window-store'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { CountBadge } from './CountBadge'
 import { BoardIcon, PlusIcon } from './icons'
@@ -24,7 +26,7 @@ export function SidebarTasks() {
           className="icon-button sidebar-tasks-add sidebar-add"
           aria-label={t('SettingsPage.newTask')}
           data-tooltip={[t('SettingsPage.newTask'), shortcut].filter(Boolean).join(' · ')}
-          onClick={() => setNewTaskOpen(true)}
+          onClick={() => openNewTask(hostForNew())}
         >
           <PlusIcon />
         </button>

@@ -1,22 +1,25 @@
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import type { FileRead, ResolvedFile } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useCore, useHostKey } from '../core-store'
 import { canOpenWith } from '../desktop-bridge'
 import { isImagePath, isMarkdownPath } from '../file-links'
+import { chosenFileViewer } from '../plugin-file-viewers'
 import { fileQuoteText, quoteFileInChat, useFileQuoteTarget } from '../file-quotes'
-import { closedFile, dropFileDraft, EMPTY_FILE_TABS, expandedFolders, fileScopeKey, fileScopeParams, openedFile, revealedFile, revealedFolder, toggledFolder, updateFileTabs, useFileTabs, type FileScope, type FileTab } from '../file-tabs'
+import { closedFile, dropFileDraft, EMPTY_FILE_TABS, expandedFolders, fileScopeKey, fileScopeParams, openedFile, pickedViewer, revealedFile, revealedFolder, toggledFolder, updateFileTabs, useFileTabs, type FileScope, type FileTab, type FileViewerRef } from '../file-tabs'
 import { MAX_FILE_TREE_WIDTH, MIN_FILE_TREE_WIDTH, setPreference, usePreferences } from '../preferences'
 import { isShortcut, useShortcutLabel } from '../keyboard-shortcuts'
 import { FileSource, type FileDisk, type FileSourceHandle } from './FileSource'
 import { FileImage } from './FileImage'
 import { FileTree } from './FileTree'
+import { FileUnavailable } from './FileUnavailable'
+import { FileViewer, useFileViewers, useFileViewersSupported } from './FileViewer'
 import { OpenWithButton } from './OpenWithButton'
 import { useFocusCount } from './Inspector'
-import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
+import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { FileMenu, FileMenuItems } from './FileMenu'
 import { Segmented } from './SettingsControls'
-import { ChatIcon, CheckIcon, CloseIcon, MoreIcon, RefreshIcon, SearchIcon, SidebarIcon } from './icons'
+import { ChatIcon, CheckIcon, CloseIcon, FileChangesIcon, MoreIcon, RefreshIcon, SearchIcon, SidebarIcon } from './icons'
 import { askConfirm } from '../confirm-dialog'
 import { MarkdownThemePicker } from './MarkdownThemePicker'
 
@@ -28,15 +31,27 @@ const REASON: Record<Extract<FileRead, { kind: 'unavailable' }>['reason'], strin
   unreadable: t('FileEditor.cannotReadFileCheckAccessPermissions')
 }))
 
-function FileContent({ scope, tab, wrap, writable, source, refresh, preview }: {
+function FileContent({ scope, tab, wrap, writable, source, refresh, preview, viewer, onViewing }: {
   scope: FileScope; tab: FileTab; wrap: boolean; writable: boolean; source: RefObject<FileSourceHandle | null>; refresh: string; preview: boolean
+  // The plugin viewer for a file that is not text; onViewing hears whether it is the one on screen.
+  viewer: FileViewerRef | null; onViewing(viewing: boolean): void
 }) {
   const rpc = useCore((state) => state.rpc)
   const [result, setResult] = useState<FileRead | null>(null)
   const [loading, setLoading] = useState(true)
   const path = tab.file.path
+  const viewable = useFileViewersSupported()
+  const unsupported = result?.kind === 'unavailable' && (result.reason === 'binary' || result.reason === 'too-large')
+  const viewing = unsupported && viewer !== null
+  // A viewer looks after its own file's changes; reading it as text again would tell nothing.
+  const viewed = useRef(viewing)
+  viewed.current = viewing
   useEffect(() => {
-    if (!rpc) return
+    onViewing(viewing)
+    return () => onViewing(false)
+  }, [viewing])
+  useEffect(() => {
+    if (!rpc || viewed.current) return
     let current = true
     setLoading(true)
     void rpc.call('files.read', { ...fileScopeParams(scope), path }).catch(() => ({ kind: 'unavailable', reason: 'unreadable' } as const)).then((read) => {
@@ -50,6 +65,8 @@ function FileContent({ scope, tab, wrap, writable, source, refresh, preview }: {
       ? <FileSource ref={source} scope={scope} tab={tab} disk={disk} wrap={wrap} writable={writable} preview={preview} />
       : result?.kind === 'unavailable' && preview && /\.svg$/i.test(path)
         ? <FileImage path={path} version={refresh} />
+        : viewing ? <FileViewer key={`${viewer.plugin}/${viewer.viewer}`} scope={scope} file={tab.file} viewer={viewer} refresh={refresh} />
+        : unsupported ? <FileUnavailable file={tab.file} reason={REASON[result.reason]} offer={viewable} />
         : <p className="inspector-empty muted" role="status">{result?.kind === 'unavailable' ? REASON[result.reason] : t('FileEditor.readingFile')}</p>}
   </div>
 }
@@ -98,6 +115,7 @@ function TreeResizer({ width, onWidth }: { width: number; onWidth(width: number)
 // The files panel's body: the folders' files on the left, the open ones on the right. Without
 // core's file-editor it is the earlier preview: read-only, with no tree.
 export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; updatedAt: number; editor: boolean }) {
+  const host = useHostKey()
   const conversationId = useFileQuoteTarget(scope)
   const saveKey = useShortcutLabel('save-file')
   const findKey = useShortcutLabel('find-content')
@@ -116,29 +134,33 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
   const markdown = active && isMarkdownPath(active.file.path)
   const svg = active && /\.svg$/i.test(active.file.path)
   const image = active && isImagePath(active.file.path)
-  const text = active && (!image || svg)
+  const viewers = useFileViewers(active && !svg ? active.file.path : null)
+  const viewer = chosenFileViewer(viewers, active?.viewer)
+  const [viewing, setViewing] = useState(false)
+  const [pickingViewer, setPickingViewer] = useState(false)
+  const text = active && (!image || svg) && !viewing
   const preview = Boolean((markdown || svg) && active.preview)
   const browsable = editor && roots.length > 0
   const tree = browsable && state.tree
   const expanded = expandedFolders(state, roots)
 
   useEffect(() => {
-    if (editor && active) updateFileTabs(key, (state) => revealedFile(state, roots, active.file.path))
-  }, [editor, key, active?.file.path, active?.reveal, roots.join('\0')])
+    if (editor && active) updateFileTabs(host, key, (state) => revealedFile(state, roots, active.file.path))
+  }, [editor, key, active?.file.path, active?.reveal, roots.join('\0'), host])
 
   const close = async (tab: FileTab) => {
     if (tab.dirty && !await askConfirm({ message: t('FileEditor.hasUnsavedChangesCloseAndDiscardThem', { value1: tab.file.path.split(/[\\/]/).at(-1) }), confirm: t('ConfirmDialog.discardAndClose'), danger: true })) return
-    updateFileTabs(key, (state) => closedFile(state, tab.file.path))
-    dropFileDraft(key, tab.file.path)
+    updateFileTabs(host, key, (state) => closedFile(state, tab.file.path))
+    dropFileDraft(host, key, tab.file.path)
   }
-  const open = (file: ResolvedFile) => updateFileTabs(key, (state) => openedFile(state, file, null))
-  const showFolder = (folder: string) => updateFileTabs(key, (state) => revealedFolder({ ...state, tree: true }, roots, folder))
+  const open = (file: ResolvedFile) => updateFileTabs(host, key, (state) => openedFile(state, file, null))
+  const showFolder = (folder: string) => updateFileTabs(host, key, (state) => revealedFolder({ ...state, tree: true }, roots, folder))
   // With a tree to browse, the bar stays even with the tree folded away, so it can be opened again.
   if (!active && !browsable) return <p className="inspector-empty muted">{t('FileEditor.clickAFileInTheChatToPreview')}</p>
 
   const writable = editor && active?.file.root != null && Boolean(text)
   const name = (tab: FileTab) => tab.file.path.split(/[\\/]/).at(-1) ?? tab.file.path
-  const setPreview = (preview: boolean) => updateFileTabs(key, (state) => ({ ...state, tabs: state.tabs.map((tab) => tab.file.path === active?.file.path ? { ...tab, preview } : tab) }))
+  const setPreview = (preview: boolean) => updateFileTabs(host, key, (state) => ({ ...state, tabs: state.tabs.map((tab) => tab.file.path === active?.file.path ? { ...tab, preview } : tab) }))
   return <div className="file-editor" onKeyDown={(event) => {
     if (isShortcut('save-file', event.nativeEvent)) { event.preventDefault(); if (!event.repeat) source.current?.save() }
     else if (preview && isShortcut('find-content', event.nativeEvent)) {
@@ -146,11 +168,11 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
     }
   }}>
     <div className="file-editor-bar">
-      {browsable && <button type="button" className="tool-button" aria-label={state.tree ? t('FileEditor.collapseFileTree') : t('FileEditor.openFileTree')} aria-pressed={state.tree} title={state.tree ? t('FileEditor.collapseFileTree') : t('FileEditor.openFileTree')} onClick={() => updateFileTabs(key, (state) => ({ ...state, tree: !state.tree }))}><SidebarIcon /></button>}
+      {browsable && <button type="button" className="tool-button" aria-label={state.tree ? t('FileEditor.collapseFileTree') : t('FileEditor.openFileTree')} aria-pressed={state.tree} title={state.tree ? t('FileEditor.collapseFileTree') : t('FileEditor.openFileTree')} onClick={() => updateFileTabs(host, key, (state) => ({ ...state, tree: !state.tree }))}><SidebarIcon /></button>}
       <div className="file-editor-tabs" role="tablist" aria-label={t('FileEditor.openFiles')}>
         {state.tabs.map((tab) => <div className="file-editor-tab" key={tab.file.path} data-active={tab.file.path === state.active || undefined} data-dirty={tab.dirty || undefined}>
           <FileMenu scope={scope} file={tab.file} inPanel>
-            <button type="button" role="tab" aria-selected={tab.file.path === state.active} title={tab.dirty ? t('FileEditor.unsaved', { value1: tab.file.path }) : tab.file.path} onClick={() => updateFileTabs(key, (state) => ({ ...state, active: tab.file.path }))}>
+            <button type="button" role="tab" aria-selected={tab.file.path === state.active} title={tab.dirty ? t('FileEditor.unsaved', { value1: tab.file.path }) : tab.file.path} onClick={() => updateFileTabs(host, key, (state) => ({ ...state, active: tab.file.path }))}>
               {name(tab)}
               {state.tabs.some((other) => other.file.path !== tab.file.path && name(other) === name(tab)) && <span className="muted"> · {tab.file.relative ?? tab.file.path}</span>}
             </button>
@@ -169,7 +191,11 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
       }}><MoreIcon /></button>
       {menu && <ContextMenu at={menu} align="end" trigger={more.current} label={t('FileEditor.fileActions')} onClose={() => setMenu(null)}>
         {writable && active?.dirty && <MenuItem label={t('FileEditor.save')} icon={<CheckIcon />} hint={saveKey} onSelect={() => { setMenu(null); source.current?.save() }} />}
-        {text && <MenuItem label={state.wrap ? t('FileEditor.disableWordWrap') : t('FileEditor.wordWrap')} icon={<span aria-hidden>↩</span>} onSelect={() => { setMenu(null); updateFileTabs(key, (state) => ({ ...state, wrap: !state.wrap })) }} />}
+        {text && <MenuItem label={state.wrap ? t('FileEditor.disableWordWrap') : t('FileEditor.wordWrap')} icon={<span aria-hidden>↩</span>} onSelect={() => { setMenu(null); updateFileTabs(host, key, (state) => ({ ...state, wrap: !state.wrap })) }} />}
+        {active && viewing && viewer && viewers.length > 1 && <MenuSubmenu label={t('FileEditor.openWith')} icon={<FileChangesIcon />} value={viewer.label} open={pickingViewer} onOpen={() => setPickingViewer(true)} onClose={() => setPickingViewer(false)}>
+          {viewers.map((each) => <MenuRadioItem key={`${each.plugin}/${each.viewer}`} label={each.label} checked={each === viewer}
+            onSelect={() => { setMenu(null); updateFileTabs(host, key, (state) => pickedViewer(state, active.file.path, each)) }} />)}
+        </MenuSubmenu>}
         <MenuItem label={t('BrowserPanel.reload')} icon={<RefreshIcon />} onSelect={() => { setMenu(null); setRefreshCount((count) => count + 1) }} />
         {active && <><div className="menu-separator" role="separator" /><FileMenuItems scope={scope} file={active.file} inPanel onClose={() => setMenu(null)} /></>}
       </ContextMenu>}
@@ -178,7 +204,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
       {tree && <>
         <div className="file-editor-tree" style={{ width: treeWidth }}>
           <FileTree scope={scope} roots={roots} expanded={expanded} active={active?.file.path ?? null} reveal={active?.reveal ?? 0} refresh={refresh}
-            onToggle={(folder) => updateFileTabs(key, (state) => toggledFolder(state, roots, folder))} onOpen={open} />
+            onToggle={(folder) => updateFileTabs(host, key, (state) => toggledFolder(state, roots, folder))} onOpen={open} />
         </div>
         <TreeResizer width={treeWidth} onWidth={(width) => setPreference('fileTreeWidth', width)} />
       </>}
@@ -186,14 +212,14 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
         {active ? <>
           <div className="file-editor-location">
             <Breadcrumb file={active.file} onFolder={showFolder} />
-            {markdown && preview && <MarkdownThemePicker compact />}
-            {(markdown || svg) && <div className="file-editor-mode">
+            {markdown && preview && !viewing && <MarkdownThemePicker compact />}
+            {(markdown || svg) && !viewing && <div className="file-editor-mode">
               <span id={modeLabel} className="visually-hidden">{tr('FileEditor.viewMode', { value1: svg ? 'SVG' : 'Markdown' })}</span>
               <Segmented labelId={modeLabel} value={preview ? 'preview' : 'edit'} options={[{ value: 'edit', label: writable ? t('chatTools.edit') : t('FileEditor.source') }, { value: 'preview', label: t('chatTools.preview') }]} onChange={(mode) => setPreview(mode === 'preview')} />
             </div>}
           </div>
           {image && !svg ? <FileImage key={active.file.path} path={active.file.path} version={refresh} />
-            : <FileContent key={active.file.path} scope={scope} tab={active} wrap={state.wrap} writable={writable} source={source} refresh={refresh} preview={preview} />}
+            : <FileContent key={active.file.path} scope={scope} tab={active} wrap={state.wrap} writable={writable} source={source} refresh={refresh} preview={preview} viewer={viewer} onViewing={setViewing} />}
         </> : <p className="inspector-empty muted">{tree ? t('FileEditor.selectAFileOnTheLeft') : t('FileEditor.openTheFileTreeToSelectAFile')}</p>}
       </div>
     </div>

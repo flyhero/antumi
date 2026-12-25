@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
-import type { PluginInfo, PluginMarket, PluginMarketEntry, RecommendedPlugin } from '@antumi/protocol'
-import { perform, receivePlugins, receivePluginsState, setChatSettings, useCore } from '../core-store'
+import type { PluginInfo, PluginMarket, PluginMarketEntry, RecommendedPlugin, RpcConnection } from '@antumi/protocol'
+import { receivePlugins, receivePluginsState, setChatSettings, useCore, useHostKey, usePerform } from '../core-store'
 import { pickPlugin } from '../desktop-bridge'
 import { t } from '../i18n'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
@@ -20,6 +20,8 @@ type StatusAt = 'top' | 'market' | { pluginId: string }
 type Browsing = 'market' | 'recommended' | 'install' | null
 
 export function PluginSettings() {
+  const host = useHostKey()
+  const perform = usePerform()
   const checking = useMaintenanceUpdates((s) => s.checking)
   const checkError = useMaintenanceUpdates((s) => s.error)
   const ids = useId()
@@ -56,8 +58,8 @@ export function PluginSettings() {
       if (active && result) setRecommended(result)
     })
     return () => { active = false }
-  }, [rpc])
-  useEffect(() => { if (updateCheckOn) void checkMaintenanceUpdates() }, [rpc, updateCheckOn])
+  }, [rpc, perform])
+  useEffect(() => { if (updateCheckOn) void checkMaintenanceUpdates(host) }, [rpc, updateCheckOn, host])
 
   const loadMarket = async (refresh: boolean) => {
     setMarketLoading(true)
@@ -67,17 +69,17 @@ export function PluginSettings() {
     } finally { setMarketLoading(false) }
   }
 
-  const run = async (action: Parameters<typeof perform>[0], message: string, at: StatusAt = 'top', done?: () => void) => {
+  const run = async <T,>(action: (rpc: RpcConnection) => Promise<T>, message: string | ((result: T) => string), at: StatusAt = 'top', done?: () => void) => {
     if (busy) return
     setPending(at)
     setStatus(null)
     try {
       const result = await perform(action)
       if (result !== null) {
-        setStatus({ text: message, at })
+        setStatus({ text: typeof message === 'string' ? message : message(result), at })
         done?.()
         const updated = await perform((connection) => connection.call('plugins.list', {}))
-        if (updated) receivePlugins(updated)
+        if (updated) receivePlugins(host, updated)
       }
     } finally { setPending(null) }
   }
@@ -92,29 +94,24 @@ export function PluginSettings() {
 
   return (
     <div className="plugin-settings">
-      <p className="settings-note">{t('PluginSettings.notAgentPlugins')}</p>
       <SettingsGroup>
         {hasListing && <SettingsRow
           label={marketOn ? t('PluginMarket.title') : t('PluginSettings.recommended')}
           description={marketOn ? t('PluginMarket.browseDescription') : t('PluginMarket.browseRecommendedDescription')}
           control={() => <button type="button" className="button" aria-haspopup="dialog" onClick={() => setBrowsing(marketOn ? 'market' : 'recommended')}>{t('PluginMarket.browse')}</button>} />}
-        {updateCheckOn && <SettingsRow
-          label={t('PluginSettings.installedPlugins')}
-          description={plugins === null ? t('PluginSettings.loadingPlugins') : updates > 0 ? t('PluginSettings.installedSummaryUpdates', { count: plugins.length, updates }) : t('PluginSettings.installedSummary', { count: plugins.length })}
-          control={() => <button type="button" className="button" disabled={checking || busy} onClick={() => { void checkMaintenanceUpdates(true); if (marketOn) void loadMarket(true) }}>{checking ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button>} />}
         <SettingsRow
           label={t('PluginSettings.installFromElsewhere')}
           description={t('PluginSettings.installOtherDescription')}
           control={() => <button type="button" className="button" aria-haspopup="dialog" disabled={busy} onClick={() => setBrowsing('install')}>{t('PluginSettings.installButton')}</button>} />
         {allOffSupported && <SettingsRow label={t('PluginSettings.allOff')} description={t('PluginSettings.allOffDescription')} control={(labelId) => <Toggle labelId={labelId} checked={allOff} disabled={busy} onChange={(off) => {
-          void run((connection) => connection.call('plugins.setAllOff', { off }).then((state) => { receivePluginsState(state); return state }), off ? t('PluginSettings.allTurnedOff') : t('PluginSettings.allTurnedOn'))
+          void run((connection) => connection.call('plugins.setAllOff', { off }).then((state) => { receivePluginsState(host, state); return state }), off ? t('PluginSettings.allTurnedOff') : t('PluginSettings.allTurnedOn'))
         }} />} />}
-        {devSupported && <SettingsRow label={t('PluginDev.switch')} description={t('PluginDev.switchDescription')} control={(labelId) => <Toggle labelId={labelId} checked={devMode} disabled={busy} onChange={(on) => { void setChatSettings({ pluginDeveloperMode: on }) }} />} />}
+        {devSupported && <SettingsRow label={t('PluginDev.switch')} description={t('PluginDev.switchDescription')} control={(labelId) => <Toggle labelId={labelId} checked={devMode} disabled={busy} onChange={(on) => { void setChatSettings(host, { pluginDeveloperMode: on }) }} />} />}
         {devMode && <SettingsRow
           label={t('PluginDev.load')}
           description={t('PluginDev.loadDescription')}
           control={() => <button type="button" className="button" disabled={busy} onClick={() => {
-            void pickPlugin('directory').then((path) => { if (path) void run((connection) => installDevAfterReview(connection, path), t('PluginDev.loaded')) })
+            void pickPlugin(host, 'directory').then((path) => { if (path) void run((connection) => installDevAfterReview(connection, path), t('PluginDev.loaded')) })
           }}>{t('PluginDev.loadButton')}</button>} />}
       </SettingsGroup>
       {checkError && <p className="update-error" role="status">{t('Updates.checkFailed')} · {checkError}</p>}
@@ -123,7 +120,9 @@ export function PluginSettings() {
       <section className="settings-subsection plugin-installed" aria-labelledby={`${ids}-installed`}>
         <div className="plugin-installed-head">
           <h3 id={`${ids}-installed`} className="settings-subsection-title">{t('PluginSettings.installedPlugins')}</h3>
+          {plugins !== null && plugins.length > 0 && <span className="plugin-installed-summary muted">{updates > 0 ? t('PluginSettings.installedSummaryUpdates', { count: plugins.length, updates }) : t('PluginSettings.installedSummary', { count: plugins.length })}</span>}
           {plugins !== null && showInstalledSearch(plugins.length) && <input className="input" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('PluginSettings.searchInstalled')} aria-label={t('PluginSettings.searchInstalled')} />}
+          {updateCheckOn && <button type="button" className="button" disabled={checking || busy} onClick={() => { void checkMaintenanceUpdates(host, true); if (marketOn) void loadMarket(true) }}>{checking ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button>}
         </div>
         <div className="settings-card">
           {plugins === null ? <p className="muted">{t('PluginSettings.loadingPlugins')}</p> : plugins.length === 0 ? <p className="muted">{t('PluginSettings.noPluginsInstalledYet')}</p> : rows.map((plugin: PluginInfo) => (
@@ -134,6 +133,7 @@ export function PluginSettings() {
           {plugins !== null && plugins.length > 0 && rows.length === 0 && <div className="settings-filter-empty"><p>{t('PluginSettings.noMatchingPlugins')}</p><button type="button" className="button ghost" onClick={() => setFilter('')}>{t('SidebarSearch.clear')}</button></div>}
         </div>
       </section>
+      <p className="settings-note plugin-agent-note">{t('PluginSettings.notAgentPlugins')}</p>
       <IntegrationHelp kind="source" />
 
       {browsing === 'market' && <PluginMarketDialog market={market} loading={marketLoading} installedIds={installedIds} ready={plugins !== null} busy={busy} installing={pending === 'market'} status={statusAt('market')}

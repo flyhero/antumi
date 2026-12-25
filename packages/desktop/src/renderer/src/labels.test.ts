@@ -7,10 +7,44 @@ it('preserves skill validation and conflict details from core', () => {
   expect(reasonText('skills-none-found', 'skills/tdd：缺少 description')).toContain('缺少 description')
 })
 
+it('localizes learned skill refusals instead of showing core\'s Chinese text', () => {
+  const reasons = [
+    'skills-no-frontmatter',
+    'skills-invalid-frontmatter',
+    'skills-invalid-name',
+    'skills-invalid-description',
+    'skills-empty-body',
+    'skills-unsafe-command',
+    'skills-unclosed-code',
+    'skills-secret',
+    'skills-learned-managed',
+    'skills-not-learned',
+    'skills-summarize-unavailable',
+    'skills-corrupt'
+  ]
+  try {
+    setLocale('zh-CN')
+    for (const reason of reasons) expect(reasonText(reason, 'fallback'), reason).not.toBe('fallback')
+    setLocale('en')
+    for (const reason of reasons) {
+      const text = reasonText(reason, '内容里有像密钥或令牌的文字，不能保存为技能。去掉后再保存')
+      expect(text, reason).not.toBe('内容里有像密钥或令牌的文字，不能保存为技能。去掉后再保存')
+      expect(text, reason).not.toMatch(/[一-龥]/u)
+    }
+  } finally {
+    setLocale('zh-CN')
+  }
+})
+
 it('keeps the source plugin explanation when settings are refused', () => {
   expect(reasonText('source-invalid-settings', '空间地址应以 https:// 开头')).toContain('空间地址应以 https:// 开头')
   expect(reasonText('source-bad-query', 'JQL 有误')).toContain('JQL 有误')
   expect(reasonText('source-auth-failed', 'token secret detail')).not.toContain('secret')
+})
+
+it('says in the interface\'s language why another computer\'s tab opened no file', () => {
+  const forAgent = 'a tab of another computer opens only web pages (http, https), not files or pages of this computer'
+  expect(reasonText('browser-web-pages-only', forAgent)).toBe('其他电脑的标签页只能打开网页（http、https），不能打开这台电脑上的文件')
 })
 
 it('says a refused memory entry in the user\'s words, with core\'s limits', () => {

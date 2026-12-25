@@ -3,7 +3,7 @@ import path from 'node:path'
 import { PROVIDER_KEY_ENV } from '../../provider-launch'
 import type { AgentStage } from '../agent-adapter'
 import { clearMcpReadyFile } from '../mcp-ready-file'
-import { READ_ONLY_COMMAND_SOURCE } from '../read-only-command'
+import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 import { PI_FENCED_MODES, PI_MODE_COMMAND, PI_MODES, type PiMode } from './pi-modes'
 import type { PiProviderModel } from './pi-models'
 
@@ -64,9 +64,11 @@ function refusal(name, input) {
   }
   if (!FENCED.has(mode)) return null
   if (READ_TOOLS.has(name) || (config.readTools || []).includes(name)) return null
-  if (name === 'bash' && readOnlyCommand(input.command)) return null
+  // The command's input is /dev/null: the agent gives it none.
+  const part = name === 'bash' ? readOnlyRefusal(input.command, { roots: [process.cwd(), ...(config.workDirs || [])], nullInput: true }) : null
+  if (name === 'bash' && part === null) return null
   const where = mode === 'plan' ? '规划模式' : '只读模式'
-  const what = name === 'bash' ? '这条命令（只允许不带管道、重定向的只读命令）' : name
+  const what = name === 'bash' ? '这条命令（只允许白名单里的只读命令' + (part ? '，没通过的是「' + part + '」' : '') + '）' : name
   return where + '下不能运行' + what + '：只读代码、搜索文件，不要修改任何东西（Antumi）'
 }
 

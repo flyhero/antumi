@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentStage } from '../agent-adapter'
 import { clearMcpReadyFile } from '../mcp-ready-file'
-import { READ_ONLY_COMMAND_SOURCE } from '../read-only-command'
+import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 import { OMP_FENCED_MODES, OMP_MODE_COMMAND, OMP_MODES, type OmpMode } from './omp-modes'
 
 // What the extension is told, through ANTUMI_OMP in omp's environment: one process's mode and
@@ -82,11 +82,13 @@ function refusal(name, input) {
     return outside ? { reason: outside + ' 在项目外，自动模式下不能修改（Antumi）' } : null
   }
   if (READ_TOOLS.has(name) || (config.readTools || []).includes(name)) return null
-  if (name === 'bash' && readOnlyCommand(input.command)) return null
+  // The command's input is /dev/null, but in a terminal of its own.
+  const part = name === 'bash' ? readOnlyRefusal(input.command, { roots: [process.cwd(), ...(config.workDirs || [])], nullInput: !input.pty }) : null
+  if (name === 'bash' && part === null) return null
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }
   const where = mode === 'plan' ? '规划模式' : '只读模式'
-  const what = name === 'bash' ? '这条命令（只允许不带管道、重定向的只读命令）' : name
+  const what = name === 'bash' ? '这条命令（只允许白名单里的只读命令' + (part ? '，没通过的是「' + part + '」' : '') + '）' : name
   return { reason: where + '下不能运行' + what + '：只读代码、搜索文件，不要修改任何东西（Antumi）' }
 }
 

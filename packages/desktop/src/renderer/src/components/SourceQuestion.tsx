@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { SOURCE_RUN_AWAITING_REPLY, type AutoInvestigationRun, type SourceRunQuestion, type SourceUpdateTarget } from '@antumi/protocol'
-import { selectConversation, selectTask, showSourceUpdates } from '../core-store'
+import { selectConversation, selectTask } from '../core-store'
+import { showSourceUpdates } from '../window-store'
 import { t } from '../i18n'
 
 // Where a reply nobody can be told the author of is sent on: the issue's comment updates.

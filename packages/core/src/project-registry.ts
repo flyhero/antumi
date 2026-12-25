@@ -1,21 +1,27 @@
 import { realpath } from 'node:fs/promises'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { ProjectChoice } from '@antumi/protocol'
-import { describeProjects } from './project-choices'
+import { describeProjects, type KnownChoice } from './project-choices'
+import { ProjectKeys } from './project-keys'
 import { normalizeRepoPath } from './workspace'
 
 const RECENT_LIMIT = 50
+
+const StoredChoice = ProjectChoice.extend({ keyReadAt: z.number().optional() })
 
 // The projects tasks and conversations have used, most recent first, offered again when
 // picking one. Rows live in known_repos, which TaskStore's migrations create and seed.
 // A worktree is never one of them: it belongs to its repository, which is offered in its place.
 export class ProjectRegistry {
   private readonly db: DatabaseSync
+  private refreshing = false
 
   constructor(
     file: string,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly keys = new ProjectKeys(now)
   ) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL')
@@ -34,15 +40,38 @@ export class ProjectRegistry {
 
   // Cached identities only: opening a picker never needs to inspect a checkout.
   suggestions(): { paths: string[]; choices: ProjectChoice[] } {
-    const paths = this.recent()
-    const choices = this.db.prepare(`SELECT c.data FROM known_repos r
-      JOIN project_choices c ON c.path = r.path
-      WHERE r.path IN (SELECT path FROM known_repos ORDER BY used_at DESC LIMIT ?)
-      ORDER BY r.used_at DESC`).all(RECENT_LIMIT).map((row) => ProjectChoice.parse(JSON.parse(String(row.data))))
-    return { paths, choices }
+    return { paths: this.recent(), choices: this.recentChoices().map((choice) => ProjectChoice.parse(choice)) }
   }
 
-  rememberChoices(choices: readonly ProjectChoice[]): void {
+  private recentChoices(): KnownChoice[] {
+    return this.db.prepare(`SELECT c.data FROM known_repos r
+      JOIN project_choices c ON c.path = r.path
+      WHERE r.path IN (SELECT path FROM known_repos ORDER BY used_at DESC LIMIT ?)
+      ORDER BY r.used_at DESC`).all(RECENT_LIMIT).map((row) => StoredChoice.parse(JSON.parse(String(row.data))))
+  }
+
+  async describe(paths: readonly string[]): Promise<ProjectChoice[]> {
+    const read = this.db.prepare('SELECT data FROM project_choices WHERE path = ?')
+    const previous = paths.flatMap((projectPath) => {
+      const row = path.isAbsolute(projectPath) ? read.get(normalizeRepoPath(projectPath)) : undefined
+      return row ? [{ ...StoredChoice.parse(JSON.parse(String(row.data))), path: projectPath }] : []
+    })
+    const described = await describeProjects(paths, (choice) => this.rememberChoices([choice]), previous, this.keys)
+    return described.map((choice) => ProjectChoice.parse(choice))
+  }
+
+  // Clients describe only the suggestions they have no project for, so the keys of the others are
+  // brought up to date here, for the next ask: suggestions wait for nothing.
+  async refreshKeys(): Promise<void> {
+    if (this.refreshing) return
+    const stale = this.recentChoices().filter((choice) => !choice.worktree && !this.keys.current(choice)).map((choice) => choice.path)
+    if (stale.length === 0) return
+    this.refreshing = true
+    try { await this.describe(stale) }
+    finally { this.refreshing = false }
+  }
+
+  rememberChoices(choices: readonly KnownChoice[]): void {
     const write = this.db.prepare('INSERT INTO project_choices (path, data) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET data = excluded.data')
     for (const choice of choices) write.run(normalizeRepoPath(choice.path), JSON.stringify(choice))
   }
@@ -79,13 +108,14 @@ export class ProjectRegistry {
 
   // Gives each worktree's place to the repository it belongs to, at the time the worktree was last
   // used. A path already known as a project of its own is not inspected again; one that cannot be
-  // inspected and was never known as a worktree is left alone.
+  // inspected and was never known as a worktree is left alone. Core runs this as it starts, so it
+  // reads no keys: those wait until a client asks.
   async settle(paths: readonly string[] = this.recent()): Promise<void> {
-    const cached = this.suggestions().choices
+    const cached = this.recentChoices()
     const settled = new Set(cached.filter((choice) => !choice.worktree).map((choice) => choice.path))
     const unknown = paths.filter((projectPath) => !settled.has(projectPath))
     if (unknown.length === 0) return
-    const inspected: ProjectChoice[] = []
+    const inspected: KnownChoice[] = []
     const described = await describeProjects(unknown, (choice) => inspected.push(choice), cached)
     this.rememberChoices(inspected)
     const copies = described.filter((choice) => choice.worktree)

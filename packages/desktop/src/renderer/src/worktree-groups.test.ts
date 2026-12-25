@@ -31,7 +31,7 @@ describe('worktree groups', () => {
 
   it('sums what is known, counting a deleted task\'s clean worktree as one to clean', () => {
     expect(worktreeSummary(rows)).toEqual({ count: 6, bytes: 3072, counting: true, cleanable: 3 })
-    expect([900, 5 * 1024 ** 2, 3.24 * 1024 ** 3].map(formatBytes)).toEqual(['1 KB', '5 MB', '3.2 GB'])
+    expect([-1, 0, 900, 5 * 1024 ** 2, 3.24 * 1024 ** 3].map(formatBytes)).toEqual(['0 KB', '0 KB', '1 KB', '5 MB', '3.2 GB'])
   })
 
   it('puts the actual cleanup blocker before other warnings', () => {

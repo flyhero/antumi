@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { showError } from '../core-store'
+import { showError } from '../window-store'
 import { t } from '../i18n'
 import { startReportText } from '../start-report'
 

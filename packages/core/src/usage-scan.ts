@@ -73,7 +73,7 @@ export async function scanJsonl(file: string, agent: 'claude' | 'codex', previou
 const OpenMessage = z.looseObject({ role: z.string().optional(), modelID: z.string().optional(), providerID: z.string().optional(),
   modelId: z.string().optional(), providerId: z.string().optional(),
   model: z.unknown().optional(), cost: z.number().nonnegative().optional(),
-  tokens: z.object({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative(),
+  tokens: z.object({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative(), reasoning: z.number().int().nonnegative().optional(),
     cache: z.object({ read: z.number().int().nonnegative().optional(), write: z.number().int().nonnegative().optional() }).optional() }).optional()
 })
 const OpenRow = z.object({ id: z.string(), session: z.string(), at: z.number(), data: z.string(), cwd: z.string().nullable(), model: z.string().nullable() })
@@ -87,7 +87,7 @@ export function scanOpenCode(file: string): ScanFile {
     const columns = (table: string) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => String(row.name)))
     const columnSets = new Map(sessions.map((table) => [table, columns(table)]))
     const relation = sessions.map((table, index) => {
-      const values = ['directory', 'model', 'time_created', 'time_updated', 'cost', 'tokens_input', 'tokens_output', 'tokens_cache_read', 'tokens_cache_write']
+      const values = ['directory', 'model', 'time_created', 'time_updated', 'cost', 'tokens_input', 'tokens_output', 'tokens_reasoning', 'tokens_cache_read', 'tokens_cache_write']
         .map((name) => {
           const refs = sessions.slice(index).filter((other) => columnSets.get(other)?.has(name)).map((other) => other === table ? `s.${name}` : `(SELECT o.${name} FROM ${other} o WHERE o.id=s.id)`)
           const numeric = name === 'cost' || name.startsWith('tokens_')
@@ -123,7 +123,8 @@ export function scanOpenCode(file: string): ScanFile {
         const model = data.modelID ?? data.modelId ?? named?.modelID ?? named?.id ?? null
         const provider = data.providerID ?? data.providerId ?? named?.providerID
         events.push(usageEvent('opencode', row.data.id, row.data.at, { session: row.data.session, cwd: row.data.cwd, model: model ? `${provider ? `${provider}/` : ''}${model}` : null, turn: null }, {
-          input: tokens.input + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0), output: tokens.output,
+          // OpenCode keeps what the model thought apart from what it answered, both billed as output.
+          input: tokens.input + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0), output: tokens.output + (tokens.reasoning ?? 0),
           cacheRead: tokens.cache?.read ?? null, cacheWrite: tokens.cache?.write ?? null, cacheWrite1h: null, costUsd: data.cost ?? null
         }))
       }
@@ -131,7 +132,7 @@ export function scanOpenCode(file: string): ScanFile {
     // Session-only stores cannot truthfully split a session's history by day or model.
     for (const raw of db.prepare(`SELECT * FROM (${relation})`).iterate()) {
       if (covered.has(String(raw.id))) continue
-      const input = Number(raw.tokens_input ?? 0), output = Number(raw.tokens_output ?? 0)
+      const input = Number(raw.tokens_input ?? 0), output = Number(raw.tokens_output ?? 0) + Number(raw.tokens_reasoning ?? 0)
       if (input + output <= 0) continue
       const at = Number(raw.time_updated ?? raw.time_created)
       if (!Number.isFinite(at) || at <= 0) continue

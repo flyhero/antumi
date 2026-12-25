@@ -1,9 +1,13 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, type Peer, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { coreOf, hostKeys, registerHost, removeHost } from '../hosts'
+import { HostScope } from '../host-scope'
+import type { HostKey } from '../../../shared/backend-location'
+const TEST: HostKey = 'local'
+const scoped = (el: React.ReactElement) => createElement(HostScope, { host: TEST }, el)
 import { setLocale } from '../i18n'
 import { pendingPeerRequests } from '../peer-requests'
 import { PeerRequestToast } from './PeerRequestToast'
@@ -44,8 +48,12 @@ const record = (overrides: Partial<Peer> = {}): Peer => ({
 })
 
 beforeEach(() => {
-  useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: connection(), peers: [] }, true)
+  registerHost(TEST)
+  coreOf(TEST).setState({ ...coreOf(TEST).getInitialState(), connection: 'connected', rpc: connection(), peers: [] }, true)
   setLocale('zh-CN')
+})
+afterEach(() => {
+  for (const host of hostKeys()) removeHost(host)
 })
 
 describe('pendingPeerRequests', () => {
@@ -65,12 +73,12 @@ describe('pendingPeerRequests', () => {
 
 describe('PeerRequestToast', () => {
   it('shows nothing while no request waits', () => {
-    expect(renderToStaticMarkup(createElement(PeerRequestToast))).toBe('')
+    expect(renderToStaticMarkup(scoped(createElement(PeerRequestToast)))).toBe('')
   })
 
   it('offers to answer a waiting request in place, or open the nodes settings', () => {
-    useCore.setState({ peers: [record({ name: '工作室' })] })
-    const html = renderToStaticMarkup(createElement(PeerRequestToast))
+    coreOf(TEST).setState({ peers: [record({ name: '工作室' })] })
+    const html = renderToStaticMarkup(scoped(createElement(PeerRequestToast)))
     expect(html).toContain('「工作室」想与这台电脑配对')
     expect(html).toContain('接受')
     expect(html).toContain('拒绝')
@@ -78,15 +86,15 @@ describe('PeerRequestToast', () => {
   })
 
   it('keeps each unanswered request to its own card', () => {
-    useCore.setState({ peers: [record(), record({ id: '22222222-2222-4222-8222-222222222222', name: '台式机' })] })
-    const html = renderToStaticMarkup(createElement(PeerRequestToast))
+    coreOf(TEST).setState({ peers: [record(), record({ id: '22222222-2222-4222-8222-222222222222', name: '台式机' })] })
+    const html = renderToStaticMarkup(scoped(createElement(PeerRequestToast)))
     expect(html).toContain('「笔记本」想与这台电脑配对')
     expect(html).toContain('「台式机」想与这台电脑配对')
   })
 
   it('does not show on a core without cross-host nodes', () => {
-    useCore.setState({ rpc: { ...connection(), features: [] } })
-    useCore.setState({ peers: [record()] })
-    expect(renderToStaticMarkup(createElement(PeerRequestToast))).toBe('')
+    coreOf(TEST).setState({ rpc: { ...connection(), features: [] } })
+    coreOf(TEST).setState({ peers: [record()] })
+    expect(renderToStaticMarkup(scoped(createElement(PeerRequestToast)))).toBe('')
   })
 })

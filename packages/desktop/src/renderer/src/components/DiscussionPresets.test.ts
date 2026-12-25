@@ -1,9 +1,8 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { DiscussionPreset, createRpcClient, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
-import { useCore } from '../core-store'
+import { useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { AgentsPageHeader } from './AgentsPageHeader'
@@ -13,6 +12,7 @@ import {
   resolveMemberModelState
 } from './DiscussionMemberModelPicker'
 import { PresetEditor, presetEditorHeaderBack } from './DiscussionPresets'
+import { testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -62,11 +62,12 @@ const sampleProvider: ModelProvider = {
 
 beforeEach(() => {
   send.mockClear()
-  useCore.setState({
-    ...useCore.getInitialState(),
+  testCore.setState({
+    ...testCore.getInitialState(),
     connection: 'connected',
     rpc: connection(['discussion-formats', 'discussion-requirements', 'discussion-model-providers', 'discussion-presets'])
   }, true)
+  useWindow.setState(useWindow.getInitialState(), true)
   usePreferences.setState(DEFAULT_PREFERENCES, true)
   setLocale('zh-CN')
 })
@@ -270,7 +271,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
       createdAt: 1,
       updatedAt: 2
     })
-    useCore.setState({ discussionPresets: [stored] })
+    testCore.setState({ discussionPresets: [stored] })
 
     renderToStaticMarkup(createElement(PresetEditor, {
       preset: stored,
@@ -279,7 +280,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
       onSaved: () => {}
     }))
     expect(send).not.toHaveBeenCalled()
-    expect(useCore.getState().discussionPresets[0]?.members[0]?.model).toBe('claude-3-retired')
+    expect(testCore.getState().discussionPresets[0]?.members[0]?.model).toBe('claude-3-retired')
 
     const cleared = applyMemberModelChoice(
       { model: 'claude-3-retired', effort: 'high' },

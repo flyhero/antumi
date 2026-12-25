@@ -128,6 +128,9 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     ...(allowBypass ? ['--allow-dangerously-skip-permissions'] : []),
     ...(wanted ? ['--permission-mode', wanted] : []),
     ...(launch.nativeMemory === 'off' ? NO_AUTO_MEMORY : []),
+    // Leaves out .claude/settings.json, whose hooks run as the session starts, and .mcp.json, and
+    // CLAUDE.md with them (checked on 2.1.293).
+    ...(launch.skipProjectConfig ? ['--setting-sources', 'user'] : []),
     ...(model ? ['--model', model] : []),
     ...(preferred.effort ? ['--effort', preferred.effort] : []),
     ...(resume && providerSessionId ? ['--resume', providerSessionId, ...(forkAt ? ['--resume-session-at', forkAt, '--fork-session'] : [])] : providerSessionId ? ['--session-id', providerSessionId] : []),

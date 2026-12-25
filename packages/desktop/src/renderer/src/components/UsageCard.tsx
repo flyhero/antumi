@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from 'react'
 import { PROJECT_GITHUB_REPOSITORY, PROJECT_GITHUB_URL } from '@antumi/protocol'
+import { useHostKey } from '../host-scope'
 import appIcon from '../assets/antumi-icon-96.png?inline'
 import { activity, dayLabel, heatLevels, monthLabels, streaks, weeks } from '../dashboard-model'
 import { getLanguage, t } from '../i18n'
@@ -124,10 +125,11 @@ function Agents({ usage, money }: { usage: Usage; money: boolean }) {
 
 // Numbered by rank unless their names are asked for: a project's name may be a client's or a secret.
 function Projects({ usage, money, names }: { usage: Usage; money: boolean; names: boolean }) {
+  const host = useHostKey()
   const total = usageTokens(usage.totals)
   const projects = spentProjects(usage)
   const rank = new Map(projects.map((row, index) => [row.project, index + 1]))
-  const label = projectLabels(usage.projects ?? [])
+  const label = projectLabels(host, usage.projects ?? [])
   const rows = (usage.projects ?? []).filter((row) => usageTokens(row) > 0).map((row): Row => ({
     key: row.project ?? 'none', label: row.project === null || names ? label(row.project) : t('UsageShare.projectNumber', { number: rank.get(row.project) ?? 0 }),
     tokens: usageTokens(row), costUsd: row.costUsd, partCost: partlyPriced(row), graph: 1

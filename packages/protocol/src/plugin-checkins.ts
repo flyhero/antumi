@@ -19,42 +19,8 @@ export const PluginCheckinDeclaration = z.strictObject({
 export type PluginCheckinDeclaration = z.infer<typeof PluginCheckinDeclaration>
 
 // The first Antumi with check-ins. An older one drops the declaration and installs the rest, so a
-// package with one says in engines.antumi that it needs this or later.
+// package with one says in engines.antumi that it needs this or later (plugin-engines.ts).
 export const PLUGIN_CHECKINS_SINCE = '0.23.4-beta.3'
-export const PLUGIN_CHECKINS_ENGINES = `A plugin with check-ins needs engines.antumi to start with >=${PLUGIN_CHECKINS_SINCE} or later`
-
-const versionParts = (version: string) => {
-  const [, core = '', prerelease] = /^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version) ?? []
-  return { core: core.split('.').map(Number), prerelease: prerelease?.split('.') }
-}
-// Semver's order, for the one comparison above: the SDK that bundles this carries no semver.
-function versionAtLeast(version: string, floor: string): boolean {
-  const a = versionParts(version)
-  const b = versionParts(floor)
-  for (let index = 0; index < 3; index++) {
-    const difference = (a.core[index] ?? 0) - (b.core[index] ?? 0)
-    if (difference !== 0) return difference > 0
-  }
-  if (!a.prerelease || !b.prerelease) return !a.prerelease
-  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index++) {
-    const left = a.prerelease[index]
-    const right = b.prerelease[index]
-    if (left === undefined || right === undefined) return right === undefined
-    if (left === right) continue
-    const numbers = [/^\d+$/.test(left), /^\d+$/.test(right)]
-    if (numbers[0] && numbers[1]) return Number(left) > Number(right)
-    return numbers[0] === numbers[1] ? left > right : !numbers[0]
-  }
-  return true
-}
-// Whether no Antumi before check-ins fits the range. ^ and ~ let in a pre-release of the version they
-// name, so each alternative has to say its lowest version with >=.
-export function checkinEnginesReady(range: string): boolean {
-  return range.split('||').every((alternative) => alternative.trim().split(/\s+/).some((part) => {
-    const lowest = /^>=(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(part)?.[1]
-    return lowest !== undefined && versionAtLeast(lowest, PLUGIN_CHECKINS_SINCE)
-  }))
-}
 
 export const PluginServiceDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((day) => {
   const at = new Date(`${day}T00:00:00Z`)

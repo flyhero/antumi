@@ -6,6 +6,8 @@ import {
   STALE_TODO_MS, todoKey
 } from './overview-todos'
 
+import { mergeProjects } from './merged-projects'
+
 const now = new Date(2026, 9, 15, 12).getTime()
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const chat = (n: number, patch: object = {}) => Conversation.parse({
@@ -122,6 +124,17 @@ describe('overview to-dos', () => {
 
     const onlyStale = groupTodosByProject(overview.entries.filter((entry) => entry.conversationId === id(3)))
     expect(onlyStale[0]?.stale).toBe(true)
+  })
+
+  it('puts the to-dos of one repository on two computers in one card', () => {
+    const conversations = { [id(1)]: chat(1, { projectPaths: ['/code/app'] }), [id(2)]: chat(2, { projectPaths: ['/srv/app'] }) }
+    const { entries } = overviewTodos({ [id(1)]: [group('a', [['x', 'user']])], [id(2)]: [group('b', [['y', 'user']])] }, conversations, {}, now)
+    const hostOf = (conversationId: string) => conversationId === id(1) ? 'local' as const : 'ssh:dev@box' as const
+    expect(groupTodosByProject(entries, hostOf)).toHaveLength(2)
+    const merged = mergeProjects([{ host: 'ssh:dev@box', value: { '/srv/app': 'k' } }, { host: 'local', value: { '/code/app': 'k' } }])
+    const [only, ...others] = groupTodosByProject(entries, hostOf, merged)
+    expect(others).toEqual([])
+    expect(only).toMatchObject({ host: 'local', projectPath: '/code/app', conversationCount: 2, places: [{ host: 'local' }, { host: 'ssh:dev@box' }] })
   })
 
   it('filters by owner and prunes selection to currently open matching targets', () => {

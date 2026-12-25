@@ -1,12 +1,15 @@
 import { AGENT_KINDS, compareConversations, conversationAsking, conversationOrigin, conversationProject, conversationWaiting, nestByOrigin, taskOrigin, type AgentKind, type Conversation, type ConversationSort as SortBy, type Discussion, type ItemOrigin, type LineageNode, type Task } from '@antumi/protocol'
+import { shallow } from 'zustand/shallow'
 import { getLanguage, getLocale, t } from './i18n'
 import { agentLabel } from './labels'
 import { conversationState, delegationNeedsInput } from './conversation-state'
 import { primaryProjectName, projectName } from './components/ProjectPicker'
+import { hostOf } from './hosts'
 import type { TeamStatus } from './work-activity'
 import type { Preferences } from './preferences'
 
-type GroupBy = Preferences['conversationGroup']
+// By computer, the list groups each host's rows itself (conversation-list-hosts.ts).
+type GroupBy = Exclude<Preferences['conversationGroup'], 'host'>
 
 export type ConversationKinds = Preferences['conversationKinds']
 
@@ -24,6 +27,14 @@ export function conversationItem(conversation: Conversation): ListItem {
 
 export function discussionItem(discussion: Discussion): ListItem {
   return { kind: 'discussion', id: discussion.id, discussion }
+}
+
+// Whether two readings of a row would draw it the same: what a host tells is replaced where it
+// changed, and a team's standing is worked out anew each time.
+export function sameItem(a: ListItem, b: ListItem): boolean {
+  if (a.kind === 'conversation') return b.kind === 'conversation' && a.conversation === b.conversation
+  if (a.kind === 'discussion') return b.kind === 'discussion' && a.discussion === b.discussion
+  return b.kind === 'task' && a.task === b.task && a.conversation === b.conversation && shallow(a.team, b.team)
 }
 
 export function taskItem(task: Task, conversation: Conversation, team?: TeamStatus): ListItem {
@@ -101,8 +112,13 @@ export function groupActivity(items: readonly ListItem[], unseen: Readonly<Recor
   return counts
 }
 
+export function compareItems(sort: SortBy): (a: ListItem, b: ListItem) => number {
+  const locale = getLocale()
+  return (a, b) => compareConversations(fields(a), fields(b), sort, locale)
+}
+
 export function sortItems(items: readonly ListItem[], sort: SortBy): ListItem[] {
-  return [...items].sort((a, b) => compareConversations(fields(a), fields(b), sort, getLocale()))
+  return [...items].sort(compareItems(sort))
 }
 
 function primaryProject(item: ListItem): string | undefined {
@@ -133,7 +149,7 @@ export function groupOf(item: ListItem, by: Exclude<GroupBy, 'none'>): { label: 
   switch (by) {
     case 'project': {
       const project = primaryProject(item)
-      return { label: primaryProjectName(project ? [project] : []), rank: project ? 0 : 1 }
+      return { label: primaryProjectName(hostOf(item.id), project ? [project] : []), rank: project ? 0 : 1 }
     }
     case 'agent':
       return item.kind !== 'discussion'
@@ -225,8 +241,9 @@ export function shownFamilies(families: LineageNode<ListItem>[], selected: strin
 // By title or project name, ignoring case. Message text is searched by core, for conversations.
 export function itemMatches(item: ListItem, query: string): boolean {
   const needle = query.toLowerCase()
+  const host = hostOf(item.id)
   const { title, projectPaths } = fields(item)
   const project = primaryProject(item)
-  return [title, ...projectPaths.map(projectName), ...(project && project !== projectPaths[0] ? [projectName(project)] : [])]
+  return [title, ...projectPaths.map((path) => projectName(host, path)), ...(project && project !== projectPaths[0] ? [projectName(host, project)] : [])]
     .some((text) => text.toLowerCase().includes(needle))
 }

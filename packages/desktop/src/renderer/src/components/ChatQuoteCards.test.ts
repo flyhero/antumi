@@ -1,9 +1,9 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ChatQuote } from '../chat-quotes'
 import { setLocale } from '../i18n'
 import { QuoteCards, releaseNotingQuote } from './ChatQuoteCards'
+import { renderToStaticMarkup } from '../test-host'
 
 beforeEach(() => {
   setLocale('zh-CN')

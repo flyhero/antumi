@@ -1,6 +1,10 @@
-import { RpcError, PluginWidenedRefusal, type PinnedPluginEntry, type PluginApproval, type PluginInfo, type PluginInspection } from '@antumi/protocol'
+import { RpcError, PluginKeptDataRefusal, PluginWidenedRefusal, type PluginKeptDataChoice, type PinnedPluginEntry, type PluginApproval, type PluginInfo, type PluginInspection } from '@antumi/protocol'
 
 const WIDENED = 'plugin-access-widened'
+const KEPT_DATA = 'plugin-kept-data'
+
+// Core's refusal of a package that is no longer the one approved.
+export const packageChanged = (error: unknown): boolean => error instanceof RpcError && error.reason === 'plugin-package-changed'
 
 // A package as plugins.inspect or inspectVersion read it, named as what the user is shown.
 export function inspectionApproval(inspection: PluginInspection): PluginApproval {
@@ -46,5 +50,21 @@ export async function withApproval(
       if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added }
       accepted = true
     }
+  }
+}
+
+// Installs, and when core finds data that a plugin of the same id from elsewhere left, asks what
+// becomes of it and installs with the answer. Null: the user declined, so the data stays as it was.
+export async function withKeptData(
+  install: (keptData?: PluginKeptDataChoice) => Promise<PluginInfo | null>,
+  ask: (refusal: PluginKeptDataRefusal) => Promise<PluginKeptDataChoice | null>
+): Promise<PluginInfo | null> {
+  try {
+    return await install()
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.reason !== KEPT_DATA) throw error
+    const parsed = PluginKeptDataRefusal.safeParse(error.payload)
+    const choice = await ask(parsed.success ? parsed.data : { from: null })
+    return choice ? install(choice) : null
   }
 }

@@ -94,6 +94,7 @@ import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
 import { RoutineService, routineSummary } from './routine-service'
 import { UsageService } from './usage-service'
+import { ListPrices } from './list-prices'
 import { UsageAnalytics } from './usage-analytics'
 import type { ScanRoot } from './usage-scan'
 import { UsageAutomation } from './usage-automation'
@@ -145,6 +146,7 @@ import { useSystemProxy } from './system-proxy'
 import { MobileStore } from './mobile-store'
 import { MobileService } from './mobile-service'
 import { mobileChatUpdates } from './mobile-chat-page'
+import { DeviceService } from './devices/device-service'
 import { WebAccessService } from './web-access-service'
 import { harmonyPushSender, readHarmonyPushAccount } from './harmony-push'
 import { gitTopLevel } from './workspace'
@@ -170,6 +172,7 @@ import { TeamSyncService } from './team-sync-service'
 import { createSyncedTeam, remoteTargets, teamSyncCleanupTargets } from './team-sync-push'
 import { PeerChannelHub, peerChannelTransient } from './peer-channel-hub'
 import { handshakeTimeoutFromEnv } from './peer-transport'
+import { keepHostId } from './host-identity'
 
 timestampConsole()
 // Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
@@ -183,10 +186,11 @@ if (!homeLock) {
   process.exit(0)
 }
 console.log(`[antumi-core] pid ${process.pid} initializing`)
+const hostId = await keepHostId(paths.hostId)
 await useSystemProxy()
 await mkdir(paths.worktrees, { recursive: true })
 // Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
-const worktreeRoots = new WorktreeRoots(paths.worktrees, { picked: () => chatSettings.current().worktreeRoot, file: paths.worktreeRoots, home: paths.home })
+const worktreeRoots = new WorktreeRoots(paths.worktrees, { picked: () => chatSettings.current().worktreeRoot, projectRoots: () => chatSettings.current().projectWorktreeRoots, file: paths.worktreeRoots, home: paths.home })
 await mkdir(paths.attachments, { recursive: true, mode: 0o700 })
 await mkdir(paths.sessions, { recursive: true, mode: 0o700 })
 await mkdir(paths.browser, { recursive: true, mode: 0o700 })
@@ -264,6 +268,8 @@ const web = new WebAccessService({
   changed: (status) => server?.broadcast('web.changed', { status }),
   phones: () => mobile.approvingComputerId()
 })
+// Starts nothing by itself: the device process comes with the first client that asks.
+const devices = new DeviceService({ dir: paths.devices, changed: (status) => server?.broadcast('devices.changed', { status }) })
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
 const pullRequests: { current: PullRequestService | null } = { current: null }
@@ -332,6 +338,7 @@ const conversations = new ConversationService(
       schedules.conversationChanged(event.conversation)
       routines.conversationChanged(event.conversation)
       discussions.conversationChanged(event.conversation)
+      if (conversation.archivedAt != null) devices.conversationEnded(conversation.id)
       squads.conversationChanged(event.conversation)
       profiles.tick()
       squadCalls?.tick()
@@ -354,6 +361,7 @@ const conversations = new ConversationService(
       memories.forgetConversation(event.id)
       workNotes?.forget(event.id)
       void browser.closeForConversation(event.id)
+      devices.conversationEnded(event.id)
       // In the background: a command may take seconds to stop, and the conversation is gone already.
       void terminals.closeForConversation(event.id).catch((error: unknown) => console.error('[antumi-core] stopping a deleted conversation\'s terminals failed', error))
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
@@ -775,6 +783,7 @@ Date.now,
 resetCreditUses,
 () => accounts.homes()
 )
+const listPrices = new ListPrices(path.join(paths.home, 'list-prices.json'), () => server?.broadcast('usage.analyticsChanged', {}))
 const analytics = new UsageAnalytics(paths.database, {
   roots: () => accounts.homes().flatMap((account): ScanRoot[] => {
     const source = adapterOf(account.agent).usageTranscripts
@@ -783,7 +792,8 @@ const analytics = new UsageAnalytics(paths.database, {
   opencode: () => [process.env.OPENCODE_DB || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'opencode.db')],
   accounts: () => accounts.list(), stages: (session) => conversationsStore.usageStages(session),
   changed: () => server?.broadcast('usage.analyticsChanged', {}), cursor: cursorHistoryReader(),
-  projects: () => ({ sessionsDir: paths.sessions, sessions: conversationsStore.sessionProjects(), known: projects.recent() })
+  projects: () => ({ sessionsDir: paths.sessions, sessions: conversationsStore.sessionProjects(), known: projects.recent() }),
+  routed: () => conversationsStore.routedSessions(), prices: () => listPrices.prices()
 })
 usage.decorateWith((entry) => analytics.withRates(entry))
 // Each agent's quota as what runs on it next sees it: its active account's, or, every account
@@ -807,7 +817,7 @@ const schedules = new ScheduleService(paths.database, {
     autoRuns: () => store.list('pending').filter((task) => task.autoRun),
     disableAutoRun: (id) => { service.update({ id, autoRun: false }) },
     scheduleBlocker: (id) => service.scheduleBlocker(id),
-    start: (id, allowBypass, unattended) => service.start(id, allowBypass, unattended),
+    start: (id, allowBypass, unattended) => service.start(id, allowBypass, unattended, { recall: true }),
     resumeChat: (id, allowBypass) => service.resumeChat(id, allowBypass)
   },
   conversations,
@@ -1099,7 +1109,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
   plugins.setDeveloperMode(settings.pluginDeveloperMode ?? false)
-  conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
+  conversations.setCapacity(settings, () => { schedules.kick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
   void worktreeAutoClean.sweep()
@@ -1124,7 +1134,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
       disabledAgents: nextDisabledAgents
     })
   }
-}, (root) => worktreeRoots.check(root))
+}, (root, project) => worktreeRoots.check(root, project))
 const sameAgentList = (a: readonly AgentKind[], b: readonly AgentKind[]): boolean => {
   const first = new Set(a)
   const second = new Set(b)
@@ -1299,7 +1309,7 @@ conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(
 // The plugins' tools, whose records among those servers stand for one server they share.
 const pluginTools = new PluginTools(mcpServers, plugins, (id) => conversations.pluginToolUse(id))
 conversations.setPluginTools({
-  server: (id, use) => pluginTools.any(use) ? pluginToolsMcpServer(paths.home, id) : null,
+  server: (id, use) => pluginTools.any(id, use) ? pluginToolsMcpServer(paths.home, id) : null,
   recordNames: (use) => pluginTools.recordNames(use)
 })
 // Explicit activation takes precedence over the legacy, knowledge-base-provided selection.
@@ -1320,7 +1330,7 @@ conversations.setAgentStartTimeoutSeconds(initialChatSettings.agentStartTimeoutS
 conversations.setAgentDefaultModels(initialChatSettings.agentDefaultModels)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
 plugins.setDeveloperMode(initialChatSettings.pluginDeveloperMode)
-conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
+conversations.setCapacity(initialChatSettings, () => { schedules.kick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
 
 const hasAttachedClient = (sessionId: string): boolean => {
@@ -2578,10 +2588,24 @@ const pairDecisionPusher: (requestId: string, kind: 'confirm' | 'refuse') => voi
 
 // The host methods that call services made since the plugins loaded, and prompt context.
 const pluginRpc = pluginSystem.attachHost({
-  tasks: service, automatic: () => sources.automatic, squads, profiles, projects, chatSettings, conversations, sources,
+  tasks: service, automatic: () => sources.automatic, squads, memories, profiles, projects, chatSettings, conversations, sources,
+  taskOrigins: {
+    outsideTask: (id) => {
+      const task = service.find(id)
+      return !task || Boolean(task.channelSource) || (sourceFixes?.deferred(id) ?? false)
+    },
+    taskCaller: (id) => taskCalls?.handedOutBy({ taskId: id }) ?? squadCalls?.callerOf(id) ?? null
+  },
   pullRequests: pullRequestStore, environment, modelProviders, standingUsage, routines, smallModels, accounts, analytics,
   defaultAgent: taskAgent, attachments, terminals, worktrees
 })
+
+if (pluginRpc.additions && pluginRpc.memory) {
+  for (const each of [profiles, squads, service, schedules, channels]) each.setMemory(pluginRpc.additions)
+  discussions.setMemory(pluginRpc.additions, pluginRpc.memory)
+  const { memory } = pluginRpc
+  pluginTools.setServesOthers((id) => memory.servesOthers(id))
+}
 
 const token = randomBytes(32).toString('hex')
 server = await startRpcServer({
@@ -2597,7 +2621,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, peerEnvironment, onRemoteEditChanged, peerConnect, web, peerProjectsStore)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, peerEnvironment, onRemoteEditChanged, peerConnect, web, peerProjectsStore, undefined, undefined, hostId, devices)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -2773,6 +2797,7 @@ async function shutdown(): Promise<void> {
   await usage.stop()
   setActiveAgentProxy(null)
   await agentProxy.close()
+  await listPrices.close()
   await analytics.close()
   routines.stop()
   autoArchive.stop()
@@ -2798,6 +2823,7 @@ async function shutdown(): Promise<void> {
   daemon.stop()
   mobile.stop()
   await web.stop()
+  await devices.stop()
   await webhooks.stop()
   channels?.stop()
   wechat?.stop()

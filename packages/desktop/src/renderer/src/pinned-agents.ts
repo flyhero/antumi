@@ -1,9 +1,12 @@
 import { forChannels } from '@antumi/protocol'
 import type { AgentProfile, Conversation } from '@antumi/protocol'
 import { openAgentHome } from './agent-home'
-import { openConversationDraft, selectConversation, useCore } from './core-store'
-import { setPreference, usePreferences } from './preferences'
+import { openConversationDraft, selectConversation } from './core-store'
+import { useWindow } from './window-store'
+import { setHostPreference, useHostPreferences } from './host-preferences'
 import { isListedConversation } from './search-palette'
+import { coreOf } from './hosts'
+import type { HostKey } from '../../shared/backend-location'
 
 export function pinnedAgents(ids: readonly string[], profiles: Readonly<Record<string, AgentProfile>>): AgentProfile[] {
   return [...new Set(ids)].flatMap((id) => {
@@ -21,32 +24,33 @@ export function agentConversation(id: string, conversations: readonly Conversati
     ?? null
 }
 
-export function pinAgent(id: string, pinned: boolean): void {
-  const ids = usePreferences.getState().pinnedAgentIds
-  setPreference('pinnedAgentIds', pinned ? [...new Set([...ids, id])] : ids.filter((each) => each !== id))
+export function pinAgent(host: HostKey, id: string, pinned: boolean): void {
+  const ids = useHostPreferences.of(host).getState().pinnedAgentIds
+  setHostPreference(host, 'pinnedAgentIds', pinned ? [...new Set([...ids, id])] : ids.filter((each) => each !== id))
 }
 
-export function newAgentConversation(id: string): void {
-  const profile = useCore.getState().agentProfiles[id]
+export function newAgentConversation(host: HostKey, id: string): void {
+  const profile = coreOf(host).getState().agentProfiles[id]
   if (!profile || profile.archivedAt !== null) return
-  openConversationDraft()
-  useCore.setState({ draftProfileId: id })
+  openConversationDraft(host)
+  useWindow.setState({ draftProfileId: id })
 }
 
-export function openPinnedAgent(id: string): void {
-  const state = useCore.getState()
+export function openPinnedAgent(host: HostKey, id: string): void {
+  const state = coreOf(host).getState()
+  const view = useWindow.getState()
   const profile = state.agentProfiles[id]
   if (!profile || profile.archivedAt !== null) return
-  if (state.section === 'conversations' && state.conversationDraft && state.draftProfileId === id) {
-    useCore.setState({ settingsOpen: false, overviewOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false })
+  if (view.section === 'conversations' && view.conversationDraft && view.draftProfileId === id) {
+    useWindow.setState({ settingsOpen: false, overviewOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false })
     return
   }
   // Where core keeps a home conversation for it, that is where the agent is found.
   if (state.rpc?.features.includes('agent-home')) {
-    void openAgentHome(id)
+    void openAgentHome(host, id)
     return
   }
-  const conversation = agentConversation(id, Object.values(state.conversations), state.section === 'conversations' ? state.selectedConversationId : null)
+  const conversation = agentConversation(id, Object.values(state.conversations), view.section === 'conversations' ? view.selectedConversationId : null)
   if (conversation) selectConversation(conversation.id)
-  else newAgentConversation(id)
+  else newAgentConversation(host, id)
 }

@@ -1,12 +1,16 @@
 import { useId, useState } from 'react'
 import { AGENT_KINDS, type AgentKind, type ModelProvider, type ProviderPlanUsage } from '@antumi/protocol'
 import { t } from '../i18n'
-import { refreshUsage, setChatSettings, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
+import { refreshUsage, setChatSettings, useAccountsSupported, useCore, useHostKey } from '../core-store'
+import { setSettingsOpen } from '../window-store'
+import { setHostPreference, useHostPreferences } from '../host-preferences'
 import { setPreference, usePreferences } from '../preferences'
 import { agentLabel } from '../labels'
 import { shownPluginQuotas, usePluginQuotas, type ShownPluginQuota } from '../plugin-quotas'
 import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { UsageAutomationSettings } from './UsageAutomationSettings'
+import { ChosenComputersRows } from './HostAway'
+import { ThisComputersRows } from './ThisComputersRows'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { AgentIcon, GaugeIcon, RefreshIcon, SlidersIcon } from './icons'
@@ -15,16 +19,17 @@ import { PluginIconMark } from './PluginIconMark'
 import { ProviderMark } from './ProviderMark'
 
 function QuotaAgentRow({ agent, disabled }: { agent: AgentKind; disabled: boolean }) {
+  const host = useHostKey()
   const labelId = useId()
   const usage = useCore((s) => s.usage?.[agent])
-  const hidden = usePreferences((s) => s.hiddenUsageAgents)
+  const hidden = useHostPreferences((s) => s.hiddenUsageAgents)
   return (
     <div className="quota-agent-row">
       <div className="quota-agent-identity"><AgentIcon agent={agent} /><div><span id={labelId}>{agentLabel(agent)}</span>{usage?.plan && <span className="settings-quota-note">{usage.plan}</span>}</div></div>
       <SettingsQuotaReadout usage={usage} />
       <Toggle labelId={labelId} checked={!hidden.includes(agent)} disabled={disabled} onChange={(next) => {
-        const current = usePreferences.getState().hiddenUsageAgents
-        setPreference('hiddenUsageAgents', next ? current.filter((entry) => entry !== agent) : [...current.filter((entry) => entry !== agent), agent])
+        const current = useHostPreferences.of(host).getState().hiddenUsageAgents
+        setHostPreference(host, 'hiddenUsageAgents', next ? current.filter((entry) => entry !== agent) : [...current.filter((entry) => entry !== agent), agent])
       }} />
     </div>
   )
@@ -32,15 +37,16 @@ function QuotaAgentRow({ agent, disabled }: { agent: AgentKind; disabled: boolea
 
 // A provider's coding plan, read with the key saved under 模型服务商.
 function QuotaProviderRow({ provider, usage, disabled }: { provider: ModelProvider; usage: ProviderPlanUsage; disabled: boolean }) {
+  const host = useHostKey()
   const labelId = useId()
-  const hidden = usePreferences((s) => s.hiddenUsageProviders)
+  const hidden = useHostPreferences((s) => s.hiddenUsageProviders)
   return (
     <div className="quota-agent-row">
       <div className="quota-agent-identity"><ProviderMark preset={provider.preset} /><div><span id={labelId}>{provider.name}</span>{usage.plan && <span className="settings-quota-note">{usage.plan}</span>}</div></div>
       <SettingsQuotaReadout usage={usage} authExpired={t('SettingsPage.quotaKeyRejected')} />
       <Toggle labelId={labelId} checked={!hidden.includes(provider.id)} disabled={disabled} onChange={(next) => {
-        const current = usePreferences.getState().hiddenUsageProviders
-        setPreference('hiddenUsageProviders', next ? current.filter((entry) => entry !== provider.id) : [...current.filter((entry) => entry !== provider.id), provider.id])
+        const current = useHostPreferences.of(host).getState().hiddenUsageProviders
+        setHostPreference(host, 'hiddenUsageProviders', next ? current.filter((entry) => entry !== provider.id) : [...current.filter((entry) => entry !== provider.id), provider.id])
       }} />
     </div>
   )
@@ -48,17 +54,18 @@ function QuotaProviderRow({ provider, usage, disabled }: { provider: ModelProvid
 
 // A quota a plugin reads, with the plugin it comes from.
 function QuotaPluginRow({ quota, disabled }: { quota: ShownPluginQuota; disabled: boolean }) {
+  const host = useHostKey()
   const { key, name, icon, pluginName, usage } = quota
   const checkin = useQuotaCheckin(quota)
   const labelId = useId()
-  const hidden = usePreferences((s) => s.hiddenUsagePluginQuotas)
+  const hidden = useHostPreferences((s) => s.hiddenUsagePluginQuotas)
   return (
     <div className="quota-agent-row">
       <div className="quota-agent-identity"><span className="provider-mark"><PluginIconMark icon={icon} /></span><div><span id={labelId}>{name}</span>{usage.plan && <span className="settings-quota-note">{usage.plan}</span>}<span className="settings-quota-note">{t('PluginOriginPill.fromPlugin', { name: pluginName })}</span></div></div>
       <SettingsQuotaReadout usage={usage} />
       <Toggle labelId={labelId} checked={!hidden.includes(key)} disabled={disabled} onChange={(next) => {
-        const others = usePreferences.getState().hiddenUsagePluginQuotas.filter((entry) => entry !== key)
-        setPreference('hiddenUsagePluginQuotas', next ? others : [...others, key])
+        const others = useHostPreferences.of(host).getState().hiddenUsagePluginQuotas.filter((entry) => entry !== key)
+        setHostPreference(host, 'hiddenUsagePluginQuotas', next ? others : [...others, key])
       }} />
       {/* What it shows in the status bar has no say in whether it can be used here. */}
       {checkin && <PluginCheckinRow quota={quota} checkin={checkin} place="settings" />}
@@ -67,14 +74,15 @@ function QuotaPluginRow({ quota, disabled }: { quota: ShownPluginQuota; disabled
 }
 
 export function UsageSettings() {
+  const host = useHostKey()
   const showUsage = usePreferences((s) => s.showUsage)
   const usage = useCore((s) => s.usage)
   const connected = useCore((s) => s.connection === 'connected')
   const accountsSupported = useAccountsSupported()
   const automation = useCore((s) => s.rpc?.features.includes('usage-analytics') ?? false)
   const [refreshing, setRefreshing] = useState(false)
-  const refresh = async () => { setRefreshing(true); try { await refreshUsage() } finally { setRefreshing(false) } }
-  const disabled = usePreferences((s) => s.disabledAgents)
+  const refresh = async () => { setRefreshing(true); try { await refreshUsage(host) } finally { setRefreshing(false) } }
+  const disabled = useHostPreferences((s) => s.disabledAgents)
   const agents = AGENT_KINDS.filter((agent) => usage?.[agent] !== undefined && !disabled.includes(agent))
   const providers = useCore((s) => s.modelProviders)
   const plans = providers.flatMap((provider) => (provider.planUsage ? [{ provider, plan: provider.planUsage }] : []))
@@ -85,6 +93,7 @@ export function UsageSettings() {
   const announcements = useCore((s) => s.chatSettings?.resetAnnouncements)
   return (
     <div className="quota-settings">
+      <ThisComputersRows>
       <SettingsGroup title={t('SettingsPage.quotaDisplay')} icon={<SlidersIcon />}>
       <SettingsRow
         label={t('SettingsPage.showUsageQuotaInStatusBar')}
@@ -109,6 +118,8 @@ export function UsageSettings() {
         )}
       />
       </SettingsGroup>
+      </ThisComputersRows>
+      <ChosenComputersRows>
       <section className="quota-agent-section" aria-labelledby="quota-agent-heading">
         <div className="settings-section-toolbar">
           <div><h3 id="quota-agent-heading"><GaugeIcon />{t('SettingsPage.quotaAgents')}</h3><p>{showUsage ? t('SettingsPage.quotaAgentsHint') : t('SettingsPage.quotaBarHidden')}</p></div>
@@ -123,8 +134,10 @@ export function UsageSettings() {
         ) :
           <SettingsEmptyState icon={<GaugeIcon />} title={t('AgentAccounts.noUsage')} actions={accountsSupported ? <button type="button" className="button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}</button> : undefined}>{connected ? t('SettingsPage.quotaEmptyHint') : t('ChatCommandSettings.connectToAntumiCoreToView')}</SettingsEmptyState>}
       </section>
-      <details className="settings-disclosure">
+      </ChosenComputersRows>
+      <details className="settings-card settings-disclosure">
         <summary>{t('SettingsPage.quotaAdviceAndAlerts')}</summary>
+      <ThisComputersRows>
       <SettingsRow
         label={t('SettingsPage.quotaAdviceAndAlerts')}
         description={t('SettingsPage.estimateUsagePaceAgainstResetTimesShowAdvice')}
@@ -132,17 +145,22 @@ export function UsageSettings() {
           <Toggle labelId={labelId} checked={advice} onChange={(next) => setPreference('quotaAdvice', next)} />
         )}
       />
+      </ThisComputersRows>
+      <ChosenComputersRows quiet>
       {announcements !== undefined && (
         <SettingsRow
           label={t('SettingsPage.showServiceWideResetAnnouncements')}
           description={t('SettingsPage.showUpcomingAndRecentResetsWhenServicesSuch')}
           control={(labelId) => (
-            <Toggle labelId={labelId} checked={announcements} onChange={(next) => void setChatSettings({ resetAnnouncements: next })} />
+            <Toggle labelId={labelId} checked={announcements} onChange={(next) => void setChatSettings(host, { resetAnnouncements: next })} />
           )}
         />
       )}
+      </ChosenComputersRows>
       </details>
-      {automation && <details className="settings-disclosure"><summary>{t('UsageAnalytics.automation')}</summary><UsageAutomationSettings embedded /></details>}
+      <ChosenComputersRows quiet>
+        {automation && <details className="settings-card settings-disclosure"><summary>{t('UsageAnalytics.automation')}</summary><UsageAutomationSettings embedded /></details>}
+      </ChosenComputersRows>
     </div>
   )
 }

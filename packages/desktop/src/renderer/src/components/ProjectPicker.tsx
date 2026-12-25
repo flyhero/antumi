@@ -1,7 +1,8 @@
+import type { HostKey } from '../../../shared/backend-location'
 import { t, tr } from '../i18n'
 import { useCallback, useState, type FormEvent } from 'react'
 import { MAX_TASK_REPOS, type TaskRepo, type ProjectChoice } from '@antumi/protocol'
-import { perform, useCore } from '../core-store'
+import { useCore, useHostKey, usePerform } from '../core-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { Popover } from './Popover'
@@ -14,14 +15,14 @@ import { labelValue } from '../text-punctuation'
 
 export { projectName }
 
-export function projectNames(paths: readonly string[]): string {
-  return paths.length ? paths.map(projectName).join(t('labels.listSeparator')) : t('ProjectPicker.noProject')
+export function projectNames(host: HostKey | null, paths: readonly string[]): string {
+  return paths.length ? paths.map((path) => projectName(host, path)).join(t('labels.listSeparator')) : t('ProjectPicker.noProject')
 }
 
 // A header names the folder the agent works in; the rest are in its tooltip.
-export function primaryProjectName(paths: readonly string[]): string {
+export function primaryProjectName(host: HostKey | null, paths: readonly string[]): string {
   const [primary] = paths
-  return primary ? projectName(primary) : t('ProjectPicker.noProject')
+  return primary ? projectName(host, primary) : t('ProjectPicker.noProject')
 }
 
 export function parentDir(projectPath: string): string | undefined {
@@ -87,6 +88,7 @@ function ProjectMenu({
   onClose: () => void
   above: boolean
 }) {
+  const host = useHostKey()
   const location = useProjectLocation()
   const sources = availableProjects(recent, selected)
   const rows = (choices: readonly ProjectChoice[]) => choices.map((choice) => (
@@ -96,7 +98,7 @@ function ProjectMenu({
       </button>
       <button type="button" className="icon-button"
         title={t('ProjectPicker.removeFromRecentProjectsExistingTasksAndConversations')}
-        aria-label={t('ProjectPicker.removeFromRecentProjects', { value1: projectName(choice.path) })}
+        aria-label={t('ProjectPicker.removeFromRecentProjects', { value1: projectName(host, choice.path) })}
         onClick={() => onForget(choice.path)}>×</button>
     </li>
   ))
@@ -139,6 +141,8 @@ export function ProjectPicker({
   compact?: boolean
   dock?: { label: string; hint?: string }
 }) {
+  const host = useHostKey()
+  const perform = usePerform()
   const [open, setOpen] = useState(false)
   if (dock && locked && open) setOpen(false)
   const choices = useRecentProjectChoices(open)
@@ -163,7 +167,7 @@ export function ProjectPicker({
 
   const browse = async (recent: readonly ProjectChoice[]) => {
     setOpen(false)
-    const picked = await pickFolder(recent[0] ? parentDir(recent[0].source ?? recent[0].path) : undefined)
+    const picked = await pickFolder(host, recent[0] ? parentDir(recent[0].source ?? recent[0].path) : undefined)
     if (picked) {
       add(picked)
     }
@@ -199,7 +203,7 @@ export function ProjectPicker({
         >
           <span className="chip-main chip-static">
             <ProjectIcon path={project.path} />
-            <span className="project-name">{projectName(project.path)}</span>
+            <span className="project-name">{projectName(host, project.path)}</span>
             {descriptions[index]?.worktree && <span className="project-copy-badge">{t('ProjectChoices.copy')}</span>}
             {index === 0 && <span className="visually-hidden">{t('ProjectPicker.primaryProject_1427')}</span>}
           </span>
@@ -208,7 +212,7 @@ export function ProjectPicker({
               type="button"
               className="chip-remove"
               title={t('ProjectPicker.removeProjectKeepsDirectoryAndExistingWorktrees')}
-              aria-label={t('ProjectPicker.remove', { value1: projectName(project.path) })}
+              aria-label={t('ProjectPicker.remove', { value1: projectName(host, project.path) })}
               onClick={() => onChange(paths.filter((projectPath) => projectPath !== project.path))}
             >
               ×
@@ -217,7 +221,7 @@ export function ProjectPicker({
         </span>
       ))}
       {projectMenu && (
-        <ContextMenu at={projectMenu.at} anchor={projectMenu.anchor} label={t('GitInspector.actionsFor', { value1: projectName(projectMenu.path) })} onClose={closeProjectMenu}>
+        <ContextMenu at={projectMenu.at} anchor={projectMenu.anchor} label={t('GitInspector.actionsFor', { value1: projectName(host, projectMenu.path) })} onClose={closeProjectMenu}>
           <MenuItem label={t('ProjectPicker.makePrimaryProject')} onSelect={() => promote(projectMenu.path)} />
         </ContextMenu>
       )}

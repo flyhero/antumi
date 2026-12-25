@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { create } from 'zustand'
 import type { Channel, ChannelReadiness, ChannelTaskFeedback, ChannelTaskReport } from '@antumi/protocol'
-import { perform, useCore } from './core-store'
+import { useCore, usePerform, useHostKey } from './core-store'
+import { createPerHostStore } from './per-host-store'
+import type { HostKey } from '../../shared/backend-location'
 
 // Agents' channels on chat platforms (docs/CHANNELS.md), as core holds them: read once per
 // connection, then kept current by core's own word of every change.
-const useChannelStore = create<{ channels: Channel[]; loaded: boolean }>(() => ({ channels: [], loaded: false }))
+const useChannelStore = createPerHostStore<{ channels: Channel[]; loaded: boolean }>(() => ({ channels: [], loaded: false }))
 
 export function useChannelsSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channels') ?? false)
@@ -65,24 +66,26 @@ export function useChannelTaskFeedback(taskId: string, fromChat: boolean): Chann
   return feedback
 }
 
-export function setChannels(channels: Channel[]): void {
-  useChannelStore.setState({ channels, loaded: true })
+export function setChannels(host: HostKey, channels: Channel[]): void {
+  useChannelStore.of(host).setState({ channels, loaded: true })
 }
 
 // Every channel, or none where core has no channels.
 export function useChannels(): Channel[] {
+  const host = useHostKey()
+  const perform = usePerform()
   const rpc = useCore((state) => state.rpc)
   const supported = useChannelsSupported()
   useEffect(() => {
     if (!rpc || !supported) return
     let live = true
-    const off = rpc.on('channels.changed', ({ channels }) => { if (live) setChannels(channels) })
-    void perform((link) => link.call('channels.list', {})).then((channels) => { if (live && channels) setChannels(channels) })
+    const off = rpc.on('channels.changed', ({ channels }) => { if (live) setChannels(host, channels) })
+    void perform((link) => link.call('channels.list', {})).then((channels) => { if (live && channels) setChannels(host, channels) })
     return () => {
       live = false
       off()
     }
-  }, [rpc, supported])
+  }, [rpc, supported, perform, host])
   return useChannelStore((state) => state.channels)
 }
 

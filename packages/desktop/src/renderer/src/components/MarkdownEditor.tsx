@@ -7,8 +7,11 @@ import { EditorView, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { isShortcut } from '../keyboard-shortcuts'
 import { imageFilesOf } from '../attachment-images'
+import { useHostKey } from '../core-store'
 import { pathForFile } from '../desktop-bridge'
+import type { HostKey } from '../../../shared/backend-location'
 import { livePreview } from './markdown-live-preview'
+import { within, type TextSelection } from '../field-selection'
 
 const SAVE_DELAY_MS = 600
 
@@ -24,8 +27,8 @@ const theme = EditorView.theme({
 
 // Any other file dropped is named by its path, as code so a space keeps it whole, rather than having
 // its content put in: what the text is for is an agent, which reads the file from there.
-function dropPaths(view: EditorView, event: DragEvent): boolean {
-  const paths = [...(event.dataTransfer?.files ?? [])].flatMap((file) => pathForFile(file) ?? [])
+function dropPaths(host: HostKey, view: EditorView, event: DragEvent): boolean {
+  const paths = [...(event.dataTransfer?.files ?? [])].flatMap((file) => pathForFile(host, file) ?? [])
   if (paths.length === 0 || view.state.readOnly) return false
   const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false)
   const lead = at > 0 && !/\s/.test(view.state.sliceDoc(at - 1, at)) ? ' ' : ''
@@ -57,21 +60,25 @@ type Props = {
   // Renders `value` with the same live preview but accepts no input, for showing a proposal.
   readOnly?: boolean
   className?: string
+  // What it opens with selected, and what is each time the user selects or enters it.
+  selection?: TextSelection
+  onSelection?: (selection: TextSelection) => void
 }
 
 // Uncontrolled: `value` only seeds the editor, so a remote update never clobbers typing.
-export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint, readOnly = false, className }: Props) {
-  const host = useRef<HTMLDivElement>(null)
+export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint, readOnly = false, className, selection, onSelection }: Props) {
+  const host = useHostKey()
+  const mount = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
   const wording = useRef(new Compartment())
-  const handlers = useRef({ onSave, onChange, onSubmit })
+  const handlers = useRef({ host, onSave, onChange, onSubmit, onSelection })
 
   useEffect(() => {
-    handlers.current = { onSave, onChange, onSubmit }
+    handlers.current = { host, onSave, onChange, onSubmit, onSelection }
   })
 
   useEffect(() => {
-    const parent = host.current
+    const parent = mount.current
     if (!parent) {
       return
     }
@@ -89,6 +96,7 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint,
       parent,
       state: EditorState.create({
         doc: value,
+        ...(selection ? { selection: within(selection, value.length) } : {}),
         extensions: [
           // Consume it here so the surrounding form cannot submit a second time.
           Prec.highest(EditorView.domEventHandlers({ keydown: (event) => {
@@ -110,7 +118,7 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint,
           // editor must neither paste nor drop them as text; returning true lets them pass through.
           EditorView.domEventHandlers({
             paste: (event) => imageFilesOf(event.clipboardData).length > 0,
-            drop: (event, view) => imageFilesOf(event.dataTransfer).length > 0 || dropPaths(view, event)
+            drop: (event, view) => imageFilesOf(event.dataTransfer).length > 0 || dropPaths(handlers.current.host, view, event)
           }),
           readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
           EditorView.updateListener.of((update) => {
@@ -118,6 +126,10 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint,
               handlers.current.onChange?.(update.state.doc.toString())
               clearTimeout(timer)
               timer = setTimeout(flush, SAVE_DELAY_MS)
+            }
+            if (update.selectionSet || update.docChanged || (update.focusChanged && update.view.hasFocus)) {
+              const { anchor, head } = update.state.selection.main
+              handlers.current.onSelection?.({ anchor, head })
             }
             if (update.focusChanged && !update.view.hasFocus) {
               flush()
@@ -139,5 +151,5 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint,
     editor.current?.dispatch({ effects: wording.current.reconfigure([EditorView.contentAttributes.of({ 'aria-label': label }), placeholder(hint)]) })
   }, [label, hint])
 
-  return <div className={['md-editor', readOnly && 'md-editor-readonly', className].filter(Boolean).join(' ')} ref={host} />
+  return <div className={['md-editor', readOnly && 'md-editor-readonly', className].filter(Boolean).join(' ')} ref={mount} />
 }

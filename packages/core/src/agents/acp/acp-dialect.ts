@@ -70,7 +70,7 @@ export interface AcpDialect {
   // a denial detail (and optional title) when a read-only stage must automatically refuse a
   // permission request (for example Kiro V3's host-resolved _meta.kiro.consent fs_write / shell
   // requests or non-read-only execute commands).
-  readOnlyRefusal?(params: unknown, context: { name: string; kind?: string; command: string | null }): { detail: string; title?: string } | null
+  readOnlyRefusal?(params: unknown, context: { name: string; kind?: string; command: string | null; roots?: readonly string[] }): { detail: string; title?: string } | null
   // Bypass is controlled by a process launch flag rather than session/set_config_option, so
   // entering or leaving bypass requires restarting the process (and resuming the session).
   readonly processBypass?: boolean
@@ -94,6 +94,10 @@ export interface AcpDialect {
   readonly formFieldDescriptions?: boolean
   // The suffix of a form field that takes a question's custom answer.
   readonly formOtherSuffix?: string
+  // It ends the whole turn on a question form declined or cancelled. One with nothing required is
+  // skipped by accepting it unanswered, so the agent goes on, with the reason in its first
+  // free-text field, where there is one.
+  readonly formDeclineEndsTurn?: boolean
   // The words for a failed prompt, from the detail its error carries (data.message or data.details)
   // and the error itself.
   promptError?(detail: string | null, error: { message: string; data?: unknown }): string

@@ -1901,6 +1901,10 @@ export function createRpcHandlers(
     'remoteWorks.switchModel': async ({ conversationId, model, effort }) => {
       const workId = remoteExecutor?.workIdForConversation(conversationId)
       if (!remoteExecutor || !workId) throw new Rejection('session-gone', '这条会话不是本机执行的跨机工作')
+      // Only a work still running may switch in place: a settled one stays settled, so switching
+      // cannot revive it and its result cannot ride back a second time (FR-05).
+      const work = remoteWorkService().find(workId)
+      if (!work || work.state !== 'running') throw new Rejection('work-settled', '这项工作已结束，不能再切换模型续跑')
       const conversation = conversations.get(conversationId)
       remoteExecutor.beginModelSwitch(conversationId)
       let switched = false
@@ -1917,7 +1921,12 @@ export function createRpcHandlers(
         return OK
       } catch (error) {
         if (!switched) {
-          await remoteExecutor.resume(conversationId, '模型切换未成功，请继续完成队长分配的工作，按原工作分支要求提交并报告结果。').catch(() => {})
+          // A recovery that fails too leaves the work stalled with no turn running: never pass
+          // silently — the node-activity page must carry why (FR-10).
+          await remoteExecutor.resume(conversationId, '模型切换未成功，请继续完成队长分配的工作，按原工作分支要求提交并报告结果。').catch((recoveryError) => {
+            console.error('[antumi-core] resuming a remote work after a failed model switch did not take', recoveryError)
+            remoteWorkService().recordSwitchRecovery(workId, recoveryError instanceof Error ? recoveryError.message : String(recoveryError))
+          })
         }
         throw error
       } finally {

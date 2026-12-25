@@ -579,4 +579,31 @@ describe('remote work executor service (FR-05 completion)', () => {
     expect(settled).toHaveLength(1)
     expect(settled[0]).toMatchObject({ workId: id(5), result: { state: 'completed' } })
   })
+
+  it('does not revive a settled work when its model switch ends, so the result cannot ride back twice', async () => {
+    const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-remote-switch-')))
+    root = repo
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    const chats = session({ chat: { turn: 'running' } })
+    chats.chats.push({ id: id(6), chat: { turn: 'running' }, items: [] })
+    const persisted = [{ squadRunId: id(2), ref: 'r-1', conversationId: id(6), workId: id(5), baseHead: null }]
+    const store = {
+      forRef: (squadRunId: string, ref: string) => persisted.find((entry) => entry.squadRunId === squadRunId && entry.ref === ref) ?? null,
+      save: () => ({ ref: 'r-1', conversationId: id(6) }),
+      list: () => persisted
+    }
+    const settled: unknown[] = []
+    const executor = new RemoteWorkExecutorService(chats as never, store as never, {
+      now: () => 1_000,
+      settles: (workId, result) => settled.push({ workId, result })
+    })
+    executor.restore((workId) => workId === id(5) ? { state: 'running', repoPath: repo } : null)
+    await executor.observe(id(6), { id: 'item-1', at: 0, stageId: 'stage-1', kind: 'turn', state: 'completed' } as ChatItem)
+    expect(settled).toHaveLength(1)
+    // The work has settled; ending a model switch on its session never un-settles it.
+    executor.beginModelSwitch(id(6))
+    executor.endModelSwitch(id(6))
+    await executor.observe(id(6), { id: 'item-2', at: 1, stageId: 'stage-2', kind: 'turn', state: 'completed' } as ChatItem)
+    expect(settled).toHaveLength(1)
+  })
 })

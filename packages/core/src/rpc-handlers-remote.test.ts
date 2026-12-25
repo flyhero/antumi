@@ -511,6 +511,8 @@ describe('squads.dispatch cross-host reroute', () => {
   it('switches a stuck cross-host work model in place without opening a new task', async () => {
     const conversationId = leaderId()
     const workId = id(5)
+    const peer = peerService.list()[0]!
+    remoteWorks.dispatch({ workId, squadRunId: randomUUID(), memberId: id(2), peerId: peer.id, ref: 'squad:switch-model', instruction: 'Do the part', capability: 'develop' })
     const beginModelSwitch = vi.fn()
     const endModelSwitch = vi.fn()
     const resume = vi.fn(async () => {})
@@ -533,6 +535,48 @@ describe('squads.dispatch cross-host reroute', () => {
       expect(resume).toHaveBeenCalledWith(conversationId, expect.stringContaining('继续完成'))
       expect(endModelSwitch).toHaveBeenCalledWith(conversationId)
       expect(executor.workIdForConversation(conversationId)).toBe(workId)
+    } finally {
+      interrupt.mockRestore()
+      setOption.mockRestore()
+    }
+  })
+
+  it('refuses to switch the model of a settled cross-host work so its result cannot ride back twice', async () => {
+    const conversationId = leaderId()
+    const workId = id(5)
+    const peer = peerService.list()[0]!
+    remoteWorks.dispatch({ workId, squadRunId: randomUUID(), memberId: id(2), peerId: peer.id, ref: 'squad:switch-settled', instruction: 'Do the part', capability: 'develop' })
+    remoteWorks.deliverResult({ workId, state: 'completed', result: 'done', error: null, git: null })
+    const beginModelSwitch = vi.fn()
+    const executor = {
+      workIdForConversation: (cid: string) => cid === conversationId ? workId : null,
+      beginModelSwitch, endModelSwitch: vi.fn(), resume: vi.fn(async () => {})
+    } as unknown as RemoteWorkExecutorService
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, executor)
+    const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    await expect(h['remoteWorks.switchModel']({ conversationId, model: 'm2' }, local)).rejects.toMatchObject({ reason: 'work-settled' })
+    expect(beginModelSwitch).not.toHaveBeenCalled()
+  })
+
+  it('records the audit when the recovery after a failed model switch fails too', async () => {
+    const conversationId = leaderId()
+    const workId = id(5)
+    const peer = peerService.list()[0]!
+    remoteWorks.dispatch({ workId, squadRunId: randomUUID(), memberId: id(2), peerId: peer.id, ref: 'squad:switch-recovery', instruction: 'Do the part', capability: 'develop' })
+    const resume = vi.fn(async () => { throw new Error('session gone for good') })
+    const executor = {
+      workIdForConversation: (cid: string) => cid === conversationId ? workId : null,
+      beginModelSwitch: vi.fn(), endModelSwitch: vi.fn(), resume
+    } as unknown as RemoteWorkExecutorService
+    const interrupt = vi.spyOn(chats, 'interrupt').mockResolvedValue()
+    const setOption = vi.spyOn(chats, 'setOption').mockRejectedValue(new Error('provider unreachable'))
+    try {
+      const h = handlers(true, false, undefined, undefined, undefined, undefined, executor)
+      const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+      await expect(h['remoteWorks.switchModel']({ conversationId, model: 'm2' }, local)).rejects.toThrow('provider unreachable')
+      expect(resume).toHaveBeenCalledWith(conversationId, expect.stringContaining('模型切换未成功'))
+      const event = auditStore.list({ kind: 'remote_work_failed' }).find((entry) => (entry.data as { reason?: string }).reason === 'model-switch-recovery')
+      expect(event).toMatchObject({ peerId: peer.id, data: { workId, reason: 'model-switch-recovery', detail: 'session gone for good' } })
     } finally {
       interrupt.mockRestore()
       setOption.mockRestore()

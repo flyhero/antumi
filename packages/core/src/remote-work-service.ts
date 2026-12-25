@@ -179,6 +179,14 @@ export class RemoteWorkService {
     return settled
   }
 
+  // Records a failed recovery after an in-place model switch (HC-05): with neither the old turn
+  // nor the resumed one running, the work sits stalled — the node-activity page must say why
+  // (FR-10) instead of the failure passing silently.
+  recordSwitchRecovery(workId: string, detail: string): void {
+    const work = this.works.find(workId)
+    this.trail('remote_work_failed', work?.peerId ?? null, { workId, reason: 'model-switch-recovery', detail })
+  }
+
   // A leader's word back into a delivered work's conversation (FR-05/HC-03): the explicit
   // `delivered→running` recovery is the only way out of delivered. When the executor's session is
   // gone, the work is recorded as failed and unable to continue (FR-05 acceptance), and the caller
@@ -389,7 +397,7 @@ export class RemoteWorkService {
     return settled
   }
 
-  private trail(kind: Parameters<PeerAuditStore['record']>[0]['kind'], peerId: string, data: Record<string, unknown>): void {
+  private trail(kind: Parameters<PeerAuditStore['record']>[0]['kind'], peerId: string | null, data: Record<string, unknown>): void {
     this.audit.record({ kind, peerId, data })
   }
 }

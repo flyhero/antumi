@@ -175,12 +175,12 @@ export class RemoteWorkExecutorService {
   }
 
   // Suspends settlement while the owner recovers a stuck work by switching its model in place.
+  // Only a work still running may switch (the handler checks the work's state before calling), so
+  // ending the switch never un-settles a work: a settled result cannot ride back twice (FR-05).
   beginModelSwitch(conversationId: string): void { this.switching.add(conversationId) }
 
   endModelSwitch(conversationId: string): void {
     this.switching.delete(conversationId)
-    const work = this.workForConversation(conversationId)
-    if (work) this.settled.delete(work.workId)
   }
 
   // Takes a dispatched work under its ref and builds the session that runs it (FR-03). A ref

@@ -634,7 +634,24 @@
     "canTakeWork": "Pode receber tarefas delegadas",
     "syncedMemberConfig": "Configuração do membro",
     "originNode": "Nó de origem",
-    "remoteEditAllowed": "O iniciador pode editar esta configuração remotamente"
+    "remoteEditAllowed": "O iniciador pode editar esta configuração remotamente",
+    "remoteRepoLoading": "Lendo os projetos do nó remoto…",
+    "remoteRepoFailed": "Não foi possível ler os projetos do nó remoto.",
+    "remoteRepoRetry": "Tentar novamente",
+    "remoteRepoEmptyHint": "O nó remoto não declarou projetos. Defina uma raiz de trabalho entre hosts nas Configurações → Nós entre hosts dele, adicione uma pasta ou digite um caminho abaixo.",
+    "remoteRepoSearch": "Pesquisar projetos",
+    "remoteRepoNoMatch": "Nenhum projeto correspondente",
+    "remoteRepoCustom": "Digite um caminho manualmente…",
+    "remoteRepoCustomPlaceholder": "Caminho absoluto do repositório Git no nó remoto",
+    "remoteRepoCustomHint": "O nó remoto só aceita caminhos que ele declarou (usados recentemente, adicionados explicitamente ou derivados de uma URL Git sob a raiz de trabalho dele); caminhos fora dessa lista são recusados.",
+    "remoteRepoFromList": "Escolher da lista",
+    "remoteRepoGit": "Clonar automaticamente do Git",
+    "remoteRepoGitPlaceholder": "https://example.com/org/repo.git ou git@host:org/repo.git",
+    "remoteRepoDir": "Nome do repositório (subpasta relativa)",
+    "remoteRepoDirPlaceholder": "Nome do repositório; se vazio, é inferido da URL",
+    "remoteRepoPrepare": "Preparar no nó remoto",
+    "remoteRepoPrepareFailed": "Não foi possível preparar o repositório no nó remoto.",
+    "remoteRepoGitHint": "O nó remoto cria e clona o repositório sob a raiz de trabalho configurada nele e declara o caminho de volta; você não precisa do caminho absoluto."
   },
   "TaskExecutorPicker": {
     "unavailable": " · Não é possível realizar tarefas",
@@ -3120,7 +3137,29 @@
     "bridgePathHint": "Deixe em branco para detectar automaticamente; preencha quando o destino não tiver arquivo de backend.",
     "save": "Salvar",
     "nodeActivity": "Atividade do nó",
-    "nodeActivityDescription": "O trabalho que este nó executou para outros computadores, os resultados que voltaram e o registro do que cruzou."
+    "nodeActivityDescription": "O trabalho que este nó executou para outros computadores, os resultados que voltaram e o registro do que cruzou.",
+    "declaredProjectsTitle": "Projetos declarados aos nós pareados",
+    "declaredProjectsLabel": "Caminhos de projetos entre hosts",
+    "declaredProjectsDescription": "Os nós pareados só podem despachar trabalho para os projetos que este nó declara. Checkouts Git usados recentemente são declarados automaticamente; você também pode adicionar uma pasta.",
+    "declaredProjectsAdd": "Adicionar uma pasta",
+    "declaredProjectsPickTitle": "Escolha um projeto para declarar aos nós pareados",
+    "declaredProjectsRemove": "Remover",
+    "workRootLabel": "Raiz de trabalho entre hosts",
+    "workRootDescription": "Autorize uma pasta uma única vez. A partir daí, um nó pareado pode enviar uma URL Git e um nome de repositório relativo; o Antumi cria e clona o repositório sob essa pasta e declara o caminho derivado de volta a ele. A URL Git e as credenciais ficam neste nó.",
+    "workRootSet": "Definir raiz de trabalho",
+    "workRootEdit": "Alterar raiz de trabalho",
+    "workRootClear": "Limpar",
+    "workRootFormDescription": "Os arquivos existentes nesta pasta nunca são sobrescritos. Remover uma declaração nunca exclui o checkout local.",
+    "workRootPlaceholder": "Caminho absoluto, ex.: E://AI//TeamWork",
+    "workRootPickTitle": "Escolha a raiz de trabalho entre hosts",
+    "allowedUrlsLabel": "Repositórios Git permitidos",
+    "allowedUrlsDescription": "Opcional. Quando definido, os nós pareados só podem clonar endereços Git desta lista; deixe vazio para permitir qualquer URL validada sob a raiz de trabalho.",
+    "allowedUrlsAdd": "Adicionar uma URL Git",
+    "declaredRepoUrlPlaceholder": "https://example.com/org/repo.git ou git@host:org/repo.git",
+    "declaredRepoBrowse": "Procurar",
+    "declaredRepoReady": "Clonado e pronto",
+    "declaredRepoNotReady": "Ainda não clonado; o primeiro despacho o cria",
+    "declaredRepoRetry": "Tentar clonar novamente"
   },
   "NodeActivityEntry": {
     "title": "Atividade do nó"
@@ -4234,7 +4273,8 @@
     "changeModelAndReasoningEffortAfterThisTurn": "Mude o modelo e o esforço de raciocínio após o término deste turno",
     "switchingPermission": "Alternando permissões…",
     "permissionUnavailableInSession": "O acesso total não está disponível nesta conversa. Seu modo de permissão atual ainda está ativo.",
-    "squadMemberModeThisRun": "Para esta equipe, execute apenas; as configurações da equipe permanecem como estão"
+    "squadMemberModeThisRun": "Para esta equipe, execute apenas; as configurações da equipe permanecem como estão",
+    "remoteWorkModelHint": "Troque o modelo no lugar para retomar este trabalho entre hosts; a mesma tarefa continua e devolve o resultado"
   },
   "ChatPicker": {
     "defaultModel": "Modelo padrão",

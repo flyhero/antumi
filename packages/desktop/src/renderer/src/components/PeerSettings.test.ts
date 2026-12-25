@@ -75,6 +75,18 @@ function listingConnection(records: Peer[]): RpcConnection {
   return { ...client, features: ['federated-squads'], close() {}, closed: new Promise(() => {}) }
 }
 
+function declaredReposConnection(repos: Array<{ repoUrl: string; path: string; ready: boolean }>, root: { workRoot: string | null; allowedRepoUrls: string[] } = { workRoot: null, allowedRepoUrls: [] }): RpcConnection {
+  const client = createRpcClient((frame) => {
+    const request = JSON.parse(frame) as { id: number; method: string }
+    if (request.method === 'peers.declaredRepos') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: repos }))
+    else if (request.method === 'peers.declaredProjects') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: repos.map((repo) => repo.path) }))
+    else if (request.method === 'peers.workRoot') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: root }))
+    else if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: [] }))
+    else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
+  })
+  return { ...client, features: ['federated-squads'], close() {}, closed: new Promise(() => {}) }
+}
+
 const peer = (overrides: Partial<Peer> = {}): Peer => ({
   id: '11111111-1111-4111-8111-111111111111',
   name: '开发机',
@@ -201,5 +213,23 @@ describe('the nodes settings page', () => {
     // The bridge path editor stays a paired-row thing only.
     expect(html).toContain('桥接路径')
     expect(html).toContain('保存')
+  })
+
+  it('offers the pre-authorized work root and shows clone readiness', async () => {
+    useCore.setState({
+      rpc: declaredReposConnection([
+        { repoUrl: 'git@host:org/repo.git', path: 'E:\\AI\\TeamWork\\repo', ready: true },
+        { repoUrl: 'https://example.com/org/lib.git', path: 'E:\\AI\\TeamWork\\lib', ready: false }
+      ], { workRoot: 'E:\\AI\\TeamWork', allowedRepoUrls: ['git@host:org/repo.git'] }),
+      peers: []
+    })
+    const html = await renderSettled()
+    expect(html).toContain('跨机工作目录根')
+    expect(html).toContain('E:\\AI\\TeamWork')
+    expect(html).toContain('允许的 Git 仓库地址')
+    expect(html).toContain('git@host:org/repo.git')
+    expect(html).toContain('已克隆就绪')
+    expect(html).toContain('尚未克隆，首次派活会自动创建并拉取')
+    expect(html).toContain('重试克隆')
   })
 })

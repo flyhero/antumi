@@ -131,6 +131,9 @@ export class RemoteWorkExecutorService {
   private readonly sessions = new Map<string, { repoPath: string | null; base: string | null }>()
   // The works already settled, so a session that ends twice (or a replayed frame) settles once.
   private readonly settled = new Set<string>()
+  // Sessions whose model the local owner is switching after a provider failure: the turn that
+  // interrupting the stuck run produces must not settle the work, which stays bound to this session.
+  private readonly switching = new Set<string>()
   // Dispatches waiting for the executor's Agent-capacity queue (FR-06/D8③), in FIFO order.
   private readonly waiting = new Map<string, {
     dispatch: RemoteWorkDispatch; workId?: string
@@ -169,6 +172,15 @@ export class RemoteWorkExecutorService {
   // The work a taken ref's session belongs to, null when none was tied to it.
   workFor(squadRunId: string, ref: string): { squadRunId: string; ref: string; workId: string } | null {
     return this.works.get(`${squadRunId}:${ref}`) ?? null
+  }
+
+  // Suspends settlement while the owner recovers a stuck work by switching its model in place.
+  beginModelSwitch(conversationId: string): void { this.switching.add(conversationId) }
+
+  endModelSwitch(conversationId: string): void {
+    this.switching.delete(conversationId)
+    const work = this.workForConversation(conversationId)
+    if (work) this.settled.delete(work.workId)
   }
 
   // Takes a dispatched work under its ref and builds the session that runs it (FR-03). A ref
@@ -287,6 +299,7 @@ export class RemoteWorkExecutorService {
   // once; a session that is gone records the work as unable to continue (FR-05).
   async observe(conversationId: string, item: ChatItem): Promise<void> {
     if (item.kind !== 'turn') return
+    if (this.switching.has(conversationId)) return
     const work = this.workForConversation(conversationId)
     if (!work || this.settled.has(work.workId)) return
     const session = this.sessions.get(conversationId)

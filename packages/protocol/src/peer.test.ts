@@ -20,6 +20,7 @@ describe('the peer allowlist (FR-07)', () => {
       'remoteWorks.cancel',
       'remoteWorks.deliverResult',
       'remoteWorks.dispatch',
+      'remoteWorks.prepareRepo',
       'remoteWorks.query',
       'remoteWorks.sendBack',
       'remoteWorks.waiting',
@@ -41,7 +42,7 @@ describe('the peer allowlist (FR-07)', () => {
   it('lets both sides of the pairing call the whole list (FR-07)', () => {
     // Either node may lead a team whose members run on the other, so the direction split is gone:
     // push, callback and inventory methods all pass from both sides.
-    for (const method of ['remoteWorks.dispatch', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'remoteWorks.deliverResult', 'remoteWorks.waiting', 'teamSync.push', 'teamSync.remove', 'teamSync.ownerRoleSync', 'projects.list', 'system.environment'] as const) {
+    for (const method of ['remoteWorks.dispatch', 'remoteWorks.prepareRepo', 'remoteWorks.cancel', 'remoteWorks.query', 'remoteWorks.sendBack', 'remoteWorks.answerQuestion', 'remoteWorks.deliverResult', 'remoteWorks.waiting', 'teamSync.push', 'teamSync.remove', 'teamSync.ownerRoleSync', 'projects.list', 'system.environment'] as const) {
       expect(peerMayCall(method), method).toBe(true)
     }
   })

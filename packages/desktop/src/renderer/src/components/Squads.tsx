@@ -507,7 +507,27 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   const remote = federated && isRemoteMember(member)
   const remoteProjects = usePeerProjects(remote ? member.nodeId ?? null : null)
   const [customRepo, setCustomRepo] = useState(false)
-  useEffect(() => { setCustomRepo(false) }, [member.nodeId])
+  const [preparingRepo, setPreparingRepo] = useState(false)
+  const [prepareError, setPrepareError] = useState<string | null>(null)
+  useEffect(() => { setCustomRepo(false); setPrepareError(null) }, [member.nodeId])
+  // 方案 A: the initiator never names a path on the other computer; it asks the executor to derive
+  // and clone under its pre-authorized work root, then binds the path the executor declares back.
+  const prepareRemoteRepo = async () => {
+    const peerId = member.nodeId
+    const repoUrl = member.repoUrl?.trim()
+    if (!peerId || !repoUrl) return
+    setPreparingRepo(true)
+    setPrepareError(null)
+    let message = t('Squads.remoteRepoPrepareFailed')
+    const path = await perform<string>((rpc) => rpc.call('remoteWorks.prepareRepo', {
+      peerId, repoUrl, repoDir: member.repoDir?.trim() || undefined
+    }), (error) => { message = error })
+    if (path) {
+      onChange({ ...member, repoPath: path })
+      remoteProjects.retry()
+    } else setPrepareError(message)
+    setPreparingRepo(false)
+  }
   // A saved path outside the node's declared list stays visible so the user can see or edit it.
   const editingCustomRepo = customRepo || Boolean(member.repoPath && remoteProjects.state === 'ready' && !remoteProjects.paths.includes(member.repoPath))
   // FR-03: what the bound node runs, so the editor says which agents exist there before dispatching.
@@ -594,7 +614,7 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
             {federated && !leader && <div className="squad-field">{tr('Squads.runNode', { value1: <ChatPicker label={t('Squads.runNodeLabel')} value={member.nodeId ?? ''} placeholder={t('Squads.runNodeLocal')} size="field" placement="below"
                 options={[{ value: '', label: t('Squads.runNodeLocal') },
                   ...peers.map((peer) => ({ value: peer.id, label: `${peer.name} · ${t(peer.status === 'paired' ? 'Squads.runNodeOnline' : 'Squads.runNodeOffline')}`, description: peer.target }))]}
-                onChange={(value) => onChange({ ...member, nodeId: value || null, repoPath: null })} /> })}</div>}
+                onChange={(value) => onChange({ ...member, nodeId: value || null, repoPath: null, repoUrl: null, repoDir: null })} /> })}</div>}
             {federated && !leader && <p className="muted squad-block-hint">{t('Squads.runNodeHint')}</p>}
             {remote && member.nodeId && (
               <>
@@ -603,6 +623,18 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
                     : remoteEnvironment === 'loading' ? t('Squads.remoteAgentsReading') : t('Squads.remoteAgentsUnavailable')}
                 </p>
                 {remoteAgents && remoteAgents.length > 0 && !remoteAgents.includes(effectiveAgent) && <p className="modal-error" role="alert">{t('Squads.remoteAgentMissing', { agent: agentLabel(effectiveAgent) })}</p>}
+                <div className="squad-field">{t('Squads.remoteRepoGit')}
+                  <div className="mobile-inline-form">
+                    <input className="input" value={member.repoUrl ?? ''} maxLength={2000} placeholder={t('Squads.remoteRepoGitPlaceholder')} disabled={agentConfigReadOnly || preparingRepo}
+                      onChange={(event) => onChange({ ...member, repoUrl: event.target.value || null })} aria-label={t('Squads.remoteRepoGit')} style={{ flex: 2, minWidth: 0 }} />
+                    <input className="input" value={member.repoDir ?? ''} maxLength={200} placeholder={t('Squads.remoteRepoDirPlaceholder')} disabled={agentConfigReadOnly || preparingRepo}
+                      onChange={(event) => onChange({ ...member, repoDir: event.target.value || null })} aria-label={t('Squads.remoteRepoDir')} style={{ flex: 1, minWidth: 0 }} />
+                    <button type="button" className="button" disabled={agentConfigReadOnly || preparingRepo || !member.repoUrl?.trim() || !member.nodeId}
+                      onClick={() => void prepareRemoteRepo()}>{t('Squads.remoteRepoPrepare')}</button>
+                  </div>
+                </div>
+                <p className="muted squad-block-hint">{t('Squads.remoteRepoGitHint')}</p>
+                {prepareError && <p className="modal-error" role="alert">{prepareError}</p>}
                 <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: editingCustomRepo
                   ? <input className="input" value={member.repoPath ?? ''} maxLength={2000} placeholder={t('Squads.remoteRepoCustomPlaceholder')} disabled={agentConfigReadOnly} onChange={(event) => onChange({ ...member, repoPath: event.target.value || null })} />
                   : <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"

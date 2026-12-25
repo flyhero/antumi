@@ -71,7 +71,7 @@ import { DiscussionPreset, DiscussionPresetFields, DiscussionPresetName } from '
 import { SquadCall, SquadCallTarget } from './squad-call'
 import { TaskCall, TaskCallBrief, TaskCallMessageText, TaskCallTitle } from './task-call'
 import { Peer, PeerAddFields, PeerAuditEvent, PeerAuditEvents, PEER_AUDIT_KINDS, PeerName, PeerSeqFields, Peers, PeerStatus, PeerTarget } from './peer'
-import { RemoteWork, RemoteWorkDispatch, RemoteWorkResult } from './remote-work'
+import { RemoteWork, RemoteWorkDispatch, RemoteWorkPrepareRepo, RemoteWorkResult } from './remote-work'
 import { RemoteWaitAnswer, RemoteWaitUpdate, RemoteWorkSettings, RemoteWorkSettingsInput, RemoteWorkWait } from './remote-work-wait'
 import { RemoteConfigPermission, SyncedTeam, SyncedTeamCopy } from './team-sync'
 import { Squad, SquadFields, SquadRun, SquadWork, SquadPlanRef } from './squad'
@@ -647,6 +647,17 @@ export const rpcMethods = {
   // recently used projects `projects.list` sends to paired nodes. Local-only — never in PEER_METHODS.
   'peers.declaredProjects': { params: z.object({}), result: z.array(z.string().trim().min(1).max(2000)) },
   'peers.setDeclaredProjects': { params: z.object({ paths: z.array(z.string().trim().min(1).max(2000)).max(50) }), result: z.array(z.string().trim().min(1).max(2000)) },
+  // FR-03/HC-02: Git-backed declarations on this node — the operator supplies a Git URL and a local
+  // working directory, and core creates the directory and clones it. Only the directory path is
+  // declared to paired nodes; repoUrl stays local. All four methods are local-only, never in PEER_METHODS.
+  // 方案 A (FR-03/HC-02): the pre-authorized root on this node under which paths requested by a
+  // paired node are derived, plus an optional Git URL allowlist. Local-only, never in PEER_METHODS.
+  'peers.workRoot': { params: z.object({}), result: z.object({ workRoot: z.string().trim().min(1).max(2000).nullable(), allowedRepoUrls: z.array(z.string().trim().min(1).max(2000)) }) },
+  'peers.setWorkRoot': { params: z.object({ workRoot: z.string().trim().min(1).max(2000).nullable(), allowedRepoUrls: z.array(z.string().trim().min(1).max(2000)).max(50) }), result: z.object({ workRoot: z.string().trim().min(1).max(2000).nullable(), allowedRepoUrls: z.array(z.string().trim().min(1).max(2000)) }) },
+  'peers.declaredRepos': { params: z.object({}), result: z.array(z.object({ repoUrl: z.string().trim().min(1).max(2000), path: z.string().trim().min(1).max(2000), ready: z.boolean() })) },
+  'peers.addDeclaredRepo': { params: z.object({ repoUrl: z.string().trim().min(1).max(2000), path: z.string().trim().min(1).max(2000) }), result: z.array(z.object({ repoUrl: z.string().trim().min(1).max(2000), path: z.string().trim().min(1).max(2000), ready: z.boolean() })) },
+  'peers.removeDeclaredRepo': { params: z.object({ path: z.string().trim().min(1).max(2000) }), result: z.array(z.object({ repoUrl: z.string().trim().min(1).max(2000), path: z.string().trim().min(1).max(2000), ready: z.boolean() })) },
+  'peers.prepareDeclaredRepo': { params: z.object({ path: z.string().trim().min(1).max(2000) }), result: Ok },
   // The agent CLIs a paired node runs (feature federated-squads, FR-03), read over the peer
   // whitelist's `system.environment`: the team editor says what an agent bound to that node runs
   // on. Inventory only — never credentials; the method itself is never added to PEER_METHODS.
@@ -654,6 +665,9 @@ export const rpcMethods = {
   // Cross-host work (feature federated-squads, FR-03/FR-06): the leader dispatches a member's work
   // to the node it is on; the executor takes it under its ref, once.
   'remoteWorks.dispatch': { params: RemoteWorkDispatch.extend(PeerSeqFields), result: RemoteWork },
+  // 方案 A (FR-03/HC-02): ask the executor to derive and clone a Git URL under its work root.
+  // Returns the derived absolute path so the initiator can bind it to the team member.
+  'remoteWorks.prepareRepo': { params: RemoteWorkPrepareRepo.extend(PeerSeqFields), result: z.string().trim().min(1).max(2000) },
   'remoteWorks.list': { params: z.object({ squadRunId: z.string().uuid().optional() }), result: z.array(RemoteWork) },
   // The state of one work by its ref, for a retry that must not take it twice (FR-06).
   'remoteWorks.query': { params: z.object({ ref: z.string().min(1).max(200) }).extend(PeerSeqFields), result: RemoteWork },
@@ -674,6 +688,9 @@ export const rpcMethods = {
   'remoteWorks.answerQuestion': { params: RemoteWaitAnswer.extend(PeerSeqFields), result: Ok },
   // The human stops waiting on an unreachable work within the tolerance (FR-06).
   'remoteWorks.stopWaiting': { params: z.object({ id: z.string().uuid() }), result: RemoteWork },
+  // Local to the executor: recover a stuck cross-host work by switching its model in the same
+  // session, so its ref→workId binding and result handoff stay intact. Never in PEER_METHODS.
+  'remoteWorks.switchModel': { params: z.object({ conversationId: z.string().uuid(), model: z.string().trim().min(1).max(200), effort: z.string().trim().min(1).max(200).optional() }), result: Ok },
   // This node's wait cards, owned decisions and configurable timeouts (FR-04/D8②/FR-06).
   // Local only — never in PEER_METHODS or MOBILE_METHODS.
   'remoteWaits.list': { params: z.object({}), result: z.array(RemoteWorkWait) },
@@ -1259,6 +1276,9 @@ export const rpcMethods = {
   // Switches one of the stage's options to a value its state item offers. The
   // conversation remembers it for its next start.
   'conversations.setOption': { params: ConversationRef.extend({ option: ChatOption, value: z.string().trim().min(1).max(200) }), result: Ok },
+  // Local to the executor: whether a conversation runs a cross-host work on this node, so its
+  // owner can switch the model in place instead of opening a new task. Never in PEER_METHODS.
+  'conversations.remoteWork': { params: ConversationRef, result: z.boolean() },
   // The account its agent runs on from its next start, kept for the conversation; null follows the
   // agent's active account. An idle agent is stopped so the next message resumes it there.
   // Needs conversation-accounts.

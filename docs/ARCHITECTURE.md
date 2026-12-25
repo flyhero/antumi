@@ -1285,13 +1285,15 @@ pnpm dist:win     # 打包 Windows 安装包
 ### 通道与准入
 
 - **配对**：`peers.*` 记录对端身份（`nodeId`、公钥指纹）、SSH 目标与方向（发起方/执行方）；握手默认等 60 秒（`ANTUMI_PEER_HANDSHAKE_TIMEOUT_MS` 可配）。`peer-channel-hub.ts` 为每个已配对节点维护一条 `PeerTransport`，复用系统 `ssh`（`BatchMode=yes`、known_hosts、跳板机规则）启动对端 bridge 后在其 stdio 上跑 peer-wire 帧；core 的 token 不跨机传，对端 bridge 自读 `core.json`。对端可以是 Linux、macOS 或 Windows（对端需安装并启动 OpenSSH Server）：公钥安装与后端探测先按 POSIX 试，对端默认 shell 是 cmd/PowerShell 时改走 PowerShell（`peer-ssh.ts` 的 `windowsPowerShellCommand`，公钥会按需同时落到 `administrators_authorized_keys` 并修 ACL）；Windows 对端的 bridge 由 `node "路径"` 直接启动（`remoteCommandFor`），报错按对端编码解读（非 UTF-8 回答按 GBK）。本机一侧的 SSH 身份由 `peer-key-install.ts` 解析：优先复用用户无口令的个人密钥（已用它装过公钥的节点升级后不受影响）；检测到私钥带口令（BatchMode 无法应答口令，签名发不出去）或没有可用密钥时，生成专用 `~/.ssh/antumi_ed25519`，此后通道的所有 ssh（探测、bridge）都以 `-i` 加 `IdentitiesOnly=yes` 指定它。
-- **白名单与方向**：`protocol/src/peer.ts` 的 `PEER_METHODS`（13 个）在 `rpc-server.ts` 于任何 handler 之前校验，再按 `PEER_PUSH_METHODS` / `PEER_CALLBACK_METHODS` 限制调用方向；`remoteWorks.retry` / `remoteWorks.refuse` 是本端方法。
+- **白名单与方向**：`protocol/src/peer.ts` 的 `PEER_METHODS`（14 个）在 `rpc-server.ts` 于任何 handler 之前校验，再按 `PEER_PUSH_METHODS` / `PEER_CALLBACK_METHODS` 限制调用方向；`remoteWorks.retry` / `remoteWorks.refuse` 是本端方法。
 - **防重放与限流**：`PeerConnectionGuard` 校验配对有效性、方向、节点身份、每分钟调用上限（默认 60，可在「节点活动」配置）与每通道单调递增序号（每进程 `epoch` + `seq` + `sentAt`，容忍窗口「序号差 ≤ 100 且时间差 ≤ 5 分钟」）；重复 `ref` 由 `remote_works` 的开放工作唯一索引挡住。拒绝与异常记入本地审计。
 
 ### 派活、分支与等待
 
-- 执行方经 `projects.list` 声明项目路径（最近使用项目 ∪ 节点设置中显式声明的项目）；发起方在团队编辑器选择或手动输入远端路径，派活只带该路径（不带发起方本机路径），执行方校验路径命中声明、为 Git 仓库且工作区干净（含未跟踪文件）。
+- 执行方经 `projects.list` 声明项目路径（最近使用过的 Git 仓库 ∪ 节点设置中显式声明的项目，非 Git 的最近目录不声明）；发起方在团队编辑器选择或手动输入远端路径，派活只带该路径（不带发起方本机路径），执行方校验路径命中声明、为 Git 仓库且工作区干净（含未跟踪文件）。
+- 更便捷的配置走「目录根预授权 + 发起方驱动」：执行方在节点设置一次性授权 `workRoot`（可选 Git 地址白名单），发起方在团队编辑器只填 Git 地址与仓库名/相对子目录，`remoteWorks.prepareRepo` 经 `PEER_METHODS` 交给执行方；`peer-project-clone.ts` 校验 URL、相对目录与白名单后在 `<workRoot>/<repoDir>` 下以固定参数 `git clone -- <url> <dir>` 创建并拉取，不经过 shell、不覆盖非空非 Git 目录、不写入 Antumi 数据目录；派生路径写入 `PeerProjectStore`，经 `projects.list` 回传并自动绑定成员 `repoPath`，派活携带 `repoUrl`/`repoDir` 时也会在受理前自动补准备。URL 与凭据只留执行方本机，仅派生路径跨机。
 - 执行方按 `ref` 幂等建独立会话，首条消息写明仓库路径、当前分支、新建的工作分支 `antumi/<run>-<work>`、提交要求与「不做 push」。分支从当前 HEAD 建出；结果回传后，发起方按固定参数执行一次性只读 `git fetch` 到 `refs/remotes/antumi-peers/<peerId>/<workId>`，不建 worktree、不改 HEAD、不自动合并，撤销互信后不再取回。
+- 跨机工作会话的模型以执行方本地智能体配置为准（FR-09/HC-05）。模型供应商故障使回合卡住时，执行方主人类可用本地方法 `remoteWorks.switchModel` 在原会话内中断卡住的回合、挂起本次结算、切换模型后续跑；`ref→workId` 绑定不变，结果仍按原工作 id 交接给发起方，不生成新任务。
 - 执行方主人类可在「节点活动」页拒绝本次派活或停止本机会话；等待审批/提问时支持「必须等待」与「极限超时自动确认」两种模式，超时通知复用 Webhook/App 推送（30 秒去重），提问可转交发起方，审批只能由执行方主人类处理。
 
 ### 存储、同步与可见性

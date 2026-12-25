@@ -16,6 +16,8 @@ import { suggestForProject } from './project-config-suggest'
 import { describeProjects } from './project-choices'
 import { isGitCheckout, uncommitted } from './delegation-worktree'
 import { checkRemoteDispatch } from './remote-work-executor'
+import { deriveWorkPath, ensurePeerRepoReady, peerRepoReady, validateRepoDir, validateRepoUrl, validateWorkDir, validateWorkRoot } from './peer-project-clone'
+import { antumiHome } from '@antumi/protocol/node'
 import type { RemoteWorkExecutorService } from './remote-work-executor-service'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
@@ -293,11 +295,43 @@ export function createRpcHandlers(
   // The operator's explicit project declarations for cross-host work (FR-03/HC-02), unioned with
   // recently used projects for `projects.list` and dispatch path validation.
   peerProjectStore?: PeerProjectStore,
+  // Overrides the local git clone used to bring a Git-backed declaration up to date (tests).
+  peerRepoClone?: (repo: { repoUrl: string; path: string }) => Promise<void>,
   autostart = new BackendAutostartService()
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
-  // FR-03/HC-02: the paths this node declares to paired nodes and accepts on dispatch.
-  const declaredProjects = () => peerProjectStore ? peerProjectStore.declared(projects.recent()) : projects.recent()
+  // FR-03/HC-02: the paths this node declares to paired nodes and accepts on dispatch. Only real
+  // Git checkouts are inferred from recent projects; explicit declarations (including Git-backed
+  // ones not cloned yet) are always declared so they can be chosen before the first clone.
+  const prepareDeclared = async (repo: { repoUrl: string; path: string }): Promise<void> => {
+    if (peerRepoReady(repo.path)) return
+    if (peerRepoClone) await peerRepoClone(repo)
+    else await ensurePeerRepoReady(repo, antumiHome())
+  }
+  const declaredProjects = async (): Promise<string[]> => {
+    const recent: string[] = []
+    for (const item of projects.recent()) {
+      if (existsSync(item) && await isGitCheckout(item)) recent.push(item)
+    }
+    return peerProjectStore ? peerProjectStore.declared(recent) : recent
+  }
+  // 方案 A (FR-03/HC-02): the initiator names a Git URL and a relative repo name; this node
+  // derives the path under its pre-authorized root, clones it, and declares the path back via
+  // `projects.list`. A local file:// source is never accepted from across the wire.
+  const prepareFromInitiator = async (fields: { repoUrl?: string; repoDir?: string }): Promise<string> => {
+    const config = peerProjectStore?.workRootConfig()
+    if (!config?.workRoot) throw new Rejection('work-root-missing', '本节点未配置跨机工作目录根')
+    if (!fields.repoUrl) throw new Rejection('invalid-repo-url', 'Git 仓库地址无效')
+    const url = validateRepoUrl(fields.repoUrl)
+    if (/^file:\/\//i.test(url)) throw new Rejection('invalid-repo-url', 'Git 仓库地址无效')
+    if (!peerProjectStore?.urlAllowed(url)) throw new Rejection('repo-url-not-allowed', 'Git 仓库地址不在允许列表中')
+    const target = deriveWorkPath(config.workRoot, validateRepoDir(fields.repoDir, url))
+    const existing = peerProjectStore.repoFor(target)
+    if (existing && existing.repoUrl !== url) throw new Rejection('repo-url-conflict', '仓库地址与已声明目录不一致')
+    await prepareDeclared({ repoUrl: url, path: target })
+    await peerProjectStore.addRepo({ repoUrl: url, path: target })
+    return target
+  }
   const pluginOrigins = pluginParts?.origins
   const promptContext = pluginParts?.promptContext
   const profileDeletionDependencies = (id: string) => (related: readonly Conversation[]): AgentProfileDeletionBlocker[] => {
@@ -965,7 +999,7 @@ export function createRpcHandlers(
         ? fields.members.map((member) => {
           if (member.nodeId !== undefined) return member
           const previous = existing.members.find((item) => item.id === member.id)
-          return previous?.nodeId ? { ...member, nodeId: previous.nodeId, repoPath: member.repoPath ?? previous.repoPath } : member
+          return previous?.nodeId ? { ...member, nodeId: previous.nodeId, repoPath: member.repoPath ?? previous.repoPath, repoUrl: member.repoUrl ?? previous.repoUrl, repoDir: member.repoDir ?? previous.repoDir } : member
         })
         : fields.members
       return squadService().update(id, { ...fields, members })
@@ -1004,6 +1038,7 @@ export function createRpcHandlers(
           // FR-03/HC-02: only a path declared by the executor may go over the wire. The
           // initiator's own primaryRepoPath is never sent to the other node.
           agent: member.agent, repoPath: member.repoPath ?? undefined,
+          repoUrl: member.repoUrl ?? undefined, repoDir: member.repoDir ?? undefined,
           // FR-07/FR-09: carry the member's permission mode and identity so the executor starts
           // the session with it and resolves its own local LLM profile.
           permissionMode: member.permissionMode ?? null, model: member.model ?? member.profile?.model ?? null,
@@ -1181,10 +1216,39 @@ export function createRpcHandlers(
       if (!peerProjects) throw new Rejection('channel-unavailable', '节点通道不可用')
       return peerProjects(peerId)
     },
+    'peers.workRoot': () => peerProjectStore ? peerProjectStore.workRootConfig() : { workRoot: null, allowedRepoUrls: [] },
+    'peers.setWorkRoot': async ({ workRoot, allowedRepoUrls }) => {
+      if (!peerProjectStore) throw new Rejection('channel-unavailable', '节点通道不可用')
+      const root = workRoot === null ? null : validateWorkRoot(workRoot, antumiHome())
+      const urls = allowedRepoUrls.map((url) => validateRepoUrl(url))
+      return peerProjectStore.setWorkRoot(root, urls)
+    },
     'peers.declaredProjects': () => peerProjectStore ? [...peerProjectStore.explicitPaths()] : [],
     'peers.setDeclaredProjects': async ({ paths }) => {
       if (!peerProjectStore) throw new Rejection('channel-unavailable', '节点通道不可用')
       return peerProjectStore.set(paths)
+    },
+    'peers.declaredRepos': () => peerProjectStore ? peerProjectStore.declaredRepos().map((repo) => ({ ...repo, ready: peerRepoReady(repo.path) })) : [],
+    'peers.addDeclaredRepo': async ({ repoUrl, path: workDir }) => {
+      if (!peerProjectStore) throw new Rejection('channel-unavailable', '节点通道不可用')
+      const repo = { repoUrl: validateRepoUrl(repoUrl), path: validateWorkDir(workDir, antumiHome()) }
+      const repos = await peerProjectStore.addRepo(repo)
+      // Clone right away so the path is ready before the first dispatch. A clone failure leaves
+      // the declaration in place so the operator can retry or the next dispatch can clone it.
+      await prepareDeclared(repo)
+      return peerProjectStore.declaredRepos().map((item) => ({ ...item, ready: peerRepoReady(item.path) }))
+    },
+    'peers.removeDeclaredRepo': async ({ path }) => {
+      if (!peerProjectStore) throw new Rejection('channel-unavailable', '节点通道不可用')
+      // Removing a declaration never deletes the local checkout.
+      return (await peerProjectStore.removeRepo(path)).map((item) => ({ ...item, ready: peerRepoReady(item.path) }))
+    },
+    'peers.prepareDeclaredRepo': async ({ path }) => {
+      if (!peerProjectStore) throw new Rejection('channel-unavailable', '节点通道不可用')
+      const repo = peerProjectStore.repoFor(path)
+      if (!repo) throw new Rejection('project-missing', '该声明不存在')
+      await prepareDeclared(repo)
+      return OK
     },
     // FR-03: the remote node's agent CLIs, read over the peer whitelist's `system.environment`.
     // Inventory only — what runs there; never credentials or configuration.
@@ -1216,8 +1280,27 @@ export function createRpcHandlers(
       // The executor's own checks before it takes the work (FR-03/HC-02). A refusal settles the work
       // with the protocol's reason; the initiator marks it failed and the leader may reassign. The
       // projects this node declares via projects.list are the only paths it accepts (HC-02).
-      const declared = declaredProjects()
-      const selected = fields.repoPath ?? (declared.length === 1 ? declared[0] : undefined)
+      const paths = await declaredProjects()
+      let selected = fields.repoPath ?? (paths.length === 1 ? paths[0] : undefined)
+      if (!selected && fields.repoUrl) {
+        // 方案 A: a dispatch that named a Git URL instead of an absolute path prepares the checkout
+        // under this node's work root before validation. Its path and URL never ride in a refusal.
+        try { selected = await prepareFromInitiator(fields) }
+        catch { throw new Rejection('project-missing', '指定的仓库在本节点不存在') }
+      }
+      // prepareFromInitiator has already persisted the derived path, so it joins the declared set
+      // without a second scan of recent projects.
+      const declared = selected && !paths.includes(selected) ? [...paths, selected] : paths
+      const binding = selected ? peerProjectStore?.repoFor(selected) : undefined
+      if (binding && fields.repoUrl && binding.repoUrl !== fields.repoUrl) {
+        throw new Rejection('project-missing', '指定的仓库在本节点不存在')
+      }
+      if (binding && !peerRepoReady(binding.path)) {
+        // A Git-backed declaration is created and cloned on first use (or after a failed attempt).
+        // Its path and URL never appear in the refusal sent back to the peer (FR-07).
+        try { await prepareDeclared(binding) }
+        catch { throw new Rejection('project-missing', '指定的仓库在本节点不存在') }
+      }
       const repoPath = checkRemoteDispatch(fields, {
         peerPaired: peerService().list().some((peer) => peer.id === fields.peerId && peer.status !== 'revoked'),
         // The agent's existence is the executor's own check (FR-03): it knows what runs on this node.
@@ -1260,6 +1343,14 @@ export function createRpcHandlers(
         throw error
       }
       return work
+    },
+    'remoteWorks.prepareRepo': async (fields, connection) => {
+      guardPeerCall(connection, 'remoteWorks.prepareRepo')
+      if (connection.peer && fields.peerId !== connection.peer.peerId) throw new Rejection('not-allowed', '该工作不属于此节点')
+      if (!peerService().list().some((peer) => peer.id === fields.peerId && peer.status !== 'revoked')) {
+        throw new Rejection('not-allowed', '节点未配对')
+      }
+      return prepareFromInitiator(fields)
     },
     'remoteWorks.list': ({ squadRunId }, connection) => {
       guardPeerCall(connection, 'remoteWorks.list')
@@ -1802,6 +1893,37 @@ export function createRpcHandlers(
       else await conversations.setOption(id, option, value)
       return OK
     },
+    'conversations.remoteWork': ({ id }) => Boolean(remoteExecutor?.workIdForConversation(id)),
+    // Local to the executor's owner: a provider outage can stall a dispatched work mid-turn, where
+    // changing a model is normally refused as chat-busy. Interrupt the stuck turn, suspend settlement
+    // so the interrupt does not close the work, switch the model in the same session and resume it —
+    // the ref→workId binding stays intact and the result still rides back to the initiator.
+    'remoteWorks.switchModel': async ({ conversationId, model, effort }) => {
+      const workId = remoteExecutor?.workIdForConversation(conversationId)
+      if (!remoteExecutor || !workId) throw new Rejection('session-gone', '这条会话不是本机执行的跨机工作')
+      const conversation = conversations.get(conversationId)
+      remoteExecutor.beginModelSwitch(conversationId)
+      let switched = false
+      try {
+        if (conversation.sessionId !== null) {
+          try { await conversations.interrupt(conversationId) } catch (error) {
+            if (!(error instanceof Rejection && (error.reason === 'chat-idle' || error.reason === 'chat-not-running'))) throw error
+          }
+        }
+        await conversations.setOption(conversationId, 'model', model)
+        if (effort !== undefined) await conversations.setOption(conversationId, 'effort', effort)
+        switched = true
+        await remoteExecutor.resume(conversationId, '已切换模型以恢复供应商故障，请从中断处继续完成队长分配的工作，按原工作分支要求提交并报告结果。')
+        return OK
+      } catch (error) {
+        if (!switched) {
+          await remoteExecutor.resume(conversationId, '模型切换未成功，请继续完成队长分配的工作，按原工作分支要求提交并报告结果。').catch(() => {})
+        }
+        throw error
+      } finally {
+        remoteExecutor.endModelSwitch(conversationId)
+      }
+    },
     'conversations.send': (params, connection) => {
       const check = () => {
         const { taskId } = conversations.get(params.id)
@@ -2108,7 +2230,7 @@ export function createRpcHandlers(
       return OK
     },
     'projects.recent': () => projects.recent(),
-    'projects.list': (_, connection) => { guardPeerCall(connection, 'projects.list'); return declaredProjects() },
+    'projects.list': async (_, connection) => { guardPeerCall(connection, 'projects.list'); return declaredProjects() },
     'projects.suggestions': () => projects.suggestions(),
     'projects.describe': ({ paths }) => describeProjects(paths, (choice) => projects.rememberChoices([choice]), projects.suggestions().choices),
     'worktrees.list': ({ conversationIds, external }) => worktrees.list(conversationIds, external),

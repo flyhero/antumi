@@ -149,7 +149,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, peerEnvironment?: (peerId: string) => Promise<Environment>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>, peerProjectStore?: PeerProjectStore) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, peerEnvironment?: (peerId: string) => Promise<Environment>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>, peerProjectStore?: PeerProjectStore, peerRepoClone?: (repo: { repoUrl: string; path: string }) => Promise<void>) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -162,7 +162,7 @@ describe('squads.dispatch cross-host reroute', () => {
     withForwarder ? forward : undefined,
     withGuard ? peerGuard : undefined,
     remoteExecutor, undefined, undefined, undefined, undefined, cancelPusher,
-    waitHooks, onPeerRemoved, undefined, undefined, peerProjects, peerEnvironment, undefined, undefined, undefined, peerProjectStore
+    waitHooks, onPeerRemoved, undefined, undefined, peerProjects, peerEnvironment, undefined, undefined, undefined, peerProjectStore, peerRepoClone
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -506,5 +506,164 @@ describe('squads.dispatch cross-host reroute', () => {
     expect(onPeerRemoved).toHaveBeenCalledTimes(1)
     await h['peers.remove']({ id: peer.id }, local)
     expect(onPeerRemoved).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches a stuck cross-host work model in place without opening a new task', async () => {
+    const conversationId = leaderId()
+    const workId = id(5)
+    const beginModelSwitch = vi.fn()
+    const endModelSwitch = vi.fn()
+    const resume = vi.fn(async () => {})
+    const executor = {
+      workIdForConversation: (cid: string) => cid === conversationId ? workId : null,
+      beginModelSwitch, endModelSwitch, resume
+    } as unknown as RemoteWorkExecutorService
+    const interrupt = vi.spyOn(chats, 'interrupt').mockResolvedValue()
+    const setOption = vi.spyOn(chats, 'setOption').mockResolvedValue()
+    try {
+      const h = handlers(true, false, undefined, undefined, undefined, undefined, executor)
+      const local = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+      expect(h['conversations.remoteWork']({ id: conversationId }, local)).toBe(true)
+      expect(h['conversations.remoteWork']({ id: id(7) }, local)).toBe(false)
+      await expect(h['remoteWorks.switchModel']({ conversationId: id(7), model: 'm2' }, local)).rejects.toMatchObject({ reason: 'session-gone' })
+      await h['remoteWorks.switchModel']({ conversationId, model: 'm2' }, local)
+      expect(beginModelSwitch).toHaveBeenCalledWith(conversationId)
+      expect(interrupt).toHaveBeenCalledWith(conversationId)
+      expect(setOption).toHaveBeenCalledWith(conversationId, 'model', 'm2')
+      expect(resume).toHaveBeenCalledWith(conversationId, expect.stringContaining('继续完成'))
+      expect(endModelSwitch).toHaveBeenCalledWith(conversationId)
+      expect(executor.workIdForConversation(conversationId)).toBe(workId)
+    } finally {
+      interrupt.mockRestore()
+      setOption.mockRestore()
+    }
+  })
+
+  it('declares a Git URL plus working directory without sending the URL to paired nodes (FR-03/HC-02)', async () => {
+    const store = new PeerProjectStore(path.join(root, 'peer-repos.json'))
+    await store.load()
+    const cloned: Array<{ repoUrl: string; path: string }> = []
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, undefined, undefined, store, async (repo) => {
+      cloned.push(repo)
+      mkdirSync(repo.path, { recursive: true })
+      execFileSync('git', ['init', '-q'], { cwd: repo.path })
+    })
+    const connection = { attached: new Set<string>(), watching: new Set<string>(), browsing: new Set<string>(), wiring: new Set<string>(), usageKinds: new Set<string>(), notify() {}, onClose: () => () => {} }
+    const workDir = path.join(root, 'auto-clone')
+    await expect(h['peers.addDeclaredRepo']({ repoUrl: 'https://user:secret@example.com/org/repo.git', path: workDir }, connection))
+      .rejects.toMatchObject({ reason: 'invalid-repo-url' })
+    await expect(h['peers.addDeclaredRepo']({ repoUrl: 'git@host:org/repo.git', path: 'relative/dir' }, connection))
+      .rejects.toMatchObject({ reason: 'invalid-work-dir' })
+    const repos = await h['peers.addDeclaredRepo']({ repoUrl: 'git@host:org/repo.git', path: workDir }, connection)
+    expect(repos).toEqual([{ repoUrl: 'git@host:org/repo.git', path: workDir, ready: true }])
+    expect(cloned).toEqual([{ repoUrl: 'git@host:org/repo.git', path: workDir }])
+    expect(await h['projects.list']({}, connection)).toContain(workDir)
+    expect(await h['projects.list']({}, connection)).not.toContain('git@host:org/repo.git')
+    expect(await h['peers.removeDeclaredRepo']({ path: workDir }, connection)).toEqual([])
+    expect(await h['projects.list']({}, connection)).not.toContain(workDir)
+  })
+
+  it('clones a Git-backed declaration on first dispatch and refuses without leaking its path', async () => {
+    const store = new PeerProjectStore(path.join(root, 'peer-repos.json'))
+    await store.load()
+    const workDir = path.join(root, 'dispatch-clone')
+    await store.addRepo({ repoUrl: 'git@host:org/repo.git', path: workDir })
+    let shouldFail = false
+    const clone = vi.fn(async (repo: { repoUrl: string; path: string }) => {
+      if (shouldFail) throw new Error(`fatal: could not read from ${repo.repoUrl}`)
+      mkdirSync(repo.path, { recursive: true })
+      execFileSync('git', ['init', '-q'], { cwd: repo.path })
+    })
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, undefined, undefined, store, clone)
+    const peer = peerService.list()[0]!
+    const connection = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    const fields = { squadRunId: id(1), memberId: id(2), peerId: peer.id, ref: 'clone-r-1', instruction: 'go', capability: 'develop' as const, repoPath: workDir }
+    await expect(h['remoteWorks.dispatch'](fields, connection)).resolves.toMatchObject({ ref: 'clone-r-1', state: 'running' })
+    expect(clone).toHaveBeenCalledTimes(1)
+    shouldFail = true
+    const other = path.join(root, 'dispatch-clone-fail')
+    await store.addRepo({ repoUrl: 'git@host:org/fail.git', path: other })
+    await expect(h['remoteWorks.dispatch']({ ...fields, ref: 'clone-r-2', repoPath: other }, connection))
+      .rejects.toMatchObject({ reason: 'project-missing' })
+  })
+
+  it('does not declare a recent directory that is not a Git checkout (FR-03/HC-02)', async () => {
+    const empty = path.join(root, 'recent-empty')
+    const repo = path.join(root, 'recent-git')
+    mkdirSync(empty, { recursive: true })
+    mkdirSync(repo, { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    const recent = vi.spyOn(projects, 'recent').mockReturnValue([empty, repo])
+    try {
+      const h = handlers(true)
+      const connection = { attached: new Set<string>(), watching: new Set<string>(), browsing: new Set<string>(), wiring: new Set<string>(), usageKinds: new Set<string>(), notify() {}, onClose: () => () => {} }
+      const listed = await h['projects.list']({}, connection)
+      expect(listed).toContain(repo)
+      expect(listed).not.toContain(empty)
+    } finally {
+      recent.mockRestore()
+    }
+  })
+
+  it('derives and clones a Git URL under the pre-authorized work root on prepareRepo (方案 A)', async () => {
+    const store = new PeerProjectStore(path.join(root, 'work-root.json'))
+    await store.load()
+    const cloned: Array<{ repoUrl: string; path: string }> = []
+    const clone = vi.fn(async (repo: { repoUrl: string; path: string }) => {
+      cloned.push(repo)
+      mkdirSync(repo.path, { recursive: true })
+      execFileSync('git', ['init', '-q'], { cwd: repo.path })
+    })
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, undefined, undefined, store, clone)
+    const peer = peerService.list()[0]!
+    const connection = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    const workRoot = path.join(root, 'TeamWork')
+
+    // Without an authorized root, nothing may be cloned.
+    await expect(h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'https://example.com/org/repo.git' }, connection))
+      .rejects.toMatchObject({ reason: 'work-root-missing' })
+
+    await h['peers.setWorkRoot']({ workRoot, allowedRepoUrls: ['https://example.com/org/repo.git', 'https://example.com/org/other2.git'] }, connection)
+    await expect(h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'https://example.com/org/other.git' }, connection))
+      .rejects.toMatchObject({ reason: 'repo-url-not-allowed' })
+    await expect(h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'file:///C:/repo' }, connection))
+      .rejects.toMatchObject({ reason: 'invalid-repo-url' })
+    await expect(h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'https://example.com/org/repo.git', repoDir: '../escape' }, connection))
+      .rejects.toMatchObject({ reason: 'invalid-repo-dir' })
+
+    const derived = await h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'https://example.com/org/repo.git', repoDir: 'team/repo' }, connection)
+    expect(derived).toBe(path.join(workRoot, 'team', 'repo'))
+    expect(cloned).toEqual([{ repoUrl: 'https://example.com/org/repo.git', path: derived }])
+    expect(await h['projects.list']({}, connection)).toContain(derived)
+    // Reusing the same directory for a different URL is refused.
+    await expect(h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'https://example.com/org/other2.git', repoDir: 'team/repo' }, connection))
+      .rejects.toMatchObject({ reason: 'repo-url-conflict' })
+    // A second call is idempotent: already a checkout, so no second clone.
+    expect(await h['remoteWorks.prepareRepo']({ peerId: peer.id, repoUrl: 'https://example.com/org/repo.git', repoDir: 'team/repo' }, connection)).toBe(derived)
+    expect(clone).toHaveBeenCalledTimes(1)
+  })
+
+  it('prepares a Git URL automatically on dispatch and echoes its derived path back (方案 A)', async () => {
+    const store = new PeerProjectStore(path.join(root, 'dispatch-prepare.json'))
+    await store.load()
+    const workRoot = path.join(root, 'DispatchWork')
+    await store.setWorkRoot(workRoot, [])
+    const clone = vi.fn(async (repo: { repoUrl: string; path: string }) => {
+      mkdirSync(repo.path, { recursive: true })
+      execFileSync('git', ['init', '-q'], { cwd: repo.path })
+    })
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, undefined, undefined, store, clone)
+    const peer = peerService.list()[0]!
+    const connection = { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} } as unknown as Connection
+    const fields = {
+      squadRunId: id(1), memberId: id(2), peerId: peer.id, ref: 'prepare-dispatch-1',
+      instruction: 'go', capability: 'develop' as const,
+      repoUrl: 'git@host:org/project.git'
+    }
+    const work = await h['remoteWorks.dispatch'](fields, connection)
+    const derived = path.join(workRoot, 'project')
+    expect(work.repoPath).toBe(derived)
+    expect(clone).toHaveBeenCalledWith({ repoUrl: 'git@host:org/project.git', path: derived })
+    expect(await h['projects.list']({}, connection)).toContain(derived)
   })
 })

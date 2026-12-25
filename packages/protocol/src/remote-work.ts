@@ -93,6 +93,12 @@ export const RemoteWorkDispatch = z.object({
   // checks both exist on its own node before it takes the work (FR-03).
   agent: AgentKind.optional(),
   repoPath: z.string().trim().min(1).max(2000).optional(),
+  // 方案 A (FR-03/HC-02): instead of naming an absolute path on the executor, the initiator may
+  // send a Git URL and a relative repo name. The executor derives the path under its pre-authorized
+  // work root, clones it, and declares the derived path back via `projects.list`. The URL cross the
+  // wire only to the executor, which checks its own allowlist and never sends it to any peer.
+  repoUrl: z.string().trim().min(1).max(2000).optional(),
+  repoDir: z.string().trim().min(1).max(200).optional(),
   // The member's permission mode (FR-07), and the member's name and LLM snapshot. The executor
   // prefers its own local profile for the agent+name pair (FR-09: LLM follows the remote node's
   // config), falling back to the snapshot only when no local profile matches.
@@ -103,6 +109,16 @@ export const RemoteWorkDispatch = z.object({
   memberName: z.string().trim().min(1).max(60).optional()
 })
 export type RemoteWorkDispatch = z.infer<typeof RemoteWorkDispatch>
+
+// 方案 A (FR-03/HC-02): the initiator asks the executor to derive a working directory under its
+// pre-authorized root and clone a Git URL there, before or instead of dispatching a work. The
+// result is the executor's own absolute path, which the initiator stores as the member's repoPath.
+export const RemoteWorkPrepareRepo = z.object({
+  peerId: z.string().uuid(),
+  repoUrl: z.string().trim().min(1).max(2000),
+  repoDir: z.string().trim().min(1).max(200).optional()
+})
+export type RemoteWorkPrepareRepo = z.infer<typeof RemoteWorkPrepareRepo>
 
 // What the executor hands back when the work settles (FR-05).
 export const RemoteWorkResult = z.object({

@@ -31,7 +31,12 @@ export const SquadMember = z.object({
   nodeId: z.string().uuid().nullable().catch(null).optional(),
   // The repository path declared by that remote node (FR-03/HC-02), chosen in the team editor
   // from that node's `projects.list`. Never the initiator's own path and never synced to peers.
-  repoPath: z.string().trim().min(1).max(2000).nullable().catch(null).optional()
+  repoPath: z.string().trim().min(1).max(2000).nullable().catch(null).optional(),
+  // 方案 A (FR-03/HC-02): the initiator names a Git URL and a relative repo name under the
+  // executor's pre-authorized work root; the executor derives and declares `repoPath` back.
+  // Kept on the initiator only, never synced to peers.
+  repoUrl: z.string().trim().min(1).max(2000).nullable().catch(null).optional(),
+  repoDir: z.string().trim().min(1).max(200).nullable().catch(null).optional()
 })
 export type SquadMember = z.infer<typeof SquadMember>
 

@@ -318,4 +318,12 @@ describe('the agent switch in the route', () => {
     expect(opening(html, `${t('ModelRoutePicker.agentLabel')}：ZCode`)).not.toContain('disabled')
     expect(html).not.toContain(`aria-label="${t('ChatHandoff.permissionMode')}：`)
   })
+
+  it('lets a stuck cross-host work switch its model in place while keeping the provider locked', () => {
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: busy, state: working, remoteWork: true }))
+    expect(opening(html, `${t('AgentModelPicker.model')}：GLM Flash`)).not.toContain('disabled')
+    expect(opening(html, `${t('ModelRoutePicker.agentLabel')}：ZCode`)).toContain('disabled')
+    const locked = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: busy, state: working, remoteWork: false }))
+    expect(opening(locked, `${t('AgentModelPicker.model')}：GLM Flash`)).toContain('disabled')
+  })
 })

@@ -254,7 +254,7 @@ describe('the team editor remote repository picker (FR-03/HC-02)', () => {
   const member = (repoPath: string | null = null) => ({
     id: id(3), name: 'Build', agent: 'codex' as const, model: 'gpt-5', effort: 'high',
     role: 'implement', capability: 'develop' as const, permissionMode: 'acceptEdits' as const,
-    nodeId: id(4), repoPath
+    nodeId: id(4), repoPath, repoUrl: null as string | null, repoDir: null as string | null
   })
   const editor = (m: ReturnType<typeof member>) => createElement(MemberEditor, {
     member: m, leader: false, agents: ['codex'], disabled: false,
@@ -288,5 +288,15 @@ describe('the team editor remote repository picker (FR-03/HC-02)', () => {
     const html = await renderSettled(editor(member()))
     expect(html).toContain('正在读取远端节点的项目')
     expect(html).not.toContain('自动推断（仅远端只声明一个项目时）')
+  })
+
+  it('offers Git URL plus repo name so the executor derives and clones under its work root', async () => {
+    fake.projects = []
+    const html = await renderSettled(editor({ ...member(), repoUrl: 'git@host:org/repo.git', repoDir: 'team/repo' }))
+    expect(html).toContain('从 Git 仓库自动准备')
+    expect(html).toContain('value="git@host:org/repo.git"')
+    expect(html).toContain('value="team/repo"')
+    expect(html).toContain('让对端准备')
+    expect(html).toContain('你无需填写对端绝对路径')
   })
 })

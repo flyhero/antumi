@@ -203,34 +203,162 @@ export function PeerSettings() {
   )
 }
 
-// FR-03/HC-02: the paths this node explicitly declares to paired nodes via `projects.list`, on top
-// of its recently used projects. Without this, a checkout that has never been used in a task or
-// conversation here cannot be chosen by a team's remote members.
+type DeclaredRepoRow = { repoUrl: string; path: string; ready: boolean }
+type WorkRootState = { workRoot: string | null; allowedRepoUrls: string[] }
+
+// 方案 A (FR-03/HC-02): the operator authorizes one working root once. A paired node then names a
+// Git URL and a relative repo name, and core derives `<root>/<repoDir>`, clones it, and declares
+// that path back via `projects.list`. Only paths ever cross the peer channel; the URL stays local
+// on this node. Existing explicit folder declarations remain supported.
 function DeclaredProjects() {
   const rpc = useCore((s) => s.rpc)
   const [paths, setPaths] = useState<string[]>([])
+  const [repos, setRepos] = useState<DeclaredRepoRow[]>([])
+  const [root, setRoot] = useState<WorkRootState>({ workRoot: null, allowedRepoUrls: [] })
   const [supported, setSupported] = useState(false)
-  useEffect(() => {
-    let live = true
-    void perform<string[]>((rpc) => rpc.call('peers.declaredProjects', {}), () => {})
-      .then((next) => { if (live && next) { setPaths(next); setSupported(true) } })
-    return () => { live = false }
-  }, [rpc])
+  const [editingRoot, setEditingRoot] = useState(false)
+  const [rootInput, setRootInput] = useState('')
+  const [addingUrl, setAddingUrl] = useState(false)
+  const [urlInput, setUrlInput] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const reload = async () => {
+    const result = await perform(async (rpc) => ({
+      paths: await rpc.call('peers.declaredProjects', {}),
+      repos: await rpc.call('peers.declaredRepos', {}),
+      root: await rpc.call('peers.workRoot', {})
+    }), () => {})
+    if (result) { setPaths(result.paths); setRepos(result.repos); setRoot(result.root); setSupported(true) }
+  }
+  useEffect(() => { void reload() }, [rpc])
   if (!supported) return null
 
+  const saveRoot = async (value: string | null) => {
+    setSaving(true)
+    try {
+      const next = await perform<WorkRootState>((rpc) => rpc.call('peers.setWorkRoot', { workRoot: value, allowedRepoUrls: root.allowedRepoUrls }))
+      if (next) setRoot(next)
+      setEditingRoot(false)
+    } finally {
+      setSaving(false)
+      void reload()
+    }
+  }
+  const saveAllowedUrl = async () => {
+    setSaving(true)
+    try {
+      const next = await perform<WorkRootState>((rpc) => rpc.call('peers.setWorkRoot', {
+        workRoot: root.workRoot, allowedRepoUrls: [...root.allowedRepoUrls, urlInput.trim()]
+      }))
+      if (next) setRoot(next)
+      setAddingUrl(false); setUrlInput('')
+    } finally {
+      setSaving(false)
+      void reload()
+    }
+  }
+  const removeAllowedUrl = async (url: string) => {
+    const next = await perform<WorkRootState>((rpc) => rpc.call('peers.setWorkRoot', {
+      workRoot: root.workRoot, allowedRepoUrls: root.allowedRepoUrls.filter((item) => item !== url)
+    }))
+    if (next) setRoot(next)
+  }
+  const plainPaths = paths.filter((item) => !repos.some((repo) => repo.path === item))
   const add = async () => {
     const folder = await pickFolder(undefined, t('PeerSettings.declaredProjectsPickTitle'))
     if (!folder) return
-    const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: [...paths, folder] }))
+    const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: [...plainPaths, folder] }))
+    if (next) { setPaths(next); void reload() }
+  }
+  const removePath = async (path: string) => {
+    const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: plainPaths.filter((item) => item !== path) }))
     if (next) setPaths(next)
   }
-  const remove = async (path: string) => {
-    const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: paths.filter((item) => item !== path) }))
-    if (next) setPaths(next)
+  const prepareRepo = async (path: string) => {
+    await perform((rpc) => rpc.call('peers.prepareDeclaredRepo', { path }))
+    void reload()
+  }
+  const removeRepo = async (path: string) => {
+    await perform((rpc) => rpc.call('peers.removeDeclaredRepo', { path }))
+    void reload()
   }
 
   return (
     <SettingsGroup title={t('PeerSettings.declaredProjectsTitle')} icon={<LaptopIcon />}>
+      <SettingsRow
+        label={t('PeerSettings.workRootLabel')}
+        description={t('PeerSettings.workRootDescription')}
+        control={() => (
+          <div className="mobile-inline-form">
+            {root.workRoot && <span className="muted">{root.workRoot}</span>}
+            <button type="button" className="button" onClick={() => { setRootInput(root.workRoot ?? ''); setEditingRoot(true) }}>
+              {t(root.workRoot ? 'PeerSettings.workRootEdit' : 'PeerSettings.workRootSet')}
+            </button>
+            {root.workRoot && <button type="button" className="link-button" onClick={() => void saveRoot(null)}>{t('PeerSettings.workRootClear')}</button>}
+          </div>
+        )}
+      />
+      {editingRoot && (
+        <form className="mobile-relay-step" onSubmit={(event) => { event.preventDefault(); void saveRoot(rootInput.trim() || null) }}>
+          <p className="settings-row-description">{t('PeerSettings.workRootFormDescription')}</p>
+          <div className="mobile-inline-form">
+            <input
+              className="input"
+              placeholder={t('PeerSettings.workRootPlaceholder')}
+              value={rootInput}
+              maxLength={2000}
+              onChange={(event) => setRootInput(event.target.value)}
+              aria-label={t('PeerSettings.workRootLabel')}
+              style={{ flex: 1, minWidth: 0 }}
+            />
+            {canPickFolder() && (
+              <button type="button" className="button ghost" onClick={async () => {
+                const folder = await pickFolder(rootInput.trim() || undefined, t('PeerSettings.workRootPickTitle'))
+                if (folder) setRootInput(folder)
+              }}>{t('PeerSettings.declaredRepoBrowse')}</button>
+            )}
+            <button type="submit" className="button primary" disabled={saving || !rootInput.trim()}>{t('PeerSettings.save')}</button>
+            <button type="button" className="button ghost" onClick={() => setEditingRoot(false)}>{t('PeerSettings.cancel')}</button>
+          </div>
+        </form>
+      )}
+      {root.workRoot && (
+        <>
+          <SettingsRow
+            label={t('PeerSettings.allowedUrlsLabel')}
+            description={t('PeerSettings.allowedUrlsDescription')}
+            control={() => (
+              <button type="button" className="button" onClick={() => setAddingUrl(true)}>{t('PeerSettings.allowedUrlsAdd')}</button>
+            )}
+          />
+          {addingUrl && (
+            <form className="mobile-relay-step" onSubmit={(event) => { event.preventDefault(); void saveAllowedUrl() }}>
+              <div className="mobile-inline-form">
+                <input
+                  className="input"
+                  placeholder={t('PeerSettings.declaredRepoUrlPlaceholder')}
+                  value={urlInput}
+                  maxLength={2000}
+                  onChange={(event) => setUrlInput(event.target.value)}
+                  aria-label={t('PeerSettings.allowedUrlsLabel')}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                <button type="submit" className="button primary" disabled={saving || !urlInput.trim()}>{t('PeerSettings.save')}</button>
+                <button type="button" className="button ghost" onClick={() => setAddingUrl(false)}>{t('PeerSettings.cancel')}</button>
+              </div>
+            </form>
+          )}
+          {root.allowedRepoUrls.map((url) => (
+            <SettingsRow
+              key={url}
+              label={url}
+              control={() => (
+                <button type="button" className="link-button" onClick={() => void removeAllowedUrl(url)}>{t('PeerSettings.declaredProjectsRemove')}</button>
+              )}
+            />
+          ))}
+        </>
+      )}
       <SettingsRow
         label={t('PeerSettings.declaredProjectsLabel')}
         description={t('PeerSettings.declaredProjectsDescription')}
@@ -240,12 +368,25 @@ function DeclaredProjects() {
           </button>
         )}
       />
-      {paths.map((item) => (
+      {repos.map((item) => (
+        <SettingsRow
+          key={item.path}
+          label={item.repoUrl}
+          description={`${item.path} · ${t(item.ready ? 'PeerSettings.declaredRepoReady' : 'PeerSettings.declaredRepoNotReady')}`}
+          control={() => (
+            <div className="mobile-inline-form">
+              {!item.ready && <button type="button" className="link-button" onClick={() => void prepareRepo(item.path)}>{t('PeerSettings.declaredRepoRetry')}</button>}
+              <button type="button" className="link-button" onClick={() => void removeRepo(item.path)}>{t('PeerSettings.declaredProjectsRemove')}</button>
+            </div>
+          )}
+        />
+      ))}
+      {plainPaths.map((item) => (
         <SettingsRow
           key={item}
           label={item}
           control={() => (
-            <button type="button" className="link-button" onClick={() => void remove(item)}>
+            <button type="button" className="link-button" onClick={() => void removePath(item)}>
               {t('PeerSettings.declaredProjectsRemove')}
             </button>
           )}

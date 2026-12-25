@@ -57,7 +57,7 @@ function RouteSettings({ efforts, effort, tiers, tier, disabled, onEffort, onTie
   )
 }
 
-export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, closeOnProvider = false, accounts = [], account, onAccount, onManage, providersLocked = false, providerFixed = false, split = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, routeLocked = false, title, tone, align = 'start', placement = 'below', size, onRefresh, refreshing = false, refreshFailed = false }: {
+export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, closeOnProvider = false, accounts = [], account, onAccount, onManage, providersLocked = false, providerFixed = false, split = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, routeLocked = false, modelsDisabled = false, modelTitle, title, tone, align = 'start', placement = 'below', size, onRefresh, refreshing = false, refreshFailed = false }: {
   // The agents the route may run on, each with its mark as icon, as a row above the rest; picking one
   // is the caller's to follow with its providers and models. A disabled one says why in description.
   agents?: readonly PickerOption[]
@@ -98,6 +98,9 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   // Only the agent can be switched now (another takes the chat over); the rest of the route waits,
   // as a running turn holds it.
   routeLocked?: boolean
+  // In split mode, keeps the model column independent from the provider/agent column.
+  modelsDisabled?: boolean
+  modelTitle?: string
   title?: string
   tone?: string
   align?: 'start' | 'end'
@@ -255,8 +258,8 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
         <PickerShell
           label={t('AgentModelPicker.model')}
           spoken={labelValue(t('AgentModelPicker.model'), modelName)}
-          disabled={restLocked}
-          title={title}
+          disabled={routeLocked || modelsDisabled}
+          title={modelTitle ?? title}
           align={align}
           placement={placement}
           kind="route-model"

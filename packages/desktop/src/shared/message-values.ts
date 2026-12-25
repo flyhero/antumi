@@ -600,6 +600,13 @@ export interface MessageValues {
   "Squads.remoteRepoCustomPlaceholder": NoValues
   "Squads.remoteRepoCustomHint": NoValues
   "Squads.remoteRepoFromList": NoValues
+  "Squads.remoteRepoGit": NoValues
+  "Squads.remoteRepoGitPlaceholder": NoValues
+  "Squads.remoteRepoDir": NoValues
+  "Squads.remoteRepoDirPlaceholder": NoValues
+  "Squads.remoteRepoPrepare": NoValues
+  "Squads.remoteRepoPrepareFailed": NoValues
+  "Squads.remoteRepoGitHint": NoValues
   "Squads.allowRemoteEdit": NoValues
   "Squads.remoteEditDisabledHint": { node: unknown }
   "Squads.remoteAgentsInstalled": { agents: unknown }
@@ -2958,6 +2965,22 @@ export interface MessageValues {
   "PeerSettings.declaredProjectsAdd": NoValues
   "PeerSettings.declaredProjectsPickTitle": NoValues
   "PeerSettings.declaredProjectsRemove": NoValues
+  "PeerSettings.workRootLabel": NoValues
+  "PeerSettings.workRootDescription": NoValues
+  "PeerSettings.workRootSet": NoValues
+  "PeerSettings.workRootEdit": NoValues
+  "PeerSettings.workRootClear": NoValues
+  "PeerSettings.workRootFormDescription": NoValues
+  "PeerSettings.workRootPlaceholder": NoValues
+  "PeerSettings.workRootPickTitle": NoValues
+  "PeerSettings.allowedUrlsLabel": NoValues
+  "PeerSettings.allowedUrlsDescription": NoValues
+  "PeerSettings.allowedUrlsAdd": NoValues
+  "PeerSettings.declaredRepoUrlPlaceholder": NoValues
+  "PeerSettings.declaredRepoBrowse": NoValues
+  "PeerSettings.declaredRepoReady": NoValues
+  "PeerSettings.declaredRepoNotReady": NoValues
+  "PeerSettings.declaredRepoRetry": NoValues
   "NodeActivityEntry.title": NoValues
   "NodeActivityView.title": NoValues
   "NodeActivityView.subtitle": NoValues
@@ -3962,6 +3985,7 @@ export interface MessageValues {
   "ChatOptionsBar.switchingPermission": NoValues
   "ChatOptionsBar.permissionUnavailableInSession": NoValues
   "ChatOptionsBar.squadMemberModeThisRun": NoValues
+  "ChatOptionsBar.remoteWorkModelHint": NoValues
   "ChatPicker.defaultModel": NoValues
   "ChatPicker.modelAndReasoningEffort": NoValues
   "ChatPicker.model": { modelLabel: unknown; value2: unknown }

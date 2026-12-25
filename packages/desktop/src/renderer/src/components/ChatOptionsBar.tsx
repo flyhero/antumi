@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { getLocale, localized, t } from '../i18n'
 import { accountsSupported, agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, ChatPermissionMode, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@antumi/protocol'
 import { perform, setConversationAccount, setSettingsOpen, showError, useCore } from '../core-store'
@@ -167,7 +167,7 @@ export function squadMemberModeSwitchable(conversation: Pick<Conversation, 'squa
 // the agent at work calls it off. Mid-turn the agent at work keeps its route but the row stays open,
 // as a handoff stops it. handoffDisabled: a handoff or start under way holds the whole menu.
 // optionsSupported: off, an older core takes no options, and the route shows for the handoff alone.
-export function ChatOptionsBar({ conversation, state, compact = false, repairPermission, permissionOnly = false, handoff, handoffDisabled = false, optionsSupported = true }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission; permissionOnly?: boolean; handoff?: ComposerHandoff; handoffDisabled?: boolean; optionsSupported?: boolean }) {
+export function ChatOptionsBar({ conversation, state, compact = false, repairPermission, permissionOnly = false, handoff, handoffDisabled = false, optionsSupported = true, remoteWork: remoteWorkProp }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission; permissionOnly?: boolean; handoff?: ComposerHandoff; handoffDisabled?: boolean; optionsSupported?: boolean; remoteWork?: boolean }) {
   const { id, agent, chatOptions: next } = conversation
   // One of an agent that only reads, told so rather than fenced, is the user's to switch.
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId) || (conversation.readOnlyByInstruction ? readOnlyManaged(conversation) : Boolean(conversation.workspaceReadOnly))
@@ -183,6 +183,18 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const providerModelsCurrent = useCore((s) => s.rpc?.features.includes('provider-models-current') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const [pendingEffort, setPendingEffort] = useState<{ id: string; model: string | null; value: string } | null>(null)
+  const rpc = useCore((s) => s.rpc)
+  const [remoteWork, setRemoteWork] = useState(false)
+  useEffect(() => {
+    if (remoteWorkProp !== undefined || !rpc?.features.includes('federated-squads')) { setRemoteWork(false); return }
+    let live = true
+    void perform((connection) => connection.call('conversations.remoteWork', { id }), () => {})
+      .then((value) => { if (live) setRemoteWork(Boolean(value)) })
+    return () => { live = false }
+  }, [rpc, id, remoteWorkProp])
+  // A cross-host work this node runs can switch its model in place after a provider failure;
+  // the provider and permission stay locked, and no new task or conversation is opened.
+  const workModel = (remoteWorkProp ?? remoteWork) && optionsSupported
   const providers = useCore((s) => s.modelProviders)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const accountsOn = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
@@ -305,7 +317,10 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     resolvedModel: defaultModelId,
     effort: pendingEffort?.id === id && pendingEffort.model === modelId ? pendingEffort.value : effort,
     tier: serviceTier ?? (activeProvider ? 'inherit' : null),
-    onModel: (value: string) => set('model', value),
+    onModel: (value: string) => {
+      if (workModel) return perform((connection) => connection.call('remoteWorks.switchModel', { conversationId: id, model: value }))
+      return set('model', value)
+    },
     // The released mark stays in place until the agent reports the level: Claude Code does so a moment
     // after core has answered. Refused, it goes back at once; never reported, a second later.
     onEffort: (value: string) => {
@@ -337,7 +352,9 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       tone={target ? 'handoff' : conversation.route?.reason === 'unavailable' ? 'warning' : undefined}
       split
       disabled={handoff ? handoffDisabled : ownLocked}
-      routeLocked={Boolean(handoff && !target && ownLocked)}
+      routeLocked={workModel ? false : Boolean(handoff && !target && ownLocked)}
+      modelsDisabled={(handoff ? handoffDisabled : ownLocked) && !workModel}
+      modelTitle={workModel ? t('ChatOptionsBar.remoteWorkModelHint') : undefined}
       title={target ? undefined : fixedRoute && !managed ? fixedRoute.title : managed ? fixedHint : later ?? (idle ? (accountChoice && running ? t('AccountPicker.restarts') : undefined) : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
       placement="above"
     />

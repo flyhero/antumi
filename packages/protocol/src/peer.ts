@@ -77,6 +77,7 @@ export const Peers = z.array(Peer).max(PEER_MAX)
 // only this node's owner may confirm or refuse a request for it (FR-01).
 export const PEER_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'remoteWorks.dispatch',
+  'remoteWorks.prepareRepo',
   'remoteWorks.cancel',
   'remoteWorks.query',
   'remoteWorks.sendBack',

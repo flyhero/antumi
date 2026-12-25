@@ -590,6 +590,16 @@ export interface MessageValues {
   "Squads.remoteRepoPath": { value1: unknown }
   "Squads.remoteRepoPathLabel": NoValues
   "Squads.remoteRepoAuto": NoValues
+  "Squads.remoteRepoLoading": NoValues
+  "Squads.remoteRepoFailed": NoValues
+  "Squads.remoteRepoRetry": NoValues
+  "Squads.remoteRepoEmptyHint": NoValues
+  "Squads.remoteRepoSearch": NoValues
+  "Squads.remoteRepoNoMatch": NoValues
+  "Squads.remoteRepoCustom": NoValues
+  "Squads.remoteRepoCustomPlaceholder": NoValues
+  "Squads.remoteRepoCustomHint": NoValues
+  "Squads.remoteRepoFromList": NoValues
   "Squads.allowRemoteEdit": NoValues
   "Squads.remoteEditDisabledHint": { node: unknown }
   "Squads.remoteAgentsInstalled": { agents: unknown }
@@ -2942,6 +2952,12 @@ export interface MessageValues {
   "PeerSettings.save": NoValues
   "PeerSettings.nodeActivity": NoValues
   "PeerSettings.nodeActivityDescription": NoValues
+  "PeerSettings.declaredProjectsTitle": NoValues
+  "PeerSettings.declaredProjectsLabel": NoValues
+  "PeerSettings.declaredProjectsDescription": NoValues
+  "PeerSettings.declaredProjectsAdd": NoValues
+  "PeerSettings.declaredProjectsPickTitle": NoValues
+  "PeerSettings.declaredProjectsRemove": NoValues
   "NodeActivityEntry.title": NoValues
   "NodeActivityView.title": NoValues
   "NodeActivityView.subtitle": NoValues

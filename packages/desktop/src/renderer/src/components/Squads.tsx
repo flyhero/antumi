@@ -151,21 +151,24 @@ function useRemoteEditPermissions(): RemoteConfigPermission[] {
 // FR-03/HC-02: the project paths a paired node declares via `projects.list`, used to pick the
 // remote member's `repoPath` instead of sending the initiator's own checkout path. A cold dial
 // (fresh SSH + bridge) is slow and can fail once, so a miss is retried before it is called final.
-function usePeerProjects(peerId: string | null): string[] {
+function usePeerProjects(peerId: string | null): { paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed'; retry(): void } {
   const rpc = useCore((state) => state.rpc)
-  const [paths, setPaths] = useState<string[]>([])
+  const [result, setResult] = useState<{ paths: string[]; state: 'idle' | 'loading' | 'ready' | 'failed' }>({ paths: [], state: 'idle' })
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!rpc?.features.includes('federated-squads') || !peerId) { setPaths([]); return }
+    if (!rpc?.features.includes('federated-squads') || !peerId) { setResult({ paths: [], state: 'idle' }); return }
     let live = true
+    setResult({ paths: [], state: 'loading' })
     void perform<string[]>(async (rpc) => {
       for (let attempt = 0; attempt < 3; attempt++) {
         try { return await rpc.call('peers.projects', { peerId }) } catch { if (attempt === 2 || !live) throw new Error('peer projects unreachable') ; await new Promise((done) => setTimeout(done, 1500)) }
       }
       throw new Error('peer projects unreachable')
-    }).then((next) => { if (live && next) setPaths(next) }).catch(() => { if (live) setPaths([]) })
+    }, () => {}).then((next) => { if (live) setResult(next ? { paths: next, state: 'ready' } : { paths: [], state: 'failed' }) })
+      .catch(() => { if (live) setResult({ paths: [], state: 'failed' }) })
     return () => { live = false }
-  }, [rpc, peerId])
-  return paths
+  }, [rpc, peerId, attempt])
+  return { ...result, retry: () => setAttempt((value) => value + 1) }
 }
 
 // FR-03: the agent CLIs a paired node runs, asked over `peers.environment` while a member is bound
@@ -503,6 +506,10 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
   const nodePeer = member.nodeId ? peers.find((peer) => peer.id === member.nodeId) ?? null : null
   const remote = federated && isRemoteMember(member)
   const remoteProjects = usePeerProjects(remote ? member.nodeId ?? null : null)
+  const [customRepo, setCustomRepo] = useState(false)
+  useEffect(() => { setCustomRepo(false) }, [member.nodeId])
+  // A saved path outside the node's declared list stays visible so the user can see or edit it.
+  const editingCustomRepo = customRepo || Boolean(member.repoPath && remoteProjects.state === 'ready' && !remoteProjects.paths.includes(member.repoPath))
   // FR-03: what the bound node runs, so the editor says which agents exist there before dispatching.
   const remoteEnvironment = usePeerEnvironment(remote ? member.nodeId ?? null : null)
   const remoteAgents = remoteEnvironment && remoteEnvironment !== 'failed' && remoteEnvironment !== 'loading'
@@ -596,9 +603,22 @@ export function MemberEditor({ member, leader, agents, disabled, onChange, onLea
                     : remoteEnvironment === 'loading' ? t('Squads.remoteAgentsReading') : t('Squads.remoteAgentsUnavailable')}
                 </p>
                 {remoteAgents && remoteAgents.length > 0 && !remoteAgents.includes(effectiveAgent) && <p className="modal-error" role="alert">{t('Squads.remoteAgentMissing', { agent: agentLabel(effectiveAgent) })}</p>}
-                <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"
-                  options={[{ value: '', label: t('Squads.remoteRepoAuto') }, ...remoteProjects.map((item) => ({ value: item, label: item }))]}
-                  onChange={(value) => onChange({ ...member, repoPath: value || null })} /> })}</div>
+                <div className="squad-field">{tr('Squads.remoteRepoPath', { value1: editingCustomRepo
+                  ? <input className="input" value={member.repoPath ?? ''} maxLength={2000} placeholder={t('Squads.remoteRepoCustomPlaceholder')} disabled={agentConfigReadOnly} onChange={(event) => onChange({ ...member, repoPath: event.target.value || null })} />
+                  : <ChatPicker label={t('Squads.remoteRepoPathLabel')} value={member.repoPath ?? ''} placeholder={t('Squads.remoteRepoAuto')} size="field" placement="below"
+                    search={remoteProjects.paths.length > 3 ? { label: t('Squads.remoteRepoSearch'), empty: t('Squads.remoteRepoNoMatch') } : undefined}
+                    options={[
+                      { value: '', label: remoteProjects.state === 'loading' ? t('Squads.remoteRepoLoading') : t('Squads.remoteRepoAuto') },
+                      ...remoteProjects.paths.map((item) => ({ value: item, label: item })),
+                      { value: '__custom__', label: t('Squads.remoteRepoCustom') }
+                    ]}
+                    onChange={(value) => { if (value === '__custom__') setCustomRepo(true); else onChange({ ...member, repoPath: value || null }) }} /> })}</div>
+                {editingCustomRepo && <p className="muted squad-block-hint">{t('Squads.remoteRepoCustomHint')}
+                  <button type="button" className="link-button" onClick={() => { setCustomRepo(false); onChange({ ...member, repoPath: null }) }}>{t('Squads.remoteRepoFromList')}</button></p>}
+                {!editingCustomRepo && remoteProjects.state === 'loading' && <p className="muted squad-block-hint" role="status">{t('Squads.remoteRepoLoading')}</p>}
+                {!editingCustomRepo && remoteProjects.state === 'failed' && <p className="muted squad-block-hint" role="alert">{t('Squads.remoteRepoFailed')}
+                  <button type="button" className="link-button" onClick={remoteProjects.retry}>{t('Squads.remoteRepoRetry')}</button></p>}
+                {!editingCustomRepo && remoteProjects.state === 'ready' && remoteProjects.paths.length === 0 && <p className="muted squad-block-hint">{t('Squads.remoteRepoEmptyHint')}</p>}
                 <label className="squad-field">{t('Squads.allowRemoteEdit')}
                   <input type="checkbox" checked={allowRemoteEdit} disabled={disabled} onChange={(event) => {
                     const allow = event.target.checked

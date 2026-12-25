@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PeerTarget, type Peer } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
+import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { loadPeers, perform, setNodeActivityOpen, useCore } from '../core-store'
 import { t } from '../i18n'
 import { agoText } from '../labels'
@@ -20,6 +21,7 @@ export function useFederatedSquadsSupported(): boolean {
 
 export function PeerSettings() {
   const rpc = useCore((s) => s.rpc)
+  const federated = useFederatedSquadsSupported()
   // The records live in the store, kept current by core's peers.changed; this page only edits.
   const peers = useCore((s) => s.peers) ?? []
   const [adding, setAdding] = useState(false)
@@ -141,6 +143,8 @@ export function PeerSettings() {
         />
       </SettingsGroup>
 
+      {federated && <DeclaredProjects />}
+
       {open.length > 0 && (
         <SettingsGroup title={t('PeerSettings.inbound')} icon={<LaptopIcon />}>
           {open.map((peer) => (
@@ -196,6 +200,58 @@ export function PeerSettings() {
         <p className="settings-row-description mobile-empty">{t('PeerSettings.empty')}</p>
       )}
     </>
+  )
+}
+
+// FR-03/HC-02: the paths this node explicitly declares to paired nodes via `projects.list`, on top
+// of its recently used projects. Without this, a checkout that has never been used in a task or
+// conversation here cannot be chosen by a team's remote members.
+function DeclaredProjects() {
+  const rpc = useCore((s) => s.rpc)
+  const [paths, setPaths] = useState<string[]>([])
+  const [supported, setSupported] = useState(false)
+  useEffect(() => {
+    let live = true
+    void perform<string[]>((rpc) => rpc.call('peers.declaredProjects', {}), () => {})
+      .then((next) => { if (live && next) { setPaths(next); setSupported(true) } })
+    return () => { live = false }
+  }, [rpc])
+  if (!supported) return null
+
+  const add = async () => {
+    const folder = await pickFolder(undefined, t('PeerSettings.declaredProjectsPickTitle'))
+    if (!folder) return
+    const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: [...paths, folder] }))
+    if (next) setPaths(next)
+  }
+  const remove = async (path: string) => {
+    const next = await perform<string[]>((rpc) => rpc.call('peers.setDeclaredProjects', { paths: paths.filter((item) => item !== path) }))
+    if (next) setPaths(next)
+  }
+
+  return (
+    <SettingsGroup title={t('PeerSettings.declaredProjectsTitle')} icon={<LaptopIcon />}>
+      <SettingsRow
+        label={t('PeerSettings.declaredProjectsLabel')}
+        description={t('PeerSettings.declaredProjectsDescription')}
+        control={() => (
+          <button type="button" className="button" disabled={!canPickFolder()} onClick={() => void add()}>
+            {t('PeerSettings.declaredProjectsAdd')}
+          </button>
+        )}
+      />
+      {paths.map((item) => (
+        <SettingsRow
+          key={item}
+          label={item}
+          control={() => (
+            <button type="button" className="link-button" onClick={() => void remove(item)}>
+              {t('PeerSettings.declaredProjectsRemove')}
+            </button>
+          )}
+        />
+      ))}
+    </SettingsGroup>
   )
 }
 

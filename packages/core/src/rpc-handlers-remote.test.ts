@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
@@ -13,6 +14,7 @@ import { PeerConnectionGuard } from './peer-connection-guard'
 import { PeerService } from './peer-service'
 import { PeerStore } from './peer-store'
 import { ProjectRegistry } from './project-registry'
+import { PeerProjectStore } from './peer-projects'
 import { Rejection } from './rejection'
 import type { Connection } from './rpc-server'
 import { RemoteWorkService } from './remote-work-service'
@@ -147,7 +149,7 @@ describe('squads.dispatch cross-host reroute', () => {
   // sessions, usage, sources, attachments, terminals, worktrees(10), then browser..wire, gitChanged,
   // squads(24), ... the cross-host tail peers, remoteWorks, teamSync, pluginParts, webhooks, and the
   // forwarder (63rd, added in task #15).
-  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, peerEnvironment?: (peerId: string) => Promise<Environment>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>) => createRpcHandlers(
+  const handlers = (withForwarder: boolean, withGuard = false, cancelPusher?: (peerId: string, workId: string) => Promise<void>, waitHooks?: CrossHostWaitHooks, peerProjects?: (peerId: string) => Promise<string[]>, peerEnvironment?: (peerId: string) => Promise<Environment>, remoteExecutor?: RemoteWorkExecutorService, onPeerRemoved?: (peerId: string, nodeId: string | null) => Promise<void>, peerProjectStore?: PeerProjectStore) => createRpcHandlers(
     taskService, chats, projects,
     undefined!, undefined!, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
     undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
@@ -160,7 +162,7 @@ describe('squads.dispatch cross-host reroute', () => {
     withForwarder ? forward : undefined,
     withGuard ? peerGuard : undefined,
     remoteExecutor, undefined, undefined, undefined, undefined, cancelPusher,
-    waitHooks, onPeerRemoved, undefined, undefined, peerProjects, peerEnvironment
+    waitHooks, onPeerRemoved, undefined, undefined, peerProjects, peerEnvironment, undefined, undefined, undefined, peerProjectStore
   )
   const dispatch = async (memberId: string) => handlers(true)['squads.dispatch'](
     { id: leaderId(), memberId, instruction: 'Do this part and report validation', capability: 'develop' },
@@ -225,6 +227,18 @@ describe('squads.dispatch cross-host reroute', () => {
     await expect(handlers(true)['peers.projects']({ peerId }, { attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(), notify() {}, onClose: () => () => {} })).rejects.toThrow(/通道不可用/)
   })
 
+  it('declares explicitly added project paths alongside recent ones over projects.list (FR-03/HC-02)', async () => {
+    const store = new PeerProjectStore(path.join(root, 'peer-projects.json'))
+    await store.load()
+    const h = handlers(true, false, undefined, undefined, undefined, undefined, undefined, undefined, store)
+    const connection = { attached: new Set<string>(), watching: new Set<string>(), browsing: new Set<string>(), wiring: new Set<string>(), usageKinds: new Set<string>(), notify() {}, onClose: () => () => {} }
+    expect(await h['peers.declaredProjects']({}, connection)).toEqual([])
+    expect(await h['peers.setDeclaredProjects']({ paths: ['/remote/declared'] }, connection)).toEqual(['/remote/declared'])
+    expect(await h['projects.list']({}, connection)).toContain('/remote/declared')
+    expect(await h['peers.declaredProjects']({}, connection)).toEqual(['/remote/declared'])
+    expect(await h['peers.setDeclaredProjects']({ paths: [] }, connection)).toEqual([])
+  })
+
   it('reads the paired node\'s agent CLIs over system.environment (FR-03)', async () => {
     const peerId = squads.runs(taskId)[0]!.squad.members.find((member) => member.id === id(2))!.nodeId!
     const remoteEnvironment = { checks: [{ tool: 'claude', status: 'ok', version: '1.0', path: null, signedIn: null }], searchPath: [], checkedAt: 0 }
@@ -267,8 +281,11 @@ describe('squads.dispatch cross-host reroute', () => {
       squadRunId: id(9), memberId: id(2), peerId: peer.id,
       ref: 'guard-r-1', instruction: 'do it', capability: 'develop' as const
     }
-    // No declared repo here: the dispatch's repo checks are not what this test is about.
-    const recent = vi.spyOn(projects, 'recent').mockReturnValue([])
+    // A declared, clean checkout so the dispatch's repo checks are not what this test is about.
+    const repo = path.join(root, 'replay-repo')
+    mkdirSync(repo, { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    const recent = vi.spyOn(projects, 'recent').mockReturnValue([repo])
     try {
       await expect(guarded['remoteWorks.dispatch'](fields, connection as never)).resolves.toMatchObject({ ref: 'guard-r-1' })
       // The same ref again is refused by the guard reading the real work store — not dead code.

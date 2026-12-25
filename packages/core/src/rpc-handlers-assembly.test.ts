@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -72,6 +73,11 @@ describe('cross-host assembly in createRpcHandlers', () => {
     tasks = new TaskStore(db)
     chatsStore = new ConversationStore(db)
     projects = new ProjectRegistry(db)
+    // A declared, clean checkout so bare dispatches pass the executor's HC-02 path check.
+    const repo = path.join(root, 'repo')
+    mkdirSync(repo, { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    projects.remember([repo])
     squadStore = new SquadStore(db)
     peerStore = new PeerStore(db, () => now)
     worksStore = new RemoteWorkStore(db, () => now)

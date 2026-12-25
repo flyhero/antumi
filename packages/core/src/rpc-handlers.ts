@@ -35,6 +35,7 @@ import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-v
 import { ConversationPreviews } from './conversation-previews'
 import { MobilePreviews } from './mobile-previews'
 import type { ProjectRegistry } from './project-registry'
+import type { PeerProjectStore } from './peer-projects'
 import { Rejection } from './rejection'
 import { readNativeCheckinStatus } from './native-checkin'
 import { sendSourceRunMessage } from './source-run-reconcile'
@@ -289,9 +290,14 @@ export function createRpcHandlers(
   // node's owner to confirm or refuse.
   peerConnect?: (peerId: string) => Promise<void>,
   web?: WebAccessService,
+  // The operator's explicit project declarations for cross-host work (FR-03/HC-02), unioned with
+  // recently used projects for `projects.list` and dispatch path validation.
+  peerProjectStore?: PeerProjectStore,
   autostart = new BackendAutostartService()
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
+  // FR-03/HC-02: the paths this node declares to paired nodes and accepts on dispatch.
+  const declaredProjects = () => peerProjectStore ? peerProjectStore.declared(projects.recent()) : projects.recent()
   const pluginOrigins = pluginParts?.origins
   const promptContext = pluginParts?.promptContext
   const profileDeletionDependencies = (id: string) => (related: readonly Conversation[]): AgentProfileDeletionBlocker[] => {
@@ -1175,6 +1181,11 @@ export function createRpcHandlers(
       if (!peerProjects) throw new Rejection('channel-unavailable', '节点通道不可用')
       return peerProjects(peerId)
     },
+    'peers.declaredProjects': () => peerProjectStore ? [...peerProjectStore.explicitPaths()] : [],
+    'peers.setDeclaredProjects': async ({ paths }) => {
+      if (!peerProjectStore) throw new Rejection('channel-unavailable', '节点通道不可用')
+      return peerProjectStore.set(paths)
+    },
     // FR-03: the remote node's agent CLIs, read over the peer whitelist's `system.environment`.
     // Inventory only — what runs there; never credentials or configuration.
     'peers.environment': async ({ peerId }) => {
@@ -1205,8 +1216,8 @@ export function createRpcHandlers(
       // The executor's own checks before it takes the work (FR-03/HC-02). A refusal settles the work
       // with the protocol's reason; the initiator marks it failed and the leader may reassign. The
       // projects this node declares via projects.list are the only paths it accepts (HC-02).
-      const declaredProjects = projects.recent()
-      const selected = fields.repoPath ?? (declaredProjects.length === 1 ? declaredProjects[0] : undefined)
+      const declared = declaredProjects()
+      const selected = fields.repoPath ?? (declared.length === 1 ? declared[0] : undefined)
       const repoPath = checkRemoteDispatch(fields, {
         peerPaired: peerService().list().some((peer) => peer.id === fields.peerId && peer.status !== 'revoked'),
         // The agent's existence is the executor's own check (FR-03): it knows what runs on this node.
@@ -1214,7 +1225,7 @@ export function createRpcHandlers(
         agentExists: true,
         repoExists: selected === undefined || existsSync(selected),
         repoIsGit: selected === undefined || await isGitCheckout(selected),
-        declaredProjects,
+        declaredProjects: declared,
         repoClean: selected === undefined || !existsSync(selected) || !await isGitCheckout(selected) ? undefined : (await uncommitted(selected)) === 0
       })
       // A dispatch that omitted repoPath and met one declared project uses the inferred path from
@@ -2097,7 +2108,7 @@ export function createRpcHandlers(
       return OK
     },
     'projects.recent': () => projects.recent(),
-    'projects.list': (_, connection) => { guardPeerCall(connection, 'projects.list'); return projects.recent() },
+    'projects.list': (_, connection) => { guardPeerCall(connection, 'projects.list'); return declaredProjects() },
     'projects.suggestions': () => projects.suggestions(),
     'projects.describe': ({ paths }) => describeProjects(paths, (choice) => projects.rememberChoices([choice]), projects.suggestions().choices),
     'worktrees.list': ({ conversationIds, external }) => worktrees.list(conversationIds, external),

@@ -643,6 +643,10 @@ export const rpcMethods = {
   // The project paths a paired node declares over the peer whitelist's `projects.list` (FR-03/HC-02).
   // Local-only: paths only, no project identity or credentials; never added to PEER_METHODS.
   'peers.projects': { params: z.object({ peerId: z.string().uuid() }), result: z.array(z.string().trim().min(1).max(2000)) },
+  // The operator's explicit project declarations for cross-host work (FR-03/HC-02), on top of the
+  // recently used projects `projects.list` sends to paired nodes. Local-only — never in PEER_METHODS.
+  'peers.declaredProjects': { params: z.object({}), result: z.array(z.string().trim().min(1).max(2000)) },
+  'peers.setDeclaredProjects': { params: z.object({ paths: z.array(z.string().trim().min(1).max(2000)).max(50) }), result: z.array(z.string().trim().min(1).max(2000)) },
   // The agent CLIs a paired node runs (feature federated-squads, FR-03), read over the peer
   // whitelist's `system.environment`: the team editor says what an agent bound to that node runs
   // on. Inventory only — never credentials; the method itself is never added to PEER_METHODS.

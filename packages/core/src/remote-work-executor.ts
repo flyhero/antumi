@@ -40,6 +40,7 @@ export function checkRemoteDispatch(dispatch: RemoteWorkDispatch, deps: RemoteDi
   if (deps.declaredProjects !== undefined) {
     const declared = deps.declaredProjects
     if (resolved === undefined) {
+      if (declared.length === 0) throw new Rejection('project-missing', '本节点未声明可承接的项目')
       if (declared.length > 1) throw new Rejection('project-ambiguous', '远端声明了多个项目，请指定仓库路径')
       resolved = declared[0]
     } else if (!declared.some((project) => samePath(project, resolved!))) {

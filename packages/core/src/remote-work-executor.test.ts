@@ -99,6 +99,10 @@ describe('remote work project mapping (HC-02)', () => {
     expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps()))).toBe('project-ambiguous')
   })
 
+  it('refuses an omitted repoPath when no project is declared', () => {
+    expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: undefined }), deps({ declaredProjects: [] })))).toBe('project-missing')
+  })
+
   it('refuses a path outside the declared list without revealing path details', () => {
     expect(reason(() => checkRemoteDispatch(dispatch({ repoPath: '/repo/other' }), deps()))).toBe('project-missing')
   })

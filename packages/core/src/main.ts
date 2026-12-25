@@ -87,6 +87,7 @@ import { DiscussionPresetStore } from './discussion-preset-store'
 import { readsAgent, readsTask, startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
+import { PeerProjectStore } from './peer-projects'
 import { GitFavoriteStore } from './git-favorite-store'
 import { joinLinks, TaskStore } from './task-store'
 import { UsageLimitResumes } from './usage-limit-resume'
@@ -1727,6 +1728,9 @@ wechat = new WechatRemoteService(wechatStore, {
 // record holds for the other node, and what this node sends in every hello.
 const nodeIdentity = writeNodeIdentity(paths.home, readNodeIdentity(paths.home) ?? generateNodeIdentity())
 const peerStore = new PeerStore(paths.database)
+// FR-03/HC-02: explicit project declarations for cross-host work, unioned with recent projects.
+const peerProjectsStore = new PeerProjectStore(paths.peerProjects)
+await peerProjectsStore.load()
 // The remote member check at save time (FR-02): a remote member's node must be paired and not
 // revoked, or the save is refused with the reason. The check reads the peer store live, so a node
 // revoked after a team was saved is caught at the next save of that team.
@@ -2593,7 +2597,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, peerEnvironment, onRemoteEditChanged, peerConnect, web)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, peers, remoteWorks, teamSync, { ...pluginRpc, tools: pluginTools }, webhooks, forwardRemoteWork, peerGuard, remoteExecutor, sendBackWork, pairDecisionPusher, refuseRemoteWork, onRemoteResult, cancelWork, waitHooks, onPeerRemoved, onOwnerProfileSaved, onOwnerRoleSync, peerProjects, peerEnvironment, onRemoteEditChanged, peerConnect, web, peerProjectsStore)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

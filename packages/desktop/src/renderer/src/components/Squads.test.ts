@@ -67,7 +67,7 @@ const copy = (overrides: Partial<SyncedTeamCopy> = {}): SyncedTeamCopy => Synced
 
 // A fake core: teamSync.list answers with what the test set, teamSync.list calls are recorded, and a
 // test can push a teamSync.changed notification in.
-const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], peers: [] as Peer[], permissions: [] as Array<{ memberId: string; peerId: string | null; agentId: string | null; allowRemoteEdit: boolean; updatedAt: number }>, calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
+const fake = vi.hoisted(() => ({ copies: [] as SyncedTeamCopy[], peers: [] as Peer[], permissions: [] as Array<{ memberId: string; peerId: string | null; agentId: string | null; allowRemoteEdit: boolean; updatedAt: number }>, projects: [] as string[], projectsFail: false, calls: [] as Array<{ method: string; params: unknown }>, notify: null as ((change: { copy: SyncedTeamCopy } | { removed: string }) => void) | null }))
 
 function connection(features: readonly string[] = ['squads', 'federated-squads']): RpcConnection {
   const client = createRpcClient((frame) => {
@@ -76,6 +76,9 @@ function connection(features: readonly string[] = ['squads', 'federated-squads']
     if (request.method === 'teamSync.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.copies }))
     else if (request.method === 'teamSync.permissions') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.permissions }))
     else if (request.method === 'peers.list') client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.peers }))
+    else if (request.method === 'peers.projects') client.receive(fake.projectsFail
+      ? JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'peer offline' } })
+      : JSON.stringify({ jsonrpc: '2.0', id: request.id, result: fake.projects }))
     else client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `unknown method ${request.method}` } }))
   })
   fake.notify = (change) => { client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'teamSync.changed', params: change })) }
@@ -104,6 +107,8 @@ beforeEach(() => {
   fake.copies = []
   fake.peers = []
   fake.permissions = []
+  fake.projects = []
+  fake.projectsFail = false
   fake.calls = []
   fake.notify = null
   useCore.setState({ ...useCore.getInitialState(), rpc: connection() }, true)
@@ -242,5 +247,46 @@ describe('the team editor with a remote-edit switch (FR-09)', () => {
     expect(html).toContain('disabled=""')
     // The switch itself stays usable so the initiator can turn remote edits back on.
     expect(html).not.toContain('<input type="checkbox" disabled=""')
+  })
+})
+
+describe('the team editor remote repository picker (FR-03/HC-02)', () => {
+  const member = (repoPath: string | null = null) => ({
+    id: id(3), name: 'Build', agent: 'codex' as const, model: 'gpt-5', effort: 'high',
+    role: 'implement', capability: 'develop' as const, permissionMode: 'acceptEdits' as const,
+    nodeId: id(4), repoPath
+  })
+  const editor = (m: ReturnType<typeof member>) => createElement(MemberEditor, {
+    member: m, leader: false, agents: ['codex'], disabled: false,
+    onChange() {}, onLead() {}, onRemove() {}, peers
+  })
+
+  it('reads the node project list and offers selecting or entering a path', async () => {
+    fake.projects = ['D:\\Work\\App', 'D:\\Work\\Lib']
+    const html = await renderSettled(editor(member()))
+    expect(fake.calls.some((call) => call.method === 'peers.projects')).toBe(true)
+    expect(html).toContain('远端仓库')
+    expect(html).not.toContain('正在读取远端节点的项目')
+    expect(html).not.toContain('远端节点未声明可承接的项目')
+  })
+
+  it('keeps a manually specified path visible even when it is outside the node list', async () => {
+    fake.projects = ['D:\\Work\\App']
+    const html = await renderSettled(editor(member('D:\\Mods\\AI\\AI_exe')))
+    expect(html).toContain('D:\\Mods\\AI\\AI_exe')
+    expect(html).toContain('从列表选择')
+  })
+
+  it('explains when the remote node declared no projects', async () => {
+    fake.projects = []
+    const html = await renderSettled(editor(member()))
+    expect(html).toContain('远端节点未声明可承接的项目')
+  })
+
+  it('shows a loading state instead of auto-inference while the node project list is being read', async () => {
+    fake.projectsFail = true
+    const html = await renderSettled(editor(member()))
+    expect(html).toContain('正在读取远端节点的项目')
+    expect(html).not.toContain('自动推断（仅远端只声明一个项目时）')
   })
 })

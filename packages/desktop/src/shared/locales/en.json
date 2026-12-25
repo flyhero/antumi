@@ -603,6 +603,16 @@
     "remoteRepoPath": "Remote repository{value1}",
     "remoteRepoPathLabel": "Remote repository",
     "remoteRepoAuto": "Infer (only when the remote node declares one project)",
+    "remoteRepoLoading": "Reading the remote node's projects…",
+    "remoteRepoFailed": "Could not read the remote node's projects.",
+    "remoteRepoRetry": "Retry",
+    "remoteRepoEmptyHint": "The remote node declared no projects. Declare one in its Settings → Cross-host nodes, or type a path below.",
+    "remoteRepoSearch": "Search projects",
+    "remoteRepoNoMatch": "No matching project",
+    "remoteRepoCustom": "Enter a path manually…",
+    "remoteRepoCustomPlaceholder": "Absolute path to the Git repository on the remote node",
+    "remoteRepoCustomHint": "The remote node only accepts paths it declared (recently used or explicitly declared); paths outside its list are refused.",
+    "remoteRepoFromList": "Choose from the list",
     "allowRemoteEdit": "Allow remote config edits",
     "remoteEditDisabledHint": "This agent's config is managed by {node}; edit it on that computer.",
     "remoteAgentsInstalled": "Agent CLIs installed on this node: {agents}.",
@@ -3086,7 +3096,13 @@
     "bridgePathHint": "Leave blank to probe automatically; fill in when the target has no backend archive.",
     "save": "Save",
     "nodeActivity": "Node activity",
-    "nodeActivityDescription": "The work this node ran for other computers, the results that came back, and the trail of what crossed."
+    "nodeActivityDescription": "The work this node ran for other computers, the results that came back, and the trail of what crossed.",
+    "declaredProjectsTitle": "Projects declared to paired nodes",
+    "declaredProjectsLabel": "Cross-host project paths",
+    "declaredProjectsDescription": "Paired nodes can only dispatch work to projects this node declares. Recently used projects are declared automatically; declare additional Git checkouts here.",
+    "declaredProjectsAdd": "Add a folder",
+    "declaredProjectsPickTitle": "Choose a project to declare to paired nodes",
+    "declaredProjectsRemove": "Remove"
   },
   "NodeActivityEntry": {
     "title": "Node activity"

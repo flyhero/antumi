@@ -31,4 +31,11 @@ describe('agentPageSection', () => {
   ] as const)('%s', (_name, sections, picked, activity, opened) => {
     expect(agentPageSection(sections, picked, activity)).toBe(opened)
   })
+
+  it('opens on its work while something there waits on the user, unless another is picked or it has none', () => {
+    const busy = { ...quiet, home: true, work: true }
+    expect(agentPageSection(every, null, busy, true)).toBe('work')
+    expect(agentPageSection(every, 'home', busy, true)).toBe('home')
+    expect(agentPageSection(['config', 'home'], null, busy, true)).toBe('home')
+  })
 })

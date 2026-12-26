@@ -25,7 +25,7 @@ const watchDirectory: DevWatch = (directory, onChange, onError) => {
   return watcher
 }
 
-export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'requireOn' | 'isOn' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
+export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'requireOn' | 'isOn' | 'directoryOf' | 'prepare' | 'checkPlatform' | 'activate' | 'fail' | 'serialize'>
 // info: the plugin as clients list it, once a change is done. foreignData and data: what another
 // plugin of the id left, as for any install.
 export type PluginDevModeOptions = { antumiVersion: string; info: (id: string) => PluginInfo; foreignData: PluginInstaller['foreignData']; data?: Pick<PluginData, 'remove'>; watch?: DevWatch; debounceMs?: number }
@@ -71,6 +71,7 @@ export class PluginDevMode {
     this.registry.requireOn()
     try {
       const read = await readPluginPackage(await this.directory(directory), this.antumiVersion)
+      this.registry.checkPlatform(read.manifest)
       return inspection(read, this.registry.find(read.manifest.id))
     }
     catch (error) { throw new Rejection('plugin-failed', message(error)) }

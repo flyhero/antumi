@@ -14,7 +14,7 @@ import { readIconFile } from './plugin-icon-file'
 export { packagePath }
 
 const FLOOR_NAMES: Record<PluginEngineFloor['id'], string> = {
-  memory: '充当记忆库（memory）', bindsCredential: '的设置用了 bindsCredential', requiredUnless: '的设置用了 requiredUnless', checkins: '带签到'
+  panelWhen: '的面板用了 when', memory: '充当记忆库（memory）', bindsCredential: '的设置用了 bindsCredential', requiredUnless: '的设置用了 requiredUnless', checkins: '带签到'
 }
 const floorProblem = ({ id, since }: PluginEngineFloor) => `这个插件${FLOOR_NAMES[id]}，但没有限定最低的 Antumi 版本（engines.antumi 要以 >=${since} 或更高开头），请安装兼容的版本`
 // Every problem a plugin can have for that reason: only another package of it helps.

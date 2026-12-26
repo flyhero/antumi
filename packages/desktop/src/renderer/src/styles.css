@@ -5523,6 +5523,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   max-width: 100%;
 }
 
+.browser-site-add { display: flex; align-items: center; gap: 8px; }
+.browser-site-add .input { width: 200px; }
+
 /* A switch alone is not on a line of text, which would seat it above the middle. */
 .settings-row-control:has(> .switch:only-child) { display: flex; }
 
@@ -8298,11 +8301,18 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-changes-review { flex-shrink: 0; height: 24px; padding: 0 10px; border-color: transparent; color: var(--text-muted); font-size: 12px; }
 .chat-changes-review:hover:not(:disabled) { border-color: transparent; background: var(--fill); color: var(--text); }
 .chat-changes-files { display: flex; flex-direction: column; padding: 4px 0; border-top: 1px solid var(--border); }
+.chat-changes-row { display: flex; align-items: center; }
+.chat-changes-row:hover { background: var(--fill); }
+.chat-changes-row[data-active] { background: var(--fill-2); }
+/* Held in place while hidden, so the counts stay put as the pointer comes and goes. */
+.chat-changes-reveal { flex-shrink: 0; width: 24px; height: 24px; margin-right: 8px; border-radius: var(--radius-xs); }
+.chat-changes-reveal svg { width: 14px; height: 14px; }
+.chat-changes-row:not(:hover, :has(:focus-visible)) > .chat-changes-reveal { opacity: 0; }
 .chat-changes-file {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
   min-width: 0;
   min-height: 28px;
   padding: 0 12px;
@@ -8315,7 +8325,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
   text-align: left;
   cursor: pointer;
 }
-.chat-changes-file:hover { background: var(--fill); }
 .chat-changes-file:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--focus); outline-offset: -2px; }
 .chat-changes-kind { flex-shrink: 0; font-size: 11px; color: var(--text-muted); }
 .chat-changes-kind[data-kind='add'] { color: var(--status-done); }
@@ -8445,7 +8454,24 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-ask-count { font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat-ask-async { flex-shrink: 0; font-size: 12px; white-space: nowrap; }
 .chat-ask-question { font-weight: 600; overflow-wrap: anywhere; }
+.chat-ask-context { margin: 0; max-height: 120px; overflow-y: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-ask-hint { margin-left: 8px; font-size: 12px; font-weight: 400; }
+
+/* What an agent proposes the user make: its facts as named rows, then the text it would be told. */
+.chat-proposal { gap: 10px; }
+.chat-proposal-head { display: flex; align-items: center; gap: 8px; }
+.chat-proposal-head > svg { flex-shrink: 0; width: 16px; height: 16px; color: var(--text-muted); }
+.chat-proposal-head > .chat-ask-chip { flex-shrink: 0; }
+.chat-proposal-facts { display: grid; gap: 4px; margin: 0; font-size: 12px; }
+.chat-proposal-facts > div { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 8px; }
+.chat-proposal-facts dt { color: var(--text-muted); }
+.chat-proposal-facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-proposal-path { display: block; }
+.chat-proposal-text > summary { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; list-style: none; }
+.chat-proposal-text > summary svg { width: 12px; height: 12px; }
+.chat-proposal-text[open] > summary svg { transform: rotate(90deg); }
+.chat-proposal-text > pre { margin: 6px 0 0; padding: 8px 10px; max-height: 280px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-proposal-reason { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 
 .chat-ask-options {
   display: flex;
@@ -8652,6 +8678,26 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-notice-toggle { flex-shrink: 0; padding: 1px 0 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .chat-notice-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .chat-notice-text[data-open] { white-space: pre-wrap; overflow-wrap: anywhere; cursor: auto; }
+
+/* How a routine's run came out, noted in its agent's home conversation. */
+.chat-routine-run {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--chat-font-small, 12px);
+}
+.chat-routine-run-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-routine-run-head > svg { flex-shrink: 0; width: 14px; height: 14px; color: var(--text-muted); }
+.chat-routine-run-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.chat-routine-run-state { flex-shrink: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.chat-routine-run-state:is([data-outcome='failed'], [data-outcome='not-started']) { color: var(--danger); }
+.chat-routine-run-head > .link-button { flex-shrink: 0; margin-left: auto; }
+.chat-routine-run > p { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+/* The start of it: the run has the rest. */
+.chat-routine-run-result { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-line; }
 
 /* A mark across the conversation, such as where its context was compacted. */
 .chat-divider {
@@ -11261,6 +11307,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .overview-todo-line-sourced { align-items: flex-start; padding-block: 4px; }
 .overview-todo-line-sourced > input { margin-top: 3px; }
 .overview-todo-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.overview-todo-main { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .overview-todo-source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .overview-todo-source { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .overview-todo-source > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -11563,6 +11610,10 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .routine-run-when { min-width: 72px; font-variant-numeric: tabular-nums; }
 .routine-run-open { font-size: 12px; flex-shrink: 0; }
 .routine-run-result { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.routine-run:has(.routine-run-precheck[open]) { align-items: baseline; }
+.routine-run-precheck { flex: 1; min-width: 0; }
+.routine-run-precheck summary { width: fit-content; cursor: pointer; }
+.routine-run-precheck pre { max-height: 240px; margin: 4px 0 6px; padding: 8px 10px; overflow: auto; border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .routine-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The routine editor: a dialog over the page, its schedule set from presets. */
@@ -11599,6 +11650,13 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .routine-editor-handoff-start { display: inline-flex; align-items: center; gap: 6px; }
 .routine-editor-handoff-note { display: grid; gap: 4px; }
 .routine-editor-handoff-note .input { width: 100%; min-height: 48px; padding: 8px 10px; resize: vertical; font: inherit; font-size: 13px; line-height: 1.5; }
+.routine-editor-precheck > summary { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; cursor: pointer; }
+.routine-editor-precheck > summary > svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--text-muted); }
+.routine-editor-precheck[open] > summary > svg { transform: rotate(90deg); }
+.routine-editor-precheck-now { min-width: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.routine-editor-precheck-fields { display: grid; gap: 8px; padding-top: 6px; }
+.routine-editor-precheck-command { width: 100%; min-height: 48px; padding: 8px 10px; resize: vertical; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.routine-editor-precheck-time { width: 88px; height: 32px; padding: 0 8px; }
 /* Templates to start a routine from: rows of the same list the routines are, with what each does
    and when. The tabs above choose between the two lists. */
 .routine-template-when { display: inline-flex; align-items: center; gap: 4px; }
@@ -11690,28 +11748,44 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .conversation-task-status[data-state='running'], .conversation-task-status[data-status='review'] { color: var(--status-color); }
 .conversation-task-status[data-state='failed'] { color: var(--danger); }
 /* The inspector's PR tab: each pull request with its checks and reviews, picked to hand over. */
-.pr-panel { display: flex; flex-direction: column; gap: 20px; padding: 12px; }
-.pr-panel-link { display: flex; flex-direction: column; gap: 6px; }
-.pr-panel-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pr-panel-project { font-size: 12px; color: var(--text-muted); }
-.pr-panel-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; text-align: left; }
-.pr-panel-route, .pr-panel-refresh, .pr-panel-empty { margin: 0; font-size: 12px; }
+.pr-status { display: inline-flex; min-width: 0; }
+.pr-status[data-place='dock'] .menu { top: auto; bottom: calc(100% + 4px); }
+.pr-status .menu { width: 420px; max-width: calc(100vw - 16px); max-height: min(560px, 70vh); padding: 14px; font-size: 13px; white-space: normal; }
+.pr-status-text[data-tone='bad'] { color: var(--danger); }
+.pr-status-text[data-tone='wait'] { color: var(--warning); }
+.pr-status-text[data-tone='ok'] { color: var(--status-done); }
+.pr-panel { display: flex; flex-direction: column; gap: 8px; }
+.pr-panel-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.pr-panel-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.pr-panel-number { flex-shrink: 0; }
+.pr-panel-open { flex-shrink: 0; margin-left: auto; font-size: 12px; }
+.pr-panel-route { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .pr-panel-conflict { color: var(--danger); }
 .pr-panel-problem { margin: 0; font-size: 12px; color: var(--danger); }
-.pr-panel-heading { margin: 10px 0 0; font-size: 12px; font-weight: 600; color: var(--text-muted); }
-.pr-list { margin: 0; padding: 0; list-style: none; }
-.pr-item { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; font-size: 13px; }
-.pr-item-mark { width: 13px; text-align: center; color: var(--text-muted); }
+.pr-list { margin: 0; padding: 4px 0 0; border-top: 1px solid var(--border); list-style: none; }
+.pr-item { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; }
+.pr-item-mark { flex-shrink: 0; width: 14px; text-align: center; color: var(--text-muted); }
 .pr-item[data-state='success'] .pr-item-mark { color: var(--status-done); }
+.pr-item[data-state='failure'] .pr-item-mark { color: var(--danger); }
 .pr-item[data-state='running'] .pr-item-mark, .pr-item[data-state='queued'] .pr-item-mark { color: var(--warning); }
 .pr-item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pr-item-state { font-size: 12px; color: var(--danger); }
 .pr-review-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
 .pr-review-state[data-state='changes_requested'] { color: var(--danger); }
 .pr-review-state[data-state='approved'] { color: var(--status-done); }
-.pr-review-body { margin-top: 2px; white-space: pre-wrap; }
-.pr-panel-actions { display: flex; justify-content: flex-end; }
-.pr-merge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.pr-review-body { margin-top: 2px; max-height: 120px; overflow-y: auto; white-space: pre-wrap; }
+.pr-panel-actions { display: flex; justify-content: flex-end; padding: 4px 0; }
+.pr-panel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.pr-panel-unlink { margin-left: auto; font-size: 12px; }
+.pr-panel-paused { margin: 0; font-size: 12px; color: var(--warning); }
+.pr-watch { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.pr-watch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pr-event { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--chat-font-small, 12px); color: var(--text-muted); }
+.pr-event-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(.pr-event-text, .pr-item) > a { color: var(--text); text-decoration: none; }
+:is(.pr-event-text, .pr-item) > a:hover { text-decoration: underline; }
+.pr-event-text > a { font-weight: 500; }
+.pr-add-dialog { width: min(460px, calc(100vw - 32px)); }
+.pr-merge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pr-push-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .pr-push-note { flex: 1; min-width: 0; font-size: 12px; }
 .pr-merge-method { width: auto; }
@@ -12191,6 +12265,8 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .agent-status-mark[data-glyph='unseen'] .agent-status-ring { border-color: var(--accent); border-style: dotted; }
 .agent-status-mark[data-glyph='failed'] .agent-status-ring { border-color: var(--danger); }
 .agent-status-mark[data-glyph='awaiting'] .agent-status-ring { border-color: var(--warning); }
+/* At rest until its pull request's checks are done: open, and still, unlike one waiting on the user. */
+.agent-status-mark[data-glyph='waiting'] .agent-status-ring { border-width: 1.5px; border-color: color-mix(in srgb, var(--warning) 60%, transparent); }
 .conversation-row:has(> .agent-status-mark:not([data-glyph='idle'])) { --mark-clearance: 4px; }
 /* Standard density: avatars extend into the gap so titles stay aligned with the group heading. */
 .conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) { grid-template-columns: 28px minmax(0, 1fr) auto; }
@@ -12600,7 +12676,14 @@ button.squad-member-main { cursor: pointer; }
 .todo-items { margin: 0; padding: 4px 0; list-style: none; }
 .todo-item { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px; font-size: 13px; }
 .todo-item:hover { background: var(--fill); }
-.todo-item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.todo-item-body { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.todo-item-text { min-width: 0; overflow-wrap: anywhere; }
+/* The page a to-do is about, and what became of it: in the panel and the overview alike. */
+.todo-page { flex-shrink: 0; align-self: center; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-xs); color: var(--text-3); }
+.todo-page:hover { background: var(--fill-2); color: var(--text); }
+.todo-page:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.todo-page svg { width: 12px; height: 12px; }
+.todo-mark { flex-shrink: 0; font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .todo-locate-button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .todo-item:not([data-done]) .todo-locate-button:hover { text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 2px; }
 .todo-locate-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
@@ -12736,6 +12819,7 @@ button.squad-member-main { cursor: pointer; }
 .plugin-market-detail .plugin-access { max-height: none; }
 .plugin-recommended-list .settings-row + .settings-row { border-top: 1px solid var(--border); }
 .modal.plugin-install-dialog { width: min(560px, calc(100vw - 32px)); }
+.plugin-install-dialog .modal-error, .plugin-market-header .modal-error { overflow-wrap: anywhere; }
 .modal.plugin-settings-dialog { width: min(520px, calc(100vw - 32px)); }
 .plugin-settings-dialog .modal-body { max-height: min(720px, calc(100vh - 64px)); overflow-y: auto; }
 /* With a settings page it is a settings panel, large: the fields, then the page filling what is left

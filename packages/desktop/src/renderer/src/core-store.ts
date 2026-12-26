@@ -380,6 +380,11 @@ export function useDiscussionsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussions') ?? false)
 }
 
+// A core that keeps what was done to an agent's memory and undoes it (agentMemories.history).
+export function useAgentMemoryHistorySupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-memory-history') ?? false)
+}
+
 // Whether core files saved agents under groups (agentGroups.*).
 export function useAgentGroupsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-groups') ?? false)
@@ -2026,11 +2031,18 @@ export function startHostConnection(host: HostKey, scope: 'app' | 'requests' | '
           coreOf(host).setState((state) => ({
             agentProfiles: without(state.agentProfiles, id),
             agentMemories: without(state.agentMemories, id),
+            agentMemoryPending: without(state.agentMemoryPending, id),
             agentMemoryProblems: without(state.agentMemoryProblems, id)
           }))
         })
         // Only that it changed: listed again where something has shown that agent's memory.
-        if (full) rpc.on('agentMemories.changed', ({ profileId }) => {
+        const pendingMemories = new Map<string, number>()
+        if (full) rpc.on('agentMemories.changed', ({ profileId, pending }) => {
+          if (pending !== undefined) {
+            pendingMemories.set(profileId, pending)
+            coreOf(host).setState((s) => ((s.agentMemoryPending[profileId] ?? 0) === pending ? s
+              : { agentMemoryPending: pending > 0 ? { ...s.agentMemoryPending, [profileId]: pending } : without(s.agentMemoryPending, profileId) }))
+          }
           if (memoryListings.get(rpc)?.has(profileId)) void loadAgentMemories(host, rpc, profileId)
         })
         let readingSources = false
@@ -2379,6 +2391,13 @@ export function startHostConnection(host: HostKey, scope: 'app' | 'requests' | '
               return { sources: [...sourceInvestigationChanges.values()].reduce(withSourceInvestigation, sources ?? []) }
             })
             sourceInvestigationChanges.clear()
+          })
+          // Counted once here; what changed while it was on its way is the newer.
+          const countsPending = rpc.features.includes('agent-memory-pending')
+          if (!countsPending) coreOf(host).setState({ agentMemoryPending: {} })
+          else void optionalStartupRead(rpc.call('agentMemories.pending', {})).then((read) => {
+            if (!read || coreOf(host).getState().rpc !== rpc) return
+            coreOf(host).setState({ agentMemoryPending: Object.fromEntries(Object.entries({ ...read.counts, ...Object.fromEntries(pendingMemories) }).filter(([, count]) => count > 0)) })
           })
           inboxChanges = {}
           void optionalStartupRead(rpc.call('sources.inbox', {})).then((inboxes) => {

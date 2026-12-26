@@ -2757,6 +2757,53 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     await session.disconnect()
   })
 
+  it('counts the memory entries waiting for the user, follows each agent\'s, and lists one agent\'s while it is on screen', async () => {
+    const agent = '11111111-1111-4111-8111-111111111111'
+    const other = '22222222-2222-4222-8222-222222222222'
+    const entry = { id: 'm1', profileId: agent, project: null, text: 'Reply in English', origin: 'agent', status: 'pending', source: null, createdAt: 1, updatedAt: 1 }
+    let memories = [entry]
+    const sent: { method: string; params: unknown }[] = []
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      sent.push({ method, params })
+      const result = method === 'agentMemories.pending' ? { counts: { [agent]: 1, [other]: 2 } } : method === 'agentMemories.list' ? { memories, enabled: true }
+        : method === 'agentMemories.accept' ? { ...entry, status: 'active' } : method === 'agentMemories.remove' ? { ok: true } : []
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    const changed = (params: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'agentMemories.changed', params }))
+    const base = link()
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce({ ...base.connection, ...rpc, welcome: { ...base.connection.welcome, features: ['mobile-agent-memories'] } })
+    await session.boot()
+    try {
+      await vi.waitFor(() => expect(session.useSession.getState().memoryPending).toEqual({ [agent]: 1, [other]: 2 }))
+      const receive = vi.fn()
+      const stop = session.watchAgentMemories(agent, receive, vi.fn())
+      await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(1))
+      expect(await session.acceptMemory('m1')).toMatchObject({ id: 'm1', status: 'active' })
+      expect(await session.removeMemory('m1')).toBe(true)
+      memories = []
+      changed({ profileId: agent, pending: 0 })
+      expect(session.useSession.getState().memoryPending).toEqual({ [other]: 2 })
+      await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith({ memories: [], enabled: true }))
+      // Another agent's is only counted; none is followed once the page has gone.
+      changed({ profileId: other, pending: 3 })
+      stop()
+      changed({ profileId: agent, pending: 1 })
+      expect(session.useSession.getState().memoryPending).toEqual({ [other]: 3, [agent]: 1 })
+      expect(sent.filter((each) => each.method === 'agentMemories.list')).toHaveLength(2)
+    } finally { await session.disconnect() }
+
+    // A computer that does not let phones read it is not asked.
+    const legacy = link()
+    transport.mockResolvedValueOnce({ ...legacy.connection, welcome: { ...legacy.connection.welcome, features: ['agent-memory', 'agent-memory-pending'] } })
+    await session.connect(computer.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(legacy.call.mock.calls.map((each: unknown[]) => each[0])).not.toContain('agentMemories.pending')
+    expect(session.useSession.getState().memoryPending).toBeNull()
+    await session.disconnect()
+  })
+
   it('syncs the computer\'s default permission mode on refresh and live updates, skipping older computers', async () => {
     const rpc = createRpcClient((frame) => {
       const { id, method } = JSON.parse(frame)

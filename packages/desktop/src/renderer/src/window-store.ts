@@ -8,6 +8,7 @@ import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-
 import type { FileScope } from './file-tabs'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import type { PluginPageRef } from './plugin-pages'
+import { arrived, NO_AUTO_PANELS, toggledByUser, type Arrival, type AutoPanels } from './plugin-panel-when'
 import type { SearchCategory } from './search-palette'
 import { exclusivePanels } from './side-panels'
 import type { TodoLocateTarget } from './todo-chat-locate'
@@ -43,6 +44,8 @@ export type WindowState = {
   // tab last shown; a chat task's plan tab shows taskInspectorPlan (an item key; null: the newest).
   inspectorOpen: boolean
   taskInspectorTab: InspectorTab
+  // Whose pull request panel is to open (a task's or conversation's id), as from a notification.
+  pullRequestWanted: string | null
   taskInspectorPlan: string | null
   // A conversation's, which the user opens, or a plan the agent proposes; on the tab last shown.
   conversationInspectorOpen: boolean
@@ -103,6 +106,8 @@ export type WindowState = {
   utilityPanelOrder: UtilityPanelKind[]
   // Whose plugin each plugin panel shows: two hosts may have the same plugin.
   pluginPanelHosts: Partial<Record<PluginPanelKind, HostKey>>
+  // The plugin panels Antumi showed by itself, and those the user put away (plugin-panel-when.ts).
+  autoPanels: AutoPanels
   // The plugin panel shown alone in the dock, if one is.
   pluginPanelMaximized: PluginPanelKind | null
   activeTerminalId: string | null
@@ -168,6 +173,7 @@ export const useWindow = create<WindowState>()(() => ({
   view: 'detail',
   inspectorOpen: false,
   taskInspectorTab: 'changes',
+  pullRequestWanted: null,
   taskInspectorPlan: null,
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
@@ -206,6 +212,7 @@ export const useWindow = create<WindowState>()(() => ({
   panelWindowHosts: {},
   utilityPanelOrder: [],
   pluginPanelHosts: {},
+  autoPanels: NO_AUTO_PANELS,
   pluginPanelMaximized: null,
   activeTerminalId: null,
   conversationDraftHost: null,
@@ -543,7 +550,24 @@ function pluginPanelOpen(s: WindowState, host: HostKey, kind: PluginPanelKind): 
 // A plugin's panel (a view with slot 'panel'): open or put away, as a built-in one is.
 export function togglePluginPanel(host: HostKey, plugin: string, view: string): void {
   const kind = pluginPanelKind(plugin, view)
-  useWindow.setState((s) => pluginPanelOpen(s, host, kind) ? hiddenUtilityPanel(s, kind) : { ...shownUtilityPanel(s, kind), pluginPanelHosts: { ...s.pluginPanelHosts, [kind]: host } })
+  useWindow.setState((s) => pluginPanelOpen(s, host, kind)
+    ? { ...hiddenUtilityPanel(s, kind), autoPanels: toggledByUser(s.autoPanels, kind, false) }
+    : { ...shownUtilityPanel(s, kind), pluginPanelHosts: { ...s.pluginPanelHosts, [kind]: host }, autoPanels: toggledByUser(s.autoPanels, kind, true) })
+}
+
+// The user came to a task or conversation, or left one: the panels that show by themselves follow.
+export function arrivePluginPanels(host: HostKey | null, arrival: Arrival): void {
+  useWindow.setState((s) => {
+    const order = visibleUtilityPanelOrder(s.utilityPanelOrder, openPanels(s))
+    const { autoPanels, open, close } = arrived(s.autoPanels, arrival, { order, maximized: maximizedUtilityPanel(s), inspectorOpen: s.section === 'tasks' ? s.inspectorOpen : s.conversationInspectorOpen })
+    // One left open from another host's task shows this host's plugin from here on.
+    const pluginPanelHosts = { ...s.pluginPanelHosts }
+    if (host !== null) for (const kind of autoPanels.shown) pluginPanelHosts[kind] = host
+    return {
+      autoPanels, pluginPanelHosts,
+      ...(open.length + close.length > 0 ? utilityPanels(s, [...order.filter((kind) => !isPluginPanel(kind) || !close.includes(kind)), ...open], true) : {})
+    }
+  })
 }
 
 export function setPluginPanelMaximized(kind: PluginPanelKind, maximized: boolean): void {

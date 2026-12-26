@@ -1,11 +1,11 @@
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WORK_LIST_TOOL, antumiToolName, deviceToolKind, deviceToolName, savedAgentName, type AgentProfile, type ChatItem, type DeviceToolKind } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, ASK_USER_TOOL, PROPOSE_TOOL, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WAKE_CANCEL_TOOL, WAKE_TOOL, WORK_LIST_TOOL, antumiToolName, deviceToolKind, deviceToolName, savedAgentName, type AgentProfile, type ChatItem, type DeviceToolKind } from '@antumi/protocol'
 import { t, type MessageKey } from './i18n'
 
 type ToolName = typeof MANAGEMENT_TOOLS[keyof typeof MANAGEMENT_TOOLS]
   | typeof AGENT_CALL_TOOLS[keyof typeof AGENT_CALL_TOOLS] | typeof SQUAD_TOOL_NAMES[keyof typeof SQUAD_TOOL_NAMES]
-  | typeof PULL_REQUEST_TOOLS[keyof typeof PULL_REQUEST_TOOLS] | typeof TASK_CALL_TOOLS[keyof typeof TASK_CALL_TOOLS] | typeof WORK_LIST_TOOL
+  | typeof PULL_REQUEST_TOOLS[keyof typeof PULL_REQUEST_TOOLS] | typeof TASK_CALL_TOOLS[keyof typeof TASK_CALL_TOOLS] | typeof WORK_LIST_TOOL | typeof ASK_USER_TOOL | typeof PROPOSE_TOOL | typeof WAKE_TOOL | typeof WAKE_CANCEL_TOOL
   | `device_${DeviceToolKind}`
-type Definition = { label: MessageKey; icon: 'agent' | 'list' | 'edit' | 'search' | 'image'; subject: 'device' | 'name' | 'title' | 'id' | 'query' | 'url' | 'text' | 'delegation' | 'member' | 'schedule' | 'summary' | null }
+type Definition = { label: MessageKey; icon: 'agent' | 'list' | 'edit' | 'search' | 'image'; subject: 'device' | 'name' | 'title' | 'id' | 'query' | 'url' | 'text' | 'delegation' | 'member' | 'schedule' | 'summary' | 'note' | null }
 
 const definitions = {
   [deviceToolName('list')]: { label: 'antumiTools.deviceList', icon: 'list', subject: null },
@@ -46,6 +46,10 @@ const definitions = {
   [AGENT_CALL_TOOLS.steer]: { label: 'antumiTools.agentSteer', icon: 'agent', subject: 'text' },
   [AGENT_CALL_TOOLS.reply]: { label: 'antumiTools.agentReply', icon: 'agent', subject: 'delegation' },
   [AGENT_CALL_TOOLS.askCaller]: { label: 'antumiTools.agentAskCaller', icon: 'agent', subject: 'text' },
+  [ASK_USER_TOOL]: { label: 'antumiTools.askUser', icon: 'agent', subject: null },
+  [PROPOSE_TOOL]: { label: 'antumiTools.propose', icon: 'agent', subject: null },
+  [WAKE_TOOL]: { label: 'antumiTools.wakeMe', icon: 'agent', subject: 'note' },
+  [WAKE_CANCEL_TOOL]: { label: 'antumiTools.wakeCancel', icon: 'agent', subject: null },
   [TASK_CALL_TOOLS.dispatch]: { label: 'antumiTools.taskDispatch', icon: 'edit', subject: 'title' },
   [TASK_CALL_TOOLS.status]: { label: 'antumiTools.taskStatus', icon: 'list', subject: null },
   [TASK_CALL_TOOLS.message]: { label: 'antumiTools.taskMessage', icon: 'edit', subject: 'text' },
@@ -56,7 +60,8 @@ const definitions = {
   [SQUAD_TOOL_NAMES.steer]: { label: 'antumiTools.squadSteer', icon: 'agent', subject: 'text' },
   [SQUAD_TOOL_NAMES.finish]: { label: 'antumiTools.squadFinish', icon: 'agent', subject: 'summary' },
   [PULL_REQUEST_TOOLS.status]: { label: 'antumiTools.pullRequestStatus', icon: 'list', subject: null },
-  [PULL_REQUEST_TOOLS.create]: { label: 'antumiTools.pullRequestCreate', icon: 'edit', subject: 'title' }
+  [PULL_REQUEST_TOOLS.create]: { label: 'antumiTools.pullRequestCreate', icon: 'edit', subject: 'title' },
+  [PULL_REQUEST_TOOLS.watch]: { label: 'antumiTools.pullRequestWatch', icon: 'list', subject: null }
 } as const satisfies Record<ToolName, Definition>
 
 const tools = new Map(Object.entries(definitions))

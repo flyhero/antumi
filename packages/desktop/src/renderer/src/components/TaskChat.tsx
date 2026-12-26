@@ -31,7 +31,7 @@ import { OutOfReachNotice, useChatBlank } from './OutOfReach'
 import { Spinner } from './Spinner'
 import { useTaskHandoff } from './TaskHandoff'
 import { useTodosShown } from '../conversation-todos'
-import { PullRequestChip } from './PullRequestChip'
+import { PullRequestStatus } from './PullRequestStatus'
 import { livePullRequests, usePullRequests } from '../pull-requests'
 import { WorkingSummary } from './WorkingSummary'
 import { squadStatusLabel, useTaskActivity } from '../work-activity'
@@ -175,7 +175,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
           <TaskAlerts task={task} />
           <span className="muted mono">{shortTaskId(task.id)}</span>
           <SourceLink source={task.source} />
-          {pullRequests.map(link => <PullRequestChip key={link.repoPath} link={link} />)}
+          {pullRequests.map(link => <PullRequestStatus key={link.repoPath} link={link} movedAt={task.updatedAt} place="header" />)}
           <PluginBadges kind="task" id={task.id} />
           {conversation?.planOnly && <span className="task-tag task-tag-refining">{task.squadId ? t('TaskChat.leaderIsPlanning') : t('TaskChat.readOnlyPlanning')}</span>}
         </div>

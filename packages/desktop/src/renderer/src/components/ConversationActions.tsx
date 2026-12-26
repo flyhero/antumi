@@ -1,6 +1,6 @@
 import { editAgentProfile, openAgentProfile } from './AgentProfiles'
 import { t } from '../i18n'
-import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isHelper, isLocked, shortTaskId, withoutAddedContext, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcConnection, type RpcResult, type Terminal } from '@antumi/protocol'
+import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, holdsPullRequests, isHelper, isLocked, shortTaskId, withoutAddedContext, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcConnection, type RpcResult, type Terminal } from '@antumi/protocol'
 import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showView, stopTerminals, useConversationArchiveSupported, useConversationPinSupported, useCore, useHostKey } from '../core-store'
 import { showError, useWindow } from '../window-store'
 import { performStart } from '../start-report'
@@ -11,7 +11,7 @@ import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { PluginCommandMenuItems } from './PluginCommandMenuItems'
-import { ArchiveIcon, ArrowUpIcon, BoltIcon, ContinueIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
+import { ArchiveIcon, ArrowUpIcon, BoltIcon, ContinueIcon, CopyIcon, HandoffIcon, LinkIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
 import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
@@ -22,6 +22,8 @@ import { cleanAway, worktreesToOffer, worktreesToOfferByOwner } from '../convers
 import { refreshWorktrees } from '../worktree-store'
 import { useHostPreferences } from '../host-preferences'
 import { pinAgent } from '../pinned-agents'
+import { useConversationPullRequestsSupported } from '../pull-requests'
+import { openAddPullRequest } from './AddPullRequestDialog'
 import { sourceProject } from '../project-choices'
 import { coreOf, hostOf } from '../hosts'
 import { onHost } from '../host-links'
@@ -402,6 +404,7 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
   const handoff = other && !archived && !member && !conversation.profile && !helper
   // Delegated members and group members are removed with what owns them.
   const deletable = !member && !conversation.squadRunId
+  const pullable = useConversationPullRequestsSupported() && !archived && !conversation.taskId && holdsPullRequests(conversation)
   const restartable = !archived && !member && !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !locked && !conversation.starting && !conversation.preparing && conversationCrashed(conversation)
   return (
     <ContextMenu at={at} label={t('ConversationActions.actionsForConversation', { value1: conversation.title })} onClose={onClose}>
@@ -415,6 +418,7 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
       {profilesSupported && savedProfile && <MenuItem label={t('AgentProfiles.editAgent')} icon={<SquadIcon />} onSelect={pick(() => openAgentProfile(host, savedProfile))} />}
       {profilesSupported && savedProfile && !profileArchived && <MenuItem label={t(pinnedAgents.includes(savedProfile) ? 'AgentProfiles.unpinFromSidebar' : 'AgentProfiles.pinToSidebar')} icon={<PinIcon />} onSelect={pick(() => pinAgent(host, savedProfile, !pinnedAgents.includes(savedProfile)))} />}
       {profilesSupported && !savedProfile && canReuseConversation(conversation) && <MenuItem label={t('AgentProfiles.saveFromConversation')} icon={<SquadIcon />} onSelect={pick(() => editAgentProfile(host, { name: conversation.title.slice(0, 60), agent: conversation.agent, model: conversation.chatOptions?.model ?? null, effort: conversation.chatOptions?.effort ?? null, modelProvider: conversation.modelProvider ?? null, capability: conversation.workspaceReadOnly || conversation.planOnly ? 'readOnly' : 'develop', instructions: conversation.profile?.instructions ?? '' }))} />}
+      {pullable && <MenuItem label={t('PullRequest.add')} icon={<LinkIcon />} onSelect={pick(() => openAddPullRequest(conversation.id))} />}
       {learnedSupported && !locked && !helper && !archived && !member && !conversation.squadRunId && <MenuItem label={t('ConversationActions.summarizeToSkill')} icon={<BoltIcon />} onSelect={pick(() => { selectConversation(conversation.id); void perform(host, (rpc) => rpc.call('skills.summarizeConversation', { id: conversation.id })) })} />}
       {(reusable || handoff || conversation.sessionId || restartable) && <>
         <div className="menu-separator" role="separator" />

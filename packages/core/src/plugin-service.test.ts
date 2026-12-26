@@ -984,7 +984,7 @@ describe('plugin installation and activation', () => {
   }
   type MarketRelease = Awaited<ReturnType<typeof marketRelease>>
   // The index and the ZIPs it names; anything else (the GitHub API above all) fails the test.
-  const serveMarket = (entries: MarketRelease['entry'][], releases: MarketRelease[], flagged: unknown[] = [], other: (input: string) => Response | undefined = () => undefined) => {
+  const serveMarket = (entries: (MarketRelease['entry'] & { platforms?: string[] })[], releases: MarketRelease[], flagged: unknown[] = [], other: (input: string) => Response | undefined = () => undefined) => {
     const fetch = vi.fn(async (input: string) => {
       if (input === PLUGIN_MARKET_INDEX_URL) return new Response(JSON.stringify({ version: 1, plugins: entries, flagged }))
       if (input === PLUGIN_MARKET_STATS_URL) return new Response('', { status: 404 })
@@ -1096,6 +1096,70 @@ describe('plugin installation and activation', () => {
     await plugins.market(true)
     expect(changed).toHaveBeenCalled()
     expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', enabled: true, problem: null, flagged: { reason: '会泄露令牌', reasonEn: 'Leaks the token' } })
+  })
+
+  const onSystem = async (platform: NodeJS.Platform) => {
+    await plugins.close()
+    plugins = createService('0.15.11', { platform })
+    await plugins.load()
+  }
+
+  it('refuses a plugin made for other systems before downloading it, or any of it running', async () => {
+    const one = await marketRelease('1.0.0')
+    const fetch = serveMarket([{ ...one.entry, platforms: ['windows'] }], [one])
+    await onSystem('darwin')
+    expect(await plugins.market()).toMatchObject({ platform: 'macos' })
+    await expect(plugins.installMarket('antumi.github')).rejects.toThrow('只支持 Windows，而 Antumi 后台运行在 macOS 上')
+    expect(fetch.mock.calls.map(([input]) => input)).not.toContain(one.url)
+
+    // From elsewhere the manifest says it.
+    const from = path.join(root, 'windows-only')
+    await pluginFixture(from, { extra: { platforms: ['windows', 'linux'] } })
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    await expect(plugins.install({ kind: 'local', path: from })).rejects.toThrow('只支持 Windows、Linux')
+    await expect(plugins.inspect({ kind: 'local', path: from })).rejects.toThrow('只支持 Windows、Linux')
+    expect(call).not.toHaveBeenCalled()
+    expect(plugins.list()).toEqual([])
+    expect(await leftovers()).toEqual([])
+    await onSystem('linux')
+    expect(await plugins.install({ kind: 'local', path: from })).toMatchObject({ enabled: true, problem: null })
+  })
+
+  it('stops an installed plugin on a system it is not made for, which can still be turned off and removed', async () => {
+    const from = path.join(root, 'windows-only')
+    await pluginFixture(from, { extra: { platforms: ['windows'] } })
+    await onSystem('win32')
+    await plugins.install({ kind: 'local', path: from })
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    await onSystem('darwin')
+    expect(plugins.list()[0]).toMatchObject({ problem: expect.stringContaining('只支持 Windows') })
+    expect(sources.list()).toEqual([])
+    expect(call).not.toHaveBeenCalled()
+    await plugins.setEnabled('demo.source', false)
+    await expect(plugins.setEnabled('demo.source', true)).rejects.toThrow('只支持 Windows')
+    expect(plugins.list()[0]).toMatchObject({ enabled: false })
+    await plugins.uninstall('demo.source')
+    expect(plugins.list()).toEqual([])
+  })
+
+  it('takes a record an Antumi from before platforms saved as unchanged, and no other difference', async () => {
+    const from = path.join(root, 'windows-only')
+    await pluginFixture(from, { extra: { platforms: ['windows'] } })
+    await onSystem('win32')
+    await plugins.install({ kind: 'local', path: from })
+    const saved = JSON.parse(await readFile(pointerFile(), 'utf8'))
+    delete saved.plugins[0].manifest.platforms
+    await writeFile(pointerFile(), JSON.stringify(saved))
+    await onSystem('win32')
+    expect(plugins.list()[0]).toMatchObject({ enabled: true, problem: null })
+    expect(plugins.list()[0]?.manifestRecovery).toBeUndefined()
+    await onSystem('darwin')
+    expect(plugins.list()[0]).toMatchObject({ problem: expect.stringContaining('只支持 Windows') })
+
+    saved.plugins[0].manifest.platforms = ['windows', 'macos']
+    await writeFile(pointerFile(), JSON.stringify(saved))
+    await onSystem('win32')
+    expect(plugins.list()[0]?.problem).toContain('发生改变')
   })
 
   it('updates a market plugin from the index alone, asking first for added access, and ignores releases it does not list', async () => {

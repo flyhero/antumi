@@ -1,6 +1,6 @@
 import path from 'node:path'
-import { realpath } from 'node:fs/promises'
-import { shortTaskId, type AgentCallWorktreeOutcome, type GitFacts } from '@antumi/protocol'
+import { realpath, stat } from 'node:fs/promises'
+import { shortTaskId, type AgentCallWorktree, type AgentCallWorktreeOutcome, type FollowUpNow, type GitFacts } from '@antumi/protocol'
 import { execFileAsync } from './hidden-exec'
 import { Rejection } from './rejection'
 import { gitTopLevel, prepareConversationWorktrees } from './workspace'
@@ -100,6 +100,27 @@ export async function readRemoteWorkGitFacts(dir: string, base: string): Promise
   const outcome = await readWorktreeOutcome(dir, base)
   if (!outcome.branch || !outcome.head) return null
   return { branch: outcome.branch, head: outcome.head, commits: outcome.commits ?? 0, changes: outcome.changes ?? 0, error: outcome.error }
+}
+
+// Whether a done member may go on in its worktree: it is there, on the member's own branch, and what
+// it committed is not in another branch yet. Merged work is the caller's now, and more of it would
+// start behind the caller's code. What git cannot say for certain is unclear.
+export async function worktreeStanding({ dir, source, branch, base }: Pick<AgentCallWorktree, 'dir' | 'source' | 'branch' | 'base'>): Promise<FollowUpNow['workspace']> {
+  if (!(await stat(dir).then((found) => found.isDirectory(), () => false))) return 'worktree-gone'
+  try {
+    if (await git(dir, ['symbolic-ref', '--short', '-q', 'HEAD']) !== branch) return 'worktree-unclear'
+    if (Number(await git(dir, ['rev-list', '--count', `${base}..HEAD`])) === 0) return 'ready'
+    const holders = (await git(dir, ['for-each-ref', '--contains', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).split('\n').filter(Boolean)
+    if (holders.some((ref) => ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, '') !== branch)) return 'worktree-merged'
+    // Squashed or cherry-picked, the commits are others, but every file the member changed is the
+    // same in the caller's checkout.
+    const changed = async (from: string) => (await git(dir, ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', from, 'HEAD'])).split('\0').filter(Boolean)
+    const own = await changed(base)
+    const apart = new Set(await changed(await git(source, ['rev-parse', '--verify', 'HEAD'])))
+    return own.length > 0 && own.every((file) => !apart.has(file)) ? 'worktree-merged' : 'ready'
+  } catch {
+    return 'worktree-unclear'
+  }
 }
 
 // The newest commits a leader may merge, pinned to the tip the outcome described.

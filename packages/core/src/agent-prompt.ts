@@ -3,6 +3,11 @@ import { isMemoryNoteParagraph } from './agent-memory-note'
 import { PLAN_NOTE } from './plan-replies'
 import {
   AGENT_CALL_TOOLS,
+  ASK_USER_TOOL,
+  PROPOSE_TOOL,
+  PROPOSAL_KINDS,
+  type ProposalKind,
+  WAKE_TOOL,
   SQUAD_CALL_TOOLS,
   TASK_CALL_TOOLS,
   WORK_LIST_TOOL,
@@ -260,7 +265,7 @@ const USER_TODO_NOTE = `回复里列出要用户之后去做的事时（上线�
 // What a conversation that may call other agents is told of calling them. tool: each tool by the name its model sees it under (for
 // some agents no longer the tool's own). memoryTool: the tool that keeps a note for an agent, where there is one.
 export function agentCallsNote(tool: (name: string) => string, memoryTool: string | null): string {
-  return `用户用 @ 点名智能体时，先查找对应智能体并委派，不要自行代替它回答。需要其他专业智能体协助时，可用 Antumi 的 ${tool(AGENT_CALL_TOOLS.list)} 查找可调用的智能体（用户配置的，以及本机可直接调用的外部智能体），再用 ${tool(AGENT_CALL_TOOLS.dispatch)} 委派具体子任务（说明目标、必要背景、文件范围和交付要求）。这是独立子会话，不自动继承聊天历史。只读委派和 workspace: worktree 的开发委派派出即开始，在主会话目录里改文件的开发委派等这一轮结束才开始；派出只读审阅后，别再改派给它看的那些文件，等它的结果回来。结果都在这一轮结束后交回，Antumi 会自动继续当前会话，所以派完没有别的事就结束回合。用 ${tool(AGENT_CALL_TOOLS.status)} 查看进度；不要反复轮询。在主会话目录里改文件的开发活能按目录拆开、互不重叠时，派成几个开发委派，各自用 scope 写明能改的目录（包括它运行的命令会写到的目录），它们会同时进行；不传 scope 的开发委派占整个项目，只能一个一个来。${memoryTool ? `用户对某个智能体的工作提出今后也适用的要求或纠正时，用 ${tool(memoryTool)} 记进它的记忆：这些话是在这里说的，它自己听不到。` : ''}跨很多目录、彼此不重叠的机械性改动，可以拆成几个 workspace: worktree 的开发委派同时做：先把自己的改动提交，派出后可以继续做不相关的事，但别改派出去的那些文件；结果回来后合并各个分支（git merge），解决冲突，重新跑检查。`
+  return `用户用 @ 点名智能体时，先查找对应智能体并委派，不要自行代替它回答。需要其他专业智能体协助时，可用 Antumi 的 ${tool(AGENT_CALL_TOOLS.list)} 查找可调用的智能体（用户配置的，以及本机可直接调用的外部智能体），再用 ${tool(AGENT_CALL_TOOLS.dispatch)} 委派具体子任务（说明目标、必要背景、文件范围和交付要求）。这是独立子会话，不自动继承聊天历史。只读委派和 workspace: worktree 的开发委派派出即开始，在主会话目录里改文件的开发委派等这一轮结束才开始；派出只读审阅后，别再改派给它看的那些文件，等它的结果回来。结果都在这一轮结束后交回，Antumi 会自动继续当前会话，所以派完没有别的事就结束回合。对已完成委派的后续要求（补测试、按评审意见改），用 ${tool(AGENT_CALL_TOOLS.steer)} 发给做过它的成员，它还记得之前的内容；无关的新事或需要全新视角的审查才另派。用 ${tool(AGENT_CALL_TOOLS.status)} 查看进度；不要反复轮询。在主会话目录里改文件的开发活能按目录拆开、互不重叠时，派成几个开发委派，各自用 scope 写明能改的目录（包括它运行的命令会写到的目录），它们会同时进行；不传 scope 的开发委派占整个项目，只能一个一个来。${memoryTool ? `用户对某个智能体的工作提出今后也适用的要求或纠正时，用 ${tool(memoryTool)} 记进它的记忆：这些话是在这里说的，它自己听不到。` : ''}跨很多目录、彼此不重叠的机械性改动，可以拆成几个 workspace: worktree 的开发委派同时做：先把自己的改动提交，派出后可以继续做不相关的事，但别改派出去的那些文件；结果回来后合并各个分支（git merge），解决冲突，重新跑检查。`
 }
 
 // What a caller is told of its members' questions: what it may answer itself, and what goes to the user.
@@ -272,6 +277,22 @@ export function callerQuestionsNote(tool: (name: string) => string): string {
 export function askCallerNote(tool: (name: string) => string): string {
   return `你是被委派的成员。任务说明里没有答案、又无法合理假设、不弄清就做不下去时，用 ${tool(AGENT_CALL_TOOLS.askCaller)} 向主会话提问，问完结束这一轮，回答会作为新消息发给你；能合理假设的就按假设做，并在结果里写明。要用户批准的操作照常走审批。`
 }
+
+// What a conversation that may leave the user questions is told of it.
+export function askUserNote(tool: (name: string) => string): string {
+  return `有必须由用户拿主意的事、而用户可能不在时，用 ${tool(ASK_USER_TOOL)} 把问题留给他：它不等回答，回答会作为新消息发给你。能从任务里推出来的、能合理假设的不要问。选项用 options 给，不要写在问题文字里；问完把不依赖答案的事做完，就结束这一轮。要用户批准的操作照常走审批。`
+}
+// What one that may propose things to make is told, beside it (Proposals).
+const PROPOSED: Readonly<Record<ProposalKind, string>> = { agent: '新的智能体', routine: '定时任务' }
+export function proposeNote(tool: (name: string) => string, kinds: readonly ProposalKind[]): string {
+  return `用户想要${kinds.map((kind) => PROPOSED[kind]).join('或')}、而你没有直接创建它的工具时，用 ${tool(PROPOSE_TOOL)} 提议：用户点了才会建。不要让用户去设置里新建，也不要在提议被采纳前当它已经存在。不要用你自带的定时或提醒工具代替：那样建的不在 Antumi 里，用户看不到也管不了，这个进程一停就没了。`
+}
+// What one that may book its own wake-ups is told of them, beside the note above.
+export function wakeNote(tool: (name: string) => string): string {
+  return `要过一会儿再看结果时（等 CI、等别人回复、到时间复查），用 ${tool(WAKE_TOOL)} 约一次叫醒，然后结束这一轮，不要用 sleep、轮询或你自带的定时、提醒工具干等：它们随这个进程结束就失效。没有约叫醒、也没有派出会把结果送回来的活，就不要承诺「稍后告诉你」：这一轮结束后没有别的东西会叫醒你。`
+}
+// Added to the word an unattended run gets when nobody answered its agent's own question.
+export const unattendedAskUserNote = (tool: string) => `真要用户决定的事，用 ${tool} 留给他，不要替他定。`
 
 // Likewise for calling a team.
 export function teamCallsNote(tool: (name: string) => string): string {
@@ -343,7 +364,7 @@ export function withoutStartNote(text: string): string {
 function isCallsNote(paragraph: string): boolean {
   const named = (note: string) => new RegExp(`^${note.split(TOOL_SLOT).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\w.:-]+')}$`).test(paragraph)
   const slot = () => TOOL_SLOT
-  return named(agentCallsNote(slot, null)) || named(agentCallsNote(slot, MEMORY_NOTE_TOOL)) || named(callerQuestionsNote(slot)) || named(askCallerNote(slot)) || named(teamCallsNote(slot))
+  return named(agentCallsNote(slot, null)) || named(agentCallsNote(slot, MEMORY_NOTE_TOOL)) || named(callerQuestionsNote(slot)) || named(askCallerNote(slot)) || named(askUserNote(slot)) || [PROPOSAL_KINDS, ...PROPOSAL_KINDS.map((kind) => [kind])].some((kinds) => named(proposeNote(slot, kinds))) || named(wakeNote(slot)) || named(teamCallsNote(slot))
     || named(handedOutNote(slot, true)) || named(handedOutNote(slot, false))
 }
 const TOOL_SLOT = '\u0000tool\u0000'

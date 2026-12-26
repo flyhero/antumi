@@ -7,10 +7,11 @@ import { PLUGIN_CHECKINS_SINCE } from './plugin-checkins'
 // on gets a line here. since: the first Antumi that reads it. declared: over the raw contributes, so
 // that core can say it in words before the manifest is parsed. The highest since comes first, so that
 // meeting the floor one names meets them all.
-export type PluginEngineFloor = { id: 'memory' | 'bindsCredential' | 'requiredUnless' | 'checkins'; since: string; name: string; declared: (contributes: unknown) => boolean }
+export type PluginEngineFloor = { id: 'panelWhen' | 'memory' | 'bindsCredential' | 'requiredUnless' | 'checkins'; since: string; name: string; declared: (contributes: unknown) => boolean }
 const some = (shape: z.ZodType) => (contributes: unknown) => shape.safeParse(contributes).success
 const someSetting = (shape: z.ZodType) => some(z.object({ settings: z.array(z.unknown()).refine((settings) => settings.some((setting) => shape.safeParse(setting).success)) }))
 export const PLUGIN_ENGINE_FLOORS: readonly PluginEngineFloor[] = [
+  { id: 'panelWhen', since: '0.23.5-beta.1', name: 'a panel that has when', declared: some(z.object({ views: z.array(z.unknown()).refine((views) => views.some((view) => z.object({ when: z.looseObject({}) }).safeParse(view).success)) })) },
   { id: 'memory', since: '0.23.4-beta.4', name: 'a memory store (contributes.memory)', declared: some(z.object({ memory: z.looseObject({}) })) },
   // Even when false: an older Antumi drops the key all the same.
   { id: 'bindsCredential', since: '0.23.4-beta.4', name: 'a setting that has bindsCredential', declared: someSetting(z.object({ bindsCredential: z.boolean() })) },

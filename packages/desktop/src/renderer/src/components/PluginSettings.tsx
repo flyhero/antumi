@@ -1,11 +1,13 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { PluginInfo, PluginMarket, PluginMarketEntry, RecommendedPlugin, RpcConnection } from '@antumi/protocol'
 import { receivePlugins, receivePluginsState, setChatSettings, useCore, useHostKey, usePerform } from '../core-store'
 import { pickPlugin } from '../desktop-bridge'
+import { onHost } from '../host-links'
 import { t } from '../i18n'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
 import { installedRows, showInstalledSearch, updatesAvailable } from '../plugin-installed-view'
 import { usePetLibrary } from '../pet-library'
+import { showError } from '../window-store'
 import { IntegrationHelp } from './IntegrationHelp'
 import { installDevAfterReview, installFromMarket } from './PluginAccessConfirm'
 import { PluginInstalledRow } from './PluginInstalledRow'
@@ -41,6 +43,10 @@ export function PluginSettings() {
   const [market, setMarket] = useState<PluginMarket | null>(null)
   const [marketLoading, setMarketLoading] = useState(false)
   const [browsing, setBrowsing] = useState<Browsing>(null)
+  // Why an install from the market or the recommended list failed, shown in that dialog.
+  const [refusal, setRefusal] = useState<{ id: string, reason: string } | null>(null)
+  const openDialog = useRef(browsing)
+  openDialog.current = browsing
   const [filter, setFilter] = useState('')
   const [pending, setPending] = useState<StatusAt | null>(null)
   const [status, setStatus] = useState<{ text: string, at: StatusAt } | null>(null)
@@ -69,12 +75,12 @@ export function PluginSettings() {
     } finally { setMarketLoading(false) }
   }
 
-  const run = async <T,>(action: (rpc: RpcConnection) => Promise<T>, message: string | ((result: T) => string), at: StatusAt = 'top', done?: () => void) => {
+  const run = async <T,>(action: (rpc: RpcConnection) => Promise<T>, message: string | ((result: T) => string), at: StatusAt = 'top', done?: () => void, onError?: (reason: string) => void) => {
     if (busy) return
     setPending(at)
     setStatus(null)
     try {
-      const result = await perform(action)
+      const result = await perform(action, onError)
       if (result !== null) {
         setStatus({ text: typeof message === 'string' ? message : message(result), at })
         done?.()
@@ -84,7 +90,12 @@ export function PluginSettings() {
     } finally { setPending(null) }
   }
   const statusAt = (at: StatusAt) => status !== null && (typeof at === 'string' ? status.at === at : typeof status.at === 'object' && status.at.pluginId === at.pluginId) ? status.text : null
-  const closeBrowsing = () => { setBrowsing(null); setStatus((current) => current?.at === 'market' ? null : current) }
+  const closeBrowsing = () => { setBrowsing(null); setRefusal(null); setStatus((current) => current?.at === 'market' ? null : current) }
+  // The market's dialog can be closed while its install runs: then only a toast is left to say it.
+  const refusedIn = (dialog: Browsing, id: string) => (reason: string) => {
+    if (openDialog.current === dialog) setRefusal({ id, reason })
+    else showError(onHost(host, reason))
+  }
 
   const hasListing = marketOn || recommended.length > 0
   const updates = updatesAvailable(plugins ?? [])
@@ -136,13 +147,13 @@ export function PluginSettings() {
       <p className="settings-note plugin-agent-note">{t('PluginSettings.notAgentPlugins')}</p>
       <IntegrationHelp kind="source" />
 
-      {browsing === 'market' && <PluginMarketDialog market={market} loading={marketLoading} installedIds={installedIds} ready={plugins !== null} busy={busy} installing={pending === 'market'} status={statusAt('market')}
+      {browsing === 'market' && <PluginMarketDialog market={market} loading={marketLoading} installedIds={installedIds} ready={plugins !== null} busy={busy} installing={pending === 'market'} status={statusAt('market')} refusal={refusal}
         onLoad={(refresh) => { void loadMarket(refresh) }} onClose={closeBrowsing}
-        onInstall={(entry: PluginMarketEntry) => { void run((connection) => installFromMarket(connection, entry), t('PluginSettings.pluginInstalled'), 'market') }} />}
-      {browsing === 'recommended' && <PluginRecommendedDialog entries={recommended} plugins={plugins} busy={busy} onClose={closeBrowsing}
-        onInstall={(entry) => { void run((connection) => connection.call('plugins.installRecommended', { id: entry.id }), t('PluginSettings.pluginInstalled')) }} />}
+        onInstall={(entry: PluginMarketEntry) => { setRefusal(null); void run((connection) => installFromMarket(connection, entry), t('PluginSettings.pluginInstalled'), 'market', undefined, refusedIn('market', entry.id)) }} />}
+      {browsing === 'recommended' && <PluginRecommendedDialog entries={recommended} plugins={plugins} busy={busy} refusal={refusal?.reason ?? null} onClose={closeBrowsing}
+        onInstall={(entry) => { setRefusal(null); void run((connection) => connection.call('plugins.installRecommended', { id: entry.id }), t('PluginSettings.pluginInstalled'), 'top', undefined, refusedIn('recommended', entry.id)) }} />}
       {browsing === 'install' && <PluginInstallDialog busy={busy} installing={pending === 'top'} onClose={closeBrowsing}
-        run={(action, message, done) => run(action, message, 'top', done)} />}
+        run={(action, message, done, onError) => run(action, message, 'top', done, onError)} />}
     </div>
   )
 }

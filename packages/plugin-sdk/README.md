@@ -113,6 +113,32 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.23.0：只读的会话
+
+`conversations.create` 多了 `readOnly: true`：新开的会话只读，智能体有只读模式就用它，并且都会被告知不改文件。插件读到的会话多一个 `readOnly`，说它现在是不是只读。
+
+```ts
+const created = await host.call('conversations.create', { projects: [repo], agent: 'claude', readOnly: true })
+```
+
+- 旧 Antumi 会忽略 `readOnly`：`engines.antumi` 从 `>=0.23.5-beta.1` 写起，或者检查返回的 `conversation.readOnly`。完整说明见 Antumi 的 docs/PLUGINS.md「只读的会话」。
+
+同一版还加了读取 PR：`pullRequests.get`、`pullRequests.checks`、`pullRequests.reviews`、`pullRequests.comments`，参数都是 PR 页面的 `{ url }`，要范围 `pullRequests:read`。Antumi 用用户已有的登录去 GitHub、GitLab 或 CNB 读，插件拿不到令牌；四个合计每小时最多 120 次。旧 Antumi 不认识这个范围，会拒绝安装，`engines.antumi` 从 `>=0.23.5-beta.1` 写起。完整说明见 docs/PLUGINS.md「读取 PR」。
+
+同一版里，manifest 的面板多了可选的 `when`：用户打开符合条件的任务或会话时，面板自己出现，例如 `"when": { "source": { "providers": ["github"], "pullRequest": true } }` 只在 GitHub 的 PR 旁显示。用了它，`engines.antumi` 要从 `>=0.23.5-beta.1` 写起。完整说明见 docs/PLUGINS.md「让面板自己出现」。
+
+## 0.23.0：支持的系统
+
+manifest 可以写 `platforms`，值是 `windows`、`macos`、`linux` 里的一个或几个，表示插件只能在这些系统上用；不写就是都支持。原有的不变，旧插件不用改。
+
+```json
+"platforms": ["windows"]
+```
+
+- 看的是 Antumi 后台运行的系统。不符时市场里标明并且不能安装，已经装着的不加载。
+- 更早的 SDK 打包时会去掉这一项，所以要先升级 SDK 再构建。
+- 不用提高 `engines.antumi`：旧 Antumi 忽略它，照样能装上，插件自己仍要在不支持的系统上给出清楚的报错。
+
 ## 0.22.0：改写还没发出的消息
 
 manifest 的命令可以写 `draft: true`（要范围 `composer:draft`）：从输入框的按钮运行时，处理函数的 `args.draft` 是用户还没发出的文字，返回 `{ draft }` 就把它换掉，由用户看过再发。原有的不变，旧插件不用改。

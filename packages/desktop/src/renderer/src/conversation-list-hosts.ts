@@ -1,4 +1,4 @@
-import { conversationProject, type AgentProfile, type Conversation, type Discussion, type LineageNode, type RpcConnection, type SquadRun, type Task } from '@antumi/protocol'
+import { conversationProject, type AgentProfile, type Conversation, type Discussion, type LineageNode, type PullRequestLink, type RpcConnection, type SquadRun, type Task } from '@antumi/protocol'
 import type { HostKey } from '../../shared/backend-location'
 import { agentHome } from './agent-home'
 import { attentionSummaryMode } from './attention-summaries'
@@ -16,6 +16,7 @@ import { arrangePinnedDiscussions } from './pinned-discussion-items'
 import { pinnedAgents } from './pinned-agents'
 import type { Preferences } from './preferences'
 import { placesName } from './project-names'
+import { pullRequestLine } from './pull-requests'
 import { orderSidebarGroups } from './sidebar-order'
 import { teamStatus } from './work-activity'
 
@@ -31,13 +32,14 @@ export type ListState = {
   discussions: Readonly<Record<string, Discussion>>
   tasks: Readonly<Record<string, Task>>
   squadRuns: Readonly<Record<string, SquadRun>>
+  pullRequests: Readonly<Record<string, readonly PullRequestLink[]>>
   agentProfiles: Readonly<Record<string, AgentProfile>>
   rpc: RpcConnection | null
   complete: boolean
 }
 
 export const listState = (s: CoreState): ListState => ({
-  conversations: s.conversations, discussions: s.discussions, tasks: s.tasks, squadRuns: s.squadRuns, agentProfiles: s.agentProfiles,
+  conversations: s.conversations, discussions: s.discussions, tasks: s.tasks, squadRuns: s.squadRuns, pullRequests: s.pullRequests, agentProfiles: s.agentProfiles,
   rpc: s.rpc, complete: s.attentionSummaryMode === 'complete'
 })
 
@@ -59,19 +61,20 @@ export type ListRows = { items: ListItem[]; projects: string[] }
 // routine's history; a group chat member's from the group chat. A delegated agent's is listed
 // only where it explains itself (visibleItems).
 export function listRows(state: ListState, several: boolean): ListRows {
-  const { conversations, discussions, tasks, squadRuns } = state
+  const { conversations, discussions, tasks, squadRuns, pullRequests } = state
   const offers = listFeatures(state, several)
   const latestRuns = new Map<string, SquadRun>()
   for (const run of Object.values(squadRuns)) {
     const previous = latestRuns.get(run.taskId)
     if (!previous || previous.createdAt < run.createdAt) latestRuns.set(run.taskId, run)
   }
+  const pullOf = (owner: string, conversation: Conversation) => pullRequests[owner] && pullRequestLine(pullRequests[owner], conversation)
   const items = [
-    ...Object.values(conversations).filter(listCandidate).map(conversationItem),
+    ...Object.values(conversations).filter(listCandidate).map((conversation) => conversationItem(conversation, pullOf(conversation.id, conversation))),
     ...(offers.discussions ? Object.values(discussions).map(discussionItem) : []),
     ...(offers.tasks ? Object.values(tasks).flatMap((task) => {
       const conversation = task.conversationId ? conversations[task.conversationId] : undefined
-      return conversation ? [taskItem(task, conversation, teamStatus(task, latestRuns.get(task.id), conversations))] : []
+      return conversation ? [taskItem(task, conversation, teamStatus(task, latestRuns.get(task.id), conversations), pullOf(task.id, conversation))] : []
     }) : [])
   ]
   const projects = new Set(Object.values(conversations).toSorted((a, b) => a.createdAt - b.createdAt).flatMap((conversation) => conversationProject(conversation) ?? []))

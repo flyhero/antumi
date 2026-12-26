@@ -6,6 +6,7 @@ import { bookmarkToolsOverCore } from './mcp-bookmark-tools'
 import { deviceToolsOverCore } from './mcp-device-tools'
 import { managementToolsOverCore } from './mcp-management-tools'
 import { memoryToolsOverCore } from './mcp-memory-tools'
+import { proposeToolOverCore } from './mcp-propose-tool'
 import { pullRequestToolsOverCore } from './mcp-pull-request-tools'
 import { mcpInputSchema } from './mcp-schema'
 import { checkPreviewFile, createMcpHandler } from './mcp-server'
@@ -15,12 +16,13 @@ import { stepProgressTools } from './mcp-step-progress-tools'
 import { taskCallToolsOverCore } from './mcp-task-call-tools'
 import { teamToolsOverCore } from './mcp-team-tools'
 import { todoToolsOverCore } from './mcp-todo-tools'
+import { wakeToolsOverCore } from './mcp-wake-tools'
 import { workToolsOverCore } from './mcp-work-tools'
 
 // Every tool an agent is handed is paid for in its context each turn, and some hosts share one
 // budget across all servers, dropping the largest tools once over. These hold the line: the whole
 // list with every group served, and each tool on its own.
-const MAX_TOOL_LIST_BYTES = 66_500
+const MAX_TOOL_LIST_BYTES = 68_500
 const MAX_TOOL_BYTES = 2500
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -72,6 +74,7 @@ async function fullToolList(previewDirectory: string) {
     tasks: taskCallToolsOverCore(withCore, conversationId, CORE_FEATURES),
     teams: teamToolsOverCore(withCore, conversationId, CORE_FEATURES),
     askCaller: askCallerToolOverCore(withCore, conversationId),
+    wake: wakeToolsOverCore(withCore, conversationId),
     squad: squadToolsOverCore(withCore, conversationId, squadRun, CORE_FEATURES),
     management: await managementToolsOverCore(withCore, conversationId),
     stepProgress: stepProgressTools(),
@@ -84,6 +87,17 @@ async function fullToolList(previewDirectory: string) {
   const Listed = z.object({ tools: z.array(z.object({ name: z.string(), description: z.string() }).loose()) })
   return Listed.parse(listed?.result).tools
 }
+
+describe('the proposal tool', () => {
+  // In the list of most conversations, as its groups are off by default: two creations' fields in one.
+  it.each([[['agent', 'routine'], 3600], [['agent'], 1700], [['routine'], 3000]] as const)('lists %s within %i bytes, and nothing only the user sets', (kinds, most) => {
+    const [tool] = proposeToolOverCore(fakeCore().withCore, conversationId, kinds)
+    const text = JSON.stringify(tool!.spec)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(most)
+    for (const field of ['permissions', 'delegationMode', 'audience', 'coordinator', 'avatar', 'patrol', 'precheck']) expect(text).not.toContain(`"${field}"`)
+    for (const kind of ['agent', 'routine'] as const) if (!kinds.some((each) => each === kind)) expect(text).not.toContain(`kind 为 ${kind}`)
+  })
+})
 
 describe('mcpInputSchema', () => {
   it('strips draft URI, redundant UUID regexes, and JS safe-integer bounds while keeping real constraints', () => {
@@ -188,6 +202,7 @@ describe('the tools an agent is handed', () => {
     const tools = await fullToolList('/home/someone/.antumi/sessions/one.previews')
     expect(tools.length).toBeGreaterThanOrEqual(70)
     expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(MAX_TOOL_LIST_BYTES)
+    expect(JSON.stringify(tools.find((tool) => tool.name === 'antumi_routine_update'))).toContain('"noteHome"')
     for (const tool of tools) {
       const text = JSON.stringify(tool)
       expect(Buffer.byteLength(text), tool.name).toBeLessThanOrEqual(MAX_TOOL_BYTES)

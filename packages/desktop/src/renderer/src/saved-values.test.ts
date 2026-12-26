@@ -18,7 +18,7 @@ const THIS_COMPUTERS = [
   'chatParagraphSpacing', 'chatWidth', 'codeCjkFontFamily', 'codeFontFamily', 'colorPrompt', 'conversationDensity', 'conversationGroup',
   'conversationKinds', 'conversationListWidth', 'conversationSort', 'diffLayout', 'discussionSideBySide', 'fileTreeWidth', 'foldTurns',
   'gitBranchWidth', 'gitDetailWidth', 'gitGroupByDirectory', 'gitPushRejectedUpdate', 'gitShowRecent', 'gitShowTags', 'helperContext', 'island',
-  'language', 'markdownTheme', 'markdownThemePacks', 'notifications', 'openBrowserOnTab', 'palette', 'panelShortcuts', 'pauseBackgroundAnimations',
+  'language', 'letters', 'markdownTheme', 'markdownThemePacks', 'notifications', 'openBrowserOnTab', 'palette', 'panelShortcuts', 'pauseBackgroundAnimations',
   'petDnd', 'petEdgeSnap', 'petLevel', 'petMiniEdge', 'petMode', 'petNotifyEvents', 'petNotifySound', 'petOpacity', 'petRememberPosition',
   'petSavedPosition', 'petShowHud', 'petShowPermissionBubble', 'petSize', 'petStyle', 'projectIconStyle', 'promptEnhance', 'promptEnhanceRequirements',
   'quotaAdvice', 'releaseNotesVersion', 'showAbandonedTasks', 'showArchivedConversations', 'showUsage', 'sidebarHidden', 'sidebarMenuCollapsed',

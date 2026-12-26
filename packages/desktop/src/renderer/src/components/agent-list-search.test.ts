@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AgentProfile, DiscussionPreset, Squad, createRpcClient, type RpcConnection } from '@antumi/protocol'
+import { AgentProfile, Conversation, DiscussionPreset, Squad, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { useWindow } from '../window-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
@@ -65,6 +65,31 @@ beforeEach(() => {
   useWindow.setState({ ...useWindow.getInitialState(), agentProfilesTab: 'profiles' }, true)
   usePreferences.setState(DEFAULT_PREFERENCES, true)
   setLocale('zh-CN')
+})
+
+it('says on an agent\'s card how many of its memory\'s entries wait, and nothing where none do or it has no memory page', () => {
+  const other = AgentProfile.parse({ ...profile, id: id(9), name: 'Writer' })
+  const waiting = () => renderToStaticMarkup(createElement(AgentsView)).match(/<button type="button" class="agent-profile-mark" aria-label="[^"]*"/g)?.map((button) => /aria-label="([^"]*)"/.exec(button)?.[1])
+  testCore.setState({ agentProfiles: { [profile.id]: profile, [other.id]: other }, agentMemoryPending: { [profile.id]: 3 } })
+  expect(waiting()).toEqual(['3 条记忆待确认'])
+  testCore.setState({ agentProfiles: { [profile.id]: { ...profile, audience: 'channels' } } })
+  expect(waiting()).toBeUndefined()
+})
+
+it('says on a card how the agent stands, leading to what waits, with its tool and what it may do in one line', () => {
+  const chat = Conversation.parse({
+    id: id(7), title: '排查登录', titleLocked: true, agent: 'claude', profile, workspacePath: '/p', projectPaths: ['/p'], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0,
+    userQuestion: { requestId: 'ask-user:1', kind: 'question', tool: null, title: '先回滚吗？', decisions: [], open: 1, async: true }
+  })
+  const card = () => /<article class="squad-card agent-profile-card"[\s\S]*?<\/article>/.exec(renderToStaticMarkup(createElement(AgentsView)))?.[0] ?? ''
+  testCore.setState({ rpc: connection(['agent-profiles', 'agent-home']), agentProfiles: { [profile.id]: { ...profile, model: 'haiku', capability: 'develop', coordinator: true, permissions: { mode: 'bypass' } } } })
+  expect(card()).toMatch(/<p class="agent-profile-status" data-state="idle"[^>]*>.*?还没用过/)
+  expect(card()).toContain('Claude Code · haiku · 可改文件 · 只分派 · <span class="agent-profile-allowed">全部放行</span>')
+  expect(card()).not.toContain('agent-profile-mark"')
+  expect(card()).not.toContain('agent-profile-card-actions')
+  expect(card()).toContain('aria-label="打开常驻会话"')
+  testCore.setState({ conversations: { [chat.id]: chat } })
+  expect(card()).toMatch(/<button type="button" class="agent-profile-status" data-state="awaiting"[^>]*>.*?等你回答 · 先回滚吗？/)
 })
 
 describe('agent list search boxes', () => {

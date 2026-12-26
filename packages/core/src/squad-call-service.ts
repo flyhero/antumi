@@ -119,9 +119,11 @@ export class SquadCallService {
     if (read) for (const call of this.store.list(id)) if (call.deliveredVersion < call.version) this.patch(call.id, { deliveredVersion: call.version })
     return this.store.list(id).map((call) => this.described(call))
   }
-  summary(id: string): { open: number; awaiting: number } {
-    const calls = this.store.list(id).filter(squadCallOpen)
-    return { open: calls.length, awaiting: calls.filter((call) => call.state === 'awaiting' || call.state === 'paused').length }
+  // review: those whose work is back for the user to accept.
+  summary(id: string): { open: number; awaiting: number; review: number } {
+    const all = this.store.list(id)
+    const calls = all.filter(squadCallOpen)
+    return { open: calls.length, awaiting: calls.filter((call) => call.state === 'awaiting' || call.state === 'paused').length, review: all.filter((call) => squadCallState(call) === 'review').length }
   }
   // picked: the mode the caller names for the team, never wider than its own (handedOutMode).
   // projects: optional subset of the caller's writable projects; omitted uses all writable projects.

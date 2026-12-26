@@ -53,6 +53,9 @@ export type CoreState = {
   // What each saved agent remembers, as core last listed it: asked for by whatever shows it (see
   // watchAgentMemories), so an agent nothing has shown yet has no entry here.
   agentMemories: Record<string, AgentMemoryList>
+  // How many entries wait for the user in each agent's memory, for those with any; empty on a core
+  // that does not count them.
+  agentMemoryPending: Record<string, number>
   // Why core's latest listing of an agent's memory failed, for where it is shown to say and to ask
   // again; gone once one is asked for.
   agentMemoryProblems: Record<string, string>
@@ -156,6 +159,7 @@ export const createHostStore = (): HostStore => create<CoreState>()(() => ({
   agentProfilesUnavailable: false,
   agentGroups: [],
   agentMemories: {},
+  agentMemoryPending: {},
   agentMemoryProblems: {},
   squads: {},
   squadRuns: {},

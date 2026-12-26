@@ -1,4 +1,4 @@
-import { isPinnedPluginEntry, type PluginDisplayIcon, type PluginInfo, type PluginMarketEntry, type PluginMarketStats } from '@antumi/protocol'
+import { isPinnedPluginEntry, PLUGIN_PLATFORM_NAMES, PLUGIN_PLATFORMS, pluginRunsOn, type PluginDisplayIcon, type PluginInfo, type PluginMarketEntry, type PluginMarketStats, type PluginPlatform } from '@antumi/protocol'
 import { contentText, getLanguage, t } from './i18n'
 
 // Kinds as the index spells them (the manifest's contributes keys). One this version does not know
@@ -48,6 +48,10 @@ export type MarketRow = {
   updatedAt: number | null
   // The manifest's own, as the index copied it; absent from entries the app's snapshot holds.
   icon: PluginDisplayIcon | null
+  // The systems it is limited to, by name; null when it runs on all of them.
+  platforms: string | null
+  // Set when core's system is not one of those: that system's name.
+  unsupportedOn: string | null
   entry: PluginMarketEntry
 }
 
@@ -67,17 +71,26 @@ function updatedAt(entry: PluginMarketEntry, stats: PluginMarketStats | undefine
   return isPinnedPluginEntry(entry) ? new Date(`${entry.scanned.at}T00:00:00`).getTime() : null
 }
 
-export type MarketView = { stats?: Readonly<Record<string, PluginMarketStats>> | undefined; sort?: MarketSort }
+function platformLimit(entry: PluginMarketEntry, platform: PluginPlatform | undefined): Pick<MarketRow, 'platforms' | 'unsupportedOn'> {
+  const limited = isPinnedPluginEntry(entry) ? entry.platforms : undefined
+  if (!limited || limited.length === PLUGIN_PLATFORMS.length) return { platforms: null, unsupportedOn: null }
+  return {
+    platforms: limited.map((each) => PLUGIN_PLATFORM_NAMES[each]).join(t('labels.listSeparator')),
+    unsupportedOn: platform && !pluginRunsOn(limited, platform) ? PLUGIN_PLATFORM_NAMES[platform] : null
+  }
+}
+
+export type MarketView = { stats?: Readonly<Record<string, PluginMarketStats>> | undefined; sort?: MarketSort; platform?: PluginPlatform | undefined }
 
 // Sorted by name, or by what came out last; never by downloads, which would rank the market. A query matches name, description
 // (in the interface language) and author; installedOnly keeps what is installed.
-export function marketRows(entries: readonly PluginMarketEntry[], installedIds: ReadonlySet<string>, query = '', installedOnly = false, { stats = {}, sort = 'name' }: MarketView = {}): MarketRow[] {
+export function marketRows(entries: readonly PluginMarketEntry[], installedIds: ReadonlySet<string>, query = '', installedOnly = false, { stats = {}, sort = 'name', platform }: MarketView = {}): MarketRow[] {
   const needle = query.trim().toLocaleLowerCase()
   return entries
     .map((entry): MarketRow => ({
       id: entry.id, name: entry.name, author: entryAuthor(entry), description: contentText({ zh: entry.description, en: entry.descriptionEn }),
       kinds: isPinnedPluginEntry(entry) ? contributesLabels(entry.contributes) : [], code: isPinnedPluginEntry(entry) ? entry.code : null, status: marketStatus(entry), installed: installedIds.has(entry.id),
-      downloads: stats[entry.id]?.downloads ?? null, updatedAt: updatedAt(entry, stats[entry.id]), icon: isPinnedPluginEntry(entry) ? entry.icon ?? null : null, entry
+      downloads: stats[entry.id]?.downloads ?? null, updatedAt: updatedAt(entry, stats[entry.id]), icon: isPinnedPluginEntry(entry) ? entry.icon ?? null : null, ...platformLimit(entry, platform), entry
     }))
     .filter((row) => !installedOnly || row.installed)
     .filter((row) => !needle || [row.name, row.description, row.author].some((text) => text.toLocaleLowerCase().includes(needle)))

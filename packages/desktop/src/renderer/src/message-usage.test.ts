@@ -18,6 +18,7 @@ const DYNAMIC_KEYS = [
   'AgentChannels.*.tokens',
   'AgentChannels.delivery.*',
   'AgentChannels.request.*',
+  'AgentMemories.undoSkip.*',
   'AgentProfiles.callState.*',
   'AgentProfiles.deleteBlocker.*',
   'AutoInvestigation.status.*',

@@ -76,7 +76,7 @@ It is the same CLI underneath. An agent adds a fixed identity: its instructions,
 | Conversation (shown as “Chats”) | An ordinary chat with an agent, with no branch; good for questions, exploring and discussing a plan | **Chats** in the sidebar |
 | Task | A piece of work to deliver: its own worktree and branch, moving on the board Pending → Running → Awaiting review → Completed | **Tasks** in the sidebar |
 | Worktree | A Git working tree. One per task; the agent edits in it and never touches your main checkout | The branch tag in the task header |
-| Inspector | The panel to the right of a chat, listing what changed from the branch start to now: commits, file diffs, plan, PR, to-dos | The button at the top right of a task |
+| Inspector | The panel to the right of a chat, listing what changed from the branch start to now: commits, file diffs, plan, to-dos | The button at the top right of a task |
 | Project | A Git repository folder. Tasks and conversations belong to a project | Chosen when you create a task or conversation |
 | Inbox | Tasks or bugs synced from GitHub, Jira, Linear or ZenTao; pick one and **Import task** | **Inbox** in the sidebar |
 | Overview | The home page: what waits on you, to-dos, what is running, what is next, what is unread | **Overview** in the sidebar |
@@ -123,7 +123,7 @@ Entries from top to bottom:
 
 ### A task page and the inspector
 
-A task page is a chat plus the inspector on the right. The inspector lists everything that changed from the branch start to now, in tabs: Changes (commits, added and removed lines per file, click to see the diff), Branches, PR, Plan, To-dos and Helper. The Plan and PR tabs appear once they have content; a team task or one with delegations also has Team and Delegation tabs. The task header has the branch tag and buttons such as **Create PR** and **Submit for review**.
+A task page is a chat plus the inspector on the right. The inspector lists everything that changed from the branch start to now, in tabs: Changes (commits, added and removed lines per file, click to see the diff), Branches, Plan, To-dos and Helper. The Plan tab appears once it has content; a team task or one with delegations also has Team and Delegation tabs. The task header has the branch tag and buttons such as **Create PR** and **Submit for review**.
 
 ### The task board
 
@@ -267,7 +267,7 @@ An agent exiting does not move a task to Awaiting review (an agent idle for 30 m
 
 - **Changes:** commits and the added and removed lines of each file (including what is not committed yet); click one to read its diff, side by side when there is room. You can comment on lines.
 - **Branches:** manage the worktree's branch, browse commit history and compare branches.
-- **PR / Plan / To-dos:** create and follow a PR (a GitHub pull request, a GitLab MR, or on CNB), read the approved plan, and see what the agent noted for you to do. The PR and Plan tabs appear once they have content.
+- **Plan / To-dos:** read the approved plan, and see what the agent noted for you to do. The Plan tab appears once it has content. The PR is in the tag above the message box, see "Creating a PR and auto-accept" below.
 
 ### After review, choose one of three
 
@@ -281,7 +281,18 @@ A completed task can also be continued or redone. “Keep going” has no button
 
 ### Creating a PR and auto-accept
 
-A task that has run has **Create PR** in its header, opening the branch as a pull request on GitHub (an MR if origin is on GitLab, the matching merge request on CNB). A small model drafts the title and description from the commits, the diff and the repository's template; failing checks or review comments can be ticked and **handed back** to the agent to fix. With **Accept tasks once their PR merges** (under **Settings → Chats → General**, off by default), a task moves to Completed automatically once the PR of each of its projects has merged.
+A task that has run has **Create PR** in its header, opening the branch as a pull request on GitHub (an MR if origin is on GitLab, the matching merge request on CNB). A small model drafts the title and description from the commits, the diff and the repository's template; failing checks or review comments can be ticked and handed to the agent to fix. With **Accept tasks once their PR merges** (under **Settings → Chats → General**, off by default), a task moves to Completed automatically once the PR of each of its projects has merged.
+
+The PR (a GitHub pull request, a GitLab MR, or on CNB) shows as a tag above the message box with its current state. Click it for the checks and reviews, and to hand them to the agent, push or merge. Ordinary conversations have them too: one the agent opened, one found on the current branch, or one you add with **Add PR link…** in the conversation's menu.
+
+### Letting Antumi watch a PR
+
+Click the PR tag and turn on **Wake the agent when something happens**, or just tell the agent to watch the PR. When a check fails, somebody comments or a conflict appears, Antumi wakes this conversation's agent to deal with it; waiting uses no quota. When all checks pass, or the PR is merged or closed, you are only notified. Merging is always your click.
+
+- **Pushing:** by default you click **Push**. With **Push its fixes to this branch** on, Antumi pushes what the agent commits, never by force.
+- **Pausing:** it pauses and tells you after 3 fixes in a row that still fail, 5 wakes in a row only for comments, or when somebody else pushes to the branch. Say something in the conversation and it goes on.
+- **Whose comments count:** on GitHub only comments from members of the repo wake the agent; anybody else's just show in the panel, for you to hand over or not. GitLab and CNB do not say who is a member, so think twice before turning it on in a public project there.
+- **Same permissions:** the woken agent keeps the conversation's permission mode, and what needs your approval still waits for you.
 
 ### Cleaning up a worktree
 
@@ -385,7 +396,7 @@ Available modes depend on the version, backend and model. Check **Settings → E
 ### A few rules
 
 - In a conversation you chat in yourself, “allow everything” is never selected by default; you must choose it.
-- Unattended runs (routines, scheduled sends, automatic execution once dependencies are done) always use allow-everything: they ask nothing and can finish in one go, so think through the limits of what you hand them.
+- Unattended runs (routines, scheduled sends, automatic execution once dependencies are done) always use allow-everything: they ask nothing and can finish in one go, so think through the limits of what you hand them. The built-in browser is the exception: they open only local addresses and the **Always allowed sites** in [Settings → Browser](antumi:settings/browser), and are refused any other.
 - Only you can answer what needs your confirmation: requests from delegated members, team members and background sub-agents all gather in the Overview under “Waiting on me”, and nobody clicks approve for you.
 - A chat platform connection is locked read-only by default: it reads only files of the projects you chose that `.gitignore` does not ignore, and touches nothing else on this computer; only when you set a connection to **Open** does it act with the agent's own permissions.
 - Working style **Coordinates only**: the agent hands out work and does none itself, held to it by its instructions.

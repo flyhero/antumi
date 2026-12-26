@@ -11,6 +11,7 @@ import { DanmakuPreferences } from './danmaku-preferences'
 import { VoicePreferences } from './voice/voice-preferences'
 import { COLLAPSED_NAVIGATION_WIDTH, DEFAULT_CONVERSATION_LIST_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
 import { SetupProgress } from './setup-progress'
+import { LetterState } from './letters'
 import { HOST_PREFERENCES_ITEM, savedOfEachHost } from './host-storage'
 import { ShortcutSettings } from '../../shared/keyboard-shortcuts'
 import { LanguagePreference } from '../../shared/ui-languages'
@@ -192,6 +193,7 @@ export const Preferences = z.object({
   // The composer's enhance button, and how the user wants messages rewritten.
   promptEnhance: z.boolean().catch(true),
   promptEnhanceRequirements: z.string().max(MAX_ENHANCE_REQUIREMENTS).catch(''),
+  letters: LetterState,
   // Whether a new helper is given the main conversation's latest messages: as last chosen.
   helperContext: z.boolean().catch(false)
 })

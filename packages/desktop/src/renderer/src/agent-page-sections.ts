@@ -22,9 +22,10 @@ export function agentPageSections(support: AgentPageSupport): AgentPageSection[]
   return AGENT_PAGE_SECTIONS.filter((section) => section === 'config' || support[section])
 }
 
-// Where the page opens, and where it goes when the one picked is not there: the first ability with
-// something going on, else its configuration.
-export function agentPageSection(sections: readonly AgentPageSection[], picked: AgentPageSection | null, activity: AgentPageActivity): AgentPageSection {
+// Where the page opens, and where it goes when the one picked is not there: its work while anything
+// there waits on the user, else the first ability with something going on, else its configuration.
+export function agentPageSection(sections: readonly AgentPageSection[], picked: AgentPageSection | null, activity: AgentPageActivity, waiting = false): AgentPageSection {
   if (picked && sections.includes(picked)) return picked
+  if (waiting && sections.includes('work')) return 'work'
   return STANDING.find((section) => sections.includes(section) && activity[section]) ?? 'config'
 }

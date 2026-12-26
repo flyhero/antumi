@@ -4,9 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { File as ExpoFile } from 'expo-file-system'
 import { ArrowUp, Clock, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
-import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, previewPages, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, heldReplies, isSubagent, previewPages, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
-  ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatId, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
+  ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatId, ChatImageView, ChatNotice, NothingToSay, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
   type Tool
 } from '../components/chat'
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
@@ -77,9 +77,11 @@ const NO_FEATURES: readonly string[] = []
 // turn while the agent is at it.
 function rowsOf(items: readonly ChatItem[], working: boolean, docked: ChatItem | null): Row[] {
   const rows: Row[] = []
+  const held = heldReplies(items)
   for (const item of items) {
-    // The open request is answered in the dock; the stream keeps it once it is.
-    if (item.kind === 'state' || item === docked) continue
+    // The open request is answered in the dock; the stream keeps it once it is. A reply that may yet
+    // be only the mark for nothing to say waits until it is known.
+    if (item.kind === 'state' || item === docked || held.has(item)) continue
     const last = rows[rows.length - 1]
     if (item.kind === 'tool') {
       // A call with changes, a subagent, pictures or pages stands alone, where nothing folds it away.
@@ -98,7 +100,7 @@ const ItemView = memo(function ItemView({ item, conversation }: { item: ChatItem
   switch (item.kind) {
     // Questions its members or tasks asked it read as a row, answered in its place where still open.
     case 'user': return agentQuestionCallIds(item).length > 0 ? <DelegationQuestions item={item} /> : <DeliveryMessage item={item} conversation={conversation} />
-    case 'assistant': return <AssistantText text={item.text} />
+    case 'assistant': return item.quiet ? <NothingToSay /> : <AssistantText text={item.text} />
     case 'reasoning': return <ReasoningLine item={item} />
     case 'approval':
     case 'question': return <RequestLine item={item} />

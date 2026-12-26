@@ -62,7 +62,8 @@ export const Conversation = z.object({
   // A live exit announcement may mark that the last turn already supplied a failure notice.
   lastExit: z.object({ code: z.number().int().nullable(), at: z.number() }).nullable().optional(),
   // Null until this core observes a live turn settle. Older cores omit it.
-  lastTurn: z.object({ stageId: z.string(), id: z.string(), state: ChatTurnState }).nullable().optional(),
+  // quiet: it came to nothing the user needs to hear (quiet-reply.ts), so nobody is told of it.
+  lastTurn: z.object({ stageId: z.string(), id: z.string(), state: ChatTurnState, quiet: z.boolean().optional() }).nullable().optional(),
   delegationDelivery: z.object({
     batchId: z.string().uuid(),
     callIds: z.array(z.string()),
@@ -98,6 +99,10 @@ export const Conversation = z.object({
     // change and a message starts a turn, as when idle. Older cores leave it out.
     betweenTurns: z.boolean().optional()
   }).nullable().optional(),
+  // The question its agent left for the user and nobody has answered (feature ask-user), whether or
+  // not the agent still runs: while it does, chat.request has it too when nothing else is asked.
+  // Else the first of its proposals nobody has dealt with (feature proposals); open counts them all.
+  userQuestion: ConversationRequest.nullable().optional(),
   // What the next chat stage starts with, as chosen or as the last stage left it: the permission
   // mode, and the model and effort of the conversation's agent. Older cores leave it out.
   chatOptions: z.object({
@@ -140,7 +145,11 @@ export const Conversation = z.object({
   profile: AgentProfile.nullable().optional(),
   parentConversationId: z.string().uuid().nullable().optional(),
   agentCallId: z.string().uuid().nullable().optional(),
-  delegation: z.object({ open: z.number().int().nonnegative(), awaiting: z.number().int().nonnegative(), writing: z.boolean() }).optional(),
+  // What it handed out: open, how many are under way, and awaiting, how many of those are held up.
+  // asksCaller: how many of the held up ask this conversation rather than the user; review: the tasks
+  // and teams handed back for the user to accept. Both left out for none, and by a core without
+  // delegation-review.
+  delegation: z.object({ open: z.number().int().nonnegative(), awaiting: z.number().int().nonnegative(), writing: z.boolean(), asksCaller: z.number().int().nonnegative().optional(), review: z.number().int().nonnegative().optional() }).optional(),
   helperOf: z.string().uuid().nullable().optional(),
   workspaceReadOnly: z.boolean().optional(),
   // Read-only by its instructions alone, in whatever mode it runs, with nothing fenced: a member of a

@@ -36,6 +36,19 @@ describe('market rows', () => {
     expect(marketRows([{ ...pinned('alpha', 'Alpha'), icon: logo }], new Set())[0]?.icon).toEqual(logo)
   })
 
+  it('names the systems a plugin is limited to, and core\'s when it is not one of them', () => {
+    const limited = (platforms?: string[], platform?: 'windows' | 'macos') => {
+      const row = marketRows([{ ...pinned('alpha', 'Alpha'), ...(platforms ? { platforms } : {}) } as PluginMarketEntry], new Set(), '', false, { platform })[0]
+      return [row?.platforms, row?.unsupportedOn]
+    }
+    expect(limited(['windows'], 'macos')).toEqual(['Windows', 'macOS'])
+    expect(limited(['windows', 'macos'], 'macos')).toEqual(['Windows、macOS', null])
+    // An older core does not say where it runs.
+    expect(limited(['windows'])).toEqual(['Windows', null])
+    expect(limited(undefined, 'macos')).toEqual([null, null])
+    expect(limited(['windows', 'macos', 'linux'], 'macos')).toEqual([null, null])
+  })
+
   it('sorts by name only and tells installed ones', () => {
     const rows = marketRows(entries, new Set(['mid']))
     expect(rows.map((row) => row.name)).toEqual(['Alpha', 'Mid', 'Zed'])

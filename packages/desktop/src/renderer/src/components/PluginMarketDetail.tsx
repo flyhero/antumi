@@ -53,15 +53,17 @@ export function PluginMarketDetail({ row, busy, installing, status, onInstall }:
         </div>
       </div>
       <div className="plugin-market-detail-action">
-        <button type="button" className="button primary" disabled={busy || row.installed} onClick={onInstall}>
-          {row.installed ? t('PluginSettings.installed') : installing ? t('PluginSettings.processing') : t('PluginSettings.installPlugin')}
+        <button type="button" className="button primary" disabled={busy || row.installed || row.unsupportedOn !== null} onClick={onInstall}>
+          {row.installed ? t('PluginSettings.installed') : row.unsupportedOn !== null ? t('PluginMarket.unsupported') : installing ? t('PluginSettings.processing') : t('PluginSettings.installPlugin')}
         </button>
       </div>
     </div>
     {status && <p className="settings-status" role="status" data-ok>{status}</p>}
+    {row.platforms !== null && row.unsupportedOn !== null && <p className="update-hint">{t('PluginMarket.unsupportedOn', { platforms: row.platforms, platform: row.unsupportedOn })}</p>}
     <p className="plugin-market-detail-description">{row.description}</p>
     <div className="plugin-card-marks">
       <span className="plugin-tag" data-scanned={row.status.kind === 'scanned' ? '' : undefined}>{statusText(row.status)}</span>
+      {row.platforms !== null && <span className="plugin-tag" data-warn={row.unsupportedOn !== null ? '' : undefined}>{t('PluginMarket.platformsOnly', { platforms: row.platforms })}</span>}
       {row.code !== null && <span className="plugin-tag">{row.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode')}</span>}
       {row.updatedAt !== null && <span className="plugin-card-scan">{updatedText(row.updatedAt)}</span>}
       {row.downloads !== null && <span className="plugin-card-scan">{t('PluginMarket.downloads', { count: row.downloads })}</span>}

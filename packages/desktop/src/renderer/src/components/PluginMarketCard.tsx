@@ -20,13 +20,14 @@ export function PluginMarketCard({ row, busy, installing, onOpen, onInstall }: {
         <button type="button" className="plugin-card-name" onClick={onOpen}>{row.name}</button>
         <span className="plugin-card-author">{t('PluginMarket.by', { author: row.author })}</span>
       </span>
-      <button type="button" className="button plugin-card-install" disabled={busy || row.installed} onClick={onInstall}>
-        {row.installed ? t('PluginSettings.installed') : installing ? t('PluginSettings.processing') : t('PluginMarket.install')}
+      <button type="button" className="button plugin-card-install" disabled={busy || row.installed || row.unsupportedOn !== null} onClick={onInstall}>
+        {row.installed ? t('PluginSettings.installed') : row.unsupportedOn !== null ? t('PluginMarket.unsupported') : installing ? t('PluginSettings.processing') : t('PluginMarket.install')}
       </button>
     </div>
     <span className="plugin-card-description">{row.description}</span>
     <span className="plugin-card-marks">
       <span className="plugin-tag" data-scanned={row.status.kind === 'scanned' ? '' : undefined}>{statusText(row.status)}</span>
+      {row.platforms !== null && <span className="plugin-tag" data-warn={row.unsupportedOn !== null ? '' : undefined}>{t('PluginMarket.platformsOnly', { platforms: row.platforms })}</span>}
       {row.code !== null && <span className="plugin-tag">{row.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode')}</span>}
       {row.kinds.map((kind) => <span className="plugin-tag" key={kind}>{kind}</span>)}
     </span>

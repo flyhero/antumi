@@ -199,16 +199,20 @@ export type QuotaVerdict = { state: QuotaState; window: UsageWindow | null; stal
 export const QUOTA_STALE_MS = 30 * 60_000
 
 // `model` is any text naming the model to run (its id, label, description): a model-specific
-// window counts when that text names it, as 'Opus' names "Opus 5.5". Without one, only the
-// windows every model shares count.
+// cap counts when that text names it, as 'Opus' names "Opus 5.5". Without one, only the caps
+// every model shares count.
+export function capCounts(cap: UsageWindow['model'], model?: string | null): boolean {
+  return cap === null || (model?.toLowerCase().includes(cap.toLowerCase()) ?? false)
+}
+
+// `model`: as capCounts takes it.
 export function quotaVerdict(usage: QuotaReading | null | undefined, now: number, model?: string | null): QuotaVerdict {
   if (!usage || usage.status === 'signed-out') {
     return { state: 'unknown', window: null, stale: false }
   }
-  const named = model?.toLowerCase() ?? null
   const windows = usage.windows.filter(
     (window) =>
-      (window.model === null || (named !== null && named.includes(window.model.toLowerCase()))) &&
+      capCounts(window.model, model) &&
       // A window past its reset has started over; its percentage is from before.
       (window.resetsAt === null || window.resetsAt > now)
   )

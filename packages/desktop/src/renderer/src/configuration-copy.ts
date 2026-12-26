@@ -44,7 +44,7 @@ export function discussionPresetCopySeed(preset: DiscussionPreset, presets: read
   })
 }
 
-// A copy starts as a new routine: it keeps the instruction and schedule, while core gives it its
+// A copy starts as a new routine: it keeps the instruction, schedule and precheck, while core gives it its
 // own id, conversation and enabled state.
 export function routineCopySeed(routine: Routine, routines: readonly Routine[]): RoutineFields {
   return RoutineFields.parse({
@@ -55,6 +55,7 @@ export function routineCopySeed(routine: Routine, routines: readonly Routine[]):
       projectPaths: [...routine.target.projectPaths],
       ...(routine.target.images ? { images: [...routine.target.images] } : {})
     },
-    ...(routine.conversationMode ? { conversationMode: routine.conversationMode } : {})
+    ...(routine.conversationMode ? { conversationMode: routine.conversationMode } : {}),
+    ...(routine.precheck ? { precheck: { ...routine.precheck } } : {})
   })
 }

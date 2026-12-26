@@ -1,12 +1,22 @@
 import { isLocked } from './channel'
 import { isHelper, type Conversation } from './conversation'
+import { isProposalRequest } from './user-question'
 
 // When a conversation is worth telling the user about, between two states of it: the desktop's
 // notifications and the phone gateway's pushes both ask this, and word it themselves.
 
 export const conversationWaiting = (conversation: Conversation) => conversation.sessionId !== null && conversation.chat?.turn === 'awaiting'
-// The turn is over with a question the agent asked in passing still open.
-export const conversationAsking = (conversation: Conversation) => conversation.sessionId !== null && conversation.chat?.turn === 'idle' && conversation.chat.request?.async === true
+// The turn is over with a question the agent asked in passing still open. One left with ask_user is
+// open whether or not the agent still runs.
+export const conversationAsking = (conversation: Conversation) => (conversation.sessionId !== null && conversation.chat?.turn === 'idle' && conversation.chat.request?.async === true)
+  || (conversation.userQuestion != null && (conversation.chat?.turn ?? 'idle') === 'idle')
+// What a list shows it asks the user: what its chat holds open, else the question left with ask_user.
+export const openRequestOf = (conversation: Conversation) => conversation.chat?.request ?? conversation.userQuestion ?? null
+// Whether what it asks holds its work up. A proposal does not: nothing the agent does waits on it.
+export function heldByRequest(conversation: Conversation): boolean {
+  const request = openRequestOf(conversation)
+  return request !== null && !isProposalRequest(request.requestId)
+}
 export const conversationWorking = (conversation: Conversation) => Boolean(conversation.delegation?.open) || conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
 export const conversationCrashed = (conversation: Conversation) => conversation.sessionId === null && (conversation.lastExit?.code ?? 0) !== 0
 
@@ -28,7 +38,7 @@ export function conversationFinished(before: Conversation, conversation: Convers
   if (conversation.delegation?.open) return false
   if (conversation.lastTurn !== undefined) {
     const turn = conversation.lastTurn
-    return turn?.state === 'completed' && (turn.stageId !== before.lastTurn?.stageId || turn.id !== before.lastTurn?.id)
+    return turn?.state === 'completed' && !turn.quiet && (turn.stageId !== before.lastTurn?.stageId || turn.id !== before.lastTurn?.id)
   }
   return (before.chat?.turn === 'running' || before.chat?.turn === 'awaiting') &&
     !conversationWorking(conversation) && conversation.chat?.turn === 'idle'

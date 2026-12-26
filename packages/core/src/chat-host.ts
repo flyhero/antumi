@@ -1,14 +1,14 @@
 import { stripAnsi } from './ansi-text'
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, ANTUMI_REQUEST_PREFIX, BACKGROUND_ASSISTANT_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind, type PluginRemark } from '@antumi/protocol'
+import { agentDescriptor, isUserQuestion, ANTUMI_REQUEST_PREFIX, BACKGROUND_ASSISTANT_PREFIX, CONTEXT_COMPACTED, isAntumiRequest, isQuietReply, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind, type PluginRemark } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import { NO_FILES_TO_REWIND, QUESTION_REPLY_PREFIX, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type HeldCall, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { ChatStageSnapshot, summarize, type StageSummary } from './chat-stage-snapshot'
 import { stderrExcerpt, type ChatStartSnapshot } from './chat-start-report'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
-import { clip, turnReply } from './chat-items'
+import { clip, turnReply, turnReplyItem, userSteered } from './chat-items'
 import type { ToolVerdict } from './plugin-before-tool'
 import { pluginDenial } from './plugin-tool-call'
 import type { AntumiAsk, AntumiResolution } from './antumi-requests'
@@ -60,6 +60,11 @@ export type ChatSink = {
   // The provider session (Claude session, Codex thread) the stage turned out to run.
   provider(stage: ChatStage, providerSessionId: string): void
   activity(conversationId: string): void
+  // The agent compacted its context just now; not told of one the stage's log already held.
+  compacted?(stage: ChatStage): void
+  // Whether nobody waits on the answer of this turn, so that it may have nothing to say
+  // (isQuietReply): asks, where a question is left for the user, which they are told of all the same.
+  unanswered?(stage: ChatStage, turnId: string): { asks: boolean } | null
   // How far the stage's output has been read, for picking up after a restart.
   offset(stageId: string, end: number): void
   // The agent's account limits, as it reported them while running.
@@ -69,6 +74,9 @@ export type ChatSink = {
   // The owner may undo prompt-scoped state if the write fails.
   prompt?(stage: ChatStage, ref: string): void | (() => void)
   sessionLost?(stage: ChatStage, sessionId: string): void
+  // Whether a request of an ended stage is a question left for the user (ask_user) and still open:
+  // core holds those, so the agent's end does not close them.
+  leftOpen?(conversationId: string, requestId: string): boolean
   // What plugins say of a call the agent holds; null at once where none is asked.
   held?(stage: ChatStage, call: HeldCall): Promise<ToolVerdict> | null
 }
@@ -104,6 +112,8 @@ type Live = ChatStage & {
   turnStartedAt: number | null
   lastTurn: NonNullable<Conversation['lastTurn']> | null
   settledTurns: Set<string>
+  // The compactions already told of (ChatSink.compacted).
+  compactions: Set<string>
   suggestion: string | null
   // The open requests while the turn awaits them, by id, as last told to the sink.
   requests: string
@@ -182,6 +192,8 @@ function doingOf(driver: ChatDriver): ConversationDoing | null {
   }
   return null
 }
+
+const isCompaction = (item: ChatItem) => item.kind === 'notice' && item.text === CONTEXT_COMPACTED
 
 function asksOf(driver: ChatDriver): OpenRequest[] {
   return driver.asking?.() ?? []
@@ -275,6 +287,7 @@ export class ChatHost {
       turnStartedAt: null,
       lastTurn: null,
       settledTurns: new Set(driver.items.list().filter((item) => item.kind === 'turn').map((item) => item.id)),
+      compactions: new Set(driver.items.list().filter(isCompaction).map((item) => item.id)),
       suggestion: driver.suggestion?.() ?? null,
       requests: '',
       doing: '',
@@ -409,6 +422,11 @@ export class ChatHost {
     const live = this.liveOf(conversationId)
     return live?.stageId === turn.stageId ? turnReply(live.driver.items.list(), turn) : ''
   }
+  // Whether that reply only said there is nothing to say, where it may (ChatSink.unanswered).
+  turnQuiet(conversationId: string, turn: { stageId: string; id: string }): boolean {
+    const live = this.liveOf(conversationId)
+    return live?.stageId === turn.stageId && turnReplyItem(live.driver.items.list(), turn)?.quiet === true
+  }
 
   activeTurnRef(conversationId: string): string | null {
     return this.liveOf(conversationId)?.driver.activeTurnRef?.() ?? null
@@ -504,7 +522,7 @@ export class ChatHost {
   // Conversations whose agent sits idle with nothing asked of the user, even where it says it is
   // idle, the one idle longest first.
   idleOldestFirst(): string[] {
-    return [...this.lives.values()].filter((live) => this.isIdle(live) && openRequests(live.driver).length === 0)
+    return [...this.lives.values()].filter((live) => this.isIdle(live) && openRequests(live.driver).every((item) => isUserQuestion(item.requestId)))
       .sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
   }
 
@@ -521,14 +539,18 @@ export class ChatHost {
   items(stage: ChatStage): ChatItem[] {
     if (stage.ended && stage.cutAt == null) {
       const summary = this.summaryOf(stage)
-      if (summary) return settledItems(summary.items)
+      if (summary) return this.settledItems(stage, summary.items)
     }
     const all = this.driverOf(stage).items.list()
     const { cutAt } = stage
     // The cut decides what was said; the state (queue, model, mode) stays as the stage last reported it.
     const states = new Map(all.flatMap((item) => item.kind === 'state' ? [[item.id, item] as const] : []))
     const items = cutAt == null ? all : this.driverOf(stage, cutAt).items.list().map((item) => states.get(item.id) ?? item)
-    return stage.ended ? settledItems(items) : items
+    return stage.ended ? this.settledItems(stage, items) : items
+  }
+
+  private settledItems(stage: ChatStage, items: ChatItem[]): ChatItem[] {
+    return settledItems(items, (requestId) => isUserQuestion(requestId) && (this.sink.leftOpen?.(stage.conversationId, requestId) ?? false))
   }
 
   // If core and daemon died together there may be no exit record. Replaying the agent's
@@ -726,6 +748,11 @@ export class ChatHost {
     this.flush(live)
   }
 
+  queuedMessages(conversationId: string): ChatQueued[] {
+    const live = this.liveOf(conversationId)
+    return live ? this.queued(live) : []
+  }
+
   // Drops the waiting message with this ref, or all of them.
   cancelQueued(conversationId: string, ref?: string, requireQueued = false): void {
     const live = this.running(conversationId)
@@ -829,7 +856,7 @@ export class ChatHost {
     const records: LoggedRecord[] = [record]
     if (record.dir !== 'requests') this.appendTurnRequests(live, record.at, records)
     live.log.append(records)
-    live.lastActive = record.at
+    live.lastActive = Math.max(live.lastActive, record.at)
   }
 
   private appendTurnRequests(live: Live, at: number, records: LoggedRecord[]): void {
@@ -886,9 +913,11 @@ export class ChatHost {
 
   // Antumi's own question to the user, put to the running stage as an approval: logged first like
   // everything else, so a replay shows it, and answered through answer() rather than the agent.
-  ask(conversationId: string, ask: AntumiAsk): string {
+  // asking hears its id first: a run nobody watches is answered before this returns.
+  ask(conversationId: string, ask: AntumiAsk, asking?: (requestId: string) => void): string {
     const live = this.running(conversationId)
     const requestId = `${ANTUMI_REQUEST_PREFIX}${ask.kind}:${randomUUID()}`
+    asking?.(requestId)
     this.record(live, { dir: 'ask', at: this.now(), requestId, ask })
     this.flush(live)
     return requestId
@@ -1306,15 +1335,32 @@ export class ChatHost {
     live.requestExpiry = { at: next, timer }
   }
 
+  // Marks the reply of a turn that ended with nothing to say, in the log too, for clients to show it
+  // as that. Returns whether nobody is to be told of the turn: not where it left something asked.
+  private markQuiet(live: Live, turnId: string): boolean {
+    const items = live.driver.items.list()
+    const turn = { stageId: live.stageId, id: turnId }
+    const reply = turnReplyItem(items, turn)
+    const unanswered = reply && isQuietReply(reply.text) && !userSteered(items, turn) ? this.sink.unanswered?.(live, turnId) : null
+    if (!reply || !unanswered) return false
+    this.record(live, { dir: 'item', at: this.now(), item: { ...reply, quiet: true, revision: reply.revision + 1 } })
+    return !unanswered.asks && asksOf(live.driver).length === 0
+  }
+
   private flush(live: Live): void {
     this.expireRequests(live)
     const changed = live.driver.items.drain()
     const failedTurns: Extract<ChatItem, { kind: 'turn' }>[] = []
     const previousTurn = live.lastTurn
+    let compacted = false
     for (const item of changed.items) {
+      if (isCompaction(item) && !live.compactions.has(item.id)) {
+        live.compactions.add(item.id)
+        compacted = true
+      }
       if (item.kind !== 'turn' || live.settledTurns.has(item.id)) continue
       live.settledTurns.add(item.id)
-      live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state }
+      live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state, ...(item.state === 'completed' && this.markQuiet(live, item.id) ? { quiet: true } : {}) }
       // A usage limit has its own card, from which core goes on by itself: not a failure to tell of.
       if (item.state === 'failed' && !live.driver.items.get(`limit:${item.id.replace(/^turn:/, '')}`)) failedTurns.push(item)
     }
@@ -1324,7 +1370,7 @@ export class ChatHost {
     const turnStartChanged = live.turnStartedAt !== turnStartedAt || live.interruptTurnKey !== interruptTurnKey
     live.interruptTurnKey = interruptTurnKey
     live.turnStartedAt = turnStartedAt
-    const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
+    const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && !item.routineRun && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
     const silentSince = live.silence?.noticed ? live.silence.since : null
     const diagnostic = live.driver.items.drain()
@@ -1337,6 +1383,7 @@ export class ChatHost {
       live.provider = provider
       this.sink.provider(live, provider)
     }
+    if (compacted) this.sink.compacted?.(live)
     const messages = live.driver.takeMessages()
     if (messages.length) this.sink.messages(live, messages)
     this.sink.settled?.(live, items)
@@ -1621,12 +1668,12 @@ export class ChatHost {
 
 // What an ended stage left open when its agent went (one killed with core down leaves no exit to
 // close them): text it was still streaming is all it will say, and nothing can answer its requests now.
-function settledItems(items: ChatItem[]): ChatItem[] {
+function settledItems(items: ChatItem[], leftOpen: (requestId: string) => boolean): ChatItem[] {
   return items.filter(item => item.kind !== 'assistant' || !item.id.startsWith(BACKGROUND_ASSISTANT_PREFIX) || item.text.trim()).map((item) => {
     if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'interrupted' as const }
     if ((item.kind === 'reasoning' || item.kind === 'assistant') && item.streaming) return { ...item, streaming: false }
     if (item.kind === 'approval' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
-    if (item.kind === 'question' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
+    if (item.kind === 'question' && item.resolution === null && !leftOpen(item.requestId)) return { ...item, resolution: 'cancelled' as const }
     return item
   })
 }

@@ -1,11 +1,12 @@
 import { SupportActions } from './ContactAuthor'
 import { Suspense, lazy, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
-  CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelOpenings, channelPlatform, checkChannelProfile, translatedText,
+  CHANNEL_DEFAULTS, CHANNEL_LIMITS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelOpenings, channelPlatform, checkChannelProfile, translatedText,
   type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelProfileBlocker, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
 } from '@antumi/protocol'
 import { setChannels, useChannelFollowUpsSupported, useChannelOpenSupported, useChannelOwnerSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
 import { askConfirm } from '../confirm-dialog'
+import { CHANNEL_LIMIT_LABELS, refusedLimit, type ChannelLimit } from '../channel-limits'
 import { timeAgo } from '../conversation-state'
 import { selectConversation, useCore, usePerform, useHostKey } from '../core-store'
 import { useWindow } from '../window-store'
@@ -300,7 +301,15 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       ...(openSupported ? { open: others } : {}),
       ...(ownerSupported ? { ownerOpen: draft.ownerOpen } : {})
     })
-    if (!parsed.success) { setError(t('AgentChannels.invalid', { field: parsed.error.issues[0]?.path.join('.') ?? '' })); return }
+    if (!parsed.success) {
+      // A number out of range says which box it is and what it takes; anything else, its field as before.
+      const path = parsed.error.issues[0]?.path ?? []
+      const limit = refusedLimit(path)
+      setError(limit ? t('AgentChannels.limitRange', { field: t(CHANNEL_LIMIT_LABELS[limit]), min: CHANNEL_LIMITS[limit].min, max: CHANNEL_LIMITS[limit].max })
+        : path[0] === 'openTurnTimeoutSec' ? t('AgentChannels.openTimeoutRange', { min: 1, max: MAX_OPEN_TURN_TIMEOUT_SEC / 60 })
+          : t('AgentChannels.invalid', { field: path.join('.') }))
+      return
+    }
     // Opening it is said out loud once, before it takes effect: allowed people's words then drive the agent.
     if (opensConnection(channel, others) && !await askConfirm({ message: t('AgentChannels.confirmOpen', { platform: descriptor.label, how }), confirm: t('AgentChannels.openConfirm') })) return
     setBusy(true); setError(null)
@@ -322,8 +331,10 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     event.preventDefault()
     void save()
   }
-  const number = (key: 'dailyPerUser' | 'dailyTotal' | 'maxConcurrent' | 'turnTimeoutSec', label: string, min: number, max: number) =>
-    <div className="squad-field"><label htmlFor={`${formId}-${key}`}>{label}</label><input id={`${formId}-${key}`} className="input" type="number" min={min} max={max} value={draft[key]} onKeyDown={onEnter} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} /></div>
+  const number = (key: ChannelLimit) => {
+    const limit = CHANNEL_LIMITS[key]
+    return <div className="squad-field"><label htmlFor={`${formId}-${key}`}>{t(CHANNEL_LIMIT_LABELS[key])}</label><input id={`${formId}-${key}`} className="input" type="number" min={limit.min} max={limit.max} value={draft[key]} onKeyDown={onEnter} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} /></div>
+  }
   // Steps after the credentials are numbered as they appear: core may not open a connection, the
   // platform may have no tools, core no tasks.
   const projectsStep = 3 + Number(openSupported)
@@ -493,10 +504,10 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
     <div className="agent-channel-step">
       {heading(limitsStep, t('AgentChannels.step5'))}
       <div className="agent-channel-grid agent-channel-limits">
-        {number('dailyPerUser', t('AgentChannels.dailyPerUser'), 1, 500)}
-        {number('dailyTotal', t('AgentChannels.dailyTotal'), 1, 10_000)}
-        {number('maxConcurrent', t('AgentChannels.maxConcurrent'), 1, 5)}
-        {number('turnTimeoutSec', t('AgentChannels.turnTimeout'), 30, 1800)}
+        {number('dailyPerUser')}
+        {number('dailyTotal')}
+        {number('maxConcurrent')}
+        {number('turnTimeoutSec')}
       </div>
       {opened && <div className="agent-channel-grid agent-channel-limits">
         <div className="squad-field">

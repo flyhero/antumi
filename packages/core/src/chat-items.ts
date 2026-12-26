@@ -1,4 +1,5 @@
 import { validChatReferences, type ChatModelRequest, type ChatReference, type ChatItem } from '@antumi/protocol'
+import { QUESTION_REPLY_PREFIX } from './chat-driver'
 
 // An item as a driver writes it; the book stamps the stage, revision and first-seen time.
 export type ChatItemBody = ChatItem extends infer Item
@@ -22,13 +23,31 @@ export function clip(text: string, max = MAX_TEXT): string {
 
 // Read the final reply as the chat shows it. Some agents store the whole turn as their answer.
 export function turnReply(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): string {
+  return turnReplyItem(items, turn)?.text.trim() ?? ''
+}
+
+export function turnReplyItem(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): Extract<ChatItem, { kind: 'assistant' }> | null {
+  for (const item of turnBackwards(items, turn)) if (item.kind === 'assistant' && item.text.trim()) return item
+  return null
+}
+
+// Whether the user put a message of their own, or an answer to a question left them, into the turn
+// as it ran. What core puts in names its ref with a prefix.
+export function userSteered(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): boolean {
+  for (const item of turnBackwards(items, turn)) {
+    if (item.kind === 'user' && (!item.id.slice(2).includes(':') || item.id.startsWith(`u:${QUESTION_REPLY_PREFIX}`))) return true
+  }
+  return false
+}
+
+// What the turn holds, the latest first, without the message that began it.
+function* turnBackwards(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): Generator<ChatItem> {
   const end = items.findIndex((item) => item.id === turn.id && item.stageId === turn.stageId)
   for (let index = end - 1; index >= 0; index--) {
     const item = items[index]!
-    if (item.stageId !== turn.stageId || item.kind === 'turn' || (item.kind === 'user' && !item.steer)) break
-    if (item.kind === 'assistant' && item.text.trim()) return item.text.trim()
+    if (item.stageId !== turn.stageId || item.kind === 'turn' || (item.kind === 'user' && !item.steer)) return
+    yield item
   }
-  return ''
 }
 
 // One stage's items in the order they first appeared.

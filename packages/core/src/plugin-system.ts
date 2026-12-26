@@ -27,6 +27,7 @@ import { PluginBeforeTool } from './plugin-before-tool'
 import { MessageAdditions } from './message-additions'
 import { PluginMemory, type MemoryRoots } from './plugin-memory'
 import { PluginPromptContext } from './plugin-prompt-context'
+import { pluginPullRequestMethods } from './plugin-pull-requests'
 import { PluginQuotas } from './plugin-quotas'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginRoutineMethods } from './plugin-routines'
@@ -41,6 +42,7 @@ import { pluginUsageMethods } from './plugin-usage'
 import { pluginRefreshMethods } from './plugin-view-refresh'
 import { pluginWorkspaceMethods } from './plugin-workspace'
 import type { ProjectRegistry } from './project-registry'
+import type { PullRequestService } from './pull-request-service'
 import type { PullRequestStore } from './pull-request-store'
 import { accountQuickDeps, QuickRequests } from './quick-request'
 import type { RoutineService } from './routine-service'
@@ -87,11 +89,13 @@ export type PluginHostDeps = {
   profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list' | 'cancel' | 'cancelForParent'>
   projects: Pick<ProjectRegistry, 'recent'>
   chatSettings: Pick<ChatSettingsStore, 'current'>
-  conversations: Pick<ConversationService, 'setBeforeTool' | 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'rename' | 'setArchived' | 'interrupt' | 'delegatesOf' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog' | 'quickProviderFor'>
+  conversations: Pick<ConversationService, 'setBeforeTool' | 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'discardFailed' | 'startModesFor' | 'rename' | 'setArchived' | 'interrupt' | 'delegatesOf' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog' | 'quickProviderFor'>
   terminals: Pick<TerminalService, 'list'>
   worktrees: Pick<WorktreeService, 'list'>
   sources: Pick<SourceService, 'list' | 'inbox'>
   pullRequests: Pick<PullRequestStore, 'list'>
+  // Made with the RPC handlers, after this; null until then.
+  pullRequestService(): Pick<PullRequestService, 'locate'> | null
   environment: Pick<EnvironmentService, 'current'>
   modelProviders: Pick<ModelProviderStore, 'list'>
   standingUsage: { list(): readonly AgentUsage[] }
@@ -260,6 +264,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         conversationChanges: (id) => core.conversations.changes(id), conversationDiff: (id, project, file) => core.conversations.diff(id, project, file),
         pullRequests: (taskId) => core.pullRequests.list(taskId)
       }))
+      host.register(pluginPullRequestMethods({ locate: async (url) => await core.pullRequestService()?.locate(url) ?? null, limits }))
       host.register(pluginSourceMethods({ list: () => core.sources.list(), inbox: (provider, instance) => core.sources.inbox(provider, instance), tasks: () => core.tasks.list() }))
       host.register(pluginAgentMethods({ readiness: (agent) => agentReadiness(agent, core.environment.current(), chatSettings.current().disabledAgents ?? [], core.modelProviders.list()), profiles: () => profiles.list(), squads: () => core.squads.list() }))
       host.register(pluginUsageMethods({ standing: () => core.standingUsage.list() }))

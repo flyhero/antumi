@@ -180,7 +180,7 @@ exports[`draws browser as before 1`] = `
 <div class="settings-row">
 <div class="settings-row-text">
 <div id="id2" class="settings-row-label">Always allowed sites</div>
-<p class="settings-row-description">Opened without asking. Add one with “Always allow this site” on the confirmation card.</p>
+<p class="settings-row-description">Opened without asking; unattended runs, such as routines, open only these. You can also add one on the confirmation card.</p>
 </div>
 <div class="settings-row-control">
 </div>

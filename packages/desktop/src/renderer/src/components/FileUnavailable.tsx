@@ -23,7 +23,7 @@ function MarketOffer({ path }: { path: string }) {
     void rpc.call('plugins.market', {}).then((found) => { if (current) setMarket(found) }, () => {})
     return () => { current = false }
   }, [rpc, served])
-  const entry = market && plugins ? marketFileViewer(market.entries, plugins, path) : null
+  const entry = market && plugins ? marketFileViewer(market.entries, plugins, path, market.platform) : null
   if (!entry) return null
 
   // Once core lists it, the file is shown by it and this offer is gone.

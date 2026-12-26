@@ -6,7 +6,7 @@ import { providerOptions } from './ProviderPicker'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
-import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
+import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, browserHostOf, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
 import { keepsAwake, setAwakeMode, setChatSettings, setNodeActivityOpen, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useWorkbenchImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useProjectWorktreeRootsSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported, useHostKey, usePerform } from '../core-store'
 import { setSettingsOpen, useWindow } from '../window-store'
@@ -336,17 +336,28 @@ function BrowserRows() {
   )
 }
 
+// Whether what was typed names a site: a word alone parses as a host too.
+const siteNamed = (text: string) => !/\s/.test(text.trim()) && Boolean(browserHostOf(text)?.includes('.'))
+
 // The sites agents open in every conversation without asking, each to be taken back here.
 function AlwaysAllowedSites() {
   const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const supported = rpc?.features.includes('browser-sites') ?? false
+  const addable = rpc?.features.includes('browser-sites-add') ?? false
   const [sites, setSites] = useState<BrowserSite[] | null>(null)
+  const [draft, setDraft] = useState('')
   useEffect(() => {
     if (!supported) return
     void perform((rpc) => rpc.call('browser.sites', {})).then((list) => list && setSites(list))
   }, [rpc, supported, perform])
   if (!supported) return null
+  const add = async () => {
+    const list = await perform((rpc) => rpc.call('browser.allowSite', { host: browserHostOf(draft) ?? '' }))
+    if (!list) return
+    setSites(list)
+    setDraft('')
+  }
   const forget = async (host: string) => {
     if (await perform((rpc) => rpc.call('browser.forgetSite', { host }))) setSites((current) => current?.filter((site) => site.host !== host) ?? null)
   }
@@ -355,7 +366,14 @@ function AlwaysAllowedSites() {
       <SettingsRow
         label={t('SettingsPage.alwaysAllowedSites')}
         description={t('SettingsPage.alwaysAllowedSitesDescription')}
-        control={() => sites?.length === 0 ? <span className="muted">{t('SettingsPage.noAlwaysAllowedSites')}</span> : null}
+        control={(labelId) => addable
+          ? (
+            <form className="browser-site-add" onSubmit={(event) => { event.preventDefault(); void add() }}>
+              <input className="input" aria-labelledby={labelId} value={draft} placeholder="example.com" spellCheck={false} onChange={(event) => setDraft(event.target.value)} />
+              <button type="submit" className="button small" disabled={!siteNamed(draft)}>{t('SettingsPage.addSite')}</button>
+            </form>
+          )
+          : sites?.length === 0 ? <span className="muted">{t('SettingsPage.noAlwaysAllowedSites')}</span> : null}
       />
       {sites?.map((site) => (
         <SettingsRow

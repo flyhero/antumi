@@ -15,6 +15,7 @@ import {
   checkSubmit,
   checkTaskProfile,
   isFinished,
+  isTaskOver,
   manualMoves,
   shortTaskId,
   startKind,
@@ -45,7 +46,8 @@ import { PluginCommandMenuItems } from './PluginCommandMenuItems'
 import { ArrowUpIcon, ChatIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderRemoveIcon, InspectorIcon, LinkIcon, MergeIcon, MoreIcon, PencilIcon, PinIcon, PlayIcon, RefreshIcon, ReopenIcon, SubmitIcon, TrashIcon } from './icons'
 import { useOutOfReach } from '../host-links'
 import { CreatePullRequestDialog } from './CreatePullRequestDialog'
-import { livePullRequests, openPullRequest, pullRequestsHost, refreshPullRequests, unlinkPullRequests, usePullRequests, usePullRequestsSupported } from '../pull-requests'
+import { livePullRequests, openPullRequest, pullRequestsHost, refreshPullRequests, unlinkPullRequests, useConversationPullRequestsSupported, usePullRequests, usePullRequestsSupported } from '../pull-requests'
+import { openAddPullRequest } from './AddPullRequestDialog'
 import { pinConversation } from './ConversationActions'
 import { taskArchived } from '../conversation-list-items'
 import { Popover } from './Popover'
@@ -572,6 +574,7 @@ function MoreMenu({ task, chat }: { task: Task; chat: TaskChatExport | null }) {
   const clean = useWorktreeCleaning(task)
   const cancelling = useCancelling(task)
   const pullRequests = usePullRequests(task.id)
+  const addable = useConversationPullRequestsSupported() && !isTaskOver(task.status) && livePullRequests(pullRequests).length === 0 && task.repos.some((repo) => repo.worktreePath !== null && !repo.reference)
   const exportChat = async ({ id, title }: TaskChatExport) => {
     close()
     setExporting(true)
@@ -631,6 +634,12 @@ function MoreMenu({ task, chat }: { task: Task; chat: TaskChatExport | null }) {
             >
               <span className="menu-item-icon"><cancelling.Icon /></span>
               {cancelling.label}
+            </button>
+          )}
+          {addable && (
+            <button type="button" className="menu-item" onClick={() => { close(); openAddPullRequest(task.id) }}>
+              <span className="menu-item-icon"><LinkIcon /></span>
+              {t('PullRequest.add')}
             </button>
           )}
           {pullRequests.length > 0 && (

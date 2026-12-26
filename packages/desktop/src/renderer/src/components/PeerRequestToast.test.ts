@@ -34,7 +34,7 @@ function connection(): RpcConnection {
 const record = (overrides: Partial<Peer> = {}): Peer => ({
   id: '11111111-1111-4111-8111-111111111111',
   name: '笔记本',
-  target: 'bso@192.168.3.118',
+  target: 'bso@192.0.2.1',
   autoAccept: false,
   nodeId: 'node-b',
   publicKeyFingerprint: 'sha256:abc',

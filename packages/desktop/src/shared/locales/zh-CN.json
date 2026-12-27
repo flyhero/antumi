@@ -6870,10 +6870,13 @@
     "blockerTerminal": "终端：{title}",
     "blockerConversation": "会话：{title}",
     "blockerAgent": "{agent} 进程",
+    "blockerBackgroundProcess": "后台进程：{command}（PID {pid}）",
     "blockerUnknown": "无法识别的进程",
     "open": "打开",
     "closeTerminal": "关闭",
     "sessionsInTheWay": "安装前会停止下列 Agent 和终端，未保存的内容可能丢失；任务和聊天记录保留。",
+    "backgroundProcessesInTheWay": "安装前会停止下列由 Antumi 启动的后台进程（保留它们运行可能导致更新后 macOS 反复弹出文件夹访问权限提示）。",
+    "sessionsAndBackgroundInTheWay": "安装前会停止下列 Agent、终端和由 Antumi 启动的后台进程，未保存的内容可能丢失（保留后台进程可能导致更新后 macOS 反复弹出文件夹访问权限提示）；任务和聊天记录保留。",
     "errorAgentsRunning": "仍有 Agent 或终端在运行"
   },
   "ModelProviderSettings": {

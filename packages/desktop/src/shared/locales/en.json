@@ -6870,10 +6870,13 @@
     "blockerTerminal": "Terminal: {title}",
     "blockerConversation": "Conversation: {title}",
     "blockerAgent": "{agent} process",
+    "blockerBackgroundProcess": "Background process: {command} (PID {pid})",
     "blockerUnknown": "An unrecognised process",
     "open": "Open",
     "closeTerminal": "Close",
     "sessionsInTheWay": "These Agents and terminals will be stopped before installing and unsaved work may be lost; tasks and chat history are kept.",
+    "backgroundProcessesInTheWay": "These background processes started from Antumi will be stopped before installing (leaving them running can cause repeated macOS folder-access prompts after updating).",
+    "sessionsAndBackgroundInTheWay": "These Agents, terminals, and background processes started from Antumi will be stopped before installing and unsaved work may be lost (leaving background processes running can cause repeated macOS folder-access prompts after updating); tasks and chat history are kept.",
     "errorAgentsRunning": "agents or terminals are still running"
   },
   "ModelProviderSettings": {

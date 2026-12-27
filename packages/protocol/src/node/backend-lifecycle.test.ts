@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { backendToStart, coreGone, daemonBuildState, daemonPresence, daemonToStart, installBlockers, isProcessAlive, probeCore, retireOldDaemon, runningCore, stopBackendForInstall, stopStaleDaemon } from './backend-lifecycle'
+import { detachedProcessBlockerId, type DetachedOwnerController, type DetachedOwnerProcess } from './detached-owner-processes'
 import { writeCoreEndpoint } from './core-endpoint'
 import { antumiPaths } from './paths'
 
@@ -618,6 +619,213 @@ describe('stopping confirmed sessions for an update', () => {
     it('is null when the daemon does not answer the list', async () => {
       await fakeDaemon({ version: APP })
       expect(await installBlockers(home)).toBeNull()
+    })
+
+    it('includes detached ANTUMI_OWNER processes while excluding running daemon and core trees', async () => {
+      const daemon = await fakeDaemon({ version: APP, pid: 401, sessions: [{ sessionId: 'chat', exited: false, exitCode: null, agent: 'claude' }] })
+      const core = await child()
+      await fakeCore(APP, core.pid)
+      const detached: DetachedOwnerProcess = {
+        pid: 19462,
+        startedAt: 'Sun Dec 27 11:20:05 2026',
+        command: 'Python',
+        owner: 'conversation:11111111-2222-3333-4444-555555555555'
+      }
+      const seenExcluded: (readonly number[])[] = []
+      const controller: DetachedOwnerController = {
+        list: async (excluded = []) => { seenExcluded.push(excluded); return [detached] },
+        stop: async () => []
+      }
+      expect(await installBlockers(home, { detachedOwners: controller })).toEqual([
+        { sessionId: 'chat', agent: 'claude' },
+        { sessionId: detachedProcessBlockerId(detached), process: detached }
+      ])
+      expect(daemon.asked).toEqual(['list', 'info'])
+      expect(seenExcluded[0]).toEqual(expect.arrayContaining([process.pid, 401, core.pid]))
+    })
+
+    it('returns null when detached process inspection fails', async () => {
+      const controller: DetachedOwnerController = {
+        list: async () => { throw new Error('ps failed') },
+        stop: async () => []
+      }
+      expect(await installBlockers(home, { detachedOwners: controller })).toBeNull()
+    })
+  })
+
+  describe('detached ANTUMI_OWNER processes during stopBackendForInstall', () => {
+    const worker: DetachedOwnerProcess = {
+      pid: 19462,
+      startedAt: 'Sun Dec 27 11:20:05 2026',
+      command: 'Python',
+      owner: 'conversation:11111111-2222-3333-4444-555555555555'
+    }
+    const workerId = detachedProcessBlockerId(worker)
+
+    it('blocks install without retiring daemon or stopping processes when detached owners are unconfirmed', async () => {
+      const daemonProcess = await child()
+      const core = await child()
+      const daemon = await fakeDaemon({ version: APP, pid: daemonProcess.pid, sessions: [], onRetire: () => daemonProcess.proc.kill('SIGKILL') })
+      await fakeCore(APP, core.pid)
+      const stopSpy = vi.fn(async () => [])
+      const controller: DetachedOwnerController = { list: async () => [worker], stop: stopSpy }
+
+      expect(await stopBackendForInstall(APP, home, undefined, { detachedOwners: controller })).toEqual({
+        stopped: false,
+        blockers: [{ sessionId: workerId, process: worker }]
+      })
+      expect(stopSpy).not.toHaveBeenCalled()
+      expect(daemon.asked).not.toContain('retire')
+      expect(await gone(daemonProcess.proc)).toBe(false)
+      expect(await gone(core.proc)).toBe(false)
+    })
+
+    it('fails closed when detached process inspection throws before or after backend shutdown', async () => {
+      const daemonProcess = await child()
+      const core = await child()
+      const daemon = await fakeDaemon({ version: APP, pid: daemonProcess.pid, sessions: [], onRetire: () => daemonProcess.proc.kill('SIGKILL') })
+      await fakeCore(APP, core.pid)
+      const preFail: DetachedOwnerController = {
+        list: async () => { throw new Error('ps maxBuffer exceeded') },
+        stop: async () => []
+      }
+      expect(await stopBackendForInstall(APP, home, undefined, { detachedOwners: preFail })).toEqual({
+        stopped: false,
+        blockers: null,
+        process: 'daemon'
+      })
+      expect(daemon.asked).not.toContain('retire')
+      expect(await gone(core.proc)).toBe(false)
+
+      let calls = 0
+      const postFail: DetachedOwnerController = {
+        list: async () => {
+          calls += 1
+          if (calls === 1) return []
+          throw new Error('ps timeout')
+        },
+        stop: async () => []
+      }
+      expect(await stopBackendForInstall(APP, home, undefined, { detachedOwners: postFail })).toEqual({
+        stopped: false,
+        blockers: null,
+        process: 'daemon'
+      })
+    })
+
+    it('stops confirmed detached processes alongside active sessions before retiring daemon and core', async () => {
+      const daemonProcess = await child()
+      const core = await child()
+      let liveDetached = [worker]
+      const fake: FakeDaemon = {
+        version: APP,
+        pid: daemonProcess.pid,
+        live: 1,
+        sessions: [{ sessionId: 'chat', exited: false, exitCode: null, agent: 'claude' }],
+        blockers: [{ sessionId: 'chat', agent: 'claude' }],
+        onKill: (id) => {
+          fake.blockers = fake.blockers!.filter((b) => b.sessionId !== id)
+          fake.live = fake.blockers.length
+        },
+        onRetire: () => daemonProcess.proc.kill('SIGKILL')
+      }
+      await fakeDaemon(fake)
+      await fakeCore(APP, core.pid)
+      const controller: DetachedOwnerController = {
+        list: async () => liveDetached,
+        stop: async (targets) => {
+          const stoppedIds = new Set(targets.map((p) => detachedProcessBlockerId(p)))
+          liveDetached = liveDetached.filter((p) => !stoppedIds.has(detachedProcessBlockerId(p)))
+          return []
+        }
+      }
+
+      // Partial confirmation (only session confirmed) must stop nothing.
+      expect(await stopBackendForInstall(APP, home, ['chat'], { detachedOwners: controller })).toEqual({
+        stopped: false,
+        blockers: [{ sessionId: 'chat', agent: 'claude' }, { sessionId: workerId, process: worker }]
+      })
+      expect(liveDetached).toHaveLength(1)
+
+      // Full confirmation stops detached process, session, daemon, and core.
+      expect(await stopBackendForInstall(APP, home, ['chat', workerId], { detachedOwners: controller })).toEqual({ stopped: true })
+      expect(liveDetached).toEqual([])
+      expect(await gone(daemonProcess.proc)).toBe(true)
+      expect(await gone(core.proc)).toBe(true)
+    })
+
+    it('keeps daemon and core running when a confirmed detached process survives stop', async () => {
+      const daemonProcess = await child()
+      const core = await child()
+      const daemon = await fakeDaemon({ version: APP, pid: daemonProcess.pid, sessions: [], onRetire: () => daemonProcess.proc.kill('SIGKILL') })
+      await fakeCore(APP, core.pid)
+      const controller: DetachedOwnerController = {
+        list: async () => [worker],
+        stop: async () => [worker]
+      }
+      expect(await stopBackendForInstall(APP, home, [workerId], { detachedOwners: controller })).toEqual({
+        stopped: false,
+        blockers: [{ sessionId: workerId, process: worker }]
+      })
+      expect(daemon.asked).not.toContain('retire')
+      expect(await gone(core.proc)).toBe(false)
+    })
+
+    it('marks backendStopped when a stray detached process appears only after daemon and core exit or escapes post-stop', async () => {
+      const daemonProcess = await child()
+      const core = await child()
+      let afterDaemonExit = false
+      await fakeDaemon({
+        version: APP,
+        pid: daemonProcess.pid,
+        sessions: [],
+        onRetire: () => {
+          afterDaemonExit = true
+          daemonProcess.proc.kill('SIGKILL')
+        }
+      })
+      await fakeCore(APP, core.pid)
+      const escaped: DetachedOwnerProcess = {
+        pid: 29462,
+        startedAt: 'Sun Dec 27 11:45:00 2026',
+        command: 'node',
+        owner: 'conversation:11111111-2222-3333-4444-555555555555'
+      }
+      const controller: DetachedOwnerController = {
+        list: async () => (afterDaemonExit ? [escaped] : []),
+        stop: async () => []
+      }
+      expect(await stopBackendForInstall(APP, home, undefined, { detachedOwners: controller })).toEqual({
+        stopped: false,
+        blockers: [{ sessionId: detachedProcessBlockerId(escaped), process: escaped }],
+        backendStopped: true
+      })
+
+      // Even when a post-shutdown stray matches confirmation and stop() returns empty, a final
+      // re-scan still catches any newly escaped descendant before allowing bundle swap.
+      const escapedChild: DetachedOwnerProcess = {
+        pid: 29463,
+        startedAt: 'Sun Dec 27 11:45:01 2026',
+        command: 'python3',
+        owner: 'conversation:11111111-2222-3333-4444-555555555555'
+      }
+      let postScan = 0
+      const postEscapeController: DetachedOwnerController = {
+        list: async () => {
+          postScan += 1
+          return postScan === 1 ? [] : postScan === 2 ? [escaped] : [escapedChild]
+        },
+        stop: async () => []
+      }
+      const daemon2 = await child()
+      const core2 = await child()
+      await fakeDaemon({ version: APP, pid: daemon2.pid, sessions: [], onRetire: () => daemon2.proc.kill('SIGKILL') })
+      await fakeCore(APP, core2.pid)
+      expect(await stopBackendForInstall(APP, home, [detachedProcessBlockerId(escaped)], { detachedOwners: postEscapeController })).toEqual({
+        stopped: false,
+        blockers: [{ sessionId: detachedProcessBlockerId(escapedChild), process: escapedChild }],
+        backendStopped: true
+      })
     })
   })
 })

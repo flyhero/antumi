@@ -6870,10 +6870,13 @@
     "blockerTerminal": "Terminal: {title}",
     "blockerConversation": "Conversa: {title}",
     "blockerAgent": "{agent} processo",
+    "blockerBackgroundProcess": "Processo em segundo plano: {command} (PID {pid})",
     "blockerUnknown": "Um processo não reconhecido",
     "open": "Abrir",
     "closeTerminal": "Fechar",
     "sessionsInTheWay": "Estes Agents e terminais serão encerrados antes da instalação e trabalho não salvo pode se perder; tarefas e histórico são mantidos.",
+    "backgroundProcessesInTheWay": "Estes processos em segundo plano iniciados pelo Antumi serão encerrados antes da instalação (mantê-los em execução pode causar avisos repetidos de acesso a pastas no macOS após a atualização).",
+    "sessionsAndBackgroundInTheWay": "Estes Agents, terminais e processos em segundo plano iniciados pelo Antumi serão encerrados antes da instalação e trabalho não salvo pode se perder (manter processos em segundo plano em execução pode causar avisos repetidos de acesso a pastas no macOS após a atualização); tarefas e histórico são mantidos.",
     "errorAgentsRunning": "agentes ou terminais ainda estão em execução"
   },
   "ModelProviderSettings": {

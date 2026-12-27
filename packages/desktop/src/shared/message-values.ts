@@ -6278,10 +6278,13 @@ export interface MessageValues {
   "AppUpdate.blockerTerminal": { title: unknown }
   "AppUpdate.blockerConversation": { title: unknown }
   "AppUpdate.blockerAgent": { agent: unknown }
+  "AppUpdate.blockerBackgroundProcess": { command: unknown; pid: unknown }
   "AppUpdate.blockerUnknown": NoValues
   "AppUpdate.open": NoValues
   "AppUpdate.closeTerminal": NoValues
   "AppUpdate.sessionsInTheWay": NoValues
+  "AppUpdate.backgroundProcessesInTheWay": NoValues
+  "AppUpdate.sessionsAndBackgroundInTheWay": NoValues
   "AppUpdate.errorAgentsRunning": NoValues
   "ModelProviderSettings.plan": NoValues
   "ModelProviderSettings.custom": NoValues

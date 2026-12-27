@@ -7,6 +7,7 @@ import type { CoreEndpoint } from '../rpc'
 import { readCoreEndpoint } from './core-endpoint'
 import { createLineDecoder, daemonSchemas, type DaemonParams, type DaemonResult } from './daemon-protocol'
 import { antumiPaths } from './paths'
+import { detachedProcessBlockerId, macDetachedOwnerController, type DetachedOwnerController, type DetachedOwnerProcess } from './detached-owner-processes'
 import { processImage } from './process-image'
 import { compareVersions } from '../version-order'
 
@@ -341,25 +342,74 @@ export function daemonPresence(home?: string): Promise<'there' | 'gone' | 'unkno
   })
 }
 
-export type InstallBlocker = { sessionId: string; agent?: AgentKind }
-// stopped false: blockers are the sessions the daemon still runs, or null when daemon or core
-// could not be shown to have stopped (no answer, or still there after the wait).
-export type BackendStop = { stopped: true } | { stopped: false; blockers: InstallBlocker[] } | { stopped: false; blockers: null; process: 'daemon' | 'core' }
+export type InstallBlocker = { sessionId: string; agent?: AgentKind; process?: DetachedOwnerProcess }
+// stopped false: blockers are the sessions or detached background processes still running, or null
+// when daemon or core could not be shown to have stopped (no answer, or still there after the wait).
+// backendStopped is true only when daemon/core already exited before a stray detached process was
+// discovered, so callers can restore the backend before surfacing the remaining blockers.
+export type BackendStop =
+  | { stopped: true }
+  | { stopped: false; blockers: InstallBlocker[]; backendStopped?: boolean }
+  | { stopped: false; blockers: null; process: 'daemon' | 'core' }
+
+export type InstallBackendOptions = {
+  includeDetachedOwners?: boolean
+  detachedOwners?: DetachedOwnerController
+}
+
+function detachedController(options?: InstallBackendOptions): DetachedOwnerController | null {
+  if (options?.detachedOwners) return options.detachedOwners
+  if (options?.includeDetachedOwners && process.platform === 'darwin') return macDetachedOwnerController()
+  return null
+}
+
+function toDetachedBlocker(proc: DetachedOwnerProcess): InstallBlocker {
+  return { sessionId: detachedProcessBlockerId(proc), process: proc }
+}
+
+async function excludedRootsFor(home: string | undefined, daemonPid: number | null): Promise<number[]> {
+  const roots = [process.pid]
+  if (daemonPid !== null && daemonPid > 0) roots.push(daemonPid)
+  const core = await runningCore(home)
+  if (core && core.pid > 0) roots.push(core.pid)
+  return roots
+}
+
+async function listDetachedSafe(controller: DetachedOwnerController, excludedRoots: readonly number[]): Promise<DetachedOwnerProcess[] | null> {
+  try {
+    return await controller.list(excludedRoots)
+  } catch {
+    return null
+  }
+}
 
 async function retireForInstall(home?: string): Promise<DaemonResult<'retire'> | undefined> {
   return daemonSchemas.retire.result.safeParse(await daemonCall('retire', home, {})).data
 }
 
-// The sessions an install would stop, asked without retiring anything, so an app can name them
-// before it starts. Null when the daemon does not answer: the install itself then decides.
-export async function installBlockers(home?: string): Promise<InstallBlocker[] | null> {
+// The sessions (and on packaged macOS, detached ANTUMI_OWNER background processes) an install would
+// stop, asked without retiring anything, so an app can name them before it starts. Null when the
+// daemon or process inspection does not answer: the install itself then decides.
+export async function installBlockers(home?: string, options?: InstallBackendOptions): Promise<InstallBlocker[] | null> {
   const presence = await daemonPresence(home)
-  if (presence === 'gone') return []
   if (presence === 'unknown') return null
-  const listed = daemonSchemas.list.result.safeParse(await daemonCall('list', home, {}))
-  if (!listed.success) return null
-  return listed.data.sessions.filter((session) => session.exitCode === null)
-    .map(({ sessionId, agent }) => (agent ? { sessionId, agent } : { sessionId }))
+  const controller = detachedController(options)
+  let sessionBlockers: InstallBlocker[] = []
+  let daemonPid: number | null = null
+  if (presence === 'there') {
+    const listed = daemonSchemas.list.result.safeParse(await daemonCall('list', home, {}))
+    if (!listed.success) return null
+    sessionBlockers = listed.data.sessions.filter((session) => session.exitCode === null)
+      .map(({ sessionId, agent }) => (agent ? { sessionId, agent } : { sessionId }))
+    if (controller) {
+      const info = await daemonCall('info', home, {})
+      daemonPid = typeof info?.pid === 'number' ? info.pid : null
+    }
+  }
+  if (!controller || (presence === 'there' && daemonPid === null && sessionBlockers.length > 0)) return sessionBlockers
+  const detached = await listDetachedSafe(controller, await excludedRootsFor(home, daemonPid))
+  if (detached === null) return null
+  return [...sessionBlockers, ...detached.map(toDetachedBlocker)]
 }
 
 // Each poll asks for an atomic retire: when the last session goes, the daemon refuses new spawns.
@@ -385,22 +435,75 @@ async function stopConfirmedSessions(home: string | undefined, confirmed: readon
 
 // Before replacing the installed binaries, wait for the local daemon and core to exit.
 // An automatic install has no confirmed sessions and only asks an idle daemon to leave.
-export async function stopBackendForInstall(version: string, home?: string, confirmed?: readonly string[]): Promise<BackendStop> {
+export async function stopBackendForInstall(version: string, home?: string, confirmed?: readonly string[], options?: InstallBackendOptions): Promise<BackendStop> {
   const presence = await daemonPresence(home)
   if (presence === 'unknown') return { stopped: false, blockers: null, process: 'daemon' }
+  const controller = detachedController(options)
+  const info = presence === 'there' ? await daemonCall('info', home, {}) : null
+  const daemonPid = typeof info?.pid === 'number' ? info.pid : null
+  if (controller) {
+    let sessionBlockers: InstallBlocker[] = []
+    let sessionsKnown = presence === 'gone'
+    if (presence === 'there') {
+      const listed = daemonSchemas.list.result.safeParse(await daemonCall('list', home, {}))
+      if (listed.success) {
+        sessionsKnown = true
+        sessionBlockers = listed.data.sessions.filter((session) => session.exitCode === null)
+          .map(({ sessionId, agent }) => (agent ? { sessionId, agent } : { sessionId }))
+      }
+    }
+    if (sessionsKnown && (presence === 'gone' || daemonPid !== null || sessionBlockers.length === 0)) {
+      const excluded = await excludedRootsFor(home, daemonPid)
+      const detached = await listDetachedSafe(controller, excluded)
+      if (detached === null) return { stopped: false, blockers: null, process: 'daemon' }
+      if (detached.length > 0) {
+        const detachedBlockers = detached.map(toDetachedBlocker)
+        const allBlockers = [...sessionBlockers, ...detachedBlockers]
+        if (!confirmed?.length || allBlockers.some((blocker) => !confirmed.includes(blocker.sessionId))) {
+          return { stopped: false, blockers: allBlockers }
+        }
+        const survivors = await controller.stop(detached, excluded).catch(() => detached)
+        if (survivors.length > 0) {
+          return { stopped: false, blockers: [...sessionBlockers, ...survivors.map(toDetachedBlocker)] }
+        }
+      }
+    }
+  }
+  let stoppedAnyBackend = false
   if (presence === 'there') {
-    const info = await daemonCall('info', home, {})
     let answer = await retireForInstall(home)
     if (answer && !answer.retired && confirmed?.length) answer = await stopConfirmedSessions(home, confirmed, answer)
     if (!answer) return { stopped: false, blockers: null, process: 'daemon' }
     if (!answer.retired) return { stopped: false, blockers: answer.blockers ?? [] }
-    const pid = typeof info?.pid === 'number' ? info.pid : null
-    const gone = pid === null ? await daemonGone(home) : await exited(pid)
+    const gone = daemonPid === null ? await daemonGone(home) : await exited(daemonPid)
     if (!gone) return { stopped: false, blockers: null, process: 'daemon' }
+    stoppedAnyBackend = true
   }
   const core = await readCoreEndpoint(home)
-  if (core && isProcessAlive(core.pid) && (!(await reachable(core.port)) || !(await retireCore(core, version)))) {
-    return { stopped: false, blockers: null, process: 'core' }
+  if (core && isProcessAlive(core.pid)) {
+    if (!(await reachable(core.port)) || !(await retireCore(core, version))) {
+      return { stopped: false, blockers: null, process: 'core' }
+    }
+    stoppedAnyBackend = true
+  }
+  if (controller) {
+    // Re-check once daemon and core are gone in case a stopping session detached a child process.
+    const stray = await listDetachedSafe(controller, [process.pid])
+    if (stray === null) return { stopped: false, blockers: null, process: 'daemon' }
+    if (stray.length > 0) {
+      const strayBlockers = stray.map(toDetachedBlocker)
+      const allConfirmed = Boolean(confirmed?.length) && strayBlockers.every((blocker) => confirmed!.includes(blocker.sessionId))
+      const remaining = allConfirmed ? await controller.stop(stray, [process.pid]).catch(() => stray) : stray
+      if (remaining.length > 0) {
+        return { stopped: false, blockers: remaining.map(toDetachedBlocker), ...(stoppedAnyBackend ? { backendStopped: true } : {}) }
+      }
+      // Re-verify zero detached owners after stop so escaped children can never slip into bundle swap.
+      const finalCheck = await listDetachedSafe(controller, [process.pid])
+      if (finalCheck === null) return { stopped: false, blockers: null, process: 'daemon' }
+      if (finalCheck.length > 0) {
+        return { stopped: false, blockers: finalCheck.map(toDetachedBlocker), ...(stoppedAnyBackend ? { backendStopped: true } : {}) }
+      }
+    }
   }
   return { stopped: true }
 }

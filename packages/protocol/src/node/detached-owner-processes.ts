@@ -6,6 +6,9 @@ import { parseProcessOwner, PROCESS_OWNER_ENV } from '../ports'
 const execute = promisify(execFile)
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// The appId in electron-builder.yml.
+const APP_BUNDLE_ID = 'dev.antumi.desktop'
+
 export type DetachedOwnerProcess = {
   pid: number
   startedAt: string
@@ -56,9 +59,13 @@ export function parseMacArgsTable(text: string): Map<number, string> {
 // `ps -E -ww -x -o pid=,command=` prints argv followed by the process environment on the same line.
 // Stripping the matching `args` prefix from `ps -ww -x -o pid=,args=` ensures command arguments
 // mentioning `ANTUMI_OWNER=...` are never mistaken for an inherited environment variable.
+// An app opened from a session (`open -a "Google Chrome"`) inherits ANTUMI_OWNER too, but macOS holds
+// it, not Antumi, responsible for its folder access, and LaunchServices gives it and what it starts
+// its own bundle id: those are not in an update's way, and never Antumi's to stop.
 export function parseMacEnvOwners(envText: string, argsByPid: ReadonlyMap<number, string>): Map<number, string> {
   const owners = new Map<number, string>()
   const variable = new RegExp(`(?:^|\\s)${PROCESS_OWNER_ENV}=(\\S*)`, 'g')
+  const bundleVariable = /(?:^|\s)__CFBundleIdentifier=(\S+)/g
   for (const line of envText.split('\n')) {
     const match = /^\s*(\d+)\s+(.*)$/.exec(line)
     if (!match?.[1] || match[2] === undefined) continue
@@ -69,6 +76,8 @@ export function parseMacEnvOwners(envText: string, argsByPid: ReadonlyMap<number
     if (!full.startsWith(args)) continue
     const envTail = full.slice(args.length)
     if (envTail.length === 0 || !/^\s/.test(envTail)) continue
+    const bundleId = [...envTail.matchAll(bundleVariable)].at(-1)?.[1]
+    if (bundleId && bundleId !== APP_BUNDLE_ID) continue
     const value = [...envTail.matchAll(variable)].at(-1)?.[1]
     if (value && parseProcessOwner(value)) owners.set(pid, value)
   }

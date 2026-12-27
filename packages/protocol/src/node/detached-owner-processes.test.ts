@@ -53,6 +53,16 @@ describe('detached ANTUMI_OWNER process inspection', () => {
     ])
   })
 
+  it('leaves alone an app opened from a session, and what that app runs', () => {
+    const argsOut = ['  101 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '  102 chrome-helper --type=gpu', '  103 node server.js'].join('\n')
+    const envOut = [
+      `  101 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome ANTUMI_OWNER=terminal:${TERM_B} __CFBundleIdentifier=com.google.Chrome`,
+      `  102 chrome-helper --type=gpu __CFBundleIdentifier=com.google.Chrome ANTUMI_OWNER=terminal:${TERM_B}`,
+      `  103 node server.js __CFBundleIdentifier=dev.antumi.desktop ANTUMI_OWNER=terminal:${TERM_B}`
+    ].join('\n')
+    expect([...parseMacEnvOwners(envOut, parseMacArgsTable(argsOut))]).toEqual([[103, `terminal:${TERM_B}`]])
+  })
+
   it('returns detached top-level roots across SIP intermediaries without hiding sibling subtrees', () => {
     const table: MacProcessRow[] = [
       { pid: 10, parentPid: 1, startedAt: 'Sun Dec 27 10:00:00 2026', command: '/bin/zsh' },
@@ -124,7 +134,7 @@ describe('macOS live detached ANTUMI_OWNER process controller', () => {
       const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
         detached: true,
         stdio: 'ignore',
-        env: { ...process.env, ANTUMI_OWNER: ${JSON.stringify(owner)} }
+        env: { ...process.env, __CFBundleIdentifier: 'dev.antumi.desktop', ANTUMI_OWNER: ${JSON.stringify(owner)} }
       });
       child.unref();
       process.stdout.write(String(child.pid));
@@ -171,7 +181,7 @@ describe('macOS live detached ANTUMI_OWNER process controller', () => {
       const parent = spawn(process.execPath, ['-e', parentScript], {
         detached: true,
         stdio: ['ignore', 'pipe', 'ignore'],
-        env: { ...process.env, ANTUMI_OWNER: ${JSON.stringify(owner)} }
+        env: { ...process.env, __CFBundleIdentifier: 'dev.antumi.desktop', ANTUMI_OWNER: ${JSON.stringify(owner)} }
       });
       parent.stdout.once('data', (chunk) => {
         process.stdout.write(chunk);

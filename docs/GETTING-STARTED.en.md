@@ -292,7 +292,7 @@ Click the PR tag and turn on **Wake the agent when something happens**, or just 
 
 - **Pushing:** by default you click **Push**. With **Push its fixes to this branch** on, Antumi pushes what the agent commits, never by force.
 - **Pausing:** it pauses and tells you after 3 fixes in a row that still fail, 5 wakes in a row only for comments, or when somebody else pushes to the branch. Say something in the conversation and it goes on.
-- **Whose comments count:** only comments from members of the repo wake the agent; anybody else's just show in the panel, for you to hand over or not. On CNB the token needs the `repo-manage:r` permission to tell who is a member; without it no comment wakes the agent.
+- **Whose comments count:** only comments from members of the repo wake the agent; anybody else's just show in the panel, for you to hand over or not. In a public repo on CNB the token needs the `repo-manage:r` permission to tell who is a member; without it no comment wakes the agent.
 - **Same permissions:** the woken agent keeps the conversation's permission mode, and what needs your approval still waits for you.
 
 ### Cleaning up a worktree

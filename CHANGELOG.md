@@ -25,7 +25,7 @@
 - 手机模拟器和自建的 Antumi 中转，不再因为一个被拒绝的连接中途断开而停掉。（感谢 @lenville 贡献）
 - Codex、Pi 和 omp 会话挂着未批准的计划时，发送普通消息不会再自动把计划当成已批准并执行，计划仍等你在卡片上确认。（感谢 @Tong-bit-art 贡献）
 - 用 Homebrew cask 安装的 Codex、Claude Code 和 Kiro 不再显示来源未知，可以看到最新版本并直接升级。（感谢 @CJstate 贡献）
-- 盯 PR 时，GitLab 和 CNB 上陌生人的评论不再叫醒智能体，CNB 令牌要有 `repo-manage:r` 权限。（感谢 @lenville 贡献）
+- 盯 PR 时，GitLab 和 CNB 上陌生人的评论不再叫醒智能体，CNB 公开仓库的令牌要有 `repo-manage:r` 权限。（感谢 @lenville 贡献）
 - 自动处理 PR 的会话合并或关闭 PR 后不再被中途停掉，会做完收尾并给出结论。
 - 自动处理因事项变化停下后，你在会话里发消息或重试不再被立即打断。
 - 智能体在手机模拟器里安装、启动应用或打开链接前会先问你，不再直接执行。（感谢 @lenville 贡献）

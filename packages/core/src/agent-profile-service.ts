@@ -436,7 +436,8 @@ export class AgentProfileService {
     if (modelProvider) return { state: 'provider', window: null, stale: false }
     return quotaVerdict(this.sources.usage().find((entry) => entry.agent === agent), Date.now(), model)
   }
-  calls(id: string): AgentCall[] { this.chats.get(id); return this.store.calls(id) }
+  callIndex(id: string) { this.chats.get(id); return this.store.callIndex(id) }
+  calls(id: string, ids?: string[]): AgentCall[] { this.chats.get(id); return this.store.calls(id, ids) }
   // The delegations to a saved agent that have not ended, whoever called.
   openCallsTo(profileId: string): AgentCall[] { return this.store.calls().filter((call) => call.profile.id === profileId && agentCallOpen(call)) }
   // The calls as the caller's own status tool reads them: a finished result it sees there counts as

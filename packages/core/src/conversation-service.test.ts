@@ -752,6 +752,8 @@ describe('ConversationService', () => {
         for (const access of ['view', 'operate'] as const) {
           const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access } }
           expect(await handlers['agentCalls.list']({ id: parent.id }, phone)).toMatchObject([{ id: call.id, delivered: false }])
+          expect(await handlers['agentCalls.index']({ id: parent.id }, phone)).toMatchObject([{ id: call.id, state: 'completed' }])
+          expect(await handlers['agentCalls.list']({ id: parent.id, ids: [call.id] }, phone)).toEqual([call])
           expect(() => handlers['agentCalls.list']({ id: parent.id, read: true }, phone)).toThrow(expect.objectContaining({ reason: 'mobile-not-allowed' }))
           expect(records.call(call.id).delivered).toBe(false)
         }

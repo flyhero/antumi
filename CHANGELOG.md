@@ -16,6 +16,7 @@
 
 ### 修复
 
+- 委派记录分批加载，手机 App 不再因历史委派太多而看不到正在工作的成员。（感谢 @xuanxuanfeng 贡献）
 - 手机 App（Android、iOS、鸿蒙）打开会话时会更新工作状态，智能体已停止时不再因状态过期而发不出消息。（感谢 @xuanxuanfeng 贡献）
 - Codex 会话挂着未批准的计划时，发送普通消息不会再自动把计划当成已批准并执行，计划仍等你在卡片上确认。（感谢 @Tong-bit-art 贡献）
 - 用 Homebrew cask 安装的 Codex、Claude Code 和 Kiro 不再显示来源未知，可以看到最新版本并直接升级。（感谢 @CJstate 贡献）

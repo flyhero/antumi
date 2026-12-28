@@ -43,7 +43,7 @@ import { ChatMessageList } from './ChatMessageList'
 import { AgentDelegationQuestion, AgentDelegationResult } from './AgentDelegation'
 import { PullRequestEvent, PullRequestNews } from './PullRequestEvent'
 import { isAgentCallDelivery, isAgentCallQuestion, isAgentCallResult, isPullRequestNews, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
-import { withDelegations, withTaskDelegations, withTeamDelegations } from '../delegation-timeline'
+import { visibleAgentCalls, withDelegations, withTaskDelegations, withTeamDelegations } from '../delegation-timeline'
 import { ChatDelegationGroup } from './ChatDelegationGroup'
 import { ProjectRunNotice } from './ProjectRunNotice'
 import { ChatImageStrip } from './ChatImages'
@@ -1076,7 +1076,10 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   }, [stages, items, redoneAt, getLanguage()])
   const foldTurns = usePreferences((s) => s.foldTurns)
   const delegationSupported = useAgentCallsSupported(conversation)
-  const { calls } = useAgentCalls(delegationSupported ? id : null)
+  const { calls, index, request } = useAgentCalls(delegationSupported ? id : null)
+  useEffect(() => {
+    if (request && page && index) request(visibleAgentCalls(page.items, index, Boolean(page.before)))
+  }, [request, page, index])
   const { calls: teamCalls } = useTeamCalls(id)
   const { calls: taskCalls } = useTaskCalls(id)
   const blocks = useMemo(() => {

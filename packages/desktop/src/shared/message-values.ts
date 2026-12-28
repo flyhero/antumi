@@ -5615,6 +5615,8 @@ export interface MessageValues {
   "SquadWorkPanel.pastRuns": NoValues
   "SquadWorkPanel.teamPaused": NoValues
   "SquadWorkPanel.retryingLeader": NoValues
+  "SquadWorkPanel.handingIn": NoValues
+  "SquadWorkPanel.checkBlocked": NoValues
   "SquadWorkPanel.wakeTimeout": NoValues
   "SquadWorkPanel.resumeSquad": NoValues
   "SquadWorkPanel.stopSquad": NoValues
@@ -8130,6 +8132,8 @@ export interface MessageValues {
   "PluginSettingsForm.loadFailed": NoValues
   "PluginSettingsForm.required": NoValues
   "PluginSettingsForm.invalidUrl": NoValues
+  "PluginSettingsForm.invalidFolder": NoValues
+  "PluginSettingsForm.folderAllows": { name: unknown }
   "PluginSettingsForm.invalidValue": NoValues
   "PluginSettingsForm.secretSet": NoValues
   "PluginSettingsForm.secretWillClear": NoValues

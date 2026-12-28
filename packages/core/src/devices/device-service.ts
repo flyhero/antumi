@@ -139,10 +139,16 @@ export class DeviceService {
     return this.current()
   }
 
-  async act(conversationId: string, id: string, action: DeviceAction): Promise<DeviceActionResult> {
+  // Throws where act would refuse this conversation the emulator, whatever it is to do there.
+  checkFree(conversationId: string, id: string): void {
     this.checkOn()
     const user = this.users.get(id)
     if (user && user.conversationId !== conversationId) throw new Rejection('device-in-use', '另一个对话正在用这台模拟器，等它用完，或者换一台')
+  }
+
+  async act(conversationId: string, id: string, action: DeviceAction): Promise<DeviceActionResult> {
+    this.checkFree(conversationId, id)
+    const user = this.users.get(id)
     this.hold(id, conversationId)
     let done = false
     try {

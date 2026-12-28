@@ -27,7 +27,7 @@ describe('AntumiRequests', () => {
     const terminal = { dir: 'ask', at: 2, requestId: 'antumi:terminal-run:1', ask: { kind: 'terminal-run', command: 'pnpm test', cwd: '/work' } }
     expect(parseChatRecord(JSON.stringify(browser))).toEqual(browser)
     expect(parseChatRecord(JSON.stringify(terminal))).toEqual(terminal)
-    const device = { dir: 'ask', at: 3, requestId: 'antumi:device-app:1', ask: { kind: 'device-app', title: '安装 /tmp/a.app', detail: 'iPhone' } }
+    const device = { dir: 'ask', at: 3, requestId: 'antumi:device-app:1', ask: { kind: 'device-app', title: 'install · /tmp/a.app · iPhone', detail: 'iPhone' } }
     expect(parseChatRecord(JSON.stringify(device))).toEqual(device)
   })
 })

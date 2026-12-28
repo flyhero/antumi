@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentKind, ChatDecision, DeviceAction, DeviceActionResult } from '@antumi/protocol'
 import { AgentDeviceApps } from './agent-device-apps'
+import { Rejection } from './rejection'
 
 const result: DeviceActionResult = { device: { id: 'ios:1', platform: 'ios', name: 'iPhone', osVersion: null, state: 'booted', startedHere: true, conversationId: null }, text: '好了' }
 const install: DeviceAction = { type: 'install', path: '/tmp/a.app' }
@@ -9,14 +10,15 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
 function setup(agent: AgentKind, decide: () => Promise<ChatDecision>, waitMs = 20, lateMs?: number) {
   const act = vi.fn(async (_conversation: string, _id: string, _action: DeviceAction) => result)
   const ask = vi.fn((_conversation: string, _id: string, _title: string) => decide())
-  return { act, ask, apps: new AgentDeviceApps(() => agent, act, ask, waitMs, lateMs) }
+  const check = vi.fn((_conversation: string, _id: string) => {})
+  return { act, ask, check, apps: new AgentDeviceApps(() => agent, check, act, ask, waitMs, lateMs) }
 }
 
 describe('AgentDeviceApps', () => {
   it('asks before an app is installed or started or a link opened, and for nothing on the screen', async () => {
     const { apps, act, ask } = setup('codex', async () => 'allow')
     for (const action of [install, { type: 'launch', app: 'com.a' }, { type: 'openUrl', url: 'https://a.example/\nx' }] as const) await apps.run('c', 'ios:1', action)
-    expect(ask.mock.calls).toEqual([['c', 'ios:1', '安装 /tmp/a.app'], ['c', 'ios:1', '启动 com.a'], ['c', 'ios:1', '打开链接 https://a.example/ x']])
+    expect(ask.mock.calls).toEqual([['c', 'ios:1', 'install · /tmp/a.app'], ['c', 'ios:1', 'launch · com.a'], ['c', 'ios:1', 'openUrl · https://a.example/ x']])
     for (const action of [{ type: 'open' }, { type: 'snapshot' }, { type: 'tap', ref: 'e1' }, { type: 'terminate', app: 'com.a' }] as const) await apps.run('c', 'ios:1', action)
     expect(ask).toHaveBeenCalledTimes(3)
     expect(act).toHaveBeenCalledTimes(7)
@@ -26,6 +28,14 @@ describe('AgentDeviceApps', () => {
     const { apps, ask } = setup('claude', async () => 'deny')
     expect(await apps.run('c', 'ios:1', install)).toBe(result)
     expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing about an emulator it could not use anyway', async () => {
+    const { apps, act, ask, check } = setup('codex', async () => 'allow')
+    check.mockImplementation(() => { throw new Rejection('device-in-use') })
+    await expect(apps.run('c', 'ios:1', install)).rejects.toMatchObject({ reason: 'device-in-use' })
+    expect(ask).not.toHaveBeenCalled()
+    expect(act).not.toHaveBeenCalled()
   })
 
   it('takes once as once, and the conversation\'s yes for that kind of action only', async () => {

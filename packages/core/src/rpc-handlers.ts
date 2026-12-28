@@ -469,10 +469,11 @@ export function createRpcHandlers(
   )
   const agentDeviceApps = new AgentDeviceApps(
     (id) => conversations.get(id).agent,
+    (id, device) => deviceService().checkFree(id, device),
     (id, device, action) => deviceService().act(id, device, action),
     (id, device, what) => {
       const name = deviceService().status().devices.find((each) => each.id === device)?.name ?? device
-      return conversations.askDeviceApp(id, `在 ${name} 里${what}`, name)
+      return conversations.askDeviceApp(id, `${what} · ${name}`, name)
     }
   )
   // A page of chat items as clients see them: a usage limit with what core means to do about it.

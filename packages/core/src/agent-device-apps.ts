@@ -8,17 +8,18 @@ const LATE_ANSWER_MS = 10 * 60_000
 
 // What reaches past the emulator's screen: an app's code starts to run (an iOS one as a process of
 // this Mac), or an address is opened that the browser would have asked about.
-const REACHING = { install: '安装', launch: '启动', openUrl: '打开链接' } as const
-type Reaching = Extract<DeviceAction, { type: keyof typeof REACHING }>
+const REACHING = ['install', 'launch', 'openUrl'] as const
+type Reaching = Extract<DeviceAction, { type: typeof REACHING[number] }>
 
 function reaching(action: DeviceAction): action is Reaching {
-  return action.type in REACHING
+  return REACHING.some((type) => type === action.type)
 }
 
-// What the user is asked about, on one line whatever the agent put in it.
+// What the user is asked about, on one line whatever the agent put in it. In the words of the call,
+// as its row in the chat has them: core does not know the language of the interface.
 function named(action: Reaching): string {
   const value = action.type === 'install' ? action.path : action.type === 'launch' ? action.app : action.url
-  return `${REACHING[action.type]} ${value.replace(/\s+/g, ' ')}`
+  return `${action.type} · ${value.replace(/\s+/g, ' ')}`
 }
 
 // Does what an agent asks of an emulator, once the user lets it where that reaches past the screen.
@@ -32,6 +33,8 @@ export class AgentDeviceApps {
 
   constructor(
     private readonly agent: (conversationId: string) => AgentKind,
+    // Throws where the emulator is not this conversation's to use, before the user is asked for nothing.
+    private readonly check: (conversationId: string, id: string) => void,
     private readonly act: (conversationId: string, id: string, action: DeviceAction) => Promise<DeviceActionResult>,
     private readonly ask: (conversationId: string, id: string, title: string) => Promise<ChatDecision>,
     private readonly waitMs = TERMINAL_DECISION_WAIT_MS,
@@ -39,7 +42,10 @@ export class AgentDeviceApps {
   ) {}
 
   async run(conversationId: string, id: string, action: DeviceAction): Promise<DeviceActionResult> {
-    if (reaching(action) && adapterOf(this.agent(conversationId)).mcpApproval === 'antumi') await this.settle(conversationId, id, action)
+    if (reaching(action) && adapterOf(this.agent(conversationId)).mcpApproval === 'antumi') {
+      this.check(conversationId, id)
+      await this.settle(conversationId, id, action)
+    }
     return this.act(conversationId, id, action)
   }
 

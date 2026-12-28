@@ -5263,7 +5263,7 @@
     "openInSidebar": "Open in sidebar",
     "openInBrowser": "Open in built-in browser",
     "downloadFile": "Download file",
-    "downloadTooLarge": "Files over 25 MiB cannot be downloaded in the browser.",
+    "downloadTooLarge": "Files over 100 MiB cannot be downloaded in the browser.",
     "copyAbsolutePath": "Copy absolute path",
     "copyProjectRelativePath": "Copy project-relative path",
     "showIn": "Show in {FILE_MANAGER}",

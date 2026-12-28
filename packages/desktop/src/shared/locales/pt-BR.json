@@ -4138,6 +4138,7 @@
     "upToImagesPerMessage": "Até {MAX_CHAT_IMAGES} {MAX_CHAT_IMAGES, plural, one {imagem} other {imagens}} por mensagem",
     "addContent": "Adicionar conteúdo",
     "addImages": "Adicionar imagens",
+    "uploadFiles": "Enviar arquivos",
     "addFiles": "Adicionar arquivos",
     "youCanAlsoPasteOrDragThemInto": "Você também pode colá-los ou arrastá-los para o compositor",
     "zoomIn": "Ampliar",
@@ -5259,6 +5260,8 @@
     "frontmatter": "Propriedades"
   },
   "FileMenu": {
+    "downloadFile": "Baixar arquivo",
+    "downloadTooLarge": "Arquivos acima de 100 MiB não podem ser baixados pelo navegador.",
     "openInSidebar": "Abrir na barra lateral",
     "openInBrowser": "Abrir no navegador integrado",
     "copyAbsolutePath": "Copiar caminho absoluto",

@@ -31,7 +31,7 @@ it.each([0, 1, MAX_FILE_CHUNK_BYTES, MAX_FILE_CHUNK_BYTES + 1])('preserves all %
   connected('local', { rpc: source.rpc })
   await downloadWebFile('local', scope, file.path)
   expect(source.params('files.readBytes')).toEqual(Array.from({ length: Math.max(1, Math.ceil(size / MAX_FILE_CHUNK_BYTES)) }, (_, i) =>
-    ({ roots: scope.roots, path: file.path, offset: i * MAX_FILE_CHUNK_BYTES, length: MAX_FILE_CHUNK_BYTES })))
+    ({ roots: scope.roots, path: file.path, offset: i * MAX_FILE_CHUNK_BYTES, length: MAX_FILE_CHUNK_BYTES, download: true })))
   expect(downloadBlob).toHaveBeenCalledExactlyOnceWith('测试 & setup.cmd', expect.any(Blob))
   const blob = vi.mocked(downloadBlob).mock.calls[0]![1]
   expect(Buffer.from(await blob.arrayBuffer()).equals(content)).toBe(true)

@@ -793,9 +793,9 @@ export const rpcMethods = {
   'files.resolve': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: ResolvedFile.nullable() },
   'files.read': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: FileRead },
   // Any file's bytes, a piece at a time, for a plugin's file viewer (feature file-bytes); length 0
-  // only asks its size and time. Files over MAX_FILE_VIEW_BYTES are refused whole.
+  // only asks its size and time. Only web downloads may exceed MAX_FILE_VIEW_BYTES.
   'files.readBytes': {
-    params: FileScopeParams.extend({ path: z.string().min(1).max(32_768), offset: z.number().int().nonnegative(), length: z.number().int().min(0).max(MAX_FILE_CHUNK_BYTES) }),
+    params: FileScopeParams.extend({ path: z.string().min(1).max(32_768), offset: z.number().int().nonnegative(), length: z.number().int().min(0).max(MAX_FILE_CHUNK_BYTES), download: z.literal(true).optional() }),
     result: FileBytes
   },
   'visualizations.read': { params: z.object({ conversationId: z.string().uuid(), stageId: z.string().uuid(), path: z.string().min(1).max(32_768) }), result: VisualizationFile.nullable() },

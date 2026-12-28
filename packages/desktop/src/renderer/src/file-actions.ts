@@ -2,7 +2,7 @@ import { t } from './i18n'
 import { readWholeFile } from './file-feed'
 import { downloadBlob } from './download-markdown'
 import { fileName } from './plugin-file-viewers'
-import type { ResolvedFile } from '@antumi/protocol'
+import { MAX_WEB_DOWNLOAD_BYTES, type ResolvedFile } from '@antumi/protocol'
 import { openFileInBrowser } from './browser-state'
 import { perform, showFilesPanel, useBrowserSupported, useCore, useHostKey } from './core-store'
 import { showError, useWindow } from './window-store'
@@ -72,8 +72,9 @@ export async function downloadWebFile(host: HostKey, scope: FileScope, path: str
   if (file.kind === 'directory') return showError(t('FileEditor.thisIsADirectoryAndCannotBeOpened'))
   await perform(host, async (rpc) => {
     const result = await readWholeFile(
-      (offset, length) => rpc.call('files.readBytes', { ...fileScopeParams(scope), path: file.path, offset, length }),
-      () => true
+      (offset, length) => rpc.call('files.readBytes', { ...fileScopeParams(scope), path: file.path, offset, length, download: true }),
+      () => true,
+      MAX_WEB_DOWNLOAD_BYTES
     )
     if (!result) return
     if (result.kind === 'unavailable') {

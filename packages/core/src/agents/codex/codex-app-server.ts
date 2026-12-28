@@ -213,7 +213,9 @@ const PREDICT_TURN = `${PREDICT_PREFIX}turn:`
 const PREDICTION_PROMPT = 'Predict the message the user is most likely to send next, judging from this conversation. Reply with only that message as the user would type it, in the language they have been using, in at most 12 words. Do not call any tool. If nothing is clearly likely, reply with NONE.'
 // A prediction as a suggestion: one short line, or nothing when the model declined to guess.
 function predictedMessage(text: string): string | null {
-  const line = text.trim().replace(/\s*\n\s*/g, ' ').replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
+  // Drop the assistant's usage footer before folding lines or checking for NONE.
+  const message = text.trim().replace(/(?:^|\s)---\s+OpenViking · \d+ sources?(?: · \d+ [a-zA-Z ]+)*["”'’」]?$/, '')
+  const line = message.trim().replace(/\s*\n\s*/g, ' ').replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
   return line === '' || /^none\.?$/i.test(line) ? null : line.slice(0, 200)
 }
 // The text of a turn/start or turn/steer's input, its text parts joined.

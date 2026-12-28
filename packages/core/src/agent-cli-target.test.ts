@@ -156,7 +156,11 @@ describe('CLI install identity and release versions', () => {
       run: async ({ command, args }) => {
         if (args[0] === '--version') return 'codex-cli 1.0.0'
         if (command !== 'brew') throw new Error('missing')
-        if (args[0] === '--prefix') return '/opt/homebrew/Caskroom/codex'
+        if (args[0] === '--prefix') {
+          if (args.includes('--cask')) throw new Error('invalid option: --cask')
+          if (args.length === 1) return '/opt/homebrew'
+          throw new Error('No available formula with the name "codex"')
+        }
         return JSON.stringify({ casks: [{ version: '2.0.0', installed: '1.0.0' }] })
       }
     }))

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { PullRequestCheck, PullRequestComment, PullRequestRepo, PullRequestReview } from '@antumi/protocol'
 import { HostError, isoTime as at, type CreatePullFields, type HostPull, type PullRequestHost } from './pull-request-host'
+import { ProjectMembers } from './pull-request-members'
 import type { PullRequestRemotes, RemoteLocation } from './pull-request-remote'
 import type { SourceService } from './source-service'
 
@@ -88,6 +89,8 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
   private readonly choosing = new Map<string, Promise<Choice>>()
   private readonly limitedUntil = new Map<string, number>()
   private readonly names = new Map<string, string>()
+  // By username. Asking takes repo-manage:r, which pull requests do without: a token may lack it.
+  private readonly members = new ProjectMembers((repo, names) => this.membersAmong(repo, names), () => this.now())
   private readonly readingReviews = new Map<string, Promise<z.infer<typeof Review>[]>>()
 
   constructor(private readonly sources: Sources, dependencies: Dependencies = {}) {
@@ -171,10 +174,11 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
 
   async reviews(repo: PullRequestRepo, number: number): Promise<PullRequestReview[]> {
     const reviews = await this.reviewRows(repo, number)
+    const standing = await this.members.standings(repo, reviews.map((review) => review.author.username))
     return reviews.flatMap((review): PullRequestReview[] => {
       if (!['approved', 'changes_requested', 'commented', 'dismissed'].includes(review.state)) return []
       const state = review.state === 'approved' ? 'approved' : review.state === 'changes_requested' ? 'changes_requested' : 'commented'
-      return [{ id: `review:${review.id}`, author: review.author.username.slice(0, 100), state, body: (review.body ?? '').slice(0, 20_000), submittedAt: at(review.updated_at) ?? at(review.created_at) ?? 0 }]
+      return [{ id: `review:${review.id}`, author: review.author.username.slice(0, 100), state, body: (review.body ?? '').slice(0, 20_000), submittedAt: at(review.updated_at) ?? at(review.created_at) ?? 0, ...standing(review.author.username) }]
     })
   }
 
@@ -189,7 +193,14 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
         ...this.comment(repo, number, row), id: `comment:${row.id}`, path: row.path?.slice(0, 2000) || null, line: row.end_line || row.start_line || null, reviewId: `review:${review.id}`
       })))
     }
-    return [...new Map([...comments.map((row) => this.comment(repo, number, row)), ...inline].map((row) => [row.id, row])).values()]
+    const all = [...new Map([...comments.map((row) => this.comment(repo, number, row)), ...inline].map((row) => [row.id, row])).values()]
+    const standing = await this.members.standings(repo, all.map((row) => row.author))
+    return all.map((row) => ({ ...row, ...standing(row.author) }))
+  }
+
+  private async membersAmong(repo: PullRequestRepo, names: readonly string[]): Promise<string[]> {
+    const query = new URLSearchParams({ names: names.join(',') })
+    return (await this.pages(repo, `${repoPath(repo)}/-/list-members?${query}`, User)).map((member) => member.username)
   }
 
   private comment(repo: PullRequestRepo, number: number, row: z.infer<typeof Comment>): PullRequestComment {
@@ -280,7 +291,7 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
       if (!response.ok) {
         await response.body?.cancel()
         if (response.status === 401) throw new HostError('auth-failed', 'CNB 令牌无效或已过期，请重新登录。')
-        if (response.status === 403) throw new HostError('forbidden', 'CNB 令牌或仓库角色缺少权限；仓库需要 repo-basic-info:r，PR 需要 repo-pr:r、repo-pr:rw，代码检查需要 repo-code:r，评审和评论需要 repo-notes:r。')
+        if (response.status === 403) throw new HostError('forbidden', 'CNB 令牌或仓库角色缺少权限；仓库需要 repo-basic-info:r，PR 需要 repo-pr:r、repo-pr:rw，代码检查需要 repo-code:r，评审和评论需要 repo-notes:r，盯 PR 时认出项目成员需要 repo-manage:r。')
         if (response.status === 404) throw new HostError('not-found', 'CNB 仓库或 PR 不存在，或凭据无权查看。')
         if (response.status === 429) {
           const retry = response.headers.get('retry-after')

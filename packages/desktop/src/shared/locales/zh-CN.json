@@ -7563,7 +7563,7 @@
     "blocker.detachedHead": "worktree 没有检出分支",
     "blocker.auth": "{place, select, there {{host} } other {这台电脑}}上没有 GitHub 凭据：登录 gh，或在 设置 → 任务来源 → GitHub 登录",
     "blocker.notHostedCnb": "这个项目的 origin 不在 GitHub 或已登录的 GitLab、CNB 上",
-    "blocker.authCnb": "请安装 CNB 插件，在 设置 → 任务来源 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限",
+    "blocker.authCnb": "请安装 CNB 插件，在 设置 → 任务来源 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限，盯 PR 还需 repo-manage:r",
     "draftUnsupportedCnb": "CNB 暂只支持创建普通 PR",
     "mergeOnCnb": "在 CNB 合并",
     "blocker.authGitlab": "{place, select, there {{host} } other {这台电脑}}上没有这个 GitLab 的凭据：登录 glab，或在 设置 → 任务来源 → GitLab 登录",

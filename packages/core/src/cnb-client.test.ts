@@ -157,6 +157,21 @@ describe('CNB pull requests', () => {
     expect(h.calls.filter((call) => call.path.includes('/reviews?'))).toHaveLength(1)
   })
 
+  it('says who of the reviewers and commenters is a member of the repo, where the token may ask', async () => {
+    const by = (id: string, username: string, extra = {}) => ({ id, author: { username }, body: 'x', created_at: DATE, ...extra })
+    const answers = (members: () => Response) => (call: Call) => {
+      if (call.path.includes('/list-members?')) return members()
+      if (call.path.includes('/reviews?')) return Response.json([by('r1', 'bob', { state: 'changes_requested' })])
+      if (call.path.includes('/pulls/3/comments?')) return Response.json([by('c1', 'bob'), by('c2', 'stranger'), by('c3', 'Bob')])
+      return undefined
+    }
+    const read = async (h: ReturnType<typeof harness>) => (await Promise.all([h.client.reviews(repo, 3), h.client.comments(repo, 3)])).flat().map((each) => each.association)
+    const h = harness(answers(() => Response.json([{ username: 'bob', access_level: 'Developer' }])))
+    expect(await read(h)).toEqual(['MEMBER', 'MEMBER', 'NONE', 'NONE'])
+    expect(h.calls.find((call) => call.path.includes('/list-members?'))?.path).toMatch(/\/-\/list-members\?names=bob&page=1&page_size=100$/)
+    expect(await read(harness(answers(() => new Response('', { status: 403 }))))).toEqual([undefined, undefined, undefined, undefined])
+  })
+
   it('never writes for unsupported drafts or merges', async () => {
     const h = harness()
     await expect(h.client.createPull(repo, { title: 'T', body: '', head: 'b', base: 'main', draft: true })).rejects.toMatchObject({ code: 'request-failed' })

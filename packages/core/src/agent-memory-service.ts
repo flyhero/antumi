@@ -389,7 +389,7 @@ export class AgentMemoryService {
     const memory = this.store.find(id)
     if (!memory || memory.profileId !== profileId) throw new Rejection('memory-not-found', `没有 id 为 ${id} 的记忆，可能已经删掉了`)
     if (memory.status === 'active' && this.waits(conversation, profileId)) {
-      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户：用户可以在这个智能体的「记忆」页里删掉它')
+      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，PR 的失败检查、评审和评论，别的会话、任务里来自外部的记录，或读过这些的定时任务的结果），或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户：用户可以在这个智能体的「记忆」页里删掉它')
     }
     this.drop(memory, 'agent', writtenIn(conversation))
     this.announce(profileId)
@@ -436,7 +436,8 @@ export class AgentMemoryService {
   // not in the fork, and the source may be deleted.
   forked(sourceId: string, forkId: string): void { this.passOn(sourceId, forkId) }
 
-  // A scheduled run's result was made a task: what its conversation had read may be in it. Kept under the task's id, for whichever conversations come to work on it.
+  // A scheduled run's result was made a task: what its conversation had read may be in it. Kept
+  // under the task's id, for whichever conversations come to work on it.
   handedOn(conversationId: string, taskId: string): void { this.passOn(conversationId, taskId) }
 
   private passOn(from: string, to: string): void {
@@ -515,12 +516,13 @@ export class AgentMemoryService {
 
   // Whether what its agent writes waits for the user. It does when, of the conversation or of any
   // it answers to: nobody watches it; it was opened on text from outside (an issue, an automatic
-  // investigation, a chat platform's asker, a task from a tracker or a chat platform, or made of what a scheduled run read); or outside content reached it: a page
-  // of the built-in browser served to it or to whoever reports back to it, or a pull request's checks
-  // and comments handed to it (readOutside), the record of a conversation or task that holds such
-  // text, or a pull request's comments it looked up (readHistory), or the chat of one it was
-  // forked from (forked). And when one it answers to is gone, with whatever was known of it. Any
-  // of them can put words in an agent's mouth, and memory is where they would last.
+  // investigation, a chat platform's asker, a task from a tracker or a chat platform, or made of
+  // what a scheduled run read); or outside content reached it: a page of the built-in browser
+  // served to it or to whoever reports back to it, or a pull request's checks and comments handed
+  // to it (readOutside), the record of a conversation or task that holds such text, or a pull
+  // request's comments it looked up (readHistory), or the chat of one it was forked from (forked).
+  // And when one it answers to is gone, with whatever was known of it. Any of them can put words in
+  // an agent's mouth, and memory is where they would last.
   private unconfirmed(conversation: Conversation): boolean {
     return this.holdsOutside(conversation) || [conversation, ...this.answersTo(conversation).chain].some((each) => this.deps.chats.isUnattended(each.id))
   }

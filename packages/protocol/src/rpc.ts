@@ -629,7 +629,8 @@ export const rpcMethods = {
   // forget answers with the words of the entry it removed (text), which an older core leaves out.
   // readHistory: the history tools handed the conversation's agent what these conversations said
   // and what these tasks say of themselves; core counts it as outside content having reached the
-  // conversation where any of them holds text from outside.
+  // conversation where any of them holds text from outside. pullRequests: it was handed reviews or
+  // comments of a pull request, which always count.
   'agentMemories.scope': { params: z.object({ conversationId: z.string().uuid() }), result: ConversationMemory.nullable() },
   'agentMemories.remember': { params: z.object({ conversationId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional(), replaces: MemoryId.optional() }), result: MemoryWrite },
   'agentMemories.forget': { params: z.object({ conversationId: z.string().uuid(), id: MemoryId }), result: Ok.extend({ text: z.string().optional() }) },

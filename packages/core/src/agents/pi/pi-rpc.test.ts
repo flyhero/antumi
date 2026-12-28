@@ -391,6 +391,43 @@ describe('Pi over RPC', () => {
     expect(() => readOnly.respond('plan:pi:1', { decision: 'allow' })).toThrow(/规划/)
   })
 
+  it('leaves a waiting plan waiting through an ordinary message in another mode', () => {
+    for (const mode of ['ask', 'acceptEdits', 'bypass'] as const) {
+      const driver = opened({ ...OPTIONS, allowBypass: true, preferred: { permissionMode: 'plan' } })
+      send(driver, 'add a cache')
+      reply(driver, 'the plan')
+      const [change] = driver.setOption('permissionMode', mode)
+      driver.apply({ dir: 'out', at: 6, frame: change })
+      receive(driver, { id: Sent.parse(change).id, type: 'response', command: 'prompt', success: true, data: { disposition: 'handled' } })
+      send(driver, 'say more about the second point')
+      expect(items(driver, 'approval').at(-1)).toMatchObject({ resolution: null })
+      expect(driver.activity()).toBe('running')
+      reply(driver, 'more on it', 7)
+      expect(driver.waitingPlans()).toEqual(['plan:pi:1'])
+      expect(driver.activity()).toBe('awaiting')
+      // Sent back, it is planned on in plan mode, not in the mode picked since.
+      const back = driver.respond('plan:pi:1', { decision: 'deny', message: 'smaller' }).map((frame) => Sent.parse(frame))
+      expect(back.map((frame) => frame.message)).toEqual(['/antumi-mode plan', expect.stringMatching(/^（Antumi 规划模式[^]*Keep planning: smaller$/)])
+      // Carried out from the card, in the mode picked there.
+      driver.respond('plan:pi:1', { decision: 'allow', mode }).forEach((frame) => driver.apply({ dir: 'out', at: 8, frame }))
+      expect(items(driver, 'approval').at(-1)).toMatchObject({ resolution: mode === 'ask' ? 'allowed' : 'allowedForSession', mode })
+    }
+  })
+
+  it('goes back to plan mode to plan on once the mode has been switched away', () => {
+    const driver = opened({ ...OPTIONS, preferred: { permissionMode: 'plan' } })
+    send(driver, 'add a cache')
+    reply(driver, 'the plan')
+    const [change] = driver.setOption('permissionMode', 'ask')
+    driver.apply({ dir: 'out', at: 6, frame: change })
+    receive(driver, { id: Sent.parse(change).id, type: 'response', command: 'prompt', success: true, data: { disposition: 'handled' } })
+    driver.respond('plan:pi:1', { decision: 'deny' }).forEach((frame) => driver.apply({ dir: 'out', at: 7, frame }))
+    expect(items(driver, 'approval').at(-1)).toMatchObject({ resolution: 'denied' })
+    reply(driver, 'a better plan', 8)
+    expect(state(driver)?.permissionMode).toBe('plan')
+    expect(driver.waitingPlans()).toEqual(['plan:pi:2'])
+  })
+
   it('counts tokens and cost per model, cache reads in the input', () => {
     const driver = opened()
     send(driver, 'hi')

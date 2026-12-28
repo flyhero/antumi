@@ -20,7 +20,7 @@ import { FileViewer, useFileViewers, useFileViewersSupported } from './FileViewe
 import { OpenWithButton } from './OpenWithButton'
 import { useFocusCount } from './Inspector'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
-import { FileMenu, FileMenuItems } from './FileMenu'
+import { FileMenu, FileMenuItems, WebDownloadButton } from './FileMenu'
 import { Segmented } from './SettingsControls'
 import { ChatIcon, CheckIcon, CloseIcon, FileChangesIcon, GlobeIcon, MoreIcon, RefreshIcon, SearchIcon, SidebarIcon } from './icons'
 import { askConfirm } from '../confirm-dialog'
@@ -246,6 +246,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
           <div className="file-editor-location">
             <Breadcrumb file={active.file} onFolder={showFolder} />
             {markdown && preview && !viewing && <MarkdownThemePicker compact />}
+            <WebDownloadButton key={active.file.path} scope={scope} path={active.file.path} />
             {opensInBrowser && <button type="button" className="tool-button file-editor-browse" aria-label={t('FileMenu.openInBrowser')} title={t('FileMenu.openInBrowser')} onClick={() => void browseResolvedFile(host, active.file, conversationId)}><GlobeIcon /></button>}
             {(markdown || svg) && !viewing && <div className="file-editor-mode">
               <span id={modeLabel} className="visually-hidden">{tr('FileEditor.viewMode', { value1: svg ? 'SVG' : 'Markdown' })}</span>

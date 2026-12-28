@@ -4138,6 +4138,7 @@
     "upToImagesPerMessage": "一条消息最多带 {MAX_CHAT_IMAGES} 张图片",
     "addContent": "添加内容",
     "addImages": "添加图片",
+    "uploadFiles": "上传文件",
     "addFiles": "添加文件",
     "youCanAlsoPasteOrDragThemInto": "也可以直接粘贴或拖进输入框",
     "zoomIn": "放大",
@@ -5261,6 +5262,8 @@
   "FileMenu": {
     "openInSidebar": "在侧栏打开",
     "openInBrowser": "在内置浏览器中打开",
+    "downloadFile": "下载文件",
+    "downloadTooLarge": "文件超过 25 MiB，无法在网页下载。",
     "copyAbsolutePath": "复制绝对路径",
     "copyProjectRelativePath": "复制项目相对路径",
     "showIn": "在{FILE_MANAGER}中显示",

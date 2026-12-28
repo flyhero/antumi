@@ -7549,6 +7549,15 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-markdown .chat-alert[data-alert='caution'] { --alert: var(--danger); }
 .chat-markdown .chat-alert[data-alert='caution']::before { content: '注意'; }
 /* A file a reply names: its code, underlined, showing the file in the file manager. */
+.tool-button.chat-file-download {
+  display: inline-grid;
+  vertical-align: middle;
+  margin-inline-start: 4px;
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+}
+
 .chat-file-link {
   display: inline;
   padding: 0;

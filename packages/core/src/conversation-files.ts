@@ -71,6 +71,8 @@ export class ConversationFiles {
     return null
   }
 
+  // Reading is not held to the scope's folders as listing and saving are: a chat opens files outside
+  // its projects too, such as a plan or a scratch file the agent wrote.
   async read(scope: FileScope, file: string): Promise<FileRead> {
     this.roots(scope)
     if (!path.isAbsolute(file)) throw new Rejection('file-path-invalid', '读取文件需要绝对路径')

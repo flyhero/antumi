@@ -42,6 +42,8 @@ describe('conversation files', () => {
     expect(await files.resolve('chat', 'src')).toMatchObject({ kind: 'directory' })
     expect(await files.resolve('chat', '~')).toMatchObject({ path: homedir(), kind: 'directory' })
     expect(await files.resolve('chat', path.join(root, 'outside.txt'))).toMatchObject({ root: null, relative: null })
+    expect(await files.read('chat', path.join(root, 'outside.txt'))).toMatchObject({ kind: 'text', text: 'outside' })
+    expect(await files.readBytes('chat', path.join(root, 'outside.txt'), 0, 7)).toMatchObject({ kind: 'bytes', size: 7 })
   })
 
   it('reads UTF-8 text and empty files, and distinguishes missing files and directories', async () => {

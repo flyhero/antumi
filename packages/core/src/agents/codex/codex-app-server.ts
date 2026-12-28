@@ -13,7 +13,7 @@ import { messageText, QUESTION_REPLY_PREFIX, steerRefusedText, type ChatAnswer, 
 import { ChatItems, clip, clipInput, type UsageLimitHit } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
-import { PLAN_RUN, PLAN_SAVED, planContinue, planLanguage } from '../../plan-replies'
+import { PLAN_RUN, PLAN_SAVED, isPlanRun, planContinue, planLanguage } from '../../plan-replies'
 import { Rejection } from '../../rejection'
 import { codexCommand, codexCommands, codexMessageSkills, commandRequest, requestText, type CodexSkill } from './codex-commands'
 import { offeredCommand } from '../../agent-commands'
@@ -2181,7 +2181,7 @@ export class CodexAppServer implements ChatDriver {
       this.chosen.permissionMode = mode
       this.showMode(mode)
     }
-    if (!this.planning && text !== PLAN_RUN.zh && text !== PLAN_RUN.en) return
+    if (!this.planning && !isPlanRun(text)) return
     const resolution = this.planning ? 'denied' : mode === 'ask' ? 'allowed' : 'allowedForSession'
     const carriedOutIn = ChatPermissionMode.safeParse(mode)
     plans.forEach((requestId) => this.resolve(requestId, resolution, null, at, null, carriedOutIn.success ? carriedOutIn.data : null))

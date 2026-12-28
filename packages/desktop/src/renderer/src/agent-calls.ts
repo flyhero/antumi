@@ -32,6 +32,21 @@ const EMPTY: AgentCallSnapshot = { calls: null, error: null }
 const EMPTY_FEED = { getSnapshot: () => EMPTY, subscribe: (_listener: () => void) => () => {} }
 const feeds = new WeakMap<RpcConnection, Map<string, ReturnType<typeof createCallsFeed>>>()
 
+// Coming back to a chat reads its calls afresh, a page at a time: what it already showed stays on
+// screen until its page is here, unless the index says the call has moved on.
+function keepShown(before: AgentCallSnapshot, next: AgentCallSnapshot): AgentCallSnapshot {
+  if (!before.calls) return next
+  if (!next.calls) return { ...next, calls: before.calls }
+  const read = new Set(next.calls.map((call) => call.id))
+  const now = next.index && new Map(next.index.map((row) => [row.id, row]))
+  const kept = before.calls.filter((call) => {
+    if (read.has(call.id)) return false
+    const row = now?.get(call.id)
+    return !now || (row?.state === call.state && row.attempt === call.attempt)
+  })
+  return kept.length ? { ...next, calls: [...next.calls, ...kept] } : next
+}
+
 function createCallsFeed(rpc: RpcConnection, id: string) {
   let snapshot = EMPTY
   const listeners = new Set<() => void>()
@@ -42,7 +57,7 @@ function createCallsFeed(rpc: RpcConnection, id: string) {
       listeners.add(listener)
       if (listeners.size === 1) {
         stop = followAgentCalls(rpc, id, rpc.features.includes('agent-call-pages'), (next) => {
-          snapshot = next
+          snapshot = keepShown(snapshot, next)
           for (const notify of listeners) notify()
         })
       }

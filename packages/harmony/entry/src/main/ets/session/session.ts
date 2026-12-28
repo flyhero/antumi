@@ -1123,7 +1123,9 @@ export class Session {
     try {
       return parseAgentCalls(await rpc.call('agentCalls.list', { id: id, ids: ids }))
     } catch (error) {
-      if (!(error instanceof RpcError) || error.reason !== 'mobile-response-too-large' || ids.length === 1) throw error
+      if (!(error instanceof RpcError) || error.reason !== 'mobile-response-too-large') throw error
+      // One call no phone can take must not hold back the rest.
+      if (ids.length === 1) return []
       const half = Math.floor(ids.length / 2)
       const left = await this.callPage(rpc, id, ids.slice(0, half))
       return left.concat(await this.callPage(rpc, id, ids.slice(half)))

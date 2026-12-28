@@ -98,7 +98,7 @@ export function DelegationsScreen({ id }: { id: string }) {
     return watchAgentCalls(id, (calls, more) => setSnapshot({ calls, error: null, more }), (error) => setSnapshot((before) => ({ ...before, error })))
   }, [id, online, welcome, computer, retry])
   const calls = [...(snapshot.calls ?? [])].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
-  return <Screen onEndReached={snapshot.more} title={t('delegations')} onBack={() => pop()}
+  return <Screen onEndReached={snapshot.error ? undefined : snapshot.more} title={t('delegations')} onBack={() => pop()}
     actions={online && snapshot.error ? <IconButton icon={RefreshCw} label={t('retry')} onPress={() => setRetry((value) => value + 1)} /> : null}>
     {snapshot.error ? <Text accessibilityRole="alert" style={[type.secondary, { color: theme.danger }]}>{snapshot.error}</Text>
       : online && snapshot.calls === null ? <Muted>{t('loadingDelegations')}</Muted>

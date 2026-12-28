@@ -69,7 +69,7 @@ export function visibleAgentCalls(items: readonly ChatItem[], index: readonly Ag
   const refs = new Set<string>()
   for (const item of items) {
     if (item.kind !== 'tool' || !item.name.endsWith(AGENT_CALL_TOOLS.dispatch)) continue
-    for (const id of item.output?.match(/[0-9a-f-]{36}/gi) ?? []) ids.add(id)
+    for (const id of item.output?.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? []) ids.add(id)
     if (item.input) {
       try {
         const input: unknown = JSON.parse(item.input)

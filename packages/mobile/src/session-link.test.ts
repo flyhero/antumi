@@ -643,6 +643,30 @@ describe('delegation progress on the phone', () => {
     } finally { stop() }
   })
 
+  it('shows the other delegations when one alone is too large for a phone', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const { RpcError: Refusal } = await import('@antumi/protocol')
+    const phone = link()
+    phone.connection.welcome.features.push('mobile-agent-calls', 'agent-call-pages')
+    const all = Array.from({ length: 5 }, () => ({ ...delegated, id: crypto.randomUUID() }))
+    const huge = all[2]!.id
+    phone.call.mockImplementation(async (method, params?: { ids: string[] }) => {
+      if (method === 'agentCalls.index') return all
+      if (method !== 'agentCalls.list') return []
+      if (params!.ids.includes(huge)) throw new Refusal('too large', -32000, 'mobile-response-too-large')
+      return all.filter((call) => params!.ids.includes(call.id))
+    })
+    transport.mockResolvedValue(phone.connection)
+    await session.connect(computer.key)
+    const receive = vi.fn(), failed = vi.fn()
+    const stop = session.watchAgentCalls(delegated.parentId, receive, failed)
+    try {
+      await vi.waitFor(() => expect(receive).toHaveBeenCalledWith(all.filter((call) => call.id !== huge)))
+      expect(failed).not.toHaveBeenCalled()
+    } finally { stop() }
+  })
+
   it('keeps a live change ahead of a delayed snapshot and stops receiving after leaving', async () => {
     await session.boot()
     session.useSession.setState({ computers: [computer] })

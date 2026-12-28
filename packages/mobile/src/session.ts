@@ -1501,9 +1501,9 @@ export function watchAgentCalls(id: string, receive: (calls: AgentCall[], more?:
     const calls = [...(snapshot.calls ?? [])]
     const loaded = new Set(calls.map((call) => call.id))
     const next = snapshot.index.filter((row) => !loaded.has(row.id)).slice(-20).reverse()
-    if (next?.length) receive(calls, () => snapshot.request?.(next.map((row) => row.id)))
+    if (next.length) receive(calls, () => snapshot.request?.(next.map((row) => row.id)))
     else receive(calls)
-  })
+  }, failure)
 }
 
 // The tasks a conversation handed out, followed as watchAgentCalls follows its members.

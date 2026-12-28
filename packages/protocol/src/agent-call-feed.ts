@@ -10,7 +10,7 @@ export type AgentCallSnapshot = {
 
 // A change may arrive before the index or while a detail page is on its way. Neither can
 // replace a call already received on the live subscription.
-export function followAgentCalls(rpc: RpcClient, id: string, paged: boolean, publish: (next: AgentCallSnapshot) => void) {
+export function followAgentCalls(rpc: RpcClient, id: string, paged: boolean, publish: (next: AgentCallSnapshot) => void, describe: (error: unknown) => string = String) {
   const index = new Map<string, AgentCallIndex>()
   const calls = new Map<string, AgentCall>()
   const pending = new Set<string>()
@@ -23,7 +23,7 @@ export function followAgentCalls(rpc: RpcClient, id: string, paged: boolean, pub
     else publish({ calls: [...calls.values()], error: null })
   }
   const fail = (error: unknown) => {
-    if (active) publish({ calls: ready ? [...calls.values()] : null, index: [...index.values()], error: String(error) })
+    if (active) publish({ calls: ready ? [...calls.values()] : null, index: [...index.values()], error: describe(error) })
   }
   const off = rpc.on('agentCalls.changed', ({ call }) => {
     if (!active || call.parentId !== id) return
@@ -44,7 +44,9 @@ export function followAgentCalls(rpc: RpcClient, id: string, paged: boolean, pub
       }
       for (const key of ids) if (!calls.has(key)) index.delete(key)
     } catch (error) {
-      if (!(error instanceof RpcError) || error.reason !== 'mobile-response-too-large' || ids.length === 1) throw error
+      if (!(error instanceof RpcError) || error.reason !== 'mobile-response-too-large') throw error
+      // One call no phone can take must not hold back the rest.
+      if (ids.length === 1) { index.delete(ids[0]!); return }
       const half = Math.floor(ids.length / 2)
       await read(ids.slice(0, half))
       await read(ids.slice(half))

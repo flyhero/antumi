@@ -869,8 +869,9 @@ describe('stale phone conversation status', () => {
     }
   })
 
-  it.each(['free', 'task', 'twice', 'steer', 'denied', 'uncertain', 'already stopped'])('only retries a stale ordinary send once with the same reference: %s', async mode => {
-    const conversation = mode === 'task' ? { ...running, taskId: 'task' } : mode === 'already stopped' ? { ...running, sessionId: null, chat: null } : running
+  it.each(['free', 'task', 'task not running', 'twice', 'steer', 'denied', 'uncertain', 'already stopped'])('only retries a stale ordinary send once with the same reference: %s', async mode => {
+    const ofTask = mode === 'task' || mode === 'task not running'
+    const conversation = ofTask ? { ...running, taskId: 'task' } : mode === 'already stopped' ? { ...running, sessionId: null, chat: null } : running
     const phone = await openPhone(conversation)
     const { RpcError: Refusal } = await import('@antumi/protocol')
     let sent = 0
@@ -880,13 +881,13 @@ describe('stale phone conversation status', () => {
       if (method === 'conversations.send') {
         sent++
         if (mode === 'uncertain') throw new Error('lost connection')
-        if (sent === 1 || mode === 'twice') throw new Refusal('refused', -32000, mode === 'denied' ? 'permission-denied' : 'chat-not-running')
+        if (sent === 1 || mode === 'twice') throw new Refusal('refused', -32000, mode === 'denied' ? 'permission-denied' : mode === 'task' ? 'task-chat-needs-resume' : 'chat-not-running')
       }
       return []
     })
     session.setDraft(id, () => ({ text: 'hello', images: [] }))
     session.submitDraft(id, undefined, mode === 'steer')
-    const success = mode === 'free' || mode === 'task'
+    const success = mode === 'free' || ofTask
     const retry = success || mode === 'twice'
     await vi.waitFor(() => {
       const state = session.useSession.getState()
@@ -897,7 +898,7 @@ describe('stale phone conversation status', () => {
     const sends = calls.filter(([method]) => method === 'conversations.send')
     expect(sends).toHaveLength(retry ? 2 : 1)
     if (retry) expect(sends[1]).toEqual(sends[0])
-    expect(calls.filter(([method]) => method === 'tasks.resumeChat')).toHaveLength(mode === 'task' ? 1 : 0)
+    expect(calls.filter(([method]) => method === 'tasks.resumeChat')).toHaveLength(ofTask ? 1 : 0)
     expect(calls.filter(([method]) => method === 'conversations.continue')).toHaveLength(['free', 'twice', 'already stopped'].includes(mode) ? 1 : 0)
     if (mode === 'free') expect(session.useSession.getState().conversations[id]?.sessionId).toBe('new')
   })

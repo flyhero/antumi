@@ -1954,8 +1954,10 @@ export function submitDraft(id: string, expandedText?: string, steer = false): v
       try {
         await send()
       } catch (error) {
-        // Only an explicit refusal proves that a stale running state is safe to retry.
-        if (steer || prepare || !(error instanceof RpcError) || error.reason !== 'chat-not-running' || connection !== link) throw error
+        // Only an explicit refusal proves that a stale running state is safe to retry. A task's stopped
+        // chat is refused as task-chat-needs-resume, before the send reaches its agent.
+        const refused = error instanceof RpcError && (error.reason === 'chat-not-running' || error.reason === 'task-chat-needs-resume')
+        if (steer || prepare || !refused || connection !== link) throw error
         submitting = false
         await resume()
         await send()

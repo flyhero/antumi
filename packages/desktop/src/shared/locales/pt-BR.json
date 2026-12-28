@@ -8824,6 +8824,8 @@
     "loadFailed": "Não foi possível carregar as configurações",
     "required": "Obrigatório",
     "invalidUrl": "Insira um endereço começando com http:// ou https://",
+    "invalidFolder": "Informe o caminho completo de uma pasta",
+    "folderAllows": "Depois de salvar, {name} pode pedir a agentes que leiam e gravem arquivos e executem comandos nesta pasta.",
     "invalidValue": "Este valor não é válido",
     "secretSet": "Definir",
     "secretWillClear": "Limpo quando você salva",

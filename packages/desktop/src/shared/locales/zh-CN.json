@@ -8824,6 +8824,8 @@
     "loadFailed": "没能读取设置",
     "required": "必填",
     "invalidUrl": "请输入以 http:// 或 https:// 开头的地址",
+    "invalidFolder": "请填写文件夹的完整路径",
+    "folderAllows": "保存后，{name} 就能让智能体在这个文件夹里读写文件、运行命令。",
     "invalidValue": "这个值不可用",
     "secretSet": "已设置",
     "secretWillClear": "保存后清除",

@@ -26,6 +26,11 @@ describe('delegation placement', () => {
     }
   })
 
+  it('starts a stage cut short at its first message, not at the state it keeps from its start', () => {
+    const state: ChatItem = { ...base, kind: 'state', id: 'state', at: 0, model: null, permissionMode: null, permissionModes: [], models: [], commands: [], effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, queue: [], steerable: false }
+    expect(visibleAgentCalls([state, user('u', 10)], [{ ...call, createdAt: 1 }], true)).toEqual([])
+  })
+
   it('keeps the card outside folded work and before the answer, with a stable key as state changes', () => {
     const blocks = grouped([user('u', 0), dispatch(), reply('answer', 20), { ...base, kind: 'turn', id: 'end', at: 25, state: 'completed', error: null, durationMs: 25 }])
     for (const state of ['queued', 'running', 'completed'] as const) {

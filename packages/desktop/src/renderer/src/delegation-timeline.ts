@@ -64,7 +64,8 @@ function placeDelegations<T extends { id: string; ref: string | null; createdAt:
 
 // The dispatch can be older than the current page even when its result is on screen.
 export function visibleAgentCalls(items: readonly ChatItem[], index: readonly AgentCallIndex[], hasOlder: boolean): string[] {
-  const first = hasOlder ? items.reduce((at, item) => Math.min(at, item.at), Infinity) : -Infinity
+  // A stage cut short keeps its state item, as old as the stage itself: not where the page starts.
+  const first = hasOlder ? items.reduce((at, item) => item.kind === 'state' ? at : Math.min(at, item.at), Infinity) : -Infinity
   const ids = new Set(items.flatMap((item) => [...agentResultCallIds(item), ...agentQuestionCallIds(item)]))
   const refs = new Set<string>()
   for (const item of items) {

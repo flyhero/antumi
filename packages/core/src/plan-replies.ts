@@ -16,6 +16,12 @@ export const PLAN_RUN: PlanReply = {
   en: 'Start carrying out this plan. Keep writing in the language of the plan.'
 }
 
+// Whether a message carries a waiting plan out. No other does, whatever mode it goes in: a stage is
+// rebuilt from its log by the same words, so wording once sent stays known here.
+export function isPlanRun(text: string): boolean {
+  return text === PLAN_RUN.zh || text === PLAN_RUN.en
+}
+
 export function planLanguage(...texts: readonly (string | null | undefined)[]): keyof PlanReply {
   return texts.some((text) => text && /\p{Script=Han}/u.test(text)) ? 'zh' : 'en'
 }

@@ -423,9 +423,9 @@ export class AgentMemoryService {
   // Its agent was handed what other conversations said, or what tasks say of themselves
   // (history_read). Where any of that came from outside, a tracker's task, a conversation opened
   // on outside text or one outside content reached, it reached this conversation as a page would.
-  // One that is gone by now is taken for one that had.
-  readHistory(conversationId: string, read: { conversations?: readonly string[]; tasks?: readonly string[] }): void {
-    const outside = (read.tasks ?? []).some((id) => this.deps.taskFromOutside(id)) || (read.conversations ?? []).some((id) => {
+  // One that is gone by now is taken for one that had. What people wrote on a pull request always did.
+  readHistory(conversationId: string, read: { conversations?: readonly string[]; tasks?: readonly string[]; pullRequests?: boolean }): void {
+    const outside = read.pullRequests === true || (read.tasks ?? []).some((id) => this.taskOutside(id)) || (read.conversations ?? []).some((id) => {
       try { return this.holdsOutside(this.deps.chats.get(id)) } catch { return true }
     })
     if (outside) this.readOutside(conversationId)
@@ -434,10 +434,19 @@ export class AgentMemoryService {
   // A fork goes on from its source's chat, with whatever had reached the source in it. Said of the
   // fork as it is made and not asked of the source later: what reaches the source from then on is
   // not in the fork, and the source may be deleted.
-  forked(sourceId: string, forkId: string): void {
+  forked(sourceId: string, forkId: string): void { this.passOn(sourceId, forkId) }
+
+  // A scheduled run's result was made a task: what its conversation had read may be in it. Kept under the task's id, for whichever conversations come to work on it.
+  handedOn(conversationId: string, taskId: string): void { this.passOn(conversationId, taskId) }
+
+  private passOn(from: string, to: string): void {
     let outside: boolean
-    try { outside = this.holdsOutside(this.deps.chats.get(sourceId)) } catch { outside = true }
-    if (outside) this.store.markOutside(forkId)
+    try { outside = this.holdsOutside(this.deps.chats.get(from)) } catch { outside = true }
+    if (outside) this.store.markOutside(to)
+  }
+
+  private taskOutside(taskId: string): boolean {
+    return this.deps.taskFromOutside(taskId) || this.store.outside(taskId)
   }
 
   // The conversation is gone, and what was kept by its id goes with it.
@@ -506,9 +515,10 @@ export class AgentMemoryService {
 
   // Whether what its agent writes waits for the user. It does when, of the conversation or of any
   // it answers to: nobody watches it; it was opened on text from outside (an issue, an automatic
-  // investigation, a chat platform's asker, a task from a tracker or a chat platform); or outside content reached it: a page
-  // of the built-in browser served to it or to whoever reports back to it (readOutside), the
-  // record of a conversation or task that holds such text (readHistory), or the chat of one it was
+  // investigation, a chat platform's asker, a task from a tracker or a chat platform, or made of what a scheduled run read); or outside content reached it: a page
+  // of the built-in browser served to it or to whoever reports back to it, or a pull request's checks
+  // and comments handed to it (readOutside), the record of a conversation or task that holds such
+  // text, or a pull request's comments it looked up (readHistory), or the chat of one it was
   // forked from (forked). And when one it answers to is gone, with whatever was known of it. Any
   // of them can put words in an agent's mouth, and memory is where they would last.
   private unconfirmed(conversation: Conversation): boolean {
@@ -549,7 +559,7 @@ export class AgentMemoryService {
   private fromOutside(conversation: Conversation): boolean {
     if (conversation.source || conversation.autoInvestigationId || conversation.channel) return true
     const taskId = conversation.taskId ?? (conversation.squadRunId ? this.deps.squadRun(conversation.squadRunId)?.taskId : null)
-    return Boolean(taskId && this.deps.taskFromOutside(taskId))
+    return Boolean(taskId && this.taskOutside(taskId))
   }
 
   // The entry a waiting one was written to take the place of, if it is still there to go when the

@@ -344,6 +344,7 @@ export function createRpcHandlers(
       turnOver: (id) => conversations.turnOver(id),
       resumeChat: (taskId) => service.resumeChat(taskId).then(() => {}),
       ready: (id) => conversations.continue(id).then(() => {}),
+      outside: (id) => memories?.readOutside(id),
       send: (id, text, ref) => ref ? sendSourceRunMessage(conversations, id, text, ref) : conversations.send(id, text),
       putText: (id, text) => attachments.store.putText(id, Buffer.from(text, 'utf8'))
     },
@@ -358,7 +359,7 @@ export function createRpcHandlers(
     same: (link) => pullRequests.same(link),
     changed: (owner) => pullRequests.watchChanged(owner),
     push: (target, branch) => git.execute(target, { kind: 'push', remote: 'origin', name: branch, from: branch }).then(() => {})
-  }, pullRequestChat({ conversations, tasks: service, attachments: attachments.store, followed: pullRequestStore.followed ?? (() => false) })) : undefined
+  }, pullRequestChat({ conversations, tasks: service, attachments: attachments.store, followed: pullRequestStore.followed ?? (() => false), outside: (id) => memories?.readOutside(id) })) : undefined
   if (pullRequests && pullRequestWatcher) {
     pullRequests.onSeen((link) => pullRequestWatcher.seen(link))
     pullRequestStore?.ready?.(pullRequests, pullRequestWatcher)

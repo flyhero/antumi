@@ -177,8 +177,12 @@ export class TerminalService {
     }
   }
 
-  private async spawnCommand(conversationId: string, cwd: string, command: string, options: RunOptions): Promise<Terminal> {
+  async requireFolder(cwd: string): Promise<void> {
     if (!path.isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory()) throw new Rejection('terminal-folder-missing', `没有运行：文件夹 ${cwd} 不存在。`)
+  }
+
+  private async spawnCommand(conversationId: string, cwd: string, command: string, options: RunOptions): Promise<Terminal> {
+    await this.requireFolder(cwd)
     const shell = commandShell(command)
     // Owned by the conversation rather than the tab: a server it starts outlives a closed tab.
     const env = { ...terminalEnv(), ...options.env, ...ownedBy({ kind: 'conversation', id: conversationId }) }

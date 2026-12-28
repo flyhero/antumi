@@ -17,6 +17,7 @@ function setup(agent: AgentKind, answer: () => Promise<ChatDecision>, waitMs = 5
       asked.push(command)
       return answer()
     },
+    async (cwd) => { if (cwd === path.resolve('/gone')) throw new Error('no such folder') },
     waitMs
   )
   return { terminals, asked, started }
@@ -62,6 +63,13 @@ describe('AgentTerminals', () => {
     await terminals.run('c', 'make clean', '~/app')
     await terminals.run('c', 'make clean', '~app')
     expect(started).toEqual([path.resolve('/project/build'), path.resolve('/other'), path.join(os.homedir(), 'app'), path.resolve('/project/~app')].map((folder) => `${folder} make clean`))
+  })
+
+  it('does not ask about a folder that is not there', async () => {
+    const { terminals, asked, started } = setup('codex', async () => 'allow')
+    await expect(terminals.run('c', 'make clean', '/gone')).rejects.toThrow('no such folder')
+    expect(asked).toEqual([])
+    expect(started).toEqual([])
   })
 
   it('does not spend a late yes on the same command in another folder', async () => {

@@ -21,12 +21,15 @@ export class AgentTerminals {
     private readonly target: (conversationId: string) => Target,
     private readonly start: (conversationId: string, cwd: string, command: string) => Promise<Terminal>,
     private readonly ask: (conversationId: string, command: string, cwd: string) => Promise<ChatDecision>,
+    private readonly requireFolder: (cwd: string) => Promise<void>,
     private readonly waitMs = TERMINAL_DECISION_WAIT_MS
   ) {}
 
   async run(conversationId: string, command: string, cwd?: string): Promise<TerminalRun> {
     const target = this.target(conversationId)
     const folder = path.resolve(target.cwd, (cwd?.trim() || '.').replace(/^~(?=$|[\\/])/, () => os.homedir()))
+    // Before asking: a yes for a folder that is not there could only be wasted.
+    await this.requireFolder(folder)
     // What the card shows: the command, and where it runs.
     const key = JSON.stringify([folder, command])
     if (adapterOf(target.agent).mcpApproval === 'antumi' && !this.allowed.has(conversationId) && !this.takeOnce(conversationId, key)) {

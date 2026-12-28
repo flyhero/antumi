@@ -465,7 +465,8 @@ export function createRpcHandlers(
       return { agent: conversation.agent, cwd: conversation.workspacePath }
     },
     (id, cwd, command) => terminals.run(id, cwd, command),
-    (id, command, cwd) => conversations.askTerminal(id, command, cwd)
+    (id, command, cwd) => conversations.askTerminal(id, command, cwd),
+    (cwd) => terminals.requireFolder(cwd)
   )
   const agentDeviceApps = new AgentDeviceApps(
     (id) => conversations.get(id).agent,

@@ -6,6 +6,9 @@ import type { PlanReply } from '../../plan-replies'
 import type { AgentMcpServer } from '../../agent-command'
 
 export const ACP_LITERAL_PROMPT = 'antumi/literalPrompt'
+// On a mode command back into plan mode: the answer to the waiting plan that goes once it is taken,
+// kept on the frame so a stage rebuilt from its log still has it.
+export const ACP_PLAN_REPLY = 'antumi/planReply'
 
 export interface AcpTodos {
   readonly method?: string

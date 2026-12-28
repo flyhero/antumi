@@ -143,18 +143,15 @@ export async function resolveCliTarget(agent: AgentKind, environment: Environmen
     // tap not tapped here fails without tapping it.
     for (const name of [brew.name, ...(brew.cask ? [] : brew.tap?.formulae ?? [])]) {
       try {
-        if (brew.cask) {
-          const json = BrewInfo.parse(JSON.parse(await host.run({ command: 'brew', args: ['info', '--json=v2', '--cask', name] }, agent)))
-          if (!json.casks?.[0]?.installed) continue
-          const brewPrefix = await host.run({ command: 'brew', args: ['--prefix'] }, agent)
-          const root = await host.canonical(paths.join(brewPrefix.trim(), 'Caskroom', name))
-          if (!inside(canonical, root, host.platform)) continue
-          return target('homebrew', { command: 'brew', args: ['upgrade', '--cask', name] }, `https://formulae.brew.sh/api/cask/${name}.json`)
-        }
-        const prefix = await host.run({ command: 'brew', args: ['--prefix', name] }, agent)
-        const root = await host.canonical(prefix.trim())
+        // brew --prefix takes formulae only; a cask's files are in its Caskroom folder.
+        const prefix = (await host.run({ command: 'brew', args: ['--prefix', ...(brew.cask ? [] : [name])] }, agent)).trim()
+        const root = await host.canonical(brew.cask ? paths.join(prefix, 'Caskroom', name) : prefix)
         if (!inside(canonical, root, host.platform)) continue
-        const json = BrewInfo.parse(JSON.parse(await host.run({ command: 'brew', args: ['info', '--json=v2', '--formula', name] }, agent)))
+        const json = BrewInfo.parse(JSON.parse(await host.run({ command: 'brew', args: ['info', '--json=v2', brew.cask ? '--cask' : '--formula', name] }, agent)))
+        if (brew.cask) {
+          if (json.casks?.[0]?.installed) return target('homebrew', { command: 'brew', args: ['upgrade', '--cask', name] }, `https://formulae.brew.sh/api/cask/${name}.json`)
+          continue
+        }
         const formula = json.formulae?.[0]
         if (!formula?.installed.length) continue
         // brew info may describe homebrew/core's formula of that name rather than the tap's one that

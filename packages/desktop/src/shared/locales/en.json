@@ -8824,6 +8824,8 @@
     "loadFailed": "Could not load the settings",
     "required": "Required",
     "invalidUrl": "Enter an address starting with http:// or https://",
+    "invalidFolder": "Enter the full path of a folder",
+    "folderAllows": "Once saved, {name} can have agents read and write files and run commands in this folder.",
     "invalidValue": "This value is not valid",
     "secretSet": "Set",
     "secretWillClear": "Cleared when you save",

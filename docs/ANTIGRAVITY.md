@@ -53,6 +53,8 @@ Antumi 通过 ACP 接入 Antigravity，兼容 **agy 原生 ACP** 和 **独立 An
 
 账号共享全局配置、规则、技能和独立 ACP Server 的会话历史（`antigravity-acp/conversations`）。agy 原生 ACP 的 `antigravity-cli-acp/conversations` 按账号隔离，不跨账号共享 SQLite，也不与独立 ACP Server 混用；删除添加的账号前，历史会归档到本机 Gemini home 的 `antigravity-cli-acp/archived-conversations/<账号id>/`。Antumi 通过只读扫描统一展示活动账号及归档历史；跨后端通过摘要移交。设置中可重命名、重新登录、删除添加的账号。本机账号不能删除，但可以退出登录（`accounts.signOut`）：只删 Antumi 让两个后端保存的 `antigravity-acp/acp_token.json`、`antigravity-cli-acp/antigravity-oauth-token` 和 `antigravity-acp-meta.json`，会话和设置不动；独立 `agy` 自己的登录不碰，原生 ACP 会继续沿用它，界面会提示到 `agy` 里退出。额度按账号分别读取，开启自动切换后可按额度读数选择其他有余额的账号。服务将额度不足作为普通回复文字时，不保证当轮自动重试。
 
+「设置 → 账号」支持用 [JSON 账号清单](ACCOUNT-LISTS.md) 在不同主机间整理邮箱和显示名称。导入后按原有 Google 流程登录。订阅和额度仍由服务提供方决定。
+
 ## 权限模式
 
 Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用权限模式，不模拟后端原生不支持的通用模式。只读阶段（只读成员、只读智能体及只读委派）锁定在 `default`（「逐项确认」）模式下运行，并由 Antumi 在 ACP 权限请求层自动拒绝所有文件编辑、删除和移动操作；命令执行仍按审批流逐项确认（不是操作系统沙箱）。

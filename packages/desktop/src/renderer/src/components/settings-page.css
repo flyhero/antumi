@@ -389,6 +389,24 @@
 .account-empty { padding: 14px 0; }
 .account-agent-heading h3 > span:last-child { color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .account-agent-heading .account-add { margin: 0; padding: 0; flex-wrap: wrap; }
+.account-transfer { display: grid; gap: 12px; min-width: 0; margin-top: 20px; }
+.account-list-panel { display: grid; gap: 12px; min-width: 0; padding: 16px; background: var(--surface-muted); border-radius: var(--radius); }
+.account-list-tools, .account-list-rows li, .account-list-rows label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.account-list-tools > span, .account-list-rows .settings-row-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.account-list-rows .settings-row-text { flex-basis: 168px; }
+.account-list-tools .chat-picker { max-width: 100%; min-width: 0; }
+.account-list-tools button[aria-expanded="true"] { color: var(--accent); border-color: currentColor; }
+.account-list-tools .settings-row-description { max-width: none; margin-top: 0; }
+.account-list-panel .settings-note { display: block; margin: 0; padding: 0; }
+.account-list-example { font-size: var(--chat-font-small); color: var(--text-muted); }
+.account-list-example summary { cursor: pointer; width: fit-content; }
+.account-list-example pre { margin: 8px 0 0; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.account-list-rows { list-style: none; max-height: 280px; overflow: auto; padding: 0; margin: 0; }
+.account-list-rows li { padding: 12px 4px; border-top: 1px solid var(--border); }
+.account-list-rows label { flex: 1; min-width: 0; cursor: pointer; }
+.account-list-append { display: flex; gap: 8px; align-items: center; font-size: var(--chat-font-small); cursor: pointer; }
+.account-list-panel input[type="checkbox"] { accent-color: var(--accent); }
+.account-list-rows .settings-row-text > * { display: block; }
 .account-add .input { width: 200px; max-width: 100%; min-width: 0; }
 .account-add.account-add-form { flex-direction: column; align-items: flex-end; gap: 0; max-width: 100%; }
 .account-add-fields { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: 100%; }

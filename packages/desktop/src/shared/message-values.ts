@@ -6463,6 +6463,39 @@ export interface MessageValues {
   "RouteBadge.ownAccountShort": { place: string; host: unknown }
   "RouteBadge.unavailable": { value1: unknown }
   "RouteBadge.removedProvider": NoValues
+  "AccountList.title": NoValues
+  "AccountList.import": NoValues
+  "AccountList.export": NoValues
+  "AccountList.source": NoValues
+  "AccountList.standard": NoValues
+  "AccountList.cockpit": NoValues
+  "AccountList.choose": NoValues
+  "AccountList.hint": NoValues
+  "AccountList.cockpitHint": NoValues
+  "AccountList.example": NoValues
+  "AccountList.summary": { count: unknown; duplicates: unknown; skipped: unknown }
+  "AccountList.convert": NoValues
+  "AccountList.existing": NoValues
+  "AccountList.unavailable": NoValues
+  "AccountList.inProgress": NoValues
+  "AccountList.applyLabel": NoValues
+  "AccountList.mismatch": NoValues
+  "AccountList.emailUnknown": NoValues
+  "AccountList.readError": NoValues
+  "AccountList.sizeError": NoValues
+  "AccountList.formatError": NoValues
+  "AccountList.versionError": NoValues
+  "AccountList.noEmail": NoValues
+  "AccountList.entryError": { row: unknown }
+  "AccountList.exportHint": { duplicates: unknown; skipped: unknown }
+  "AccountList.clear": NoValues
+  "AccountList.selectAll": NoValues
+  "AccountList.selected": { count: unknown; total: unknown }
+  "AccountList.save": NoValues
+  "AccountList.append": NoValues
+  "AccountList.limitError": NoValues
+  "AccountList.fileError": { number: unknown; reason: unknown }
+  "AccountList.selectFirst": NoValues
   "AgentAccounts.title": NoValues
   "AgentAccounts.onServer": NoValues
   "AgentAccounts.description": NoValues

@@ -1159,10 +1159,10 @@ export async function refreshUsage(host: HostKey): Promise<void> {
 
 // Signs in to a new account in the terminal panel, which opens on it.
 // With a key, signed in with it at once; without, in the terminal panel, which opens on it.
-export async function addAccount(host: HostKey, agent: AgentKind, label: string | null, key?: AccountKey, site?: string, browserEdition?: string): Promise<{ id: string; signingIn: boolean } | null> {
+export async function addAccount(host: HostKey, agent: AgentKind, label: string | null, key?: AccountKey, site?: string, browserEdition?: string): Promise<{ id: string; signingIn: boolean; terminalId?: string } | null> {
   const added = await perform(host, (rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}), ...(site ? { site } : {}), ...(browserEdition ? { browserEdition } : {}) }))
   if (added?.terminal) showTerminalOf(host, added.terminal)
-  return added ? { id: added.account.id, signingIn: Boolean(added.terminal) } : null
+  return added ? { id: added.account.id, signingIn: Boolean(added.terminal), terminalId: added.terminal?.id } : null
 }
 
 // The address an account's running sign-in printed for the user to open, or null before it has printed one

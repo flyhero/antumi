@@ -29,6 +29,20 @@ beforeEach(() => {
 })
 
 describe('account settings availability', () => {
+  it('offers one shared JSON transfer panel for Codex and Claude without requiring Antigravity', () => {
+    const html = render()
+    expect(html.match(/导入 JSON/g)).toHaveLength(1)
+    expect(html.match(/导出 JSON/g)).toHaveLength(1)
+    expect(html).toContain('添加 Codex 账号')
+    expect(html).not.toContain('type="file"')
+  })
+
+  it('does not offer extra accounts when only a native single-account login is available', () => {
+    testCore.setState({ environment: { ...environment, checks: [{ ...check('cursor', 'ok'), nativeAccountLogin: true }] } })
+    expect(render()).not.toContain('导入 JSON')
+    expect(render()).not.toContain('导出 JSON')
+  })
+
   it('shows account controls only for installed agents', () => {
     const html = render()
     expect(html).toContain('添加 Claude Code 账号')

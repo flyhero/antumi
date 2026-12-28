@@ -1312,7 +1312,7 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
   group: t('AgentProfiles.title'),
   title: t('AgentAccounts.title'),
   description: t('AgentAccounts.description'),
-  keywords: [t('AgentAccounts.title'), 'account', 'login', t('AgentAccounts.signIn'), t('AgentAccounts.autoSwitch'), agentLabel('raccoon'), t('SettingsPage.raccoonLoginPoints'), 'quota', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'claude', 'codex'],
+  keywords: [t('AgentAccounts.title'), 'account', 'login', t('AgentAccounts.signIn'), t('AgentAccounts.autoSwitch'), t('AccountList.title'), t('AccountList.import'), t('AccountList.export'), 'Cockpit Tools', agentLabel('antigravity'), agentLabel('raccoon'), t('SettingsPage.raccoonLoginPoints'), 'quota', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'claude', 'codex'],
   Icon: PersonIcon,
   Body: AgentAccountSettings,
   grouped: true

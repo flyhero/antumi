@@ -10,6 +10,8 @@ import { agentLabel } from '../labels'
 import { useHostPlace } from '../host-place'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
 import { AccountCheckinRow, NativeAccountCheckinRow } from './AccountCheckin'
+import { AccountTransfer, type AccountPromptProps } from './AccountTransfer'
+import { destination } from '../account-list'
 import { accountDetail } from './AccountPicker'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { FIRST_LOOK_MS, SEARCH_MS, START as POLL_START, WATCH_MS, afterLook, type PollState } from './sign-in-link-poll'
@@ -28,10 +30,11 @@ function UsageSummary({ account }: { account: AgentAccount }) {
 }
 
 // An API key and the edition it is for, with a name when adding: the key is sent once and never shown again.
-function KeyForm({ agent, withLabel, edition: initial, submit, onCancel }: {
+function KeyForm({ agent, withLabel, edition: initial, fixedEdition, submit, onCancel }: {
   agent: AgentKind
   withLabel: boolean
   edition?: string | null
+  fixedEdition?: boolean
   submit: (label: string | null, key: AccountKey) => Promise<boolean>
   onCancel: () => void
 }) {
@@ -53,7 +56,7 @@ function KeyForm({ agent, withLabel, edition: initial, submit, onCancel }: {
   return (
     <form className="chat-command-actions account-add account-key-form" onSubmit={(event) => void save(event)}>
       {withLabel && <input className="input" aria-label={t('AgentAccounts.namePlaceholder')} autoFocus value={label} maxLength={60} placeholder={t('AgentAccounts.namePlaceholder')} onChange={(event) => setLabel(event.target.value)} />}
-      <ChatPicker label={t('AgentAccounts.edition')} value={edition} placeholder="" size="large" placement="below" onChange={setEdition}
+      <ChatPicker label={t('AgentAccounts.edition')} disabled={fixedEdition} value={edition} placeholder="" size="large" placement="below" onChange={setEdition}
         options={editions.map((each) => ({ value: each.id, label: each.label }))} />
       <input className="input mono" type="password" autoComplete="new-password" spellCheck={false} aria-label={t('AgentAccounts.apiKey')} placeholder={t('AgentAccounts.apiKey')} autoFocus={!withLabel} value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
       <button type="button" className="button ghost" onClick={onCancel}>{t('ChatCommandSettings.cancel')}</button>
@@ -528,6 +531,18 @@ function TerminalAccount({ agent }: { agent: AgentKind }) {
   )
 }
 
+function AccountPrompt({ entry, flow, close, added }: AccountPromptProps) {
+  const host = useHostKey()
+  const { agent, edition } = destination(entry)
+  if (flow.kind === 'terminal') return <SignInLink key={flow.id} agent={agent} id={flow.id} />
+  if (flow.kind === 'browser') return <BrowserSignIn key={flow.id} agent={agent} id={flow.id} onClose={close} />
+  return <KeyForm agent={agent} edition={edition} fixedEdition withLabel={false} onCancel={close} submit={async (_, key) => {
+    const account = await addAccount(host, agent, null, key)
+    if (account) added(account.id)
+    return Boolean(account)
+  }} />
+}
+
 // Each agent's accounts, the one its next process starts on, and whether a usage limit moves it on.
 export function AgentAccountSettings() {
   const at = useHostPlace()
@@ -582,6 +597,7 @@ export function AgentAccountSettings() {
           control={(labelId) => <Toggle labelId={labelId} checked={accounts.autoSwitch} onChange={(next) => void setAccountAutoSwitch(host, next)} />}
         />
       </SettingsGroup>}
+      {agents.length > 0 && <AccountTransfer key={host} agents={agents} accounts={accounts.accounts} Prompt={AccountPrompt} />}
       {agents.map((agent) => {
         const own = accountsOf(accounts, agent)
         const active = activeAccount(accounts, agent)

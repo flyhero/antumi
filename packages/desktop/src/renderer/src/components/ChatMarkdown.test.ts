@@ -221,6 +221,8 @@ describe('chat link presentation', () => {
   it.each([
     ['web', true, 'C:/Users/me/Downloads/Antumi-Mi-Setup-v4.cmd', true],
     ['web', true, '/tmp/报表%201.zip', true],
+    ['web', true, 'C:/Users/me/app/main.ts:12', false],
+    ['web', true, '/code/app/main.ts#L12', false],
     ['web', true, 'https://example.com/file.zip', false],
     ['web', false, 'C:/Users/me/Downloads/app.cmd', false],
     ['win32', true, 'C:/Users/me/Downloads/app.cmd', false]

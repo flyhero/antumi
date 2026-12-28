@@ -69,7 +69,7 @@ export function useWebDownloadSupported(): boolean {
 export async function downloadWebFile(host: HostKey, scope: FileScope, path: string): Promise<void> {
   const file = await resolveChatFile(host, scope, { path, line: null })
   if (!file) return
-  if (file.kind === 'directory') return showError(t('FileEditor.thisIsADirectoryAndCannotBeOpened'))
+  if (file.kind === 'directory') return showError(t('FileMenu.cannotDownloadFolder'))
   await perform(host, async (rpc) => {
     const result = await readWholeFile(
       (offset, length) => rpc.call('files.readBytes', { ...fileScopeParams(scope), path: file.path, offset, length, download: true }),

@@ -8,5 +8,6 @@ export function downloadBlob(filename: string, blob: Blob): void {
   link.href = url
   link.download = filename
   link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  // Safari reads the blob only after the click, once the user allows the download.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

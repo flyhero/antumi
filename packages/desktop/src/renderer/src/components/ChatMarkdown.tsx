@@ -68,7 +68,8 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
     >
       {code ? <code>{children}</code> : children}
     </button>
-    {!code && scope && <WebDownloadButton inline scope={scope} path={target.path} />}
+    {/* A link to a line cites code rather than handing over a file; its context menu still downloads it. */}
+    {!code && scope && reference.line === null && <WebDownloadButton inline scope={scope} path={target.path} />}
   </>)
 }
 

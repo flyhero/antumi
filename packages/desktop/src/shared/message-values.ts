@@ -4889,6 +4889,7 @@ export interface MessageValues {
   "FileMenu.openInBrowser": NoValues
   "FileMenu.downloadFile": NoValues
   "FileMenu.downloadTooLarge": NoValues
+  "FileMenu.cannotDownloadFolder": NoValues
   "FileMenu.copyAbsolutePath": NoValues
   "FileMenu.copyProjectRelativePath": NoValues
   "FileMenu.showIn": { FILE_MANAGER: unknown }

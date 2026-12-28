@@ -5273,6 +5273,7 @@
     "openInBrowser": "在内置浏览器中打开",
     "downloadFile": "下载文件",
     "downloadTooLarge": "文件超过 100 MiB，无法在网页下载。",
+    "cannotDownloadFolder": "不能下载文件夹，只能下载文件。",
     "copyAbsolutePath": "复制绝对路径",
     "copyProjectRelativePath": "复制项目相对路径",
     "showIn": "在{FILE_MANAGER}中显示",

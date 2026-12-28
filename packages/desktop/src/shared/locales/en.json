@@ -5273,6 +5273,7 @@
     "openInBrowser": "Open in built-in browser",
     "downloadFile": "Download file",
     "downloadTooLarge": "Files over 100 MiB cannot be downloaded in the browser.",
+    "cannotDownloadFolder": "Folders cannot be downloaded, only files.",
     "copyAbsolutePath": "Copy absolute path",
     "copyProjectRelativePath": "Copy project-relative path",
     "showIn": "Show in {FILE_MANAGER}",

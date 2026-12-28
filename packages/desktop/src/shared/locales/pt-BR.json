@@ -5271,6 +5271,7 @@
   "FileMenu": {
     "downloadFile": "Baixar arquivo",
     "downloadTooLarge": "Arquivos acima de 100 MiB não podem ser baixados pelo navegador.",
+    "cannotDownloadFolder": "Não é possível baixar pastas, apenas arquivos.",
     "openInSidebar": "Abrir na barra lateral",
     "openInBrowser": "Abrir no navegador integrado",
     "copyAbsolutePath": "Copiar caminho absoluto",

@@ -1,3 +1,5 @@
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentKind, ChatDecision, Terminal } from '@antumi/protocol'
 import { AgentTerminals } from './agent-terminals'
@@ -51,5 +53,28 @@ describe('AgentTerminals', () => {
     // The late yes counts for the agent's next try at the same command.
     expect(await slow.terminals.run('c', 'pnpm dev')).toMatchObject({ outcome: 'started' })
     expect(slow.asked).toEqual(['pnpm dev'])
+  })
+
+  it('asks with the folder it will run in, a relative one being the project\'s', async () => {
+    const { terminals, started } = setup('claude', async () => 'deny')
+    await terminals.run('c', 'make clean', 'build')
+    await terminals.run('c', 'make clean', '../other')
+    await terminals.run('c', 'make clean', '~/app')
+    await terminals.run('c', 'make clean', '~app')
+    expect(started).toEqual([path.resolve('/project/build'), path.resolve('/other'), path.join(os.homedir(), 'app'), path.resolve('/project/~app')].map((folder) => `${folder} make clean`))
+  })
+
+  it('does not spend a late yes on the same command in another folder', async () => {
+    let answer: (decision: ChatDecision) => void = () => {}
+    const { terminals, asked, started } = setup('codex', () => new Promise((resolve) => { answer = resolve }))
+    await terminals.run('c', 'make clean', '/project')
+    answer('allow')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(await terminals.run('c', 'make clean', '/elsewhere')).toEqual({ outcome: 'awaiting' })
+    expect(asked).toHaveLength(2)
+    expect(started).toEqual([])
+    // Still there for where it was given.
+    expect(await terminals.run('c', 'make clean')).toMatchObject({ outcome: 'started' })
+    expect(started).toEqual(['/project make clean'])
   })
 })

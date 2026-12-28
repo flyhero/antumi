@@ -1,3 +1,5 @@
+import os from 'node:os'
+import path from 'node:path'
 import type { AgentKind, ChatDecision, Terminal, TerminalRun } from '@antumi/protocol'
 import { adapterOf } from './agents'
 
@@ -24,13 +26,15 @@ export class AgentTerminals {
 
   async run(conversationId: string, command: string, cwd?: string): Promise<TerminalRun> {
     const target = this.target(conversationId)
-    const folder = cwd?.trim() || target.cwd
-    if (adapterOf(target.agent).mcpApproval === 'antumi' && !this.allowed.has(conversationId) && !this.takeOnce(conversationId, command)) {
+    const folder = path.resolve(target.cwd, (cwd?.trim() || '.').replace(/^~(?=$|[\\/])/, () => os.homedir()))
+    // What the card shows: the command, and where it runs.
+    const key = JSON.stringify([folder, command])
+    if (adapterOf(target.agent).mcpApproval === 'antumi' && !this.allowed.has(conversationId) && !this.takeOnce(conversationId, key)) {
       // An answer that comes after the wait still counts, for the agent's next try.
       const asked = Promise.resolve().then(() => this.ask(conversationId, command, folder)).then(
         (decision) => {
           if (decision === 'allowForSession') this.allowed.add(conversationId)
-          else if (decision === 'allow') this.remember(conversationId, command)
+          else if (decision === 'allow') this.remember(conversationId, key)
           return decision
         },
         (): ChatDecision => 'deny'
@@ -38,19 +42,19 @@ export class AgentTerminals {
       const decision = await Promise.race([asked, new Promise<null>((resolve) => setTimeout(() => resolve(null), this.waitMs).unref())])
       if (decision === null) return { outcome: 'awaiting' }
       if (decision === 'deny') return { outcome: 'denied' }
-      if (decision === 'allow') this.takeOnce(conversationId, command)
+      if (decision === 'allow') this.takeOnce(conversationId, key)
     }
     return { outcome: 'started', terminal: await this.start(conversationId, folder, command) }
   }
 
-  private remember(conversationId: string, command: string): void {
-    const commands = this.allowOnce.get(conversationId) ?? new Set<string>()
-    commands.add(command)
-    this.allowOnce.set(conversationId, commands)
+  private remember(conversationId: string, key: string): void {
+    const keys = this.allowOnce.get(conversationId) ?? new Set<string>()
+    keys.add(key)
+    this.allowOnce.set(conversationId, keys)
   }
 
   // A one-time yes, spent by the run it was given for.
-  private takeOnce(conversationId: string, command: string): boolean {
-    return this.allowOnce.get(conversationId)?.delete(command) ?? false
+  private takeOnce(conversationId: string, key: string): boolean {
+    return this.allowOnce.get(conversationId)?.delete(key) ?? false
   }
 }

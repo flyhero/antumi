@@ -200,6 +200,42 @@ describe('omp ACP', () => {
     expect(items(driver, 'approval')[0]?.resolution).toBe('denied')
   })
 
+  it('leaves a waiting plan waiting through an ordinary message in another mode, and goes back to plan mode to plan on', () => {
+    for (const mode of ['ask', 'acceptEdits', 'bypass'] as const) {
+      const { driver } = opened({ allowBypass: true, preferred: { permissionMode: 'plan' } })
+      const out = (frame: unknown) => send(driver, frame)
+      const answer = (frame: unknown) => receive(driver, { jsonrpc: '2.0', id: Frame.parse(frame).id, result: { stopReason: 'end_turn' } })
+      const turn = (text: string, reply: string) => {
+        const { logged } = driver.send(text)
+        out(logged)
+        receive(driver, { jsonrpc: '2.0', method: 'session/update', params: { sessionId: SESSION, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } } })
+        expect(driver.activity()).toBe('running')
+        answer(logged)
+      }
+      turn('plan it', '1. Do it')
+      const [requestId] = driver.waitingPlans()
+      const [change] = driver.setOption('permissionMode', mode)
+      out(change)
+      answer(change)
+      turn('say more about the first point', 'more on it')
+      expect(items(driver, 'approval')).toMatchObject([{ resolution: null }])
+      expect(driver.waitingPlans()).toEqual([requestId])
+      expect(driver.activity()).toBe('awaiting')
+      // Its card still carries it out, in the mode picked there.
+      expect(prompt(driver.respond(requestId!, { decision: 'allow', mode })[0])).toBe(`/antumi-mode ${mode}`)
+      // Sent back, it is planned on in plan mode, once omp has switched to it.
+      const [back] = driver.respond(requestId!, { decision: 'deny', message: 'smaller' })
+      expect(prompt(back)).toBe('/antumi-mode plan')
+      out(back)
+      expect(driver.queuedToSend()).toBeNull()
+      answer(back)
+      expect(items(driver, 'approval')).toMatchObject([{ resolution: 'denied' }])
+      const next = driver.queuedToSend()
+      expect(next?.text).toBe('Keep planning: smaller')
+      expect(prompt(driver.send(next!.text).wire)).toBe(`${PLAN_NOTE}\n\nKeep planning: smaller`)
+    }
+  })
+
   it('keeps a plan-only stage’s plan, never running it', () => {
     const { driver } = opened({ planOnly: true })
     const sent = driver.send('plan it')

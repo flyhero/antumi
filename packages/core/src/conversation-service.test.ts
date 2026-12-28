@@ -183,6 +183,21 @@ describe('ConversationService', () => {
     service = serve()
   })
 
+  it.each([1, 3, 25])('reads delegation status once per chat page across %i stages', (count) => {
+    const chat = store.create('antigravity', root, [root])
+    for (let i = 0; i < count; i++) store.endStage(store.startStage(chat.id, chat.agent, null, 0).id, 0)
+    const reader = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects,
+      attachmentsAt(root), () => ({ command: 'node', args: ['mcp.mjs'] }))
+    services.push(reader)
+    const summary = vi.fn(() => undefined)
+    reader.setDelegationStatus(summary)
+    for (const limit of [100, 300]) {
+      summary.mockClear()
+      reader.chatPage(chat.id, undefined, limit)
+      expect(summary).toHaveBeenCalledTimes(1)
+    }
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()

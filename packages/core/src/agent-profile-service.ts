@@ -292,7 +292,7 @@ export class AgentProfileService {
   busy(id: string): boolean { return this.store.calls(id).some(agentCallOpen) }
   summary(id: string): Conversation['delegation'] {
     if (this.closed) return undefined
-    const calls = this.store.calls(id).filter(agentCallOpen)
+    const calls = this.store.openCalls(id)
     // A member in a worktree of its own edits nothing of the caller's.
     return calls.length ? { open: calls.length, awaiting: calls.filter((call) => call.state === 'awaiting').length, asksCaller: calls.filter((call) => call.state === 'awaiting' && openQuestion(call)).length,
       writing: calls.some((call) => !call.readOnly && call.state !== 'queued' && call.workspace !== 'worktree') } : undefined

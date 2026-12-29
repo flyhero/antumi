@@ -6,6 +6,17 @@ export function attentionSummaryMode(rpc: Pick<RpcConnection, 'features'>): Atte
   return rpc.features.includes('task-conversation-summaries') ? 'complete' : 'limited'
 }
 
+export function attentionSummaryParams(rpc: Pick<RpcConnection, 'features'>): {
+  includeTasks?: true
+  includeWaitingMembers?: true
+} {
+  if (attentionSummaryMode(rpc) === 'limited') return {}
+  return {
+    includeTasks: true,
+    ...(rpc.features.includes('waiting-members') ? { includeWaitingMembers: true as const } : {})
+  }
+}
+
 // Notifications newer than the list response win, including deletions during a load.
 export function replaySummaryChanges<T extends { id: string }>(items: readonly T[], changes: ReadonlyMap<string, T | null>): Record<string, T> {
   const result = Object.fromEntries(items.map((item) => [item.id, item]))
@@ -21,7 +32,7 @@ export async function fetchAttentionSummaries(rpc: RpcConnection): Promise<Recor
   const offChanged = rpc.on('conversations.changed', ({ conversation }) => changes.set(conversation.id, conversation))
   const offDeleted = rpc.on('conversations.deleted', ({ id }) => changes.set(id, null))
   try {
-    const items = await rpc.call('conversations.list', attentionSummaryMode(rpc) === 'complete' ? { includeTasks: true, ...(rpc.features.includes('agent-profiles') ? { includeDelegates: true } : {}), ...(rpc.features.includes('squads') ? { includeSquads: true } : {}) } : {})
+    const items = await rpc.call('conversations.list', attentionSummaryParams(rpc))
     return replaySummaryChanges(items, changes)
   } finally {
     offChanged()

@@ -25,7 +25,7 @@ describe('attention summaries', () => {
 
   it('loads task summaries on first connection and again after reconnecting', async () => {
     for (const turn of ['awaiting', 'idle'] as const) {
-      const { rpc, sent, answer } = connection(['task-conversation-summaries', 'waiting-members'])
+      const { rpc, sent, answer } = connection(['task-conversation-summaries', 'conversation-members'])
       const loading = fetchAttentionSummaries(rpc)
       expect(sent[0]).toMatchObject({ method: 'conversations.list', params: { includeTasks: true, includeWaitingMembers: true } })
       answer([{ ...chat, chat: { turn } }])
@@ -43,11 +43,13 @@ describe('attention summaries', () => {
   })
 
   it.each([
-    [['task-conversation-summaries', 'waiting-members'], { includeTasks: true, includeWaitingMembers: true }],
+    [['task-conversation-summaries', 'agent-profiles', 'squads', 'conversation-members'], { includeTasks: true, includeWaitingMembers: true }],
+    [['task-conversation-summaries', 'agent-profiles', 'squads', 'waiting-members'], { includeTasks: true, includeDelegates: true, includeSquads: true }],
+    [['task-conversation-summaries', 'agent-profiles'], { includeTasks: true, includeDelegates: true }],
     [['task-conversation-summaries'], { includeTasks: true }],
     [[], {}]
-  ] as const)('keeps the initial snapshot bounded for features %j', (features, expected) => {
-    expect(attentionSummaryParams({ features })).toEqual(expected)
+  ] as const)('leaves members out of the first list only where core lists them apart: %j', (features, expected) => {
+    expect(attentionSummaryParams({ features: [...features] })).toEqual(expected)
   })
 
   it('keeps changes and deletions arriving while a snapshot is loading', async () => {

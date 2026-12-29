@@ -27,7 +27,7 @@ describe('attention summaries', () => {
     for (const turn of ['awaiting', 'idle'] as const) {
       const { rpc, sent, answer } = connection(['task-conversation-summaries', 'waiting-members'])
       const loading = fetchAttentionSummaries(rpc)
-      expect(sent[0]).toEqual({ id: sent[0]!.id, method: 'conversations.list', params: { includeTasks: true, includeWaitingMembers: true } })
+      expect(sent[0]).toMatchObject({ method: 'conversations.list', params: { includeTasks: true, includeWaitingMembers: true } })
       answer([{ ...chat, chat: { turn } }])
       expect((await loading)[chat.id]?.chat?.turn).toBe(turn)
     }

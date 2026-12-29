@@ -47,22 +47,20 @@ export async function importSessions(host: HostKey, sessions: readonly ExternalS
 // Each source's history becomes a conversation in the folder it ran in.
 export function SessionImportSettings() {
   const host = useHostKey()
-  const connected = useCore((s) => s.connection === 'connected')
-  const paged = useCore((s) => s.rpc?.features.includes('session-import-pages') ?? false)
-  if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
-  return <SessionImportList key={`${host}:${paged}`} paged={paged} />
+  return <SessionImportList key={host} host={host} />
 }
 
-function SessionImportList({ paged }: { paged: boolean }) {
-  const host = useHostKey()
+function SessionImportList({ host }: { host: HostKey }) {
   const perform = usePerform()
+  const connected = useCore((s) => s.connection === 'connected')
+  const paged = useCore((s) => s.rpc?.features.includes('session-import-pages') ?? false)
   const request = useRef(0)
   const [range, setRange] = useState<SessionImportRange>('30d')
   const [cursor, setCursor] = useState<SessionImportCursor>()
-  const [error, setError] = useState('')
   const [sessions, setSessions] = useState<ExternalSession[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [warnings, setWarnings] = useState<Array<{ agent: AgentKind; message: string }>>([])
+  // Kept across ranges, rescans and reconnects: a tick counts whenever its session is listed.
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [agent, setAgent] = useState<'all' | AgentKind>('all')
   const [query, setQuery] = useState('')
@@ -78,15 +76,12 @@ function SessionImportList({ paged }: { paged: boolean }) {
       setRange(next)
       setSessions(null)
       setCursor(undefined)
-      setChosen(new Set())
       setAgent('all')
       setWarnings([])
       setImported(null)
     }
     setLoading(true)
-    setError('')
-    const found = await perform((rpc) => rpc.call('sessionImports.list', paged ? { range: next, cursor: after } : {}),
-      (message) => { if (id === request.current) setError(message) })
+    const found = await perform((rpc) => rpc.call('sessionImports.list', paged ? { range: next, cursor: after } : {}))
     if (id !== request.current) return
     setLoading(false)
     if (!found) return
@@ -97,16 +92,15 @@ function SessionImportList({ paged }: { paged: boolean }) {
       setSessions([...(sessions ?? []), ...found.sessions.filter((session) => !seen.has(keyOf(session)))])
     } else {
       setSessions(found.sessions)
-      setChosen((current) => new Set(found.sessions.filter(selectable).map(keyOf).filter((key) => current.has(key))))
       setAgent((current) => found.sessions.some((s) => s.agent === current) ? current : 'all')
       // Only the recent first page belongs in the guide and overview.
       if (next === '30d') useExternalSessions.of(host).setState({ sessions: found.sessions, sources: undefined })
     }
   }
   useEffect(() => {
-    void load()
+    if (connected) void load()
     return () => { request.current++ }
-  }, [])
+  }, [connected, paged])
 
   const agents = useMemo(() => [...new Set((sessions ?? []).map((session) => session.agent))], [sessions])
   const needle = query.trim().toLowerCase()
@@ -136,10 +130,8 @@ function SessionImportList({ paged }: { paged: boolean }) {
 
   const submit = async () => {
     if (!picked.length || busy || loading) return
-    const id = request.current
     setBusy(true)
     const { completed, conversations } = await importSessions(host, picked)
-    if (id !== request.current) return
     if (completed.size > 0) {
       setImported(conversations)
       setChosen((current) => new Set([...current].filter((key) => !completed.has(key))))
@@ -160,10 +152,10 @@ function SessionImportList({ paged }: { paged: boolean }) {
     setBusy(false)
   }
 
+  if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
   return (
     <>
       <p className="settings-note">{!paged && t('SessionImportSettings.recent')}{t('SessionImportSettings.note')}</p>
-      {error && <p className="settings-note" role="alert">{error}</p>}
       {warnings.map((warning, index) => <p key={`${warning.agent}:${index}`} className="settings-note" role="status">{labelValue(agentLabel(warning.agent), warning.message)}</p>)}
       <div className="session-import-toolbar">
         {paged && <ChatPicker label={t('SessionImportSettings.range')} value={range} disabled={busy}

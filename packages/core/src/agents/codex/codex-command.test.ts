@@ -3,13 +3,22 @@ import type { AgentLaunch } from '../agent-adapter'
 import { codex } from './codex-adapter'
 import { codexCommand, withUntrustedProject } from './codex-command'
 
-const host = vi.hoisted(() => ({ threadEnv: undefined as Record<string, string> | undefined }))
-vi.mock('./codex-threads', () => ({ codexThreadEnv: () => host.threadEnv }))
+const host = vi.hoisted(() => ({
+  threadEnv: undefined as Record<string, string> | undefined,
+  terminal: { env: {} as Record<string, string>, unsetEnv: [] as string[] }
+}))
+vi.mock('./codex-threads', () => ({
+  codexThreadEnv: () => host.threadEnv,
+  codexTerminalEnv: () => host.terminal
+}))
 
 const THREAD_ENV = { TOKIO_WORKER_THREADS: '2', RAYON_NUM_THREADS: '2' }
 const launch: AgentLaunch = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
 
-afterEach(() => { host.threadEnv = undefined })
+afterEach(() => {
+  host.threadEnv = undefined
+  host.terminal = { env: {}, unsetEnv: [] }
+})
 
 describe('Codex thread limits', () => {
   it('caps app-server workers on a constrained host and keeps account env beside them', () => {
@@ -24,6 +33,13 @@ describe('Codex thread limits', () => {
   it('leaves the Codex environment as before on other hosts', () => {
     expect(codexCommand(launch).env).toBeUndefined()
     expect(codexCommand({ ...launch, account: { id: 'work', env: { CODEX_HOME: '/accounts/work' } } }).env).toEqual({ CODEX_HOME: '/accounts/work' })
+  })
+
+  it('passes the terminal identity and the variables to clear to the app-server', () => {
+    host.terminal = { env: { WT_SESSION: 'session' }, unsetEnv: ['TERM_PROGRAM'] }
+    const command = codexCommand(launch)
+    expect(command.env).toEqual({ WT_SESSION: 'session' })
+    expect(command.unsetEnv).toEqual(['TERM_PROGRAM'])
   })
 
   it('caps quick and warmup runs only on a constrained host', async () => {

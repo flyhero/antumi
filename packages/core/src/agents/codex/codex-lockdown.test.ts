@@ -7,7 +7,11 @@ import { CodexAppServer } from './codex-app-server'
 import { codexCommand } from './codex-command'
 import { prepareCodexLockdown } from './codex-lockdown'
 
-vi.mock('./codex-threads', () => ({ codexThreadEnv: () => ({ TOKIO_WORKER_THREADS: '2', RAYON_NUM_THREADS: '2' }) }))
+const host = vi.hoisted(() => ({ terminal: { env: {} as Record<string, string>, unsetEnv: [] as string[] } }))
+vi.mock('./codex-threads', () => ({
+  codexThreadEnv: () => ({ TOKIO_WORKER_THREADS: '2', RAYON_NUM_THREADS: '2' }),
+  codexTerminalEnv: () => host.terminal
+}))
 
 const launch: AgentLaunch = {
   providerSessionId: null, resume: false, handoffPath: null, extraProjects: [],
@@ -23,7 +27,10 @@ describe('Codex channel launch', () => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-codex-lockdown-'))
     stage = { sessionsRoot: root, conversationId: 'conversation', stageId: 'stage', planOnly: false }
   })
-  afterEach(() => rmSync(root, { recursive: true, force: true }))
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true })
+      host.terminal = { env: {}, unsetEnv: [] }
+    })
 
   it('starts only the channel MCP tools, without native tools or account configuration', () => {
     const command = codexCommand({ ...launch, account: { id: 'work', env: { CODEX_HOME: '/hostile/account', SECRET: 'hostile-secret' } } })
@@ -36,8 +43,15 @@ describe('Codex channel launch', () => {
       'mcp_servers.antumi={command="node",args=["mcp.mjs","--tool-set","channel"],enabled_tools=["project_read"],default_tools_approval_mode="approve",env={"ELECTRON_RUN_AS_NODE"="1"}}'
     ]))
     expect(command.args).toContain('features.code_mode=false')
-    expect(command.args).not.toContain('features.code_mode_host=false')
-  })
+      expect(command.args).not.toContain('features.code_mode_host=false')
+    })
+
+    it('passes the terminal identity and the variables to clear to the app-server', () => {
+      host.terminal = { env: { WT_SESSION: 'session' }, unsetEnv: ['TERM_PROGRAM'] }
+      const command = codexCommand(launch)
+      expect(command.env).toEqual({ TOKIO_WORKER_THREADS: '2', RAYON_NUM_THREADS: '2', WT_SESSION: 'session' })
+      expect(command.unsetEnv).toEqual(['TERM_PROGRAM'])
+    })
 
   it('shares only credentials with the selected account and only its own history between stages', async () => {
     const account = path.join(root, 'account')

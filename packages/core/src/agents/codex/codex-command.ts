@@ -3,7 +3,7 @@ import type { AgentCommand, AgentMcpServer } from '../../agent-command'
 import { startNote } from '../../agent-prompt'
 import type { AgentLaunch } from '../agent-adapter'
 import { codexProviderLaunch } from './codex-provider'
-import { codexThreadEnv } from './codex-threads'
+import { codexTerminalEnv, codexThreadEnv } from './codex-threads'
 import { LEFT_COMMANDS_NOTE } from './codex-left-commands'
 import { lockedCodexCommand } from './codex-lockdown'
 import { NO_CODEX_SUBAGENT_FEATURES } from './codex-subagents'
@@ -53,8 +53,9 @@ export function codexCommand(launch: AgentLaunch): AgentCommand {
   // takes these as the user's own sign-in does.
   const context = provider ? undefined : launch.codexContext
   // A provider is reached with a key, not an account: it takes the place of one.
-  const env = { ...codexThreadEnv(), ...(onProvider ? onProvider.env : (account?.env ?? {})) }
-  return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), args: [
+  const terminal = codexTerminalEnv()
+  const env = { ...codexThreadEnv(), ...terminal.env, ...(onProvider ? onProvider.env : (account?.env ?? {})) }
+  return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), ...(terminal.unsetEnv.length ? { unsetEnv: terminal.unsetEnv } : {}), args: [
     'app-server',
     ...(mcp ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.args=${JSON.stringify(mcp.args)}`, ...(mcp.env ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.env=${tomlTable(mcp.env)}`] : []), ...HIDDEN_CODEX_BROWSERS] : []),
     ...userMcp.flatMap((server) => ['-c', `mcp_servers.${server.name}=${codexServer(server)}`]),

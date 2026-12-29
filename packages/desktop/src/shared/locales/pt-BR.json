@@ -4678,6 +4678,7 @@
     "noGroupChatsYet": "Ainda não há bate-papos em grupo. Clique em + no canto superior direito e mude para bate-papo em grupo.",
     "groupBy": "Agrupar por",
     "sortBy": "Ordenar por",
+    "activityFirst": "Ativas primeiro",
     "showArchived": "Mostrar arquivado ({archived})",
     "conversationTitle": "Título da conversa",
     "inPane": "No painel {value1}",

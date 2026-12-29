@@ -4678,6 +4678,7 @@
     "noGroupChatsYet": "还没有群聊。点右上角的 ＋，在新建页切到「群聊讨论」。",
     "groupBy": "分组方式",
     "sortBy": "排序方式",
+    "activityFirst": "活跃优先",
     "showArchived": "显示已归档（{archived}）",
     "conversationTitle": "会话标题",
     "inPane": "在第 {value1} 列",

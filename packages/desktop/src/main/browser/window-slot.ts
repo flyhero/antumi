@@ -102,7 +102,13 @@ export class WindowSlot {
     }
     this.shown = { tabId, view, viewport }
     this.occluded = this.occludedBy.get(owner) === true
-    if (!this.occluded) this.place()
+    if (!this.occluded) {
+      this.place()
+      // Adding a native WebContentsView can make Chromium take the window's keyboard focus on
+      // Windows. Showing a tab for an agent must not pull focus away from the chat composer; the
+      // page gets focus later only from an explicit click (or a browser shortcut).
+      this.live(owner)?.webContents.focus()
+    }
   }
 
   setBounds(owner: SlotWindow, bounds: Rectangle): void {

@@ -186,6 +186,16 @@ describe('window slot', () => {
     expect([main.views, browser.views, first.visible]).toEqual([[second, first], [], false])
   })
 
+  it('returns keyboard focus to the app renderer when a native tab is shown', () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    const view = page()
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 8, y: 9, width: 100, height: 80 })
+    slot.show(main, 'tab', view, null)
+    expect(main.focused()).toBe(1)
+  })
+
   it('keeps a rectangle that arrived before the page was claimed', () => {
     const slot = new WindowSlot()
     const browser = fakeWindow()
@@ -206,7 +216,7 @@ describe('window slot', () => {
     expect(browser.sent).toEqual([['antumi:browser-focused', { tabId: 'tab', focused: true }]])
     expect(main.sent).toEqual([['antumi:browser-shortcut', { kind: 'toggle-files' }]])
     slot.focusApp()
-    expect(browser.focused()).toBe(1)
+    expect(browser.focused()).toBe(2)
   })
 
   it('ignores focus and renderer sends once a closing window or its webContents is destroyed', () => {

@@ -139,7 +139,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 
 `pullRequests:read` 从插件接口 0.24.0 起才有，`composer:draft` 从 0.23.4-beta.4 起才有，再前面的三个比 0.23.4-beta.2 新。更早的 Antumi 不认识它们，会拒绝整个 manifest，所以用到的插件要把 `engines.antumi` 写成认识它们的版本。
 
-不要求范围的：键值存储 `storage.*`，视图和徽标的 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（给任务或会话放徽标要能读它，见[徽标](#徽标)），以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。发送前补充上下文（[`promptContext`](#发送前补充上下文)）和[记忆库](#记忆库)（`memory`）要同时有 `conversations:content` 和 `conversations:send` 两个范围，[`beforeTool`](#在智能体动手前拦下) 要同时有 `conversations:content` 和 `tools:refuse`。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
+不要求范围的：键值存储 `storage.*`，视图和徽标的 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`、`ui.setPageBadge`（给任务或会话放徽标要能读它，见[徽标](#徽标)），以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。发送前补充上下文（[`promptContext`](#发送前补充上下文)）和[记忆库](#记忆库)（`memory`）要同时有 `conversations:content` 和 `conversations:send` 两个范围，[`beforeTool`](#在智能体动手前拦下) 要同时有 `conversations:content` 和 `tools:refuse`。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
 
 只声明读的范围，写操作照样会被拒绝；一项范围只放行表里写的方法，不连带别的。`conversations:content` 单列，是因为会话里的话最敏感：读到会话列表和状态不等于能读内容。
 
@@ -436,6 +436,38 @@ connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'
 - 没有 `localStorage`、cookie 和 IndexedDB，要留的数据用 `setState`。
 - 页面不能跳转，链接用 `open()`。
 - 焦点在页面里时，带 ⌘/Ctrl/Alt 的组合键和 F1–F12 由 SDK 转给应用，应用快捷键照常可用。
+
+### 侧栏位置和角标
+
+插件接口 0.26.0 起，`contributes.pages` 中的侧栏页面可以声明紧跟收件箱显示。下图从左到右分别展示「动态」页的数量、错误提示和折叠侧栏中的大数显示。
+
+![收件箱下方的插件页分别显示 8、错误提示与 999+](assets/plugins/sidebar-badges.png)
+
+```json
+{ "id": "news", "label": "动态", "entry": "news/index.html", "sidebarPosition": "after-inbox" }
+```
+
+- 声明 `sidebarPosition` 时，`engines.antumi` 的每段范围都要从 `>=0.26.0` 或更高写起。设置页不能声明这个字段。
+- 同一位置按插件在宿主中的顺序、同一插件按页面声明顺序排列。没有收件箱时，所有页面都在定时之后。旧客户端忽略新字段，仍在原处显示入口。
+- 角标与位置互相独立。需要兼容旧 core 的插件可以省略位置字段，在后台按宿主能力决定是否推送角标。
+
+```ts
+if (host.has('ui.setPageBadge')) {
+  await host.call('ui.setPageBadge', { page: 'news', value: 8 })
+}
+```
+
+`page` 只能是本插件已声明的侧栏页面 ID。其他页面、设置页和视图返回 `not-found`。不接受指定插件或宿主。方法返回 `{}`，需要声明访问清单，无需额外范围。
+
+| `value` | 显示 |
+|---|---|
+| 正安全整数 | 超过 999 时显示 `999+`，悬停提示和无障碍名称保留完整数量 |
+| `'error'` | 用 `!` 替换数字 |
+| `0` 或 `null` | 清除角标 |
+
+定时任务、事件等后台调用都能更新角标，无需打开页面。core 保存结果，沿用 `plugins.badges` 和 `plugins.badgesChanged` 的可选 `pages` 数组推送，任务和会话的徽标及其容量不受影响。连接多个宿主时，入口只显示点开后所用宿主的角标，不计入收件箱。
+
+插件停用、卸载、版本切换或移除页面时，core 清除相应角标。插件自行管理账号或数据范围时，应在切换时传 `null`，并丢弃旧范围迟到的结果。设置角标与 `ui.setBadge` 共用限额，清除免费。
 
 ### 设置页（SDK 0.13.0）
 
@@ -804,6 +836,7 @@ if (host.has('conversations.archive')) await host.call('conversations.archive', 
 | `model.ask` | 用小模型问一句话 | `model:quick` | 提示最多 16,000 字符，回答最多 8000；用的是用户为小任务选的模型和额度。`agent` 指定问哪个智能体，不写时问最近启动过的。SDK 0.22.0 起可带 `modelProvider`（要和 `agent` 一起写，值来自[草稿](#改写还没发出的消息)的 `agents`），改用那个模型服务商的小模型；`maxTokens`（1 到 8192，默认 2048）是走模型服务商时回答的上限，超出的部分会被服务商截掉，长回答要写大一些 |
 | `notify` | 发一条系统通知 | `notify` | 标题最多 80 字符，正文最多 300；可带一个任务或会话，点击通知就跳过去；以这个插件的名字显示 |
 | `ui.refresh` | 说一个视图变了，让正在显示它的客户端重新取 | 无 | 见[什么时候取视图](#什么时候取视图)；每小时 30 次 |
+| `ui.setPageBadge` | 设置或清除自己侧栏页面的数字或错误提示 | 无 | 见[侧栏位置和角标](#侧栏位置和角标) |
 | `ui.setBadge`、`ui.clearBadge` | 在任务或会话上放一个徽标，或去掉它 | 无（对象要能读：`tasks:read` 或 `conversations:read`） | 见[徽标](#徽标) |
 | `chat.card` | 向会话里放一张给用户看的卡片 | `conversations:send` | 不发给智能体；按发一条消息计限额；见[聊天卡片](#聊天卡片) |
 
@@ -846,7 +879,7 @@ if (host.has('conversations.archive')) await host.call('conversations.archive', 
 | 被问是否补充上下文（`promptContext`） | 120 |
 | 记忆库被问（`memory.recall`）、收到消息（`memory.remember`） | 各 600 |
 | 智能体动手前被问（`beforeTool`） | 1800 |
-| 设徽标（`ui.setBadge`） | 600 |
+| 设徽标（`ui.setBadge`、`ui.setPageBadge` 合计） | 600 |
 | 写自己的存储（`storage.set`、`storage.delete`） | 1200 |
 
 其他的读（包括读存储），以及 `tasks.start`、`tasks.complete` 和 `ui.clearBadge`，不限次数。计数在 Antumi 重启时清零。

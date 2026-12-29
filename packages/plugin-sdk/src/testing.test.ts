@@ -189,6 +189,18 @@ describe('testPlugin host', () => {
     expect(plugin.calls).toEqual([{ method: 'tasks.get', params: { id: 't1' } }, { method: 'tasks.get', params: { id: 't2' } }])
   })
 
+  it('offers page badges only when the host announces them', async () => {
+    const set = vi.fn(() => ({}))
+    for (const hostMethods of ['none', 'unsaid', ['ui.setBadge'], ['ui.setPageBadge']] as const) {
+      const plugin = command(async (_args, { host }) => {
+        if (host.has('ui.setPageBadge')) await host.call('ui.setPageBadge', { page: 'news', value: 7 })
+        return {}
+      }, { answers: { 'ui.setPageBadge': set }, hostMethods })
+      await plugin.command('run')
+    }
+    expect(set.mock.calls).toEqual([[{ page: 'news', value: 7 }]])
+  })
+
   it('stands for an Antumi with other host methods, and host.has says which', async () => {
     const run = (hostMethods?: TestPluginOptions['hostMethods']) => {
       const plugin = command(async (_args, { host }) => ({ notice: [

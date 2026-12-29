@@ -31,7 +31,7 @@ export function countChange(previous: number, next: number, last: CountChange | 
 // A sidebar entry's count. A rise sends a ring out once and rolls the new number in; a fall only
 // rolls it, as less to do needs no one's attention. Kept mounted at zero, so the first one arriving
 // is a rise too.
-export function CountBadge({ count, className, ...props }: { count: number } & Omit<ComponentProps<'span'>, 'children'>) {
+export function CountBadge({ count, displayMax, className, ...props }: { count: number; displayMax?: number } & Omit<ComponentProps<'span'>, 'children'>) {
   const own = useHostKeyIfAny()
   const every = useHostKeys()
   const settling = (own ? [own] : every).map(settlingOf)
@@ -45,7 +45,7 @@ export function CountBadge({ count, className, ...props }: { count: number } & O
   // A new key restarts the animation on every change, even one following straight on another.
   return (
     <span key={change?.n} className={`inbox-entry-count${className ? ` ${className}` : ''}`} data-change={change ? (change.up ? 'up' : 'down') : undefined} {...props}>
-      <span className="inbox-entry-count-digits">{count}</span>
+      <span className="inbox-entry-count-digits">{displayMax !== undefined && count > displayMax ? `${displayMax}+` : count}</span>
     </span>
   )
 }

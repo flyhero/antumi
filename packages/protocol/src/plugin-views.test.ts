@@ -1,9 +1,11 @@
+import { z } from 'zod'
+import { rpcSchemas } from './rpc'
 import { describe, expect, it } from 'vitest'
 import { PluginInfo, PluginManifest, pluginSchemas } from './plugin'
 import { PluginCommandArgs, PluginCommandResult } from './plugin-commands'
 import { pluginHostSchemas } from './plugin-host'
 import { ChatItem, ChatItemList } from './chat'
-import { PluginCardView, PluginView, pluginViewProblem, PluginViewShown, type PluginViewNode } from './plugin-views'
+import { PluginBadge, PluginBadgesChange, PluginCardView, PluginView, pluginViewProblem, PluginViewShown, type PluginViewNode } from './plugin-views'
 
 const stat = (value = '1'): PluginViewNode => ({ type: 'stat', label: 'Runs', value })
 const nest = (depth: number): PluginViewNode => depth <= 1 ? stat() : { type: 'section', children: [nest(depth - 1)] }
@@ -146,9 +148,23 @@ describe('what a view adds elsewhere', () => {
     expect(PluginCommandResult.parse({})).toEqual({})
   })
 
+  it('keeps page readings outside the targets understood by older clients', () => {
+    const task = { plugin: 'a.one', target: { kind: 'task', id: 't1' }, text: 'OK', tone: 'neutral', at: 1 }
+    const pages = [{ plugin: 'a.one', version: '1.0.0', page: 'news', value: 'error' }]
+    const oldList = z.object({ badges: z.array(PluginBadge) })
+    const oldChange = PluginBadgesChange.omit({ pages: true })
+    const list = rpcSchemas['plugins.badges'].result
+    expect(oldList.parse(list.parse({ badges: [task], pages }))).toEqual({ badges: [task] })
+    expect(oldChange.parse(PluginBadgesChange.parse({ set: [], cleared: [], pages }))).toEqual({ set: [], cleared: [] })
+    expect(list.parse({ badges: [task] })).toEqual({ badges: [task] })
+    expect(PluginBadgesChange.parse({ set: [task], cleared: [] })).toEqual({ set: [task], cleared: [] })
+    expect(pluginHostSchemas['ui.setBadge'].params.safeParse({ ...task, target: { kind: 'page', id: 'news' } }).success).toBe(false)
+  })
+
   it('declares the host methods with their scopes', () => {
     expect(pluginHostSchemas['ui.refresh'].scope).toBeNull()
     expect(pluginHostSchemas['ui.setBadge'].scope).toBeNull()
+    expect(pluginHostSchemas['ui.setPageBadge'].scope).toBeNull()
     expect(pluginHostSchemas['chat.card'].scope).toBe('conversations:send')
     expect(pluginHostSchemas['ui.setBadge'].params.safeParse({ target: { kind: 'task', id: 't' }, text: 'x'.repeat(25), tone: 'success' }).success).toBe(false)
     expect(pluginHostSchemas['chat.card'].params.safeParse({ conversationId: 'c', view: { children: [] }, fallback: 'x'.repeat(501) }).success).toBe(false)

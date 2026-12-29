@@ -34,7 +34,7 @@ import { PluginStyleFiles } from './plugin-styles'
 import { PluginToolArgs, PluginToolSpec } from './plugin-tools'
 import { PluginsState } from './plugins-state'
 import { PluginRunLog } from './plugin-runs'
-import { PluginBadge, PluginBadgesChange, PluginViewChanged, PluginViewId, PluginViewShown, PluginViewTarget } from './plugin-views'
+import { PluginBadge, PluginBadgesChange, PluginPageBadge, PluginViewChanged, PluginViewId, PluginViewShown, PluginViewTarget } from './plugin-views'
 import { InterfaceLanguage, UiLocale } from './localization'
 import { PluginAuthor, PluginMarket } from './plugin-market'
 import { PetId, PetLibraryState, PetResourceData, PetConflictStrategy, PetImportResult, PetLocalScanCandidate, PetCommunityEntry, PetCommunitySearchParams, PetCommunitySearchResult, PetCommunityPreviewResult } from './pet'
@@ -227,7 +227,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // plugin-events: core delivers events and schedules to plugins that declare them (plugins.resumeEvents, PluginInfo.eventsPaused).
 // plugin-commands: a plugin's declared command runs when the user asks (plugins.command); a plugin slash command may run one (SavedChatCommand.run).
 // plugin-views: a plugin declares panels and overview cards (PluginInfo.views), drawn from plugins.view or framed as a page; an action runs plugins.command with args.view and may ask for refresh; plugins.viewChanged when the plugin says so.
-// plugin-badges: plugins put badges on tasks and conversations (plugins.badges, plugins.badgesChanged).
+// plugin-badges: plugins put badges on tasks, conversations and their sidebar pages (plugins.badges, plugins.badgesChanged).
 // plugin-file-viewers: a plugin declares frames for files Antumi cannot show itself (PluginInfo.fileViewers, plugins.pageFiles with viewer set; needs no backend).
 // plugin-page-events: a visible page or frame view hears events through plugins.subscribe and plugins.pageEvents (a client reading PLUGIN_PAGE_EVENTS_READ).
 // plugin-chat-cards: plugins put cards in conversations, a chat item of kind pluginCard for a client reading PLUGIN_CHAT_CARDS_READ and an info notice of its fallback for any other.
@@ -552,7 +552,7 @@ export const rpcMethods = {
   // go through plugins.pageFiles and plugins.pageCall.
   'plugins.view': { params: z.object({ id: PluginId, view: PluginViewId, target: PluginViewTarget.optional(), locale: UiLocale.optional(), language: InterfaceLanguage.optional() }), result: z.object({ view: PluginViewShown }) },
   // Every plugin's badges (feature plugin-badges); plugins.badgesChanged then tells what changes.
-  'plugins.badges': { params: z.object({}), result: z.object({ badges: z.array(PluginBadge) }) },
+  'plugins.badges': { params: z.object({}), result: z.object({ badges: z.array(PluginBadge), pages: z.array(PluginPageBadge).optional() }) },
   // Every plugin's quotas as last read (feature plugin-quotas); plugins.quotasChanged then carries them all again.
   'plugins.quotas': { params: z.object({}), result: PluginQuotas },
   // The check-ins of the plugins that are on, as core knows them without calling any (feature

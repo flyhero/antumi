@@ -33,7 +33,7 @@ export const PLUGIN_RATE_LIMITS = {
   routine: 10,
   // Views a plugin says changed (ui.refresh): each one sends every client showing it back for it.
   refresh: 30,
-  // Badges set (ui.setBadge): each one tells every desktop and rewrites the badges file.
+  // Badges set (ui.setBadge, ui.setPageBadge): each one tells every desktop and rewrites the badges file.
   badge: 600,
   // Its own data written (storage.set, storage.delete): each one rewrites the plugin's data file.
   storage: 1200

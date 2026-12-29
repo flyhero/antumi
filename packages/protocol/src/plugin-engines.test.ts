@@ -22,6 +22,15 @@ describe('what a plugin declares only from a certain Antumi on', () => {
     for (const range of ['*', '>=0.23.4-beta.3', '^0.23.4', '>=0.24.0 || >=0.23.4-beta.3', '<1.0.0']) expect([range, problems(range, contributes)]).toEqual([range, [expect.stringMatching(new RegExp(`^engines\\.antumi: .*${name}.*>=0\\.23\\.4-beta\\.4`))]])
   })
 
+  it('requires the page position to survive installation and keeps settings out of the sidebar', () => {
+    const page = { id: 'news', label: 'News', entry: 'index.html', sidebarPosition: 'after-inbox' }
+    expect(problems('>=0.25.0', { pages: [page] })).toEqual([expect.stringContaining('sidebarPosition')])
+    expect(problems('>=0.26.0 <1.0.0', { pages: [page] })).toEqual([])
+    expect(problems('>=0.26.0', { pages: [{ ...page, placement: 'settings' }] })).toEqual([expect.stringContaining('settings page')])
+    expect(problems('>=0.26.0', { pages: [{ ...page, sidebarPosition: 'first' }] })).not.toEqual([])
+    expect(problems('*', { pages: [{ ...page, sidebarPosition: undefined }] })).toEqual([])
+  })
+
   it('leaves other declarations to any range', () => {
     expect(problems('*', { ...quota, settings: [setting({}), { ...token, requiredUnless: undefined }] })).toEqual([])
     expect(unmetEngineFloor(undefined, '*')).toBeNull()
@@ -30,7 +39,7 @@ describe('what a plugin declares only from a certain Antumi on', () => {
   it('names the highest one first, so that meeting it meets the others', () => {
     const earlier = { ...quota, checkins, memory: { label: 'Mem0' }, settings: [setting({ bindsCredential: true }), token] }
     const all = { ...earlier, views: [{ id: 'review', slot: 'panel', title: 'Review', render: 'declarative', when: { source: {} } }] }
-    const latest = { ...all, settings: [...all.settings, { key: 'library', type: 'text', label: 'Library', required: true, folder: true }] }
+    const latest = { ...all, pages: [{ sidebarPosition: 'after-inbox' }], settings: [...all.settings, { key: 'library', type: 'text', label: 'Library', required: true, folder: true }] }
     expect(PLUGIN_ENGINE_FLOORS.every(({ declared }) => declared(latest))).toBe(true)
     expect(unmetEngineFloor(latest, '>=0.25.0')?.id).toBe('folder')
     expect(unmetEngineFloor(latest, '>=0.26.0')).toBeNull()

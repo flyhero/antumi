@@ -1900,6 +1900,8 @@
     "confirmFile": "允许此会话预览这个文件？\n\n{path}"
   },
   "PluginPage": {
+    "badgeCount": "{label}，{count}",
+    "badgeError": "{label}，出错了",
     "loading": "正在打开页面…",
     "failed": "页面打不开：{message}",
     "unavailable": "当前桌面端无法显示插件页面，请更新 Antumi。",

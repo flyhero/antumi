@@ -188,10 +188,17 @@ export const PluginBadge = z.object({
   at: z.number()
 })
 export type PluginBadge = z.infer<typeof PluginBadge>
+// Kept apart from task and conversation badges: older clients must still parse every target.
+const PageBadgeValue = z.union([z.int().nonnegative(), z.literal('error')])
+export const PluginPageBadge = z.object({
+  plugin: z.string().max(120), version: z.string().max(80), page: PluginViewId, value: PageBadgeValue.nullable()
+})
+export type PluginPageBadge = z.infer<typeof PluginPageBadge>
 // plugins.badgesChanged: what was set or replaced, and what went, never the whole set.
 export const PluginBadgesChange = z.object({
   set: z.array(PluginBadge),
-  cleared: z.array(z.object({ plugin: z.string().max(120), target: PluginViewTarget }))
+  cleared: z.array(z.object({ plugin: z.string().max(120), target: PluginViewTarget })),
+  pages: z.array(PluginPageBadge).optional()
 })
 export type PluginBadgesChange = z.infer<typeof PluginBadgesChange>
 // plugins.viewChanged: the plugin said the view changed (ui.refresh); a client showing it fetches it again.
@@ -205,6 +212,8 @@ export const pluginViewHostMethods = {
   // On a task or conversation the plugin can read; replaces its badge there.
   'ui.setBadge': { params: z.object({ target: PluginViewTarget, text: z.string().trim().min(1).max(MAX_PLUGIN_BADGE_TEXT), tone: z.enum(PLUGIN_VIEW_TONES) }), result: z.object({}), scope: null },
   'ui.clearBadge': { params: z.object({ target: PluginViewTarget }), result: z.object({ cleared: z.boolean() }), scope: null },
+  // One badge on the caller's own sidebar page. Zero or null removes it.
+  'ui.setPageBadge': { params: z.strictObject({ page: PluginViewId, value: PageBadgeValue.nullable() }), result: z.object({}), scope: null },
   // A card shown to the user in the conversation, never to its agent; fallback says the same in
   // words for a client that draws no cards. Counts as a message against the hourly limit.
   'chat.card': {

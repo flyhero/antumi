@@ -10,6 +10,7 @@ describe('count badge', () => {
     expect(html).toContain('title="7 个待处理"')
     expect(html).toContain('>7</span>')
     expect(html).not.toContain('data-change')
+    expect(renderToStaticMarkup(createElement(CountBadge, { count: 1000 }))).toContain('>1000</span>')
     expect(renderToStaticMarkup(createElement(CountBadge, { count: 0 }))).toBe('')
   })
 

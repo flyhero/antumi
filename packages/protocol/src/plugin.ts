@@ -43,7 +43,7 @@ export const PluginSource = z.object({ id: SourceId, name: z.string().min(1).max
   writebackTypes: z.array(WritebackType).max(32).optional() })
 // A page the plugin draws itself, which the desktop shows in a sandboxed frame. entry is its HTML,
 // in a directory of its own inside the package: everything in that directory is served to the frame.
-export const PluginPageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
+export const PluginPageId = PluginViewId
 // A platform's own logo in its own colours, never recoloured: an .svg or .png in the package, on
 // the plugin's top-level icon only. Core checks the file when it reads the package (an SVG may carry
 // no script, event handler or reference outside itself) and hands clients its bytes as a data URL.
@@ -73,7 +73,8 @@ export const PluginPage = z.object({
   icon: PluginIcon.optional(),
   // settings: drawn in the plugin's settings dialog, under its fields, instead of the sidebar.
   // Absent is the sidebar; an older client ignores it and shows the page there.
-  placement: z.enum(['sidebar', 'settings']).optional()
+  placement: z.enum(['sidebar', 'settings']).optional(),
+  sidebarPosition: z.literal('after-inbox').optional()
 })
 export type PluginPage = z.infer<typeof PluginPage>
 const distinct = (values: string[]) => new Set(values).size === values.length
@@ -191,6 +192,7 @@ export const PluginManifest = z.object({
   if (commands.some((command) => command.draft) && !manifest.access?.antumi.some((grant) => grant.scope === 'composer:draft')) context.addIssue({ code: 'custom', path: ['contributes', 'commands'], message: 'A command with draft needs composer:draft in access.antumi' })
   const unless = unlessProblem(settings)
   if (unless) context.addIssue({ code: 'custom', path: ['contributes', 'settings'], message: unless })
+  if (pages.some((page) => page.placement === 'settings' && page.sidebarPosition)) context.addIssue({ code: 'custom', path: ['contributes', 'pages'], message: 'A settings page has no sidebar position' })
   if (pages.filter((page) => page.placement === 'settings').length > 1) context.addIssue({ code: 'custom', path: ['contributes', 'pages'], message: 'At most one page may be the settings page' })
   for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
   for (const viewer of fileViewers) if ([...pages, ...views].some((each) => each.id === viewer.id)) context.addIssue({ code: 'custom', path: ['contributes', 'fileViewers'], message: `File viewer ${viewer.id} has the id of a page or view` })

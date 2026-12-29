@@ -75,7 +75,7 @@ describe('badges', () => {
   it('keeps one badge per plugin and target, on what the plugin can read, and says only what changed', async () => {
     const badges = await open()
     const host = new PluginHost()
-    host.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, limits: new PluginRateLimits() }))
+    host.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, enabledManifest: () => null, limits: new PluginRateLimits() }))
     const reader = call(['tasks:read', 'conversations:read'])
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'CI 通过', tone: 'success' })).toEqual({ result: {} })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'CI 失败', tone: 'danger' })).toEqual({ result: {} })
@@ -95,11 +95,69 @@ describe('badges', () => {
     expect(changes.at(-1)).toEqual({ set: [], cleared: [{ plugin: 'acme.ci', target: { kind: 'task', id: 't1' } }] })
     // Each set tells every desktop and rewrites the file: held to an hourly limit, clearing free.
     const limited = new PluginHost()
-    limited.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, limits: new PluginRateLimits(Date.now, { ...PLUGIN_RATE_LIMITS, badge: 1 }) }))
+    limited.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, enabledManifest: () => null, limits: new PluginRateLimits(Date.now, { ...PLUGIN_RATE_LIMITS, badge: 1 }) }))
     expect(await limited.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'a', tone: 'neutral' })).toEqual({ result: {} })
     expect(await limited.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'b', tone: 'neutral' })).toMatchObject({ error: { code: 'rate-limited' } })
     expect(await limited.call(reader, 'ui.clearBadge', { target: { kind: 'task', id: 't1' } })).toEqual({ result: { cleared: true } })
     expect(badges.list().map((badge) => badge.plugin)).toEqual(['acme.other'])
+  })
+
+  it('limits a page badge to the active caller and never displaces an object badge', async () => {
+    const badges = await open(1)
+    const owner = call(['tasks:read'])
+    owner.manifest.contributes.pages = [
+      { id: 'news', label: 'News', entry: 'news.html' },
+      { id: 'setup', label: 'Setup', entry: 'settings.html', placement: 'settings' }
+    ]
+    const other = call([], 'acme.other')
+    other.manifest.contributes.pages = [{ id: 'news', label: 'Other', entry: 'other.html' }]
+    const active = new Map([owner, other].map(({ manifest }) => [manifest.id, manifest]))
+    const host = new PluginHost()
+    host.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, enabledManifest: (id) => active.get(id) ?? null, limits: new PluginRateLimits() }))
+    const set = (value: unknown, page = 'news') => host.call(owner, 'ui.setPageBadge', { page, value })
+    expect(host.methods).toContain('ui.setPageBadge')
+    for (const page of ['setup', 'ci', 'missing']) expect(await set(1, page)).toMatchObject({ error: { code: 'not-found' } })
+    for (const value of [-1, 1.2, '1', '!', Number.MAX_SAFE_INTEGER + 1, undefined]) expect(await set(value)).toMatchObject({ error: { code: 'invalid-params' } })
+    expect(await host.call(owner, 'ui.setPageBadge', { page: 'news', plugin: other.manifest.id, value: 1 })).toMatchObject({ error: { code: 'invalid-params' } })
+    expect(changes).toEqual([])
+    await host.call(owner, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'A', tone: 'neutral' })
+    expect(await set(7)).toEqual({ result: {} })
+    const news = { plugin: owner.manifest.id, version: '1.0.0', page: 'news', value: 7 }
+    expect(changes.at(-1)).toEqual({ set: [], cleared: [], pages: [news] })
+    await set(7)
+    expect(changes).toHaveLength(2)
+    expect(await host.call(other, 'ui.setPageBadge', { page: 'news', value: 3 })).toEqual({ result: {} })
+    expect(await set('error')).toEqual({ result: {} })
+    expect(badges.listPages()).toEqual([{ ...news, value: 'error' }, { ...news, plugin: other.manifest.id, value: 3 }])
+    for (const value of [0, null]) {
+      await set(8)
+      expect(await set(value)).toEqual({ result: {} })
+      expect(changes.at(-1)?.pages).toEqual([{ ...news, value: null }])
+      expect(badges.listPages()).toEqual([{ ...news, plugin: other.manifest.id, value: 3 }])
+    }
+    active.delete(owner.manifest.id)
+    expect(await set(9)).toMatchObject({ error: { code: 'not-found' } })
+    expect(badges.list().map((badge) => badge.text)).toEqual(['A'])
+  })
+
+  it('restores page badges only for the same active version and clears them on removal', async () => {
+    const news = { plugin: 'acme.ci', version: '1.0.0', page: 'news', value: 7 }
+    const plugin = { id: news.plugin, version: news.version, enabled: true, problem: null, pages: [{ id: news.page, label: 'News', entry: 'news.html' }] }
+    const badges = await open()
+    badges.setPage(news)
+    await badges.close()
+    const again = await open()
+    again.retainPages([plugin])
+    expect(again.listPages()).toEqual([news])
+    for (const kept of [[], [{ ...plugin, enabled: false }], [{ ...plugin, pages: [] }], [{ ...plugin, version: '2.0.0' }], [{ ...plugin, problem: 'broken' }]]) {
+      again.setPage(news)
+      again.retainPages(kept)
+      expect(changes.at(-1)?.pages).toEqual([{ ...news, value: null }])
+      again.retainPages([plugin])
+      expect(again.listPages()).toEqual([])
+    }
+    await again.close()
+    expect((await open()).listPages()).toEqual([])
   })
 
   it('keeps them across a restart', async () => {

@@ -8,7 +8,6 @@ import { conversationDraftKey, maximizedUtilityPanel, setSettingsOpen, useWindow
 import { NewTaskDialog } from './components/NewTaskDialog'
 import { SettingsPage } from './components/SettingsPage'
 import { SourceInboxView } from './components/SourceInboxView'
-import { InboxEntry } from './components/InboxEntry'
 import { SourceLoginDialog } from './components/SourceLoginDialog'
 import { ProjectTrustDialog } from './components/ProjectTrustDialog'
 import { TaskDetail } from './components/TaskDetail'
@@ -33,8 +32,7 @@ import { isPluginPanel } from './utility-panel-order'
 import { SearchPalette } from './components/SearchPalette'
 import { WorktreeManager } from './components/WorktreeManager'
 import { RoutinesView } from './components/RoutinesView'
-import { RoutinesEntry } from './components/RoutinesEntry'
-import { PluginPageEntries } from './components/PluginPageEntries'
+import { SidebarPageEntries } from './components/PluginPageEntries'
 import { PluginPageStack } from './components/PluginPageStack'
 import { MarketEntry } from './components/MarketEntry'
 import { PluginMarketPage } from './components/PluginMarketPage'
@@ -189,9 +187,7 @@ export function App() {
               {!menuCollapsed && <>
                 <BackendLocationMenu />
                 <OverviewEntry />
-                <InboxEntry />
-                <RoutinesEntry />
-                <PluginPageEntries />
+                <SidebarPageEntries />
                 <SquadsEntry />
               </>}
               <EachHost><EnvironmentNotice /></EachHost>

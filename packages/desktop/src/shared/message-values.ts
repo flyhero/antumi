@@ -1806,6 +1806,8 @@ export interface MessageValues {
   "ChatPreview.outside": NoValues
   "ChatPreview.allowFile": NoValues
   "ChatPreview.confirmFile": { path: unknown }
+  "PluginPage.badgeCount": { label: unknown; count: unknown }
+  "PluginPage.badgeError": { label: unknown }
   "PluginPage.loading": NoValues
   "PluginPage.failed": { message: unknown }
   "PluginPage.unavailable": NoValues

@@ -1900,6 +1900,8 @@
     "confirmFile": "Permitir que esta conversa visualize este arquivo?\n\n{path}"
   },
   "PluginPage": {
+    "badgeCount": "{label}, {count}",
+    "badgeError": "{label}, erro",
     "loading": "Abrindo a página…",
     "failed": "A página não pôde abrir: {message}",
     "unavailable": "Este aplicativo não pode mostrar páginas de plugins. Atualização Antumi.",

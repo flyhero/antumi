@@ -1900,6 +1900,8 @@
     "confirmFile": "Allow this conversation to preview this file?\n\n{path}"
   },
   "PluginPage": {
+    "badgeCount": "{label}, {count}",
+    "badgeError": "{label}, error",
     "loading": "Opening the page…",
     "failed": "The page could not open: {message}",
     "unavailable": "This app cannot show plugin pages. Update Antumi.",

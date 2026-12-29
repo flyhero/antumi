@@ -25,7 +25,6 @@ import {
   PLUGIN_NOTIFICATIONS_READ,
   PLUGIN_PAGE_EVENTS_READ,
   PLUGIN_VIEWS_READ,
-  type PluginBadgesChange,
   type AgentKind,
   type AgentProxyStatus,
   type AgentProxyTestResult,
@@ -70,7 +69,7 @@ import {
   type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage } from './plugin-pages'
-import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { forgetBadges, watchPluginBadges } from './plugin-badges'
 import { PLUGIN_CHECKINS_FEATURE, receivePluginCheckins } from './plugin-checkins'
 import { PLUGIN_QUOTAS_FEATURE, receivePluginQuotas } from './plugin-quotas'
 import { emitPluginPageEvents } from './plugin-page-event-bus'
@@ -2086,18 +2085,7 @@ export function startHostConnection(host: HostKey, scope: 'app' | 'requests' | '
         if (full && rpc.features.includes('plugin-host')) rpc.on('plugins.notification', (pluginNotification) => coreOf(host).setState({ pluginNotification }))
         if (full && rpc.features.includes('plugin-views')) rpc.on('plugins.viewChanged', (change) => emitPluginViewChanged(host, change))
         if (full && rpc.features.includes('plugin-page-events')) rpc.on('plugins.pageEvents', (events) => emitPluginPageEvents(host, events))
-        if (full && rpc.features.includes('plugin-badges')) {
-          // What changes while the first listing is on its way is applied after it, not lost under it.
-          let listed = false
-          const early: PluginBadgesChange[] = []
-          rpc.on('plugins.badgesChanged', (change) => { if (listed) receiveBadgesChange(host, change); else early.push(change) })
-          void rpc.call('plugins.badges', {}).then(({ badges }) => {
-            // Not the store's rpc: that is set only once the lists below arrive, after this reply.
-            if (disconnected) return
-            receiveBadges(host, badges)
-            for (const change of early) receiveBadgesChange(host, change)
-          }).catch(() => {}).finally(() => { listed = true })
-        }
+        if (full && rpc.features.includes('plugin-badges')) void watchPluginBadges(host, rpc, () => disconnected)
         if (full && rpc.features.includes(PLUGIN_QUOTAS_FEATURE)) {
           // Each carries them all, so a change heard before the first listing arrives is the newer.
           let heard = false

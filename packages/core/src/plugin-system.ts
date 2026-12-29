@@ -156,6 +156,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
   const targets = { task: (id: string) => tasks.find(id), conversation: (id: string) => conversations.get(id) }
   const plugins = new PluginService(path.join(home, 'plugins'), deps.interfaceVersion, sources, deps.sourceConfig, [],
     (list) => {
+      badges.retainPages(list)
       deps.listChanged(list)
       events?.rebuild()
       promptContext?.rebuild()
@@ -279,7 +280,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       host.register(pluginNotifyMethods({ clients: deps.clients, task: (id) => core.tasks.find(id), conversation: (id) => core.conversations.get(id), limits }))
       // What plugins show of their own: views changing, badges and chat cards (plugin-views.ts).
       host.register(pluginRefreshMethods({ clients: deps.clients, limits }))
-      host.register(pluginBadgeMethods({ ...targets, badges, limits }))
+      host.register(pluginBadgeMethods({ ...targets, badges, limits, enabledManifest: (id) => plugins.enabledManifest(id) }))
       host.register(pluginCardMethods({ chats: core.conversations, limits }))
       // Context plugins add to what the user sends, counted against the same hourly message limit.
       const context = new PluginPromptContext({

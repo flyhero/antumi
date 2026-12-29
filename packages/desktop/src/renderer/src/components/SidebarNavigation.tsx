@@ -9,13 +9,11 @@ import { isListedConversation } from '../search-palette'
 import { ChatIcon, ConversationListIcon } from './icons'
 import { BackendLocationMenu } from './BackendLocationMenu'
 import { CountBadge } from './CountBadge'
-import { InboxEntry } from './InboxEntry'
 import { MarketEntry } from './MarketEntry'
 import { OverviewEntry } from './OverviewEntry'
-import { RoutinesEntry } from './RoutinesEntry'
 import { SidebarTasks } from './SidebarTasks'
 import { SquadsEntry } from './Squads'
-import { PluginPageEntries } from './PluginPageEntries'
+import { SidebarPageEntries } from './PluginPageEntries'
 import './sidebar-navigation.css'
 
 export function openSidebarConversations(): void {
@@ -71,9 +69,7 @@ export function SidebarNavigation() {
     <div className="sidebar-navigation-items">
       <BackendLocationMenu compact={!named} />
       <OverviewEntry />
-      <InboxEntry />
-      <RoutinesEntry />
-      <PluginPageEntries />
+      <SidebarPageEntries />
       <SquadsEntry />
       <div className="sidebar-navigation-separator" role="separator" />
       <SidebarTasks />

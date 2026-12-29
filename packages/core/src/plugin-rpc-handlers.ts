@@ -20,8 +20,8 @@ const OK = { ok: true } as const
 export type PluginRpcParts = {
   // Marks the messages plugins sent (Task/Conversation/ChatItem plugin).
   origins?: Pick<PluginOrigins, 'decorate'>
-  // The badges plugins put on tasks and conversations (feature plugin-badges).
-  badges?: Pick<PluginBadges, 'list'>
+  // The badges plugins put on tasks, conversations and pages (feature plugin-badges).
+  badges?: Pick<PluginBadges, 'list' | 'listPages'>
   // The quotas plugins read (feature plugin-quotas).
   quotas?: Pick<PluginQuotas, 'list'>
   // The daily check-ins plugins offer (feature plugin-checkins).
@@ -134,7 +134,7 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     },
     'plugins.badges': () => {
       if (!badges) throw new Rejection('plugins-unavailable')
-      return { badges: badges.list() }
+      return { badges: badges.list(), pages: badges.listPages() }
     },
     'plugins.quotas': () => {
       if (!parts?.quotas) throw new Rejection('plugins-unavailable')

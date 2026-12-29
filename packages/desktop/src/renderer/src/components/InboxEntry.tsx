@@ -6,7 +6,6 @@ import { useHostPreferences, type HostPreferences } from '../host-preferences'
 import { hasFreshIssues } from '../inbox-news'
 import { CountBadge } from './CountBadge'
 import { InboxIcon } from './icons'
-import { inboxLocked } from '../sidebar-entries'
 
 const inboxSeen = (state: HostPreferences) => state.inboxSeen
 
@@ -17,11 +16,9 @@ const inboxSeen = (state: HostPreferences) => state.inboxSeen
 export function InboxEntry() {
   const open = useWindow((s) => s.inboxOpen && !s.marketOpen)
   const inboxes = useHosts((s) => s.inboxes)
-  const locked = useHosts((s) => s.sources).some(({ value }) => inboxLocked(value))
   const active = inboxes.flatMap(({ value }) => Object.values(value)).filter((inbox) => inbox.active)
   const seen = useEachHost(useHostPreferences.of, inboxSeen)
   const fresh = inboxes.some(({ value }, i) => hasFreshIssues(value, seen[i]?.value ?? {}))
-  if (!locked) return null
   const waiting = active.reduce((sum, inbox) => sum + inbox.items.length, 0)
   const failed = active.some((inbox) => inbox.problem)
   return (

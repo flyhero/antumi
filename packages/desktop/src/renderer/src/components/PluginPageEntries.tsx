@@ -1,36 +1,54 @@
+import type { ReactElement } from 'react'
 import { openPluginPage, useWindow } from '../window-store'
-import { configurationHost } from '../front-host'
-import { useHosts } from '../host-scope'
-import { useLocale } from '../i18n'
+import { useConfigurationHost } from '../front-host'
+import { HostScope, useHosts } from '../host-scope'
+import { t, useLocale } from '../i18n'
+import { usePluginBadges } from '../plugin-badges'
 import { availablePluginPages, pluginPageLabel } from '../plugin-pages'
+import { inboxLocked } from '../sidebar-entries'
+import { CountBadge } from './CountBadge'
+import { InboxEntry } from './InboxEntry'
 import { PluginIconMark } from './PluginIconMark'
+import { RoutinesEntry } from './RoutinesEntry'
 import type { HostKey } from '../../../shared/backend-location'
 
-// One entry per page of each enabled plugin, beside the routines and agents. A page two hosts have is
-// one entry, which opens it on the host the window's other pages show, else on one that has it.
-export function PluginPageEntries() {
+type Entry = ReturnType<typeof availablePluginPages>[number] & { host: HostKey }
+
+// Both sidebars use the same order. Keep the first occurrence's place, but take everything about
+// the page (including its position and badge) from the host a click opens.
+export function SidebarPageEntries() {
+  const inbox = useHosts((s) => inboxLocked(s.sources)).some(({ value }) => value)
   const pages = useHosts((s) => s.rpc?.features.includes('plugin-pages') ? s.plugins : null)
-  const open = useWindow((s) => s.section === 'plugin' && !s.settingsOpen && !s.marketOpen && !s.overviewOpen && !s.inboxOpen && !s.worktreesOpen && !s.routinesOpen ? s.pluginPage : null)
-  const language = useLocale((s) => s.language)
-  const entries = new Map<string, { entry: ReturnType<typeof availablePluginPages>[number]; hosts: HostKey[] }>()
+  const wanted = useConfigurationHost()
+  const entries = new Map<string, Entry>()
   for (const { host, value } of pages) {
     for (const entry of availablePluginPages(value)) {
       const key = `${entry.plugin}/${entry.page}`
-      const known = entries.get(key)
-      if (known) known.hosts.push(host)
-      else entries.set(key, { entry, hosts: [host] })
+      if (!entries.has(key) || host === wanted) entries.set(key, { ...entry, host })
     }
   }
-  return <>{[...entries].map(([key, { entry, hosts }]) => {
-    const label = pluginPageLabel(entry.info, language)
-    const openIt = () => {
-      const wanted = configurationHost()
-      const host = hosts.includes(wanted) ? wanted : hosts[0]
-      if (host) openPluginPage(host, entry.plugin, entry.page)
-    }
-    return <button key={key} type="button" className="inbox-entry sidebar-plugin-page" aria-current={open?.plugin === entry.plugin && open.page === entry.page} aria-label={label} title={label} onClick={openIt}>
-      <PluginIconMark icon={entry.info.icon} />
-      <span className="sidebar-navigation-label">{label}</span>
-    </button>
-  })}</>
+  const afterInbox: ReactElement[] = []
+  const regular: ReactElement[] = []
+  for (const [key, entry] of entries) {
+    const group = inbox && entry.info.sidebarPosition === 'after-inbox' ? afterInbox : regular
+    group.push(<HostScope key={`${entry.host}/${key}`} host={entry.host}><PluginPageEntry entry={entry} /></HostScope>)
+  }
+  return <>{inbox && <InboxEntry />}{afterInbox}<RoutinesEntry />{regular}</>
+}
+
+function PluginPageEntry({ entry }: { entry: Entry }) {
+  const { host, plugin, page, info, version } = entry
+  const open = useWindow((s) => s.section === 'plugin' && !s.settingsOpen && !s.marketOpen && !s.overviewOpen && !s.inboxOpen && !s.worktreesOpen && !s.routinesOpen ? s.pluginPage : null)
+  const label = pluginPageLabel(info, useLocale((s) => s.language))
+  const badge = usePluginBadges((s) => s.pages.get(`${plugin}/${page}`))
+  const value = badge?.version === version ? badge.value : null
+  const name = value === 'error' ? t('PluginPage.badgeError', { label }) : value ? t('PluginPage.badgeCount', { label, count: value }) : label
+  return <button type="button" className="inbox-entry sidebar-plugin-page" aria-current={open?.host === host && open.plugin === plugin && open.page === page}
+    aria-label={name} title={name} onClick={() => openPluginPage(host, plugin, page)}>
+    <PluginIconMark icon={info.icon} />
+    <span className="sidebar-navigation-label">{label}</span>
+    {value === 'error'
+      ? <span className="inbox-entry-alert" aria-hidden="true">!</span>
+      : <CountBadge count={value ?? 0} displayMax={999} aria-hidden="true" />}
+  </button>
 }

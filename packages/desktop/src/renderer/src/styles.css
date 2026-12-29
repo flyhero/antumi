@@ -6257,6 +6257,15 @@ div.inspector-empty > p { margin: 0 0 8px; }
   outline: 2px solid var(--focus);
 }
 
+.sidebar-plugin-page .sidebar-navigation-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-plugin-page .inbox-entry-count { flex-shrink: 0; }
+
 .inbox-entry-count,
 .inbox-entry-alert {
   margin-left: auto;

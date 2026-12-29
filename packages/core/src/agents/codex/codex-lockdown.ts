@@ -9,7 +9,7 @@ import { codexDefaultHome } from './codex-account'
 import { runCodexCli } from './codex-cli'
 import { codexProviderLaunch } from './codex-provider'
 import { NO_CODEX_AGENTS } from './codex-subagents'
-import { codexThreadEnv } from './codex-threads'
+import { codexTerminalEnv, codexThreadEnv } from './codex-threads'
 
 // Verified against 0.160.1 and 0.172.0, including the absence of shell, patch, image and delegation tools.
 // code_mode_host stays on: code-mode-only models reach MCP tools solely through it, and it can call
@@ -35,8 +35,9 @@ export function lockedCodexCommand(launch: AgentLaunch, lockdown: NonNullable<Ag
     ? `{command=${JSON.stringify(server.command)},args=${JSON.stringify(server.args)},enabled_tools=${JSON.stringify(server.enabled_tools)},default_tools_approval_mode="approve"${serverEnv}}`
     : null
   // No account environment here: prepare supplies a private home containing only its credentials.
-  const env = { ...codexThreadEnv(), ...(onProvider?.env ?? {}) }
-  return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), args: [
+  const terminal = codexTerminalEnv()
+  const env = { ...codexThreadEnv(), ...terminal.env, ...(onProvider?.env ?? {}) }
+  return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), ...(terminal.unsetEnv.length ? { unsetEnv: terminal.unsetEnv } : {}), args: [
     'app-server', '--strict-config',
     ...DISABLED_FEATURES.flatMap((name) => ['-c', `features.${name}=false`]),
     ...NO_CODEX_AGENTS,

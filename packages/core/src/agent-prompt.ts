@@ -373,16 +373,16 @@ function isCallsNote(paragraph: string): boolean {
     || [true, false].some((teams) => [true, false].some((tasks) => named(handedOutNote(slot, { teams, tasks }))))
 }
 const TOOL_SLOT = '\u0000tool\u0000'
-const KNOWLEDGE_BASE_NOTE = /^用户的 (?:Obsidian|Markdown) 知识库在 .+。仅在用户要求时写入；/
+const KNOWLEDGE_BASE_NOTE = /^用户的 (?:Obsidian|Markdown) 知识库在 .+。处理任务或遇到问题前，先查知识库/
 const ROLE_NOTE = /^你是用户配置的智能体「[^」\n]+」。\n/
 
-// Where the user's notes are and how to treat them.
+// Where the user's notes are, to consult before a task and where a task may leave its summary.
 export function knowledgeBaseNote(base: KnowledgeBase): string {
   const obsidian = knowledgeBaseKind(base) === 'obsidian'
   const format = obsidian
     ? '用 Obsidian Markdown（双链、frontmatter）。'
     : '用普通 Markdown，笔记之间使用相对路径链接，遵循已有笔记格式。'
-  return `用户的 ${obsidian ? 'Obsidian' : 'Markdown'} 知识库在 ${base.path}。仅在用户要求时写入；用户明确要求修改已有笔记时可以改，否则只新建或追加；不删除、不改名；${format}`
+  return `用户的 ${obsidian ? 'Obsidian' : 'Markdown'} 知识库在 ${base.path}。处理任务或遇到问题前，先查知识库里有没有可借鉴的经验（先看库里的 README、索引或更新规范，再按关键词搜索），有就优先采用并核对是否适用于当前情况，不要从头重新探讨；没有再自己探索。仅在用户要求时写入；用户明确要求修改已有笔记时可以改，否则只新建或追加；不删除、不改名；${format}`
 }
 
 // What a scheduled run is told first now lives in protocol, where clients fold it away.

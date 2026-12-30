@@ -40,6 +40,7 @@ vi.mock('electron', async () => {
 const bridge = vi.hoisted(() => ({
   petGeometryListeners: new Set<() => void>(),
   popupGeometryListeners: new Set<() => void>(),
+  popupWantedListeners: new Set<(wanted: boolean) => void>(),
   dragDesktopPet: vi.fn<(event: PetDragEvent) => void>(),
   setDesktopPetInteractive: vi.fn<(interactive: boolean) => void>(),
   layoutDesktopPetOverlay: vi.fn<(overlay: PetOverlayRequest) => void>(),
@@ -60,6 +61,10 @@ vi.mock('../desktop-bridge', () => ({
   onRequestPopupGeometry: (listener: () => void) => {
     bridge.popupGeometryListeners.add(listener)
     return () => bridge.popupGeometryListeners.delete(listener)
+  },
+  onRequestPopupWanted: (listener: (wanted: boolean) => void) => {
+    bridge.popupWantedListeners.add(listener)
+    return () => bridge.popupWantedListeners.delete(listener)
   }
 }))
 
@@ -74,6 +79,7 @@ import {
 
 let loadListeners: Set<() => void>
 let closeWindow: ReturnType<typeof vi.fn>
+let reload: ReturnType<typeof vi.fn>
 let dataset: Record<string, string>
 let platformDescriptor: PropertyDescriptor | undefined
 
@@ -81,9 +87,12 @@ beforeEach(() => {
   platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
   loadListeners = new Set()
   closeWindow = vi.fn()
+  reload = vi.fn()
+  vi.stubGlobal('location', { reload })
   dataset = {}
   bridge.petGeometryListeners.clear()
   bridge.popupGeometryListeners.clear()
+  bridge.popupWantedListeners.clear()
   bridge.dragDesktopPet.mockReset()
   bridge.setDesktopPetInteractive.mockReset()
   bridge.layoutDesktopPetOverlay.mockReset()
@@ -219,18 +228,36 @@ describe('WindowErrorBoundary 悬浮窗交互恢复与关闭', () => {
     expect(win.isVisible()).toBe(true)
     expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
 
-    // 在 load 到达前点击关闭，应立即隐藏并注销全部恢复监听
+    // 在 load 到达前点击关闭，应立即隐藏
     controller.dismiss()
     expect(win.isVisible()).toBe(false)
-    expect(loadListeners.size).toBe(0)
-    expect(bridge.popupGeometryListeners.size).toBe(0)
 
     // 迟到的 load 与主进程 did-finish-load 都不应重新显示弹窗
     for (const listener of loadListeners) listener()
     controller.enableInteraction()
     expect(win.isVisible()).toBe(false)
 
+    controller.stop()
     popup.destroy()
+  })
+
+  it('关闭后来了新请求会重新加载弹窗，仍开着时只恢复错误提示，不反复重载', () => {
+    const controller = createCrashWindowController('request-popup')
+    const want = (wanted: boolean) => { for (const listener of bridge.popupWantedListeners) listener(wanted) }
+    bridge.layoutRequestPopup.mockClear()
+
+    want(true)
+    expect(bridge.layoutRequestPopup).toHaveBeenCalledExactlyOnceWith(true, 200)
+    expect(reload).not.toHaveBeenCalled()
+
+    controller.dismiss()
+    want(false)
+    expect(reload).not.toHaveBeenCalled()
+    want(true)
+    expect(reload).toHaveBeenCalledOnce()
+
+    controller.stop()
+    expect(bridge.popupWantedListeners.size).toBe(0)
   })
 
   it('顶部请求弹窗处于隐藏请求模式时，错误恢复不会强行显示它', () => {

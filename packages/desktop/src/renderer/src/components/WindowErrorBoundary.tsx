@@ -5,6 +5,7 @@ import {
   layoutRequestPopup,
   onDesktopPetGeometry,
   onRequestPopupGeometry,
+  onRequestPopupWanted,
   setDesktopPetInteractive,
   setRequestPopupInteractive
 } from '../desktop-bridge'
@@ -19,10 +20,10 @@ export interface CrashWindowController {
   stop: () => void
 }
 
-// 保证独立悬浮窗在折叠、贴边或拖拽中断状态下崩溃时，也能展开到足够容纳提示与按钮的尺寸。
+// Room for the message and its buttons, however small the window was when the page crashed.
 const FALLBACK_PET_OVERLAY = { kind: 'speech', width: 284, height: 180, peekExpanded: true } as const
 const END_STALE_DRAG = { phase: 'end', screenX: 0, screenY: 0 } as const
-const FALLBACK_POPUP_HEIGHT = 180
+const FALLBACK_POPUP_HEIGHT = 200
 
 export function currentCrashWindowKind(): CrashWindowKind {
   if (typeof document === 'undefined') return 'default'
@@ -52,13 +53,15 @@ export function createCrashWindowController(kind: CrashWindowKind): CrashWindowC
     return { restore: () => {}, enableInteraction: () => {}, dismiss: () => {}, stop: () => {} }
   }
   let active = true
+  let dismissed = false
   const enableInteraction = () => {
-    if (!active) return
+    if (!active || dismissed) return
     enableOverlayInteraction(kind)
   }
   const restore = () => {
-    if (!active) return
+    if (!active || dismissed) return
     if (kind === 'desktop-pet') {
+      // Main ignores a new layout while it holds a drag the crashed page can no longer end.
       dragDesktopPet(END_STALE_DRAG)
       layoutDesktopPetOverlay(FALLBACK_PET_OVERLAY)
     } else {
@@ -70,16 +73,27 @@ export function createCrashWindowController(kind: CrashWindowKind): CrashWindowC
   const unsubGeometry = kind === 'desktop-pet'
     ? onDesktopPetGeometry(enableInteraction)
     : onRequestPopupGeometry(enableInteraction)
+  // Main keeps this window for the next request, which a crashed page would never show: one put
+  // away starts over, one that crashed out of sight says so. Never reload one still up, or a crash
+  // that comes back on every load would loop.
+  const unsubWanted = kind === 'request-popup'
+    ? onRequestPopupWanted((wanted) => {
+        if (!wanted) return
+        if (dismissed) location.reload()
+        else restore()
+      })
+    : () => {}
   const hasWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
   if (hasWindow) window.addEventListener('load', restore)
   const stop = () => {
     if (!active) return
     active = false
     unsubGeometry()
+    unsubWanted()
     if (hasWindow) window.removeEventListener('load', restore)
   }
   const dismiss = () => {
-    stop()
+    dismissed = true
     dismissCrashWindow(kind)
   }
   return { restore, enableInteraction, dismiss, stop }

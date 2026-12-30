@@ -31,6 +31,7 @@ import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
 import { MobilePreviews } from './mobile-previews'
+import { mobileReplyImage } from './mobile-reply-image'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { readNativeCheckinStatus } from './native-checkin'
@@ -1138,6 +1139,14 @@ export function createRpcHandlers(
     'previews.read': async ({ conversationId, path, resource }) => {
       const bytes = await previews.read(conversationId, path, resource)
       return bytes ? { data: bytes.toString('base64') } : null
+    },
+    'mobile.replyImage': (ref) => {
+      const item = conversations.chatItem(ref.conversationId, ref.stageId, ref.itemId)
+      const extra = conversations.replyImageRoot(ref.conversationId, ref.stageId)
+      return mobileReplyImage(ref.path, item, [
+        ...previewProjects(ref.conversationId).map((path) => ({ path })),
+        conversations.previewRoot(ref.conversationId), ...(extra ? [extra] : [])
+      ], attachments.store)
     },
     'mobile.openPreview': (ref, connection) => mobilePreviews.open(connection, ref),
     'mobile.readPreview': ({ id, offset, length }, connection) => ({ data: mobilePreviews.read(connection, id, offset, length).toString('base64') }),

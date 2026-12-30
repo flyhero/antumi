@@ -200,14 +200,17 @@ export type AgentStage = { sessionsRoot: string; conversationId: string; stageId
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
 type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
 
-// Context passed when enriching a finished turn's request metrics from agent-local storage.
-export type TurnRequestContext = {
+export type AgentSessionContext = {
   sessionsRoot: string
   conversationId: string
   backend?: string | null
   accountHome?: string
   route?: { providerId: string; baseUrl: string } | null
   providerSessionId: string
+}
+
+// Context passed when enriching a finished turn's request metrics from agent-local storage.
+export type TurnRequestContext = AgentSessionContext & {
   turnStartedAt: number | null
   turnEndedAt: number
   requests: readonly ChatModelRequest[]
@@ -417,6 +420,8 @@ export interface AgentAdapter {
     command(prompt: string, model: string | null, outputFile: string, accountEnv?: Record<string, string> | null): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
+  // Extra folder scoped to this stage's own session, only for images linked in replies.
+  replyImageRoot?(context: AgentSessionContext): { path: string; anchor: string } | null
   // Enriches a finished turn's request metrics asynchronously from agent-local session storage
   // when the wire protocol lacks per-request breakdowns. Returning null keeps the driver's own metrics.
   turnRequests?(context: TurnRequestContext): Promise<ChatModelRequest[] | null> | ChatModelRequest[] | null

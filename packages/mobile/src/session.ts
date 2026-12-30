@@ -2330,7 +2330,7 @@ async function uploadChunks(link: MobileConnection, bytes: Uint8Array): Promise<
 
 // Keep completed images for this computer. An offline miss or an older link's download
 // must not take the place of the next connection's read.
-export function imageUri(id: string): Promise<string | null> {
+export function imageUri(id: string, knownInfo?: AttachmentInfo): Promise<string | null> {
   const uri = imageUris.get(id)
   if (uri) {
     imageUris.delete(id)
@@ -2342,7 +2342,7 @@ export function imageUri(id: string): Promise<string | null> {
   const known = imageLoads.get(id)
   if (known?.link === link) return known.loading
   const loading = (async () => {
-    const info = await link.call('attachments.stat', { id })
+    const info = knownInfo ?? await link.call('attachments.stat', { id })
     if (connection !== link || info.size === 0 || info.size > MAX_ATTACHMENT_BYTES) return null
     const bytes = new Uint8Array(info.size)
     for (let offset = 0; offset < info.size; offset += ATTACHMENT_CHUNK_BYTES) {
@@ -2363,6 +2363,16 @@ export function imageUri(id: string): Promise<string | null> {
   const load: ImageLoad = { link, loading }
   imageLoads.set(id, load)
   return loading
+}
+
+// Resolve anew on retry: an image held for viewing may have left the computer's memory.
+export async function replyImage(ref: MobilePreviewRef) {
+  const link = connection
+  if (!link?.welcome.features.includes('mobile-reply-images')) return null
+  const info = await link.call('mobile.replyImage', ref).catch(() => null)
+  if (!info || link !== connection) return null
+  const uri = await imageUri(info.id, info)
+  return uri && link === connection ? { image: info, uri } : null
 }
 
 // A page an agent showed or a Markdown document it wrote, whole. It is read anew each time: the file may have

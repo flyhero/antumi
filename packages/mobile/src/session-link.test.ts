@@ -1133,6 +1133,38 @@ describe('Android chat attachments and sending', () => {
     }
   })
 
+  it('resolves a reply picture on a supporting link, retries a miss and reuses the image bytes', async () => {
+    const ref = { conversationId: id, stageId: 's', itemId: 'a', path: 'shot.png' }
+    const phone = link()
+    let missing = true
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'mobile.replyImage') {
+        if (missing) throw new Error('gone')
+        return info
+      }
+      if (method === 'attachments.read') return { data: base64 }
+      return []
+    })
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    transport.mockResolvedValueOnce(phone.connection)
+    try {
+      await session.connect(computer.key)
+      expect(await session.replyImage(ref)).toBeNull()
+      expect(phone.call).not.toHaveBeenCalledWith('mobile.replyImage', ref)
+      phone.connection.welcome.features.push('mobile-reply-images')
+      expect(await session.replyImage(ref)).toBeNull()
+      missing = false
+      expect(await session.replyImage(ref)).toEqual({ image: info, uri })
+      expect(await session.imageUri(image.id)).toBe(uri)
+      expect(phone.call).toHaveBeenCalledWith('mobile.replyImage', ref)
+      expect(phone.call.mock.calls.filter(([method]) => method === 'attachments.read')).toHaveLength(1)
+      expect(phone.call).not.toHaveBeenCalledWith('attachments.stat', expect.anything())
+    } finally {
+      await session.disconnect()
+    }
+  })
+
   it('reads a shown page in pieces, a character split between two of them kept whole', async () => {
     const ref = { conversationId: id, stageId: 's', itemId: 't', path: '/work/a.html' }
     const html = 'x'.repeat(512 * 1024 - 1) + '页面'

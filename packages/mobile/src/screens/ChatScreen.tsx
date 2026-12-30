@@ -102,7 +102,7 @@ const ItemView = memo(function ItemView({ item, conversation }: { item: ChatItem
   switch (item.kind) {
     // Questions its members or tasks asked it read as a row, answered in its place where still open.
     case 'user': return agentQuestionCallIds(item).length > 0 ? <DelegationQuestions item={item} /> : <DeliveryMessage item={item} conversation={conversation} />
-    case 'assistant': return item.quiet ? <NothingToSay /> : <AssistantText text={item.text} />
+    case 'assistant': return item.quiet ? <NothingToSay /> : <AssistantText text={item.text} stageId={item.stageId} itemId={item.streaming ? undefined : item.id} />
     case 'reasoning': return <ReasoningLine item={item} />
     case 'approval':
     case 'question': return <RequestLine item={item} />

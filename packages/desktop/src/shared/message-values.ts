@@ -92,6 +92,7 @@ export interface MessageValues {
   "ContactAuthor.copyFailed": NoValues
   "ContactAuthor.crashed": NoValues
   "ContactAuthor.reload": NoValues
+  "ContactAuthor.close": NoValues
   "StartReport.copy": NoValues
   "StartReport.hint": NoValues
   "AgentPermissions.modeUnset": NoValues

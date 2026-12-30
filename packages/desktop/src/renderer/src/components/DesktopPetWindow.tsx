@@ -113,7 +113,12 @@ export function DesktopPetWindow() {
 
   const trackerRef = useRef<PetEventTracker | null>(null)
   trackerRef.current ??= new PetEventTracker()
-  useEffect(() => () => trackerRef.current?.reset(), [])
+  useEffect(() => () => {
+    trackerRef.current?.reset()
+    if (!draggingRef.current) return
+    draggingRef.current = false
+    dragDesktopPet({ phase: 'end', screenX: 0, screenY: 0 })
+  }, [])
   const overlayRef = useRef<HTMLDivElement>(null)
   const petRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)

@@ -1781,7 +1781,7 @@ button.task-tag:hover {
 }
 
 [data-titlebar='inset'] :is(.sidebar, .settings-nav) > *,
-[data-titlebar='inset'] .detail-header :is(button, a, input, select, textarea),
+[data-titlebar='inset'] :is(.detail-header, .detail-empty) :is(button, a, input, select, textarea),
 [data-titlebar='inset'] .menu {
   -webkit-app-region: no-drag;
 }
@@ -9153,6 +9153,18 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-pinned-measure { position: absolute; display: flex; gap: 2px; visibility: hidden; pointer-events: none; }
 .chat-archived-note { min-width: 0; }
 .detail-empty-body { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.window-error-boundary-body { padding: 16px; text-align: center; }
+.window-error-boundary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+:root:is([data-window='desktop-pet'], [data-window='request-popup']) .window-error-boundary {
+  padding: 8px;
+  background: transparent;
+}
+:root:is([data-window='desktop-pet'], [data-window='request-popup']) .window-error-boundary .detail-empty {
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  overflow: auto;
+}
 
 .chat-changes {
   display: inline-flex;

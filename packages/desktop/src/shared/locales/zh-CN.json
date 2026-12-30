@@ -698,7 +698,10 @@
     "backToSquadList": "返回团队列表",
     "newDevelopmentSquad": "新建团队",
     "aReadOnlyLeaderCoordinatesMembersBreaksDown": "查看团队分工，或直接为团队新建任务。",
-    "newSquad_1931": "{value1}新建团队"
+    "newSquad_1931": "{value1}新建团队",
+    "teamToolSettings": "团队工具设置",
+    "callsOff": "内置工具「派给团队」已关闭，会话里 @团队 不起作用。",
+    "turnCallsOn": "去开启"
   },
   "TaskExecutorPicker": {
     "unavailable": " · 不能执行任务",
@@ -737,6 +740,7 @@
     "runOpenHint": "同事提的要求它带着自己的技能、MCP、记忆和 Antumi 的工具直接去做，{how}。",
     "runRequired": "请选择这个接入锁死还是放开。",
     "confirmOpen": "放开这个{platform}接入？你在这里允许的人说的话会直接驱动它：它带着自己的技能、MCP、记忆和 Antumi 的工具（包括带你登录状态的内置浏览器）去做，{how}。",
+    "confirmOpenGroups": "放开这个{platform}接入给群里所有人？你填的群里，任何人（包括以后进群的）说的话都会直接驱动它：它带着自己的技能、MCP、记忆和 Antumi 的工具（包括带你登录状态的内置浏览器）去做，{how}。",
     "openConfirm": "放开",
     "openTimeout": "放开时单次最长",
     "openTimeoutFollow": "跟随回答超时",
@@ -870,6 +874,9 @@
     "followUpsScope": "要在开放平台开通敏感权限 {scope}（获取群组中所有消息），需要管理员审批，开通后发布新版本。",
     "followUpsChip": "话题免 @",
     "allowDirect": "允许上面的成员私聊提问",
+    "allowGroupMembers": "允许上面群里的所有人提问",
+    "allowGroupMembersHint": "上面填写的群里，任何人（包括以后进群的）@ 机器人就能提问，不必逐个填写成员 ID；私聊仍需填写。",
+    "groupMembersChip": "群成员可提问",
     "step5": "用量",
     "dailyPerUser": "每人每天几次",
     "dailyTotal": "每天总共几次",
@@ -3182,6 +3189,8 @@
   "SupportSettings": {
     "title": "支持与反馈",
     "description": "遇到问题、想提建议，或是想和大家聊聊 Antumi？",
+    "website": "官网",
+    "copyEmail": "复制邮箱 {email}",
     "share": "分享 Antumi",
     "shareDescription": "预览并复制分享文案",
     "copyShare": "复制分享文案",
@@ -4062,7 +4071,8 @@
     "restore": "还原",
     "maximize": "最大化",
     "hideBrowser": "隐藏浏览器",
-    "hideBrowserKeepsRunning": "隐藏（浏览器继续运行）"
+    "hideBrowserKeepsRunning": "隐藏（浏览器继续运行）",
+    "settings": "浏览器设置"
   },
   "PanelWindow": {
     "openSeparate": "独立窗口",
@@ -4694,7 +4704,8 @@
     "forkedFrom": "分叉自「{value1}」",
     "investigatedFrom": "来自调查「{value1}」",
     "forkedFromDeleted": "分叉自已删除的会话",
-    "openSource": "打开来源会话"
+    "openSource": "打开来源会话",
+    "autoArchiveSettings": "自动归档设置…"
   },
   "ConversationBranches": {
     "switchedToAgentWillBeNotifiedWithYour": "已切到 {branch}，下一条消息会告诉 Agent。",
@@ -6578,6 +6589,8 @@
     "retryTranslation": "重试翻译"
   },
   "UsageBar": {
+    "largeTasks": "额度充足，适合跑大任务或并行任务",
+    "routineTasks": "日常任务可换用其他模型，留出额度攻克难题",
     "toppedUpBalance": "充值余额",
     "grantedBalance": "赠金余额",
     "signInCredentialsExpiredRunToRefresh": "登录凭据已过期，运行一次 {value1} 即可刷新",
@@ -6713,7 +6726,8 @@
     "temp": "临时目录",
     "tempNote": "多是一次性的检查或审阅留下的",
     "othersTotal": "另有 {count} 个不是 Antumi 建的 · 占用 {size}{counting, select, yes {（还在统计）} other {}} · 默认不选，也不会自动清理",
-    "externalCaution": "其中 {count} 个不是 Antumi 建的，可能有智能体正在里面工作，请先确认{recent, plural, =0 {} other {（# 个在 24 小时内动过）}}。"
+    "externalCaution": "其中 {count} 个不是 Antumi 建的，可能有智能体正在里面工作，请先确认{recent, plural, =0 {} other {（# 个在 24 小时内动过）}}。",
+    "settings": "工作树设置"
   },
   "chatSurface": {
     "uncommittedProjectChangesMayIncludeYourOwnClick": "项目里还没提交的改动，也可能有你自己的；点开检查器看"
@@ -9034,6 +9048,9 @@
     "mention": "@ 引用",
     "tool": "工具",
     "beforeTool": "操作前询问",
+    "background": "一直运行的后台",
+    "memory": "内存 {size} MB",
+    "since": "{time} 启动",
     "quota": "读取额度",
     "checkinInspect": "查询签到",
     "checkinClaim": "提交签到",
@@ -9182,6 +9199,17 @@
     "nameWithId": "{name}（{id}）",
     "paused": "记忆库已暂停：连续失败多次，Antumi 不再向它询问。最近一次错误：{error}",
     "resumed": "已恢复记忆库"
+  },
+  "PluginBackground": {
+    "added": "一直运行的后台：插件启用期间，它会一直在后台运行",
+    "stays": "启用期间一直在后台运行（{label}）",
+    "running": "后台运行中",
+    "restarting": "它的后台进程退出了，稍后会自动重启。最近一次错误：{error}",
+    "waiting": "它的后台还没有启动：最多 {count} 个插件同时一直运行，停用其中一个后会自动启动。",
+    "paused": "它的后台已停下：连续退出多次。最近一次错误：{error}",
+    "start": "重新启动",
+    "installTitle": "「{name}」会一直在后台运行",
+    "installBody": "插件启用期间，它的后台进程一直开着，占用一些内存；停用或卸载插件、退出 Antumi 后台时停止。"
   },
   "PluginBeforeTool": {
     "when": "智能体{actions}前会先问它，它可以拦下（{label}）",

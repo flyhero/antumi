@@ -698,7 +698,10 @@
     "backToSquadList": "Voltar à lista da equipe",
     "newDevelopmentSquad": "Nova equipe",
     "aReadOnlyLeaderCoordinatesMembersBreaksDown": "Veja as funções ou crie uma tarefa para a equipe.",
-    "newSquad_1931": "{value1}Nova equipe"
+    "newSquad_1931": "{value1}Nova equipe",
+    "teamToolSettings": "Ferramentas de equipe",
+    "callsOff": "A ferramenta integrada “Passar trabalho a equipes” está desativada, então mencionar uma equipe com @ em uma conversa não faz nada.",
+    "turnCallsOn": "Ativar"
   },
   "TaskExecutorPicker": {
     "unavailable": " · Não é possível realizar tarefas",
@@ -737,6 +740,7 @@
     "runOpenHint": "O que os colegas pedem ele vai e faz com suas próprias habilidades, servidores MCP, memória e ferramentas de Antumi, {how}.",
     "runRequired": "Escolha se esta conexão está bloqueada ou aberta.",
     "confirmOpen": "Abrir esta conexão {platform}? O que as pessoas que você deixa entrar aqui dizem o impulsiona diretamente: ele vai e faz isso com suas próprias habilidades, servidores MCP, memória e ferramentas de Antumi, o navegador embutido com seus logins entre eles, {how}.",
+    "confirmOpenGroups": "Abrir esta conexão {platform} para todos nos grupos? O que qualquer pessoa nos grupos listados disser, inclusive quem entrar depois, conduz o agente diretamente: ele trabalha com suas próprias habilidades, servidores MCP, memória e as ferramentas do Antumi (incluindo o navegador integrado, com a sua sessão iniciada), {how}.",
     "openConfirm": "Abrir",
     "openTimeout": "Maior duração quando aberto",
     "openTimeoutFollow": "Igual ao limite de respostas",
@@ -870,6 +874,9 @@
     "followUpsScope": "Habilite o escopo confidencial {scope} (ler todas as mensagens do grupo) no console do desenvolvedor; precisa da aprovação de um administrador e, em seguida, publicar uma nova versão.",
     "followUpsChip": "Nenhuma menção nos tópicos",
     "allowDirect": "Deixe esses membros perguntarem em mensagens diretas",
+    "allowGroupMembers": "Deixe qualquer pessoa em um grupo permitido perguntar",
+    "allowGroupMembersHint": "Qualquer pessoa nos grupos listados acima, inclusive quem entrar depois, pode mencionar o bot e perguntar sem estar na lista. Mensagens diretas ainda exigem o membro na lista.",
+    "groupMembersChip": "Membros do grupo podem perguntar",
     "step5": "Limites",
     "dailyPerUser": "Por pessoa por dia",
     "dailyTotal": "Total por dia",
@@ -3182,6 +3189,8 @@
   "SupportSettings": {
     "title": "Suporte e comentários",
     "description": "Precisa de ajuda, quer sugerir algo ou conversar sobre o Antumi?",
+    "website": "Site oficial",
+    "copyEmail": "Copiar o e-mail {email}",
     "share": "Compartilhe Antumi",
     "shareDescription": "Ver e copiar a mensagem",
     "copyShare": "Copiar texto de compartilhamento",
@@ -4062,7 +4071,8 @@
     "restore": "Restaurar",
     "maximize": "Maximizar",
     "hideBrowser": "Ocultar navegador",
-    "hideBrowserKeepsRunning": "Ocultar (o navegador continua funcionando)"
+    "hideBrowserKeepsRunning": "Ocultar (o navegador continua funcionando)",
+    "settings": "Configurações do navegador"
   },
   "PanelWindow": {
     "openSeparate": "Janela própria",
@@ -4694,7 +4704,8 @@
     "forkedFrom": "Bifurcado de “{value1}”",
     "investigatedFrom": "Da investigação “{value1}”",
     "forkedFromDeleted": "Bifurcado de uma conversa excluída",
-    "openSource": "Conversa de código aberto"
+    "openSource": "Conversa de código aberto",
+    "autoArchiveSettings": "Configurações de arquivamento automático…"
   },
   "ConversationBranches": {
     "switchedToAgentWillBeNotifiedWithYour": "Mudou para {branch}. Agent será notificado com sua próxima mensagem.",
@@ -6578,6 +6589,8 @@
     "retryTranslation": "Tentar novamente a tradução"
   },
   "UsageBar": {
+    "largeTasks": "Há cota para tarefas grandes ou paralelas",
+    "routineTasks": "Use outro modelo para tarefas de rotina",
     "toppedUpBalance": "Saldo de recargas",
     "grantedBalance": "Saldo promocional",
     "signInCredentialsExpiredRunToRefresh": "As credenciais de login expiraram. Execute {value1} para atualizar",
@@ -6713,7 +6726,8 @@
     "temp": "Pastas temporárias",
     "tempNote": "Em geral deixados por verificações ou revisões pontuais",
     "othersTotal": "Mais {count} não criados pelo Antumi · {size} em uso{counting, select, yes { (ainda calculando)} other {}} · não selecionados por padrão, nunca limpos automaticamente",
-    "externalCaution": "{count} {count, plural, one {deles não foi criado} other {deles não foram criados}} pelo Antumi, e um agente pode estar trabalhando ali. Verifique antes{recent, plural, =0 {} one { (# alterado nas últimas 24 horas)} other { (# alterados nas últimas 24 horas)}}."
+    "externalCaution": "{count} {count, plural, one {deles não foi criado} other {deles não foram criados}} pelo Antumi, e um agente pode estar trabalhando ali. Verifique antes{recent, plural, =0 {} one { (# alterado nas últimas 24 horas)} other { (# alterados nas últimas 24 horas)}}.",
+    "settings": "Configurações de worktree"
   },
   "chatSurface": {
     "uncommittedProjectChangesMayIncludeYourOwnClick": "As alterações não confirmadas no projeto podem incluir as suas próprias; clique para visualizar no inspetor"
@@ -9034,6 +9048,9 @@
     "mention": "Referência @",
     "tool": "Ferramenta",
     "beforeTool": "Consulta antes de agir",
+    "background": "Processo em segundo plano",
+    "memory": "{size} MB de memória",
+    "since": "iniciado {time}",
     "quota": "Ler cota",
     "checkinInspect": "Consultar check-in",
     "checkinClaim": "Fazer check-in",
@@ -9182,6 +9199,17 @@
     "nameWithId": "{name} ({id})",
     "paused": "Memória pausada: falhou várias vezes seguidas, então o Antumi parou de consultá-la. Último erro: {error}",
     "resumed": "Memória retomada"
+  },
+  "PluginBackground": {
+    "added": "Um processo em segundo plano: continua em execução enquanto o plugin está ativado",
+    "stays": "Continua em execução em segundo plano enquanto está ativado ({label})",
+    "running": "Em execução em segundo plano",
+    "restarting": "O processo em segundo plano terminou e será reiniciado em breve. Último erro: {error}",
+    "waiting": "O processo em segundo plano não foi iniciado: no máximo {count} plugins mantêm um em execução ao mesmo tempo. Ele começa quando outro for desativado.",
+    "paused": "O processo em segundo plano está parado: terminou várias vezes seguidas. Último erro: {error}",
+    "start": "Reiniciar",
+    "installTitle": "“{name}” continua em execução em segundo plano",
+    "installBody": "Enquanto o plugin está ativado, o processo dele fica aberto e usa um pouco de memória. Ele para quando você desativa ou desinstala o plugin, ou quando o backend do Antumi é encerrado."
   },
   "PluginBeforeTool": {
     "when": "Consultado antes de um agente {actions}, e pode impedir ({label})",

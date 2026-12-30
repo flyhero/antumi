@@ -698,7 +698,10 @@
     "backToSquadList": "Back to team list",
     "newDevelopmentSquad": "New team",
     "aReadOnlyLeaderCoordinatesMembersBreaksDown": "See who does what or create a task for a team.",
-    "newSquad_1931": "{value1}New team"
+    "newSquad_1931": "{value1}New team",
+    "teamToolSettings": "Team tool settings",
+    "callsOff": "The built-in tool “Hand work to teams” is off, so @ mentioning a team in a conversation does nothing.",
+    "turnCallsOn": "Turn it on"
   },
   "TaskExecutorPicker": {
     "unavailable": " · Cannot take tasks",
@@ -737,6 +740,7 @@
     "runOpenHint": "What colleagues ask it goes and does with its own skills, MCP servers, memory and Antumi’s tools, {how}.",
     "runRequired": "Choose whether this connection is locked down or open.",
     "confirmOpen": "Open this {platform} connection? What the people you let in here say drives it directly: it goes and does it with its own skills, MCP servers, memory and Antumi’s tools, the built-in browser with your logins among them, {how}.",
+    "confirmOpenGroups": "Open this {platform} connection to everyone in its groups? Whatever anyone in the groups you listed says, including people who join later, drives it directly: it works with its own skills, MCP servers, memory and Antumi’s tools (including the built-in browser, signed in as you), {how}.",
     "openConfirm": "Open",
     "openTimeout": "Longest run when open",
     "openTimeoutFollow": "Same as the answer limit",
@@ -870,6 +874,9 @@
     "followUpsScope": "Enable the sensitive scope {scope} (read all group messages) in the developer console; it needs an admin's approval, then publish a new version.",
     "followUpsChip": "No mention in threads",
     "allowDirect": "Let those members ask in direct messages",
+    "allowGroupMembers": "Let anyone in an allowed group ask",
+    "allowGroupMembersHint": "Anyone in the groups listed above, including people who join later, can mention the bot and ask without being listed. Direct messages still need the member listed.",
+    "groupMembersChip": "Group members may ask",
     "step5": "Limits",
     "dailyPerUser": "Per person a day",
     "dailyTotal": "Total a day",
@@ -3182,6 +3189,8 @@
   "SupportSettings": {
     "title": "Support & feedback",
     "description": "Having trouble, sharing an idea or looking for other Antumi users?",
+    "website": "Website",
+    "copyEmail": "Copy email address {email}",
     "share": "Share Antumi",
     "shareDescription": "Preview and copy a message",
     "copyShare": "Copy share text",
@@ -4062,7 +4071,8 @@
     "restore": "Restore",
     "maximize": "Maximize",
     "hideBrowser": "Hide browser",
-    "hideBrowserKeepsRunning": "Hide (browser keeps running)"
+    "hideBrowserKeepsRunning": "Hide (browser keeps running)",
+    "settings": "Browser settings"
   },
   "PanelWindow": {
     "openSeparate": "Own window",
@@ -4694,7 +4704,8 @@
     "forkedFrom": "Forked from “{value1}”",
     "investigatedFrom": "From investigation “{value1}”",
     "forkedFromDeleted": "Forked from a deleted conversation",
-    "openSource": "Open source conversation"
+    "openSource": "Open source conversation",
+    "autoArchiveSettings": "Auto-archive settings…"
   },
   "ConversationBranches": {
     "switchedToAgentWillBeNotifiedWithYour": "Switched to {branch}. Agent will be notified with your next message.",
@@ -6578,6 +6589,8 @@
     "retryTranslation": "Retry translation"
   },
   "UsageBar": {
+    "largeTasks": "Plenty of quota for large or parallel tasks",
+    "routineTasks": "Use another model for routine work",
     "toppedUpBalance": "Top-up balance",
     "grantedBalance": "Promotional balance",
     "signInCredentialsExpiredRunToRefresh": "Sign-in credentials expired. Run {value1} to refresh",
@@ -6713,7 +6726,8 @@
     "temp": "Temporary folders",
     "tempNote": "Mostly left by one-off checks or reviews",
     "othersTotal": "{count} more not made by Antumi · {size} used{counting, select, yes { (still calculating)} other {}} · not selected by default, never cleaned automatically",
-    "externalCaution": "{count} of them {count, plural, one {was} other {were}} not made by Antumi, and an agent may be working there. Check first{recent, plural, =0 {} one { (# touched in the last 24 hours)} other { (# touched in the last 24 hours)}}."
+    "externalCaution": "{count} of them {count, plural, one {was} other {were}} not made by Antumi, and an agent may be working there. Check first{recent, plural, =0 {} one { (# touched in the last 24 hours)} other { (# touched in the last 24 hours)}}.",
+    "settings": "Worktree settings"
   },
   "chatSurface": {
     "uncommittedProjectChangesMayIncludeYourOwnClick": "Uncommitted project changes may include your own; click to view in inspector"
@@ -9034,6 +9048,9 @@
     "mention": "@ reference",
     "tool": "Tool",
     "beforeTool": "Check before acting",
+    "background": "Background process",
+    "memory": "{size} MB of memory",
+    "since": "started {time}",
     "quota": "Read quota",
     "checkinInspect": "Look up check-in",
     "checkinClaim": "Check in",
@@ -9182,6 +9199,17 @@
     "nameWithId": "{name} ({id})",
     "paused": "Memory store paused: it failed several times in a row, so Antumi stopped asking it. Last error: {error}",
     "resumed": "Memory store resumed"
+  },
+  "PluginBackground": {
+    "added": "A background process: it keeps running while the plugin is on",
+    "stays": "Keeps running in the background while it is on ({label})",
+    "running": "Running in the background",
+    "restarting": "Its background process ended and will restart shortly. Last error: {error}",
+    "waiting": "Its background process has not started: at most {count} plugins keep one running at a time. It starts once another is turned off.",
+    "paused": "Its background process is stopped: it ended several times in a row. Last error: {error}",
+    "start": "Restart",
+    "installTitle": "“{name}” keeps running in the background",
+    "installBody": "While the plugin is on, its process stays open and uses some memory. It stops when you turn off or uninstall the plugin, or when the Antumi backend quits."
   },
   "PluginBeforeTool": {
     "when": "Asked before an agent {actions}, and can stop it ({label})",

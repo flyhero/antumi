@@ -15,7 +15,7 @@ import { parseDiffLines } from '../diff-lines'
 import { dockFolded } from '../dock-fold'
 import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
-import { canOperate, computerOf, discardImageUri, imageUri, replyImage, openRoutineConversation, respond, retryTurn, useSession, viewsOnly } from '../session'
+import { canOperate, computerOf, discardImageUri, imageUri, openRoutineConversation, replyImageInfo, replyImageUri, respond, retryTurn, useSession, viewsOnly } from '../session'
 import { runError } from '../routines'
 import { runSummary, toolDetail, toolLabel } from '../tool-labels'
 import { push } from '../navigation'
@@ -60,21 +60,18 @@ export function ChatImageView({ image, size }: { image: ChatImage | MobilePrevie
   const status = useSession((state) => state.status)
   const computer = useSession((state) => state.current)
   const pairedAt = useSession((state) => computerOf(state)?.pairedAt)
-  const attachment = 'id' in image ? image : null
-  const key = JSON.stringify([computer, pairedAt, attachment?.id ?? image])
-  const [result, setResult] = useState<{ key: string; status: typeof status; image: ChatImage | null; uri: string | null } | null>(null)
+  const key = JSON.stringify([computer, pairedAt, 'id' in image ? image.id : image])
+  const [result, setResult] = useState<{ key: string; status: typeof status; uri: string | null } | null>(null)
   const [retry, setRetry] = useState(0)
   const [viewing, setViewing] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    const loading = 'id' in image ? imageUri(image.id).then((uri) => ({ image, uri })) : replyImage(image)
-    void loading.then((loaded) => {
-      if (live) setResult({ key, status, image: loaded?.image ?? null, uri: loaded?.uri ?? null })
-    })
+    const loading = 'id' in image ? imageUri(image.id) : replyImageUri(image)
+    void loading.then((uri) => { if (live) setResult({ key, status, uri }) })
     return () => { live = false }
-  }, [key, image, status, retry])
+  }, [key, status, retry])
   const current = result?.key === key ? result : null
-  const dimensions = attachment ?? current?.image
+  const dimensions = 'id' in image ? image : replyImageInfo(image)
   const uri = current?.uri
   const failed = !uri && current?.status === status && status !== 'connecting'
   const open = () => {
@@ -84,6 +81,8 @@ export function ChatImageView({ image, size }: { image: ChatImage | MobilePrevie
       setRetry((count) => count + 1)
     }
   }
+  // Core will not give this one: the reply's words are all there is to show.
+  if (dimensions === null) return null
   const width = size ?? Math.min(220, dimensions?.width ?? 220)
   const height = size ?? (dimensions ? width * dimensions.height / dimensions.width : 64)
   return (
@@ -91,7 +90,7 @@ export function ChatImageView({ image, size }: { image: ChatImage | MobilePrevie
       <Pressable accessibilityRole="imagebutton" accessibilityLabel={t(failed ? 'retryImage' : 'viewImage')} disabled={!uri && !failed} onPress={open} style={[styles.image, { width, height, backgroundColor: theme.raised }]}>
         {uri && dimensions ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => {
           discardImageUri(dimensions.id, uri)
-          setResult({ key, status, image: dimensions, uri: null })
+          setResult({ key, status, uri: null })
           setViewing(null)
         }} /> : failed ? <>
           <RotateCcw size={18} color={theme.textMuted} />

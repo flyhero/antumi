@@ -1133,13 +1133,14 @@ describe('Android chat attachments and sending', () => {
     }
   })
 
-  it('resolves a reply picture on a supporting link, retries a miss and reuses the image bytes', async () => {
+  it('resolves a reply picture on a supporting link, retries a missing file and keeps it once the link is gone', async () => {
     const ref = { conversationId: id, stageId: 's', itemId: 'a', path: 'shot.png' }
     const phone = link()
     let missing = true
+    const { RpcError: CurrentRpcError } = await import('@antumi/protocol')
     phone.call.mockImplementation(async (method) => {
       if (method === 'mobile.replyImage') {
-        if (missing) throw new Error('gone')
+        if (missing) throw new CurrentRpcError('gone', -32000, 'visualization-unreadable')
         return info
       }
       if (method === 'attachments.read') return { data: base64 }
@@ -1150,16 +1151,54 @@ describe('Android chat attachments and sending', () => {
     transport.mockResolvedValueOnce(phone.connection)
     try {
       await session.connect(computer.key)
-      expect(await session.replyImage(ref)).toBeNull()
+      expect(await session.replyImageUri(ref)).toBeNull()
       expect(phone.call).not.toHaveBeenCalledWith('mobile.replyImage', ref)
       phone.connection.welcome.features.push('mobile-reply-images')
-      expect(await session.replyImage(ref)).toBeNull()
+      expect(await session.replyImageUri(ref)).toBeNull()
+      expect(session.replyImageInfo(ref)).toBeUndefined()
       missing = false
-      expect(await session.replyImage(ref)).toEqual({ image: info, uri })
-      expect(await session.imageUri(image.id)).toBe(uri)
-      expect(phone.call).toHaveBeenCalledWith('mobile.replyImage', ref)
-      expect(phone.call.mock.calls.filter(([method]) => method === 'attachments.read')).toHaveLength(1)
+      expect(await session.replyImageUri(ref)).toBe(uri)
+      expect(session.replyImageInfo(ref)).toEqual(info)
       expect(phone.call).not.toHaveBeenCalledWith('attachments.stat', expect.anything())
+      foreground('background')
+      expect(phone.close).toHaveBeenCalledOnce()
+      expect(await session.replyImageUri({ ...ref })).toBe(uri)
+      expect(phone.call.mock.calls.filter(([method]) => method === 'mobile.replyImage')).toHaveLength(2)
+      expect(phone.call.mock.calls.filter(([method]) => method === 'attachments.read')).toHaveLength(1)
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('asks again for a reply picture whose bytes it dropped, but not for one core refused for good', async () => {
+    const ref = { conversationId: id, stageId: 's', itemId: 'a', path: 'shot.png' }
+    const outside = { ...ref, path: '/tmp/shot.png' }
+    const phone = link()
+    phone.connection.welcome.features.push('mobile-reply-images')
+    let refuse = false
+    const { RpcError: CurrentRpcError } = await import('@antumi/protocol')
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'mobile.replyImage') {
+        if (refuse) throw new CurrentRpcError('outside', -32000, 'visualization-outside-workspace')
+        return info
+      }
+      if (method === 'attachments.read') return { data: base64 }
+      return []
+    })
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    transport.mockResolvedValueOnce(phone.connection)
+    try {
+      await session.connect(computer.key)
+      expect(await session.replyImageUri(ref)).toBe(uri)
+      session.discardImageUri(info.id, uri)
+      expect(await session.replyImageUri(ref)).toBe(uri)
+      expect(phone.call.mock.calls.filter(([method]) => method === 'mobile.replyImage')).toHaveLength(2)
+      refuse = true
+      expect(await session.replyImageUri(outside)).toBeNull()
+      expect(session.replyImageInfo(outside)).toBeNull()
+      expect(await session.replyImageUri(outside)).toBeNull()
+      expect(phone.call.mock.calls.filter(([method]) => method === 'mobile.replyImage')).toHaveLength(3)
     } finally {
       await session.disconnect()
     }

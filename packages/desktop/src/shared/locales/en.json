@@ -90,7 +90,8 @@
     "copied": "Copied. You can send it to the author via WeChat.",
     "copyFailed": "Could not copy. Expand the problem details and copy them manually.",
     "crashed": "The interface encountered an error. Reload it or contact the author for help.",
-    "reload": "Reload"
+    "reload": "Reload",
+    "close": "Close"
   },
   "StartReport": {
     "copy": "Copy detailed log",

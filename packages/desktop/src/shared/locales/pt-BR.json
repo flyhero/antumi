@@ -90,7 +90,8 @@
     "copied": "Copiado. Você pode enviá-lo ao autor via WeChat.",
     "copyFailed": "Não foi possível copiar. Expanda os detalhes do problema e copie-os manualmente.",
     "crashed": "A interface encontrou um erro. Recarregue-o ou entre em contato com o autor para obter ajuda.",
-    "reload": "Recarregar"
+    "reload": "Recarregar",
+    "close": "Fechar"
   },
   "StartReport": {
     "copy": "Copiar registro detalhado",

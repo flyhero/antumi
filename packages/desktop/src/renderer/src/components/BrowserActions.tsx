@@ -12,16 +12,23 @@ import { BrowserDiagnostics } from './BrowserDiagnostics'
 import './browser-actions.css'
 
 // Asks about a picked element here, in Antumi's own window: a page can read and change whatever is
-// typed on it, and the agent takes the comment for the user's word.
+// typed on it, and the agent takes the comment for the user's word. No form of its own: it sits in the
+// address bar's, and a browser submits a nested form by loading the window anew.
 export function ElementComment({ name, onDone }: { name: string; onDone: (note: string | null) => void }) {
   const [note, setNote] = useState('')
-  return <form className="browser-element-comment" onSubmit={(event) => { event.preventDefault(); onDone(note.trim()) }}>
+  const add = () => onDone(note.trim())
+  return <div className="browser-element-comment" role="group" aria-label={name}>
     <span className="browser-element-name" title={name}>{name}</span>
     <input className="input" autoFocus value={note} maxLength={2000} placeholder={t('BrowserActions.elementNote')} aria-label={t('BrowserActions.elementNote')} onChange={(event) => setNote(event.target.value)}
-      onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onDone(null) } }} />
-    <button type="submit" className="button primary">{t('BrowserActions.addElement')}</button>
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+        event.preventDefault(); event.stopPropagation()
+        if (event.key === 'Enter') add()
+        else onDone(null)
+      }} />
+    <button type="button" className="button primary" onClick={add}>{t('BrowserActions.addElement')}</button>
     <button type="button" className="button ghost" onClick={() => onDone(null)}>{t('ChatCommandSettings.cancel')}</button>
-  </form>
+  </div>
 }
 
 export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
@@ -37,7 +44,8 @@ export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
   const [asking, setAsking] = useState<{ name: string; done: (note: string | null) => void } | null>(null)
   const answer = useRef<((note: string | null) => void) | null>(null)
   const close = useCallback(() => setOpen(false), [])
-  const cancel = useCallback(() => { stopped.current = true; answer.current?.(null); void perform((rpc) => rpc.call('browser.cancelCapture', { tabId: tab.id })) }, [tab.id, perform])
+  // While a comment is asked for nothing is being picked on the page, whose tab may be the one just closed.
+  const cancel = useCallback(() => { stopped.current = true; if (answer.current) answer.current(null); else void perform((rpc) => rpc.call('browser.cancelCapture', { tabId: tab.id })) }, [tab.id, perform])
   useEffect(() => {
     if (!busy) return
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); cancel() } }

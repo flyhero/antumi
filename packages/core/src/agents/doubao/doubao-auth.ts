@@ -17,7 +17,8 @@ const DCSW1_PREFIX = Buffer.from('DCSW1', 'ascii')
 const DCSL2_PREFIX = Buffer.from('DCSL2', 'ascii')
 const DCSL2_NONCE_BYTES = 12
 const DCSL2_TAG_BYTES = 16
-const MAX_LOCAL_KEY_FILES = 32
+// Well above what sign-ins leave behind: a key past the limit would never be tried.
+const MAX_LOCAL_KEY_FILES = 256
 const DPAPI_TIMEOUT_MS = 10_000
 const DPAPI_MAX_BUFFER = 2 * 1024 * 1024
 

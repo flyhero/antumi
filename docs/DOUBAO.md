@@ -36,18 +36,20 @@ Antumi 只读读取本机豆包 CLI 登录态（`%LOCALAPPDATA%\doubao_cli\douba
 - 在 Linux（CachyOS，豆包 CLI 原生客户端）实测验证了 `DCSL2` AES-256-GCM 本地密钥容器只读解密、`device` / `session` 二进制结构复用，以及带完整协议参数请求 `quota/summary` 返回 `quota_remaining_amount` 余额；Linux 的 `quota/summary` 若不带完整参数只回百分比窗口，故沿用现有 `buildDoubaoRequestContext` 参数不变。
 - macOS 的豆包 CLI 凭据存储格式尚未实测，因此当前版本仅在 Windows 和 Linux 开放余额（签到状态仍仅 Windows），其他平台静默降级，不产出读数。
 
-## 跨平台适配参考（macOS / 后续核验）
+## 跨平台适配参考
 
-当前实现已将平台相关代码隔离在 `doubao-auth.ts`（凭据位置与解密）和 `doubao-api.ts`（只读请求参数与请求头），上层余额解析、签到状态与桌面端 UI 均平台无关。以下为后续在 macOS / Linux 上补齐适配时的参考方向（**尚未在真实环境实测，接入前需实机核验**）：
+当前实现已将平台相关代码隔离在 `doubao-auth.ts`（凭据位置与解密）和 `doubao-api.ts`（只读请求参数与请求头），上层余额解析、签到状态与桌面端 UI 均平台无关。以下为补齐 macOS 余额和其他平台签到状态时的参考方向（**macOS 部分尚未实测，接入前需实机核验**）：
 
 1. **CLI 登录目录**（已从 `@bytedance/doubao-cli/scripts/runtime.cjs` 核对）：
    - macOS：`~/Library/Application Support/doubao_cli/doubao-cli-pc-login`
    - Linux：`${XDG_DATA_HOME:-~/.local/share}/doubao_cli/doubao-cli-pc-login`
    - `doubao-auth.ts` 中的 `doubaoCliLoginRoot()` 已预留三平台路径。
-3. **凭据解密差异**：
+2. **凭据解密差异**：
    - Windows 使用 `DCSW1` + DPAPI 加密 `device` 与 `<user_id>/session`。
    - Linux 实测为 `DCSL2` AES-256-GCM 容器，密钥为同级 `doubao_cli/keys/<64位大写hex>.key`（32 字节），AAD 为 `deviceEntropy()` / `sessionEntropy()` JSON；容器不记录密钥文件名，逐个尝试本地密钥即可，解密后 `parseDeviceId()` 与 `parseCookieJar()` 可直接复用。
+   - 旧版 Linux CLI 用系统钥匙串（Secret Service）保护登录态，新版会提示迁移；Antumi 不读钥匙串，未迁移的登录态显示刷新失败，需按 CLI 的提示迁移后才能读取。
    - macOS 通常将主密钥或会话保存在 **macOS Keychain**（或使用本地密钥容器文件配合 Keychain 密钥）；接入时需注意避免在后台轮询时触发系统 Keychain 授权弹窗（符合 Antumi 只读不打扰原则）。
-4. **只读请求的平台差异**：
+3. **只读请求的平台差异**：
    - 余额接口在 Linux 上沿用 Windows 的协议参数（`os=windows`、`channel=win`）即可返回 `quota_remaining_amount`，实测无需改动。
    - 签到状态查询需要的 `pc_version` / `runtime_version` 当前取自本机豆包桌面端的 manifest 与前端日志；其他平台需要补充对应客户端版本来源，目前 Linux / macOS 保持签到状态不可用。
+   - 「打开豆包」按钮目前只实现 Windows 的本地可执行文件查找（从注册的协议命令读取）与启动，其他平台可按实测改为打开对应客户端或网页。

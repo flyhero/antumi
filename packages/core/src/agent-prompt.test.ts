@@ -77,6 +77,7 @@ describe('startNote', () => {
     expect(both?.startsWith(`${knowledgeBaseNote(vault)}\n\n`)).toBe(true)
     expect(both).toContain('user_todo_add')
     expect(both).toContain('user_todo_check')
+    expect(both).toContain('你自己能做的、可选的、以后再说的不记')
     const withSteps = startNote({ todos: false, stepProgress: true })
     expect(withSteps).toContain('step_progress')
     expect(withSteps).not.toContain('user_todo_add')

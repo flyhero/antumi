@@ -10,6 +10,7 @@ import { setLocale, t } from '../i18n'
 import { ChatPicker } from './ChatPicker'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { ConversationDraft } from './ConversationDraft'
+import { openConversationDraft } from '../core-store'
 import { ProjectPicker } from './ProjectPicker'
 import { initialDraftPicks, resolveDraftModel, resolveDraftPermissionMode } from '../draft-start'
 import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
@@ -163,6 +164,26 @@ describe('new conversation permission on the wire', () => {
     const remountedPicker = captured.elements.find((element) => isValidElement<{ projects: readonly { path: string }[] }>(element) && element.type === ProjectPicker)
     if (!isValidElement<{ projects: readonly { path: string }[] }>(remountedPicker)) throw new Error('missing remounted project picker')
     expect(remountedPicker.props.projects).toEqual([{ path: '/repo/antumi', worktreePath: null }])
+  })
+
+  it('opens with the projects of the unsent draft unless it is opened with others', () => {
+    const shown = () => {
+      captured.elements.length = 0
+      renderToStaticMarkup(createElement(ConversationDraft))
+      const picker = captured.elements.find((element) => isValidElement<{ projects: readonly { path: string }[] }>(element) && element.type === ProjectPicker)
+      if (!isValidElement<{ projects: readonly { path: string }[] }>(picker)) throw new Error('missing project picker')
+      return picker.props.projects.map(({ path }) => path)
+    }
+    saveComposerDraft(null, { ...EMPTY_DRAFT, text: 'Hello', projects: ['/repo/kept'] })
+
+    openConversationDraft(TEST_HOST)
+    expect(shown()).toEqual(['/repo/kept'])
+
+    openConversationDraft(TEST_HOST, ['/repo/asked'])
+    expect(shown()).toEqual(['/repo/asked'])
+
+    openConversationDraft(TEST_HOST, undefined, null, null, null, { text: 'Hello', projects: [], agent: null, model: null })
+    expect(shown()).toEqual([])
   })
 
   it('does not send while the default is unknown and sends Codex readOnly once it is ready', async () => {

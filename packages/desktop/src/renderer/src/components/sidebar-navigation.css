@@ -6,7 +6,10 @@
 .sidebar-navigation-separator { height: 1px; margin: 12px; background: var(--border); }
 .sidebar-navigation .inbox-entry { position: relative; min-height: 40px; justify-content: center; padding: 8px; font-weight: 400; }
 .sidebar-navigation .inbox-entry[aria-current='true'] { color: var(--accent); background: var(--accent-bg); border-color: transparent; box-shadow: none; }
-.sidebar-navigation .inbox-entry > svg { width: 20px; height: 20px; }
+.sidebar-navigation .inbox-entry > svg { width: 20px; height: 20px; transition: color 120ms ease, transform 120ms ease; }
+/* The faint wash of a named row is lost on a lone icon. */
+.sidebar-navigation .inbox-entry:not([aria-current='true']):hover { background: var(--fill-2); }
+.sidebar-navigation .inbox-entry:not([aria-current='true']):is(:hover, :focus-visible) > svg { color: var(--text); }
 .sidebar-navigation .inbox-entry[aria-current='true'] > svg { color: inherit; }
 /* The open page's icon turns solid, its details cut out of it. A plugin's icon stays as drawn. */
 .sidebar-navigation .inbox-entry[aria-current='true'] .nav-solid { fill: currentColor; }
@@ -42,6 +45,7 @@
 /* Entry icons move once when the pointer or keyboard reaches them: each part shows what the entry
    holds. Transform only, so nothing relayouts; still when the system asks for less motion. */
 @media (prefers-reduced-motion: no-preference) {
+  .sidebar-navigation:not([data-named]) .inbox-entry:is(:hover, :focus-visible) > svg { transform: scale(1.25); }
   .inbox-entry :is(.nav-motion-tile, .nav-motion-tray, .nav-motion-hand, .nav-motion-lead, .nav-motion-left, .nav-motion-right,
     .nav-motion-col-a, .nav-motion-col-b, .nav-motion-col-c, .nav-motion-dot, .nav-motion-eye, .nav-motion-antenna, .nav-motion-fold-in, .nav-motion-fold-out, .nav-motion-bar) {
     transform-box: fill-box;

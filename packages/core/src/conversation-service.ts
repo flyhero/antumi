@@ -1086,6 +1086,16 @@ export class ConversationService {
     return { path: path.join(this.sessionsRoot, `${id}.previews`), anchor: this.sessionsRoot }
   }
 
+  replyImageRoot(id: string, stageId: string) {
+    const stage = this.store.stage(stageId)
+    if (!stage?.providerSessionId || stage.conversationId !== id) return null
+    return adapterOf(stage.agent).replyImageRoot?.({
+      conversationId: id, sessionsRoot: this.sessionsRoot, providerSessionId: stage.providerSessionId,
+      backend: stage.backend, route: stage.route,
+      accountHome: stage.account && !stage.route ? this.accounts?.home?.(stage.agent, stage.account) : undefined
+    })
+  }
+
   async previewDirectory(id: string): Promise<string> {
     if (!this.store.get(id)) throw new Rejection('conversation-not-found')
     const directory = this.previewRoot(id).path

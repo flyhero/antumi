@@ -56,13 +56,17 @@ const QUOTED_TEXT = 2000
 const QUOTED_HTML = 4000
 const cut = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
 
+// How a picked element is named, for the user and the agent alike.
+export function pickedElementName(context: BrowserPageContext): string {
+  const element = context.selector?.split(' > ').at(-1)?.replace(/:nth-of-type\(\d+\)$/, '')
+  return [element, cut(context.text.replace(/\s+/g, ' ').trim(), LABEL_TEXT)].filter(Boolean).join(' · ')
+}
+
 // What was picked on a page as one quote: a line that names it, which is all the chat shows of it,
 // then what the agent finds it by. An element's words are in its HTML. Cut short: the agent can read the rest on the page.
 export function browserQuoteText(mode: BrowserCaptureMode, context: BrowserPageContext, tabId: string, options?: { includeStyles?: boolean }): string {
-  const words = context.text.replace(/\s+/g, ' ').trim()
-  const element = context.selector?.split(' > ').at(-1)?.replace(/:nth-of-type\(\d+\)$/, '')
-  const label = mode === 'element' ? [element, cut(words, LABEL_TEXT)].filter(Boolean).join(' · ')
-    : mode === 'selection' ? cut(words, 200)
+  const label = mode === 'element' ? pickedElementName(context)
+    : mode === 'selection' ? cut(context.text.replace(/\s+/g, ' ').trim(), 200)
       : `${t(mode === 'region' ? 'BrowserActions.captureRegion' : 'BrowserActions.capturePage')} · ${context.title || context.url}`
   return [label, browserContextText({ ...context, text: mode === 'element' ? '' : cut(context.text, QUOTED_TEXT), html: cut(context.html, QUOTED_HTML) }, tabId, options)].join('\n')
 }

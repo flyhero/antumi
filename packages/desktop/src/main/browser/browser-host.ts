@@ -824,12 +824,15 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, parti
       await tab.attachment.cancelCapture?.()
       return registry.share(tab, conversationId)
     },
-    capture: ({ tabId, ...options }, host) => {
+    capture: async ({ tabId, ...options }, host) => {
       const tab = machineOf(host).tabs.get(tabId)
       if (tab.debugging) throw new HostError('browser-debugging', '关闭开发者工具后再选取页面')
       const capture = captures.get(tabId)
       if (!capture) throw new HostError('browser-tab-not-found', '标签页不存在')
-      return capture.capture(options)
+      const picked = await capture.capture(options)
+      // The user comments on it in the panel next.
+      if (picked && options.mode === 'element') slot.focusApp()
+      return picked
     },
     'capture.cancel': async ({ tabId }, host) => { await machineOf(host).tabs.get(tabId).attachment.cancelCapture?.(); return { ok: true } },
     devtools: async ({ tabId }, host) => { await machineOf(host).tabs.get(tabId).attachment.devtools?.(); return { ok: true } },

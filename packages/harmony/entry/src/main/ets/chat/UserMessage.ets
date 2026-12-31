@@ -1,7 +1,7 @@
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from '../common/Theme';
 import { ChatImageView } from '../common/ChatImageView';
 import { ChatImage } from '../model/chat';
-import { MessageBlock, QuotedPassage, messageBlocks, parseQuotes } from '../model/message-quotes';
+import { MessageBlock, QuotedPassage, messageBlocks, parseQuotes, quoteShown } from '../model/message-quotes';
 import { PaletteColors } from '../model/palettes';
 import { Session } from '../session/session';
 import { UploadedFile } from '../model/uploaded-files';
@@ -44,7 +44,7 @@ export struct UserMessage {
       }, (file: UploadedFile) => file.path)
       ForEach(this.quotes(), (quote: QuotedPassage) => {
         Column({ space: Space.xs }) {
-          Text(quote.text)
+          Text(quoteShown(quote))
             .fontSize(Type.meta.size)
             .lineHeight(Type.meta.line)
             .fontColor(this.colors.textMuted)

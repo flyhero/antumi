@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { AGENT_KINDS, agentDescriptor, parseQuotes as protocolParseQuotes, CHAT_PERMISSION_MODES, squadTakesMode } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, BROWSER_QUOTE, composeMessage, fencedPage, parseQuotes as protocolParseQuotes, quoteShown as protocolQuoteShown, CHAT_PERMISSION_MODES, squadTakesMode } from '@antumi/protocol'
 import { BODY_ROOM, dockFolded, windowCrowded } from '../entry/src/main/ets/model/dock-fold'
 import type { DockRoom } from '../entry/src/main/ets/model/dock-fold'
 import { composerAction, composerShape, optionsEntry } from '../entry/src/main/ets/model/composer-state'
 import { memberModeSwitchable, offeredPermissionModes, optionLocks, optionsNoteText, providerChoiceShown, servingProviders, shownOption, takesOptionsWhileBusy } from '../entry/src/main/ets/model/conversation-options'
 import { parseConversation } from '../entry/src/main/ets/model/conversation'
 import type { Conversation } from '../entry/src/main/ets/model/conversation'
-import { messageBlocks, parseQuotes } from '../entry/src/main/ets/model/message-quotes'
+import { messageBlocks, parseQuotes, quoteShown } from '../entry/src/main/ets/model/message-quotes'
 import { addCheck, handOverDraft, openOwnedCount, openSections, todoChipValue, todoView, withChecks } from '../entry/src/main/ets/model/todos'
 import type { TodoGroup } from '../entry/src/main/ets/model/todos'
 import { approvalTool, parseChatItems } from '../entry/src/main/ets/model/chat'
@@ -234,6 +234,17 @@ describe('the user message\'s quotes', () => {
       ''
     ]
     for (const message of messages) expect(parseQuotes(message)).toEqual(protocolParseQuotes(message))
+  })
+
+  it('goes by the name of what was picked on a page, not by the words around it', () => {
+    const shown = (source: string, text: string) => {
+      const quote = parseQuotes(composeMessage([{ source, text, note: '' }], 'go on')).quotes[0]!
+      expect(quoteShown(quote)).toBe(protocolQuoteShown(quote))
+      return quoteShown(quote)
+    }
+    expect(shown(BROWSER_QUOTE, fencedPage('From a page:', '#buy · Buy\nHTML:\n<p>Buy</p>'))).toBe('#buy · Buy')
+    expect(shown(BROWSER_QUOTE, '#buy · Buy\nHTML:\n<p>Buy</p>')).toBe('#buy · Buy')
+    expect(shown('item:1', 'one\ntwo')).toBe('one\ntwo')
   })
 })
 

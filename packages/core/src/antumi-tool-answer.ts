@@ -1,10 +1,10 @@
-import { MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, antumiToolName, deviceToolName, isAntumiRequest, isPlanApproval, terminalToolName, type ChatItem } from '@antumi/protocol'
+import { BROWSER_UPLOAD_TOOL, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, antumiToolName, deviceToolName, isAntumiRequest, isPlanApproval, terminalToolName, type ChatItem } from '@antumi/protocol'
 import type { ChatAnswer } from './chat-driver'
 
 // Antumi's tools that reach past it, left to the agent's mode as its own shell and network tools
 // are: a shell command, a pull request on the code host, a skill fetched from outside, an app run or
-// an address opened in an emulator.
-const PAST_ANTUMI = new Set<string>([terminalToolName('run'), PULL_REQUEST_TOOLS.create, MANAGEMENT_TOOLS.skillInstall, deviceToolName('app')])
+// an address opened in an emulator, a file of this computer given to a page (agent-uploads).
+const PAST_ANTUMI = new Set<string>([terminalToolName('run'), PULL_REQUEST_TOOLS.create, MANAGEMENT_TOOLS.skillInstall, deviceToolName('app'), BROWSER_UPLOAD_TOOL])
 
 export function antumiAllowsTool(tool: string): boolean {
   const name = antumiToolName(tool)

@@ -140,11 +140,13 @@ export class AgentProfileService {
     const channels = allowsChannels(fields)
     const coordinator = savedCoordinator(existing, fields)
     const inheritCodingRules = fields.inheritCodingRules !== undefined ? fields.inheritCodingRules : existing?.inheritCodingRules
+    const showInNewConversation = fields.showInNewConversation !== undefined ? fields.showInNewConversation : existing?.showInNewConversation
     const permitted = {
       ...fields,
       ...savedPermissions(existing, fields),
       ...(coordinator === undefined ? {} : { coordinator }),
-      ...(inheritCodingRules === undefined ? {} : { inheritCodingRules })
+      ...(inheritCodingRules === undefined ? {} : { inheritCodingRules }),
+      ...(showInNewConversation === undefined ? {} : { showInNewConversation })
     }
     // As it will be saved, on each connection as that is set.
     const unfit = channels ? checkChannelConnections(permitted, id ? this.connections(id) : []) : null

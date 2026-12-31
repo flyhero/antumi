@@ -1064,7 +1064,9 @@
     "clearGroup": "Limpar grupo",
     "targetLimit": "No máximo {count} podem ser chamados; os demais ficam sem seleção.",
     "onlyChannels": "Usar somente em plataformas de chat",
-    "onlyChannelsHint": "Quando ativado, ele não aparece nas suas conversas, delegações ou equipes."
+    "onlyChannelsHint": "Quando ativado, ele não aparece nas suas conversas, delegações ou equipes.",
+    "showInNewConversation": "Mostrar na página de nova conversa",
+    "showInNewConversationHint": "Aparece junto aos agentes padrão na página de nova conversa; selecione-o e envie a primeira mensagem como de costume."
   },
   "AgentRoutines": {
     "hint": "Feito e editado na página de rotinas.",
@@ -5257,7 +5259,8 @@
     "single": "Um agente",
     "group": "Bate-papo em grupo",
     "groupHint": "Vários agentes discutem isso, somente leitura",
-    "issueBlocks": "Uma issue é analisada por um agente; remova-a acima para mudar"
+    "issueBlocks": "Uma issue é analisada por um agente; remova-a acima para mudar",
+    "profileBlocks": "Um agente salvo inicia sozinho; mude para um agente externo para iniciar um bate-papo em grupo"
   },
   "DiscussionAttachments": {
     "add": "Adicione imagens ou arquivos de texto",

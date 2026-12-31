@@ -1038,6 +1038,8 @@ export interface MessageValues {
   "ProfileEditor.targetLimit": { count: unknown }
   "ProfileEditor.onlyChannels": NoValues
   "ProfileEditor.onlyChannelsHint": NoValues
+  "ProfileEditor.showInNewConversation": NoValues
+  "ProfileEditor.showInNewConversationHint": NoValues
   "AgentRoutines.hint": NoValues
   "AgentRoutines.none": NoValues
   "AgentRoutines.create": NoValues
@@ -4891,6 +4893,7 @@ export interface MessageValues {
   "DraftModeSwitch.group": NoValues
   "DraftModeSwitch.groupHint": NoValues
   "DraftModeSwitch.issueBlocks": NoValues
+  "DraftModeSwitch.profileBlocks": NoValues
   "DiscussionAttachments.add": NoValues
   "DiscussionAttachments.invalidText": NoValues
   "DiscussionAttachments.limit": { count: unknown }

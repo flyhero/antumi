@@ -558,6 +558,11 @@ export function useAgentAvatarSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-avatar') ?? false)
 }
 
+// A core that keeps whether a saved agent shows on the new-conversation page.
+export function useAgentProfileNewConversationSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-profile-new-conversation') ?? false)
+}
+
 // A core that keeps a memory for each saved agent (agentMemories.*).
 export function useAgentMemorySupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-memory') ?? false)
@@ -1344,7 +1349,7 @@ export async function refreshModelProviderQuota(host: HostKey, id: string): Prom
 // `issue`: the inbox issue the conversation is opened to look into.
 export function openConversationDraft(host: HostKey | null, projects?: readonly string[], issue: DraftIssue | null = null, from: WindowState['conversationDraftFrom'] = null, profileId: string | null = null, carry: DraftCarry | null = null): void {
   const profile = reusableAgentProfile(coreOf(host).getState().agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)
-  useWindow.setState({ selectedConversationId: null, section: 'conversations', settingsOpen: false, marketOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftHost: host, conversationDraftMode: 'single', conversationDraftCarry: carry, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, discussionDraftPreset: null, draftProfileId: profile?.id ?? null })
+  useWindow.setState({ selectedConversationId: null, section: 'conversations', settingsOpen: false, marketOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftHost: host, conversationDraftMode: 'single', conversationDraftCarry: carry, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, conversationDraftOpenedProfileId: profile?.id ?? null, draftProfileId: profile?.id ?? null, discussionDraftFrom: null, discussionDraftPreset: null })
 }
 
 // The agents whose memory was asked for over each connection, with the latest asking of each.

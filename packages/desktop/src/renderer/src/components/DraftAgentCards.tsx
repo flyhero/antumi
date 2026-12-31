@@ -16,11 +16,12 @@ export type DraftAgentCard = {
 
 // A new conversation's agents, one square each in a row. Picking one is picking it in the composer's
 // route picker: both read the draft's agent.
-export function DraftAgentCards({ cards, agent, disabled, onPick }: {
+export function DraftAgentCards({ cards, agent, disabled, onPick, children }: {
   cards: readonly DraftAgentCard[]
   agent: AgentKind | null
   disabled: boolean
   onPick: (kind: AgentKind) => void
+  children?: ReactNode
 }) {
   return (
     <div className="chat-draft-agents" role="radiogroup" aria-label={t('AgentPicker.chooseAgent')}>
@@ -46,6 +47,7 @@ export function DraftAgentCards({ cards, agent, disabled, onPick }: {
           </button>
         )
       })}
+      {children}
     </div>
   )
 }

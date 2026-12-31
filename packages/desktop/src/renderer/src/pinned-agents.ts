@@ -32,8 +32,7 @@ export function pinAgent(host: HostKey, id: string, pinned: boolean): void {
 export function newAgentConversation(host: HostKey, id: string): void {
   const profile = coreOf(host).getState().agentProfiles[id]
   if (!profile || profile.archivedAt !== null) return
-  openConversationDraft(host)
-  useWindow.setState({ draftProfileId: id })
+  openConversationDraft(host, undefined, null, null, id)
 }
 
 export function openPinnedAgent(host: HostKey, id: string): void {

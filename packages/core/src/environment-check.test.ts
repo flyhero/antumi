@@ -451,4 +451,35 @@ describe('environment check', () => {
       nativeAccountLogin: true
     })
   })
+
+  it('reports the installed connectors with their icons, and folders that did not load', async () => {
+    const adapters = path.join(root, 'adapters')
+    mkdirSync(path.join(adapters, 'alpha'), { recursive: true })
+    writeFileSync(path.join(adapters, 'alpha', 'manifest.json'), JSON.stringify({
+      protocol: 'antumi-adapter/1',
+      id: 'alpha',
+      label: '阿尔法',
+      command: { argv: [process.execPath, 'acp'], env: { API_KEY: 'secret' } },
+      environment: { install: '安装' },
+      icon: 'icon.svg',
+      translations: { en: { label: 'Alpha' } }
+    }))
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    writeFileSync(path.join(adapters, 'alpha', 'icon.svg'), svg)
+    mkdirSync(path.join(adapters, 'broken'), { recursive: true })
+    const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: {} })
+    const environment = await service.check()
+    // Never what it starts with, which may hold a key: this goes to every client.
+    expect(environment.connectors).toEqual([{
+      id: 'alpha',
+      label: '阿尔法',
+      labelEn: 'Alpha',
+      icon: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+      found: true,
+      install: '安装'
+    }])
+    expect(environment.connectorProblems).toHaveLength(1)
+    expect(environment.connectorProblems?.[0]?.error).toContain('manifest.json')
+    expect(environment.checks.find((check) => check.tool === 'connector')).toMatchObject({ status: 'ok', runtime: { active: 'alpha', available: ['alpha'] } })
+  })
 })

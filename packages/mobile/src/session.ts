@@ -59,6 +59,7 @@ import { connectMobile, MobileConnectError, type MobileConnection, type MobileWe
 import { fromBase64, toBase64 } from './base64'
 import { attachDiscussions, clearDiscussions, conversationRoute, refreshDiscussions, showCachedDiscussions, useDiscussions } from './discussions'
 import { clock, t } from './i18n'
+import { setConnectors } from './labels'
 import { requestModelCatalog } from './model-catalog'
 import { androidNotices, backgroundService, computerNotices, networkChanges, networkNow, scheduleLink, type NetworkSnapshot } from './android-connection'
 import { LiveListUpdates, routeNotification, samePairing, type ConversationNoticeTarget, type NotificationTarget } from './conversation-notifications'
@@ -2176,6 +2177,7 @@ export async function readyAgents() {
   ])
   if (!environment || connection !== link) return null
   if (needDefaults && !defaults && useSession.getState().disabledAgents === undefined) return null
+  setConnectors(environment.connectors ?? [])
   if (defaults && revision === chatDefaultsRevision && useSession.getState().disabledAgents === undefined) {
     useSession.setState({ disabledAgents: defaults.disabledAgents ?? [] })
   }

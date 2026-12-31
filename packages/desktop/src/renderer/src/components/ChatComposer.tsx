@@ -20,6 +20,7 @@ import { endMessageEdit, messageEditOf, setMessageEditSubmitting, setRestoreFile
 import { messageReferences, shiftMentions, readMentionedText, writeMentionedText } from '../chat-mentions'
 import { saidText, useChat, usePlans } from '../chat-state'
 import { QuoteCards } from './ChatQuoteCards'
+import { agentDisplayLabel, useConnector } from '../connectors'
 import { agentLabel } from '../labels'
 import { currentShortcutLabel, isShortcut, recordingShortcut, useShortcutLabel } from '../keyboard-shortcuts'
 import { usePreferences } from '../preferences'
@@ -494,6 +495,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, varian
     composer: id, value, setValue, input: editorRef, agent: compact || editing ? null : conversation.agent, modelProvider: conversation.modelProvider ?? null,
     quotes, disabled: hidden || inputReadOnly || voice.active
   })
+  const agentName = agentDisplayLabel(conversation.agent, useConnector(conversation.agent, conversation.backend))
   const mentionMenu = useChatMentionMenu({
     conversationId: conversation.id, value, setText, setValue, roots: conversation.projectPaths,
     cwd: conversation.workspacePath, agent: conversation.agent, input: editorRef, suppressed: inputHistory.browsing
@@ -502,7 +504,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, varian
     conversationId: id, cwd: conversation.workspacePath, input: mentionMenu.inputProps.input, setValue, addImages: attached.add,
     images: imagesSupported, mentions: mentionsSupported, pastes: pastedTextSupported, readOnly: inputReadOnly
   })
-  const initialHint = initialBlocksInput && initialMessage ? initialMessage.phase === 'failed' ? t('ChatComposer.retryTheFirstMessageAboveFirst') : initialMessage.phase === 'sending' ? t('ChatComposer.sendingFirstMessage') : t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null
+  const initialHint = initialBlocksInput && initialMessage ? initialMessage.phase === 'failed' ? t('ChatComposer.retryTheFirstMessageAboveFirst') : initialMessage.phase === 'sending' ? t('ChatComposer.sendingFirstMessage') : t('ChatComposer.starting', { value1: agentName }) : null
   const canTake = !hidden && !voice.active && (idle || queueable || stopped) && !busy && !editing?.submitting && !delivering && !starting && !switchingPermission && !surface.sendBlocker && (delegationChat || !memberEditing) && attached.uploading === 0 && files.pasting === 0
   const canSend = canTake && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   // What the agent guesses comes next, as Claude Code shows it: grey in the empty input, Tab or →
@@ -552,7 +554,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, varian
     caret: mentionMenu.caret,
     mentions: value.mentions,
     entries: commandEntries,
-    agentLabel: agentLabel(conversation.agent),
+    agentLabel: agentName,
     input: mentionMenu.inputProps.input,
     loading: discoveredCommands.loading,
     suppressed: inputHistory.browsing,
@@ -907,7 +909,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, varian
           <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.sendToAgentNow', { keys: steerKey ? parenthesized(steerKey) : '' })} onClick={() => void send(true)}>{t('ChatComposer.insertNow')}</button>
         )}
         {canInterruptSend && (
-          <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.interruptAndSendTooltip', { value1: agentLabel(conversation.agent), keys: steerKey ? parenthesized(steerKey) : '' })} onClick={() => void send(false, written, true)}>{t('ChatComposer.interruptAndSend')}</button>
+          <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.interruptAndSendTooltip', { value1: agentName, keys: steerKey ? parenthesized(steerKey) : '' })} onClick={() => void send(false, written, true)}>{t('ChatComposer.interruptAndSend')}</button>
         )}
         {full && !editing && <PluginButtons place="composerActions" target={{ kind: 'conversation', id }} composer={id} side="top-end" />}
         <PromptEnhanceButton enhance={enhance} />
@@ -924,7 +926,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, varian
             onClick={() => void handOff()}
           >{t('ChatComposer.handOff')}</button>
         ) : (
-          <SendCard rows={sendRows} note={initialHint ?? (switchingPermission ? t('ChatComposer.switchingPermission') : preparing ? t(preparing.error === null ? 'InvestigationPreparing.waitForTheIssue' : 'InvestigationPreparing.retryFirst') : starting ? t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null)}>
+          <SendCard rows={sendRows} note={initialHint ?? (switchingPermission ? t('ChatComposer.switchingPermission') : preparing ? t(preparing.error === null ? 'InvestigationPreparing.waitForTheIssue' : 'InvestigationPreparing.retryFirst') : starting ? t('ChatComposer.starting', { value1: agentName }) : null)}>
             {interruptible && !editing ? (
               <button type="button" className="chat-input-button" data-stop disabled={Boolean(recovery)} aria-label={opening ? t('ChatComposer.cancelStartup') : interruptLabel} onClick={interrupt}>
                 <StopIcon />

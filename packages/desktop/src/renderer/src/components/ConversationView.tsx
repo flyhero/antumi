@@ -12,7 +12,7 @@ import { openOverview, selectDiscussion, setConversationInspectorOpen, setRoutin
 import { summarizeConversationRules } from '../coding-rules-presentation'
 import { ChatRulesChip } from './ChatRulesChip'
 import { conversationState } from '../conversation-state'
-import { agentLabel } from '../labels'
+import { agentDisplayLabel, useConnector } from '../connectors'
 import { primaryProjectName } from './ProjectPicker'
 import { BranchStatus } from './BranchStatus'
 import { SourceLink } from './SourceLink'
@@ -54,6 +54,7 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   const id = conversation?.id ?? ''
   const delegationSupported = useAgentCallsSupported(conversation)
   const { calls } = useAgentCalls(delegationSupported ? id : null)
+  const connector = useConnector(conversation?.agent, conversation?.backend)
   const helperSupported = useHelperSupported(conversation)
   const plans = usePlans(id)
   const wire = useWireLogShown()
@@ -79,6 +80,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
   const host = useHostKey()
   const paneKey = useShortcutLabel(pane?.index === 1 ? 'focus-right' : 'focus-left')
   const conversation = useCore((state) => state.conversations[id])
+  const connector = useConnector(conversation?.agent, conversation?.backend)
   const helperSupported = useHelperSupported(conversation)
   const helper = useHelper(helperSupported ? id : null)
   // Stable, so the chat's surface is not rebuilt on every render.
@@ -159,7 +161,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
             ? <TitleEditor title={conversation.title} label={t('ConversationList.conversationTitle')} onSave={rename} onDone={() => setRenaming(false)} />
             : <button type="button" className="terminal-view-title conversation-title" title={t('ConversationView.clickToRename', { value1: conversation.title })} disabled={busy || outOfReach} onClick={() => setRenaming(true)}>{conversation.title}</button>}
         </div>
-        <span className="muted">{agentLabel(conversation.agent)}</span>
+        <span className="muted">{agentDisplayLabel(conversation.agent, connector)}</span>
         <RouteBadge conversation={conversation} />
         <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(host, conversation.projectPaths)}</span>
         <RowHostMark />

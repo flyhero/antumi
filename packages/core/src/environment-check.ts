@@ -6,16 +6,18 @@ import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { agentCliInstallations } from './agent-cli-installation'
 import { adapterOf } from './agents'
+import { findOnPath } from './find-on-path'
+export { findOnPath } from './find-on-path'
+import { connectorInfo } from './agents/connector/connector-info'
+import { findConnectorCommand, loadConnectorManifests } from './agents/connector/manifest-loader'
 import { launchFile, nodeLaunchHost } from '@antumi/protocol/node'
-import { AGENT_KINDS, agentDescriptor, ENVIRONMENT_TOOLS, isAgentKind, type DetectedAgent, type Environment, type EnvironmentCheck, type EnvironmentTool } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, ENVIRONMENT_TOOLS, isAgentKind, type ConnectorInfo, type ConnectorProblem, type DetectedAgent, type Environment, type EnvironmentCheck, type EnvironmentTool } from '@antumi/protocol'
 
 const execFileAsync = promisify(execFile)
 
 const VERSION_TIMEOUT_MS = 5_000
 // Looked again only when asked, or this long after: an install does not come and go.
 const RESULT_TTL_MS = 5 * 60_000
-// What a CLI on Windows is called, in the order a shell tries them.
-const WINDOWS_EXTENSIONS = ['.exe', '.cmd', '.bat', '.ps1']
 
 type Discoverable = { id: string; name: string; commands: readonly string[]; applications: Partial<Record<NodeJS.Platform, readonly string[]>> }
 
@@ -69,20 +71,6 @@ async function macDeveloperToolsInstalled(): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-// The first of the directories holding an executable of that name; null when none does.
-export async function findOnPath(name: string, pathEnv: string, platform: NodeJS.Platform): Promise<string | null> {
-  const names = platform === 'win32' ? WINDOWS_EXTENSIONS.map((extension) => `${name}${extension}`) : [name]
-  for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
-    for (const file of names) {
-      const candidate = join(dir, file)
-      // Windows has no execute bit; existing is as much as can be asked.
-      const executable = await access(candidate, platform === 'win32' ? constants.F_OK : constants.X_OK).then(() => true, () => false)
-      if (executable) return candidate
-    }
-  }
-  return null
 }
 
 async function gitInstaller(pathEnv: string, platform: NodeJS.Platform): Promise<EnvironmentCheck['gitInstaller']> {
@@ -158,6 +146,16 @@ async function probeAgentCli(file: string, platform: NodeJS.Platform): Promise<N
   }
 }
 
+// The agents the user connected (docs/ADAPTERS.md), and the folders that did not load as one.
+async function connectorsInfo(pathEnv: string, platform: NodeJS.Platform): Promise<{ connectors?: ConnectorInfo[]; connectorProblems?: ConnectorProblem[] }> {
+  const loaded = loadConnectorManifests()
+  const connectors = await Promise.all(loaded.manifests.map(async (each) => connectorInfo(each, await findConnectorCommand(each, pathEnv, platform) !== null)))
+  return {
+    ...(connectors.length ? { connectors } : {}),
+    ...(loaded.problems.length ? { connectorProblems: loaded.problems } : {})
+  }
+}
+
 // Keeps the last look at the machine, so the sidebar and the settings page read one answer.
 export class EnvironmentService {
   private last: Environment | null = null
@@ -224,10 +222,13 @@ export class EnvironmentService {
           ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter((dir): dir is string => Boolean(dir))
         ] : platform === 'linux' ? ['/usr/share', '/opt', '/usr/bin', '/usr/local/bin', join(homedir(), '.local/share'), join(homedir(), '.local/bin'), join(homedir(), 'Applications')] : []
     )
-    const [checks, otherAgents] = await Promise.all([
+    const [looked, otherAgents, connectors] = await Promise.all([
       Promise.all(ENVIRONMENT_TOOLS.map((tool) => this.checkTool(tool))),
-      discoverOtherAgents(pathEnv, platform, applicationDirs)
+      discoverOtherAgents(pathEnv, platform, applicationDirs),
+      connectorsInfo(pathEnv, platform)
     ])
+    // Someone who connected no agent of their own never meets that kind.
+    const checks = connectors.connectors ? looked : looked.filter((check) => check.tool === 'git' || !agentDescriptor(check.tool).dynamicBackends)
     const detectedAgents: DetectedAgent[] = [
       ...checks.flatMap((check) => {
         if (check.tool === 'git' || !check.path) return []
@@ -256,9 +257,9 @@ export class EnvironmentService {
     ]
     const previous = this.last
     const cliInstallations = agentCliInstallations({ checks, detectedAgents }, platform)
-    this.last = { checks, detectedAgents, cliInstallations, searchPath: pathEnv.split(delimiter).filter(Boolean), checkedAt: this.now() }
-    if (!previous || JSON.stringify({ checks: previous.checks, detectedAgents: previous.detectedAgents, searchPath: previous.searchPath }) !==
-      JSON.stringify({ checks, detectedAgents, searchPath: this.last.searchPath })) this.options.changed?.(this.last)
+    this.last = { checks, detectedAgents, cliInstallations, ...connectors, searchPath: pathEnv.split(delimiter).filter(Boolean), checkedAt: this.now() }
+    if (!previous || JSON.stringify({ checks: previous.checks, detectedAgents: previous.detectedAgents, searchPath: previous.searchPath, connectors: previous.connectors, connectorProblems: previous.connectorProblems }) !==
+      JSON.stringify({ checks, detectedAgents, searchPath: this.last.searchPath, connectors: this.last.connectors, connectorProblems: this.last.connectorProblems })) this.options.changed?.(this.last)
     return this.last
   }
 

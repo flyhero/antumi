@@ -17,7 +17,8 @@ import { aboutAProject, withFirstThing } from '../first-things'
 import { useFirstThings } from '../use-first-things'
 import { defaultAgent } from '../default-agent'
 import { useInstalledAgents } from '../installed-agents'
-import { agentLabel, agentShortLabel } from '../labels'
+import { useNewAgentNames } from '../connectors'
+import { agentShortLabel } from '../labels'
 import { agentEntries, antumiEntries, commandQuery, productHelpPrompt, supportsProductHelp, typedProductHelp, withProductHelp } from '../chat-commands'
 import { useAgentCommands } from '../agent-command-catalog'
 import { confirmQuota, modelText, quotaLevel, quotaTag, quotaText, useRecommendation } from './AgentQuota'
@@ -315,6 +316,7 @@ export function ConversationDraft() {
     profile?.capability !== 'readOnly' && !(profile && heldMode(profile, offeredModes))
   const waitingForPermission = Boolean(agent && usesDefaultPermission &&
     (chatSettingsStatus === 'loading' || chatSettingsStatus === 'failed'))
+  const names = useNewAgentNames()
   const environmentLoaded = useCore((s) => s.environment !== null)
   const environmentLoadFailed = useCore((s) => s.environmentLoadFailed)
   const profileMode = profile && (profile.capability !== 'readOnly' || readsByInstruction) ? agentMode(profile) : null
@@ -348,8 +350,8 @@ export function ConversationDraft() {
       ? {
           tone: 'fallback' as const,
           text: currentModeDescription
-            ? t('ConversationDraft.defaultPermissionFallbackWithDescription', { requested: globalPermissionModeLabel(fallbackFrom), agent: agentLabel(agent), actual: modeLabel(agent, mode), description: currentModeDescription })
-            : t('ConversationDraft.defaultPermissionFallback', { requested: globalPermissionModeLabel(fallbackFrom), agent: agentLabel(agent), actual: modeLabel(agent, mode) })
+            ? t('ConversationDraft.defaultPermissionFallbackWithDescription', { requested: globalPermissionModeLabel(fallbackFrom), agent: names.label(agent), actual: modeLabel(agent, mode), description: currentModeDescription })
+            : t('ConversationDraft.defaultPermissionFallback', { requested: globalPermissionModeLabel(fallbackFrom), agent: names.label(agent), actual: modeLabel(agent, mode) })
         }
       : (mode === 'acceptEdits' || mode === 'auto' || mode === 'bypass' || mode === 'dontAsk' || mode === 'fullAccess') && currentModeDescription
         ? {
@@ -375,7 +377,7 @@ export function ConversationDraft() {
   const commandEntries = useMemo(() =>
     helpDraft ? [] : withProductHelp([...antumiEntries(chatCommands.filter((command) => !command.run), projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], helpSupported),
     [chatCommands, projectPaths, discoveredCommands.commands, helpDraft, helpSupported, getLanguage()])
-  const commandMenu = useChatCommandMenu({ text, caret: mentionMenu.caret, mentions: value.mentions, entries: commandEntries, agentLabel: agent ? agentLabel(agent) : '', input: mentionMenu.inputProps.input, completeOnly: true, loading: discoveredCommands.loading, sendCommand: () => {} })
+  const commandMenu = useChatCommandMenu({ text, caret: mentionMenu.caret, mentions: value.mentions, entries: commandEntries, agentLabel: agent ? names.label(agent) : '', input: mentionMenu.inputProps.input, completeOnly: true, loading: discoveredCommands.loading, sendCommand: () => {} })
   // An issue's note goes with the conversation's start, so a long paste in it stays text.
   const files = useComposerFiles({
     conversationId: null, cwd: projectPaths[0] ?? null, input: mentionMenu.inputProps.input, setValue, addImages: attached.add,
@@ -540,9 +542,9 @@ export function ConversationDraft() {
     const verdict = quotaVerdict(usage?.[kind], now, modelFor(kind))
     return {
       kind,
-      name: agentShortLabel(kind),
-      fullName: agentLabel(kind),
-      icon: <AgentIcon agent={kind} />,
+      name: agentDescriptor(kind).dynamicBackends ? names.label(kind) : agentShortLabel(kind),
+      fullName: names.label(kind),
+      icon: <AgentIcon agent={kind} icon={names.icon(kind)} />,
       recommended: !provider && recommendation?.agent === kind,
       tag: provider ? provider.name : quotaTag(verdict, usageDisplay),
       level: provider ? 'normal' : quotaLevel(verdict),
@@ -568,11 +570,11 @@ export function ConversationDraft() {
   ] : []
   const modelLabel = (id: string | null) => id && (catalog?.models.find((each) => each.id === id)?.label ?? id)
   const tierLabel = (id: string | null) => id && (tierOptions?.find((each) => each.value === id)?.label ?? id)
-  const routeText = [profile?.name ?? (agent && agentLabel(agent)), provider?.name, modelLabel(modelId), effort && effortLabel(effort), tierLabel(serviceTier)].filter(Boolean).join(' · ')
+  const routeText = [profile?.name ?? (agent && names.label(agent)), provider?.name, modelLabel(modelId), effort && effortLabel(effort), tierLabel(serviceTier)].filter(Boolean).join(' · ')
   // What the route picker is now of what it was on the host left, once this one's models are in.
   const wanted = told.route ? moved?.route : null
   const routeNow = wanted && agent ? [
-    ...(wanted.changed ? [agentLabel(agent), provider?.name ?? t('ProviderPicker.ownAccount', inShort(at))] : []),
+    ...(wanted.changed ? [names.label(agent), provider?.name ?? t('ProviderPicker.ownAccount', inShort(at))] : []),
     ...(wanted.account ? [t('HostChoice.defaultAccount')] : []),
     ...(catalog && wanted.model !== null && modelId !== wanted.model ? [modelLabel(modelId)] : []),
     ...(catalog && wanted.effort !== null && effort !== wanted.effort ? [effort ? effortLabel(effort) : t('HostChoice.defaultEffort')] : []),
@@ -640,7 +642,7 @@ export function ConversationDraft() {
   } : undefined
   const route = (
     <ModelRoutePicker
-      agents={agentChoices.map((kind) => ({ value: kind, label: agentLabel(kind), icon: <AgentIcon agent={kind} />, description: agentNote(kind), level: providerOf(kind) ? undefined : quotaLevel(quotaVerdict(usage?.[kind], now, modelFor(kind))) }))}
+      agents={agentChoices.map((kind) => ({ value: kind, label: names.label(kind), icon: <AgentIcon agent={kind} icon={names.icon(kind)} />, description: agentNote(kind), level: providerOf(kind) ? undefined : quotaLevel(quotaVerdict(usage?.[kind], now, modelFor(kind))) }))}
       agent={agent ?? undefined}
       onAgent={profile ? undefined : (value) => {
         const kind = agentChoices.find((each) => each === value)
@@ -734,7 +736,7 @@ export function ConversationDraft() {
                   <h2 className="chat-draft-title">{profile.name}</h2>
                   {profile.description && <p className="chat-draft-profile-description muted">{profile.description}</p>}
                 </div>
-              ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : agent && agentPicked ? t('ConversationDraft.askAgent', { agent: agentLabel(agent) }) : festival ? t('ConversationDraft.festivalGreeting', { festival }) : t('ConversationDraft.greeting', { part: hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening' })}</h2>}
+              ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : agent && agentPicked ? t('ConversationDraft.askAgent', { agent: names.label(agent) }) : festival ? t('ConversationDraft.festivalGreeting', { festival }) : t('ConversationDraft.greeting', { part: hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening' })}</h2>}
               {!profile && agentChoices.length > 1 && <DraftAgentCards cards={agentCards()} agent={agent} disabled={busy} onPick={pickAgent} />}
               {(issue || from) && (
                 <p className="chat-draft-hint muted">
@@ -818,7 +820,7 @@ export function ConversationDraft() {
                 selection={moved?.selection}
                 readOnly={busy}
                 aria-label={t('ConversationDraft.firstMessage')}
-                placeholder={helpDraft ? t('ProductHelp.placeholder') : !agent ? t('ConversationDraft.chooseAnAgentBelowFirst') : issue ? t('ConversationDraft.additionalInstructionsOptionalEnterToInvestigate', { send: sendHint }) : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: profile?.name ?? agentLabel(agent), send: sendHint })}
+                placeholder={helpDraft ? t('ProductHelp.placeholder') : !agent ? t('ConversationDraft.chooseAnAgentBelowFirst') : issue ? t('ConversationDraft.additionalInstructionsOptionalEnterToInvestigate', { send: sendHint }) : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: profile?.name ?? names.label(agent), send: sendHint })}
                 onPasteCapture={(event) => {
                   commandMenu.onPaste(event.clipboardData.getData('text/plain'))
                   files.onPasteCapture(event)
@@ -851,7 +853,7 @@ export function ConversationDraft() {
                   type="button"
                   className="chat-input-button" data-tooltip-side="top-end"
                   aria-label={sendLabel}
-                  data-tooltip={starting && agent ? (issue ? t('ConversationDraft.readingIssueAndStarting', { value1: agentLabel(agent) }) : inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : issue ? investigateLabel : sendLabel}
+                  data-tooltip={starting && agent ? (issue ? t('ConversationDraft.readingIssueAndStarting', { value1: names.label(agent) }) : inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: names.label(agent) }) : t('ChatComposer.starting', { value1: names.label(agent) })) : issue ? investigateLabel : sendLabel}
                   disabled={!canSend}
                   onClick={() => void send()}
                 >

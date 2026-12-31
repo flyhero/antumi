@@ -8,6 +8,7 @@ import type { ChatItem, Conversation, TitleNaming } from '@antumi/protocol'
 import { ConversationStore } from './conversation-store'
 import { MIGRATIONS, TaskStore } from './task-store'
 import { applyLegacyMigrations } from './legacy-database'
+import { Rejection } from './rejection'
 import { cleanConversationTitle, clipTitle, conversationTitlePrompt, openingTitle, ConversationTitles, type TitleGenerator } from './conversation-titles'
 
 describe('conversation titles', () => {
@@ -230,6 +231,18 @@ describe('conversation titles', () => {
     round('try again')
     await settle()
     expect(store.get(conversation.id)?.title).toBe('缓存方案分析')
+    error.mockRestore()
+  })
+
+  it('keeps the title, and logs nothing, where the agent takes no small jobs', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    generate.mockRejectedValue(new Rejection('quick-unsupported'))
+    titles.setMode('first')
+    round()
+    await settle()
+    expect(generate).toHaveBeenCalledOnce()
+    expect(store.get(conversation.id)?.title).toBe('新会话')
+    expect(error).not.toHaveBeenCalled()
     error.mockRestore()
   })
 

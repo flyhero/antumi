@@ -11,11 +11,13 @@ import { agentWork } from './agent-work'
 import type { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryReviews } from './agent-memory-review'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
+import { createConnector, installConnectorFolder, removeConnector } from './agents/connector/connector-install'
 import { suggestForProject } from './project-config-suggest'
 import { hostName } from './host-identity'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
+import type { ConnectorInfo, Environment } from '@antumi/protocol'
 import { holdsPullRequests, browserHostOf, codexSpritesheetFile, mobileAccounts, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
@@ -494,7 +496,7 @@ export function createRpcHandlers(
   conversations.setTitleGenerator(async (conversation, prompt) => (await quick.ask(conversation.agent, prompt,
     chatSettings.current().titleModels[conversation.agent], {
       kind: 'title', conversationId: conversation.id, baseline: () => conversations.costBaseline(conversation.id)
-    }, conversations.quickProvider(conversation.id))).text)
+    }, conversations.quickProvider(conversation.id), { allowDriver: true })).text)
   // The small model rewrites an agent's last reply as an issue's summary when it drafted none.
   writeback?.setCondenser(async (conversationId, platform, reply, guidance, audience) => {
     const conversation = conversations.get(conversationId)
@@ -801,6 +803,17 @@ export function createRpcHandlers(
     return service.start(task.id, requestedMode === 'bypass', undefined, { permissionMode })
   }
   sources.automatic?.setRepairStarter(startRepair)
+
+  // Added or removed, the machine is looked at again and what was read of the old ones let go.
+  const connectorsChanged = (): Promise<Environment> => {
+    conversations.invalidateCli('connector')
+    return environment.check(true)
+  }
+  const connectorAdded = async (id: string): Promise<ConnectorInfo> => {
+    const added = (await connectorsChanged()).connectors?.find((each) => each.id === id)
+    if (!added) throw new Rejection('connector-invalid', id)
+    return added
+  }
 
   return {
     'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
@@ -1306,6 +1319,13 @@ export function createRpcHandlers(
     'system.upgradeAgentCli': ({ agent }) => maintenance().upgrade(agent),
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
     'system.environment': ({ refresh }) => refresh ? environment.recheck() : environment.check(),
+    'connectors.install': async ({ path }) => connectorAdded((await installConnectorFolder(path)).manifest.id),
+    'connectors.create': async (params) => connectorAdded((await createConnector(params)).manifest.id),
+    'connectors.remove': async ({ id }) => {
+      await removeConnector(id)
+      await connectorsChanged()
+      return { ok: true }
+    },
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
     'tasks.list': ({ status }, connection) => service.list(status).filter((task) => readsTask(connection, task)),
     'tasks.get': ({ id }, connection) => {

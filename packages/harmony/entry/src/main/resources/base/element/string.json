@@ -981,6 +981,10 @@
       "value": "默认"
     },
     {
+      "name": "mode_connector_ask",
+      "value": "默认"
+    },
+    {
       "name": "mode_codearts_ask",
       "value": "Build"
     },
@@ -2927,6 +2931,10 @@
     {
       "name": "mode_desc_doubao_bypass",
       "value": "运行工具时跳过审批"
+    },
+    {
+      "name": "mode_desc_connector_ask",
+      "value": "按它自己的设置运行，它请求批准时会问你"
     },
     {
       "name": "mode_desc_raccoon_ask",

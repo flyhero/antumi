@@ -6,6 +6,7 @@ import { cancelHandoff, chooseHandoffAccount, chooseHandoffModel, chooseHandoffP
 import { useChatImageLimit, useCore, useTaskHandoffSupported, useHostKey, usePerform } from '../core-store'
 import { openHostSettings } from '../front-host'
 import { useInstalledAgents } from '../installed-agents'
+import { agentDisplayLabel, useConnector, useNewAgentNames } from '../connectors'
 import { agentLabel, reasonText } from '../labels'
 import { usePreferences } from '../preferences'
 import { useNow } from '../usage-format'
@@ -218,6 +219,8 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const usage = useCore((s) => s.usage)
   const now = useNow(60_000)
   const from = task?.agent ?? conversation.agent
+  const connector = useConnector(from, conversation.backend)
+  const names = useNewAgentNames()
   // Saved agents, group chat and team members keep the agent they were configured with; a team
   // member's work can go to another through its team, a saved agent's too (for that run).
   const locked = Boolean((conversation.profile && !member) || conversation.discussionId || conversation.helperOf || (conversation.squadRunId && !member) || conversation.parentConversationId)
@@ -257,8 +260,8 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const runsOn = (agent: AgentKind) => (chosen && name ? (providerFor(providers, chosen, agent) ? t('ChatHandoff.keepsProvider', { value1: name }) : t('ChatHandoff.ownAccountInstead', { value1: name })) : null)
   const agents = targets.length === 0 ? [] : [from, ...targets].map((agent) => ({
     value: agent,
-    label: agentLabel(agent),
-    icon: <AgentIcon agent={agent} />,
+    label: agent === from ? agentDisplayLabel(agent, connector) : names.label(agent),
+    icon: <AgentIcon agent={agent} icon={agent === from ? connector?.icon : names.icon(agent)} />,
     description: agent === from ? null : runsOn(agent),
     level: providerFor(providers, chosen, agent) ? undefined : quotaLevel(quotaVerdict(usage?.[agent], now))
   }))

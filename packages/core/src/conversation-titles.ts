@@ -1,6 +1,7 @@
 import { headline, isHelper, type ChatItem, type Conversation, type ConversationMessage, type TitleNaming } from '@antumi/protocol'
 import { withoutMemoryBlock } from './added-block'
 import type { ConversationStore } from './conversation-store'
+import { Rejection } from './rejection'
 
 export type TitleGenerator = (conversation: Conversation, prompt: string) => Promise<string>
 // What a message Antumi wrote around someone's words says without its instructions; null for any other.
@@ -110,6 +111,8 @@ export class ConversationTitles {
       const current = this.store.setGeneratedTitle(id, title)
       if (current) this.changed(current)
     }).catch((error: unknown) => {
+      // An agent that takes no small jobs keeps the title its conversation opened with.
+      if (error instanceof Rejection && error.reason === 'quick-unsupported') return
       console.error('[antumi-core] conversation title generation failed', error instanceof Error ? error.message : 'unknown error')
     }).finally(() => { if (this.pending.get(id) === token) this.pending.delete(id) })
   }

@@ -58,6 +58,8 @@ import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
 import { WebhookNotices } from './webhook-notices'
 import { CredentialStore } from './credential-store'
+import { AgentTemps } from './agent-temp'
+import { within } from './delegation-scope'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
 import { PluginOrigins } from './plugin-origins'
@@ -188,7 +190,11 @@ const milestones = new MilestoneStore(paths.database, databaseBefore?.birthtimeM
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const pullRequestStore = new PullRequestStore(paths.database)
-const daemon = new DaemonClient(paths.daemonSocket)
+const tempRoots = new WorktreeRoots(path.join(paths.home, 'agent-temp'), { picked: () => chatSettings.current().tempRoot, home: paths.home, temporary: true })
+const activeFolders = () => terminals.activeFolders()
+const temps = new AgentTemps(paths.database, tempRoots, () => server?.broadcast('worktrees.changed', {}),
+  (dir) => activeFolders().some((cwd) => within(dir, cwd)))
+const daemon = new DaemonClient(paths.daemonSocket, temps)
 const conversationsStore = new ConversationStore(paths.database)
 const runs = new AgentRunStore(paths.database)
 // Reads its turns from the conversations, which are built below; nothing is read until they run.
@@ -1145,7 +1151,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
       disabledAgents: nextDisabledAgents
     })
   }
-}, (root, project) => worktreeRoots.check(root, project))
+}, (root, project) => worktreeRoots.check(root, project), (root) => tempRoots.check(root))
 const sameAgentList = (a: readonly AgentKind[], b: readonly AgentKind[]): boolean => {
   const first = new Set(a)
   const second = new Set(b)
@@ -1251,7 +1257,7 @@ const codingRules = new CodingRuleService(codingRuleStore, {
 })
 conversations.setCodingRules(codingRules)
 // Delegated members' conversations are listed too: their worktrees are theirs while the call is open.
-const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broadcast('worktrees.changed', {}), {
+const worktrees = new WorktreeService(worktreeRoots, service, (sizes) => server?.broadcast('worktrees.changed', { sizes }), {
   list: () => conversations.list(false, false, true),
   callWorktrees: () => [...profiles.worktreeCalls(), ...squads.worktreeCalls()],
   confirmCallClosed: async (callId) => { if (!squads.confirmWorktreeClosed(callId)) await profiles.confirmCallClosed(callId) },
@@ -1266,7 +1272,10 @@ const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broa
       if (conversation.archivedAt != null && conversation.projectPaths.includes(worktree.dir)) conversationsStore.addCleanedWorktree(conversation.id, worktree)
     }
   }
-}, Date.now, (taskId) => pullRequestStore.list(taskId), projects)
+}, Date.now, (taskId) => pullRequestStore.list(taskId), {
+  recent: () => projects.recent(),
+  active: activeFolders
+}, temps)
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>
   server?.broadcast('system.awakeChanged', { status })
 )
@@ -1370,6 +1379,7 @@ daemon.onEvent((event) => {
       sessionStream.push({ sessionId, data: event.data, offset: event.offset })
     }
   } else if (event.event === 'exit') {
+    temps.exit(sessionId)
     sessionStream.forget(sessionId)
     // A routine's precheck: no agent, so it spent nothing and nothing it was is shown.
     if (terminals.isQuiet(sessionId)) return terminals.handleExit(sessionId, event.exitCode)
@@ -1397,6 +1407,7 @@ daemon.onConnect(() => {
   daemon
     .request('list', {})
     .then(async ({ sessions }) => {
+      temps.reconcile(sessions)
       await cliMaintenance.reconcile(sessions)
       await conversations.reconcile(sessions, listedAt)
       await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
@@ -1898,6 +1909,7 @@ async function shutdown(): Promise<void> {
   cliMaintenance.close()
   sessionStream.clear()
   daemon.stop()
+  temps.close()
   mobile.stop()
   await web.stop()
   await devices.stop()

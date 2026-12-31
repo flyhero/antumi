@@ -11048,6 +11048,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .worktrees-heading { flex: 1; min-width: 0; }
 .worktrees-heading h2 { margin: 0 0 4px; font-size: 18px; }
 .worktrees-heading p { margin: 2px 0 0; font-size: 12px; line-height: 1.6; }
+.worktrees-discovery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .worktrees-empty { padding: 24px 0; }
 .worktree-group + .worktree-group { margin-top: 18px; }
 .worktree-group-title { display: flex; align-items: baseline; gap: 4px; margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--text); }

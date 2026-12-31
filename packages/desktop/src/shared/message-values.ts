@@ -6173,6 +6173,31 @@ export interface MessageValues {
   "WireLogView.sentToAgentAgentOutputStderrCombinedStream": NoValues
   "WorkingSummary.membersWorking": { value1: number | string }
   "WorkingSummary.working": { value1: unknown }
+  "Storage.title": NoValues
+  "Storage.label": NoValues
+  "Storage.description": NoValues
+  "Storage.unscanned": NoValues
+  "Storage.scanning": NoValues
+  "Storage.counting": NoValues
+  "Storage.unknown": NoValues
+  "Storage.stale": NoValues
+  "Storage.partial": NoValues
+  "Storage.refresh": NoValues
+  "Storage.project": NoValues
+  "Storage.scope": NoValues
+  "Storage.truncated": NoValues
+  "Storage.temps": NoValues
+  "Storage.legacy": NoValues
+  "Storage.confirm": { path: unknown }
+  "Storage.ignored": NoValues
+  "Storage.unsafe": NoValues
+  "Storage.rootUnavailable": NoValues
+  "Storage.unavailable": NoValues
+  "Storage.contents": NoValues
+  "Storage.changed": NoValues
+  "Storage.active": NoValues
+  "Storage.history": NoValues
+  "Storage.unconfirmed": NoValues
   "WorktreeManager.cleanable": NoValues
   "WorktreeManager.taskCompletedOrCancelledWithNoUncommittedChanges": NoValues
   "WorktreeManager.taskOrConversationNotFound": NoValues

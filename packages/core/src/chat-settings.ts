@@ -43,6 +43,7 @@ const DEFAULTS = {
   autoArchiveDays: null,
   worktreeCleanDays: DEFAULT_WORKTREE_CLEAN_DAYS,
   worktreeRoot: null,
+  tempRoot: null,
   projectWorktreeRoots: {},
   resetAnnouncements: true,
   raccoonLoginPoints: false,
@@ -106,6 +107,7 @@ const Saved = z.object({
   knowledgeBase: KnowledgeBase.nullable().catch(DEFAULTS.knowledgeBase),
   autoArchiveDays: ChatSettings.shape.autoArchiveDays.unwrap().catch(DEFAULTS.autoArchiveDays),
   worktreeCleanDays: ChatSettings.shape.worktreeCleanDays.unwrap().catch(DEFAULTS.worktreeCleanDays),
+  tempRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(null),
   worktreeRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(DEFAULTS.worktreeRoot),
   projectWorktreeRoots: z.record(z.string(), z.string()).transform((roots) => Object.fromEntries(
     Object.entries(roots).filter(([project, root]) => path.isAbsolute(project) && path.isAbsolute(root))
@@ -142,7 +144,8 @@ export class ChatSettingsStore {
     private readonly changed: (settings: ChatSettings) => void,
     // Checks a folder picked for worktrees, making it if missing; null for the default. None takes no pick.
     // With a project, the pick is the project's own and may be relative to it.
-    private readonly checkWorktreeRoot: ((root: string, project?: string) => Promise<string | null>) | null = null
+    private readonly checkWorktreeRoot: ((root: string, project?: string) => Promise<string | null>) | null = null,
+    private readonly checkTempRoot?: (root: string) => Promise<string | null>
   ) {}
 
   // A file it cannot read leaves the defaults rather than keeping core from starting. fresh: this
@@ -205,6 +208,11 @@ export class ChatSettingsStore {
     if (worktreeRoot !== null && worktreeRoot !== this.settings.worktreeRoot) {
       if (!this.checkWorktreeRoot) throw new Rejection('worktree-root-unsupported')
       worktreeRoot = await this.checkWorktreeRoot(worktreeRoot)
+    }
+    let tempRoot = patch.tempRoot === undefined ? this.settings.tempRoot : patch.tempRoot
+    if (tempRoot !== null && tempRoot !== this.settings.tempRoot) {
+      if (!this.checkTempRoot) throw new Rejection('worktree-root-unsupported')
+      tempRoot = await this.checkTempRoot(tempRoot)
     }
     let projectWorktreeRoots = this.settings.projectWorktreeRoots
     if (patch.projectWorktreeRoots !== undefined) {
@@ -271,6 +279,7 @@ export class ChatSettingsStore {
       autoArchiveDays: patch.autoArchiveDays === undefined ? this.settings.autoArchiveDays : patch.autoArchiveDays,
       worktreeCleanDays: patch.worktreeCleanDays === undefined ? this.settings.worktreeCleanDays : patch.worktreeCleanDays,
       worktreeRoot,
+      tempRoot,
       projectWorktreeRoots,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
       raccoonLoginPoints: patch.raccoonLoginPoints ?? this.settings.raccoonLoginPoints,

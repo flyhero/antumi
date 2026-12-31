@@ -318,7 +318,9 @@ describe('WorktreeService', () => {
     const { worktrees, changes } = counted()
     await worktrees.list()
     await expect.poll(changes).toBe(1)
-    const size = (await worktrees.list())[0]?.size ?? 0
+    const [entry] = await worktrees.list()
+    expect(entry?.protected).toBe('worktree-unsafe')
+    const size = entry?.size ?? 0
     expect(size).toBeGreaterThanOrEqual(80 * 1024)
     expect(size).toBeLessThan(128 * 1024)
   })
@@ -615,11 +617,56 @@ describe('WorktreeService', () => {
     expect((await worktrees.list(undefined, true)).find((each) => realpathSync(each.path) === dirty)).toMatchObject({ conversationId: held.id, changes: 1 })
     // Never of Antumi's own accord.
     expect(await worktrees.idle(later())).toEqual([own])
-    expect((await worktrees.clean([beside, dirty, app])).map((result) => [result.removed, result.reason])).toEqual([
-      [true, null], [false, 'conversation-open'], [false, 'worktree-not-found']
-    ])
+    expect((await worktrees.clean([beside, dirty, app])).every((result) => !result.removed)).toBe(true)
+    const inventory = await worktrees.list(undefined, true)
+    const externalId = (dir: string) => inventory.find((entry) => entry.path === dir)?.externalId
+    expect((await worktrees.clean([dirty], false, externalId(dirty)))[0]?.reason).toBe('conversation-open')
+    expect((await worktrees.clean([beside], true, externalId(beside)))[0]?.removed).toBe(true)
     expect([beside, dirty, app].map(existsSync)).toEqual([false, true, true])
     expect(git(app, 'branch', '--list', 'fix')).toContain('fix')
+  })
+
+  it('requires fresh, individual confirmation for a manually discovered project and rechecks inside the lock', async () => {
+    const outside = path.join(realpathSync(dir), 'outside')
+    git(app, 'worktree', 'add', '-q', '-b', 'extra', outside, 'origin/main')
+    const worktrees = service()
+    expect(await worktrees.list(undefined, true)).toEqual([])
+    const [item] = await worktrees.list(undefined, true, realpathSync(app))
+    expect(item?.externalId).toBeTruthy()
+    expect((await worktrees.clean([outside]))[0]?.removed).toBe(false)
+    expect((await worktrees.clean([outside, app], false, item?.externalId))[0]?.removed).toBe(false)
+    writeFileSync(path.join(app, '.git', 'info', 'exclude'), 'private.txt\n')
+    worktrees.setGitRemoval(async (_dirs, run) => {
+      writeFileSync(path.join(outside, 'private.txt'), 'only here')
+      return run()
+    })
+    expect((await worktrees.clean([outside], false, item?.externalId))[0]?.reason).toBe('worktree-ignored')
+    expect(existsSync(path.join(outside, 'private.txt'))).toBe(true)
+    rmSync(path.join(outside, 'private.txt'))
+    git(outside, 'switch', '--detach', '-q')
+    git(outside, 'commit', '--allow-empty', '-q', '-m', 'unique')
+    expect((await worktrees.clean([outside], false, item?.externalId))[0]?.reason).toBe('worktree-alone')
+    expect(existsSync(outside)).toBe(true)
+  })
+
+  it('keeps ignored output containing a nested repository or junction and refuses active terminals', async () => {
+    const at = worktree('aa')
+    const output = path.join(at, 'dist')
+    const link = path.join(output, 'link')
+    mkdirSync(output)
+    writeFileSync(path.join(app, '.git', 'info', 'exclude'), 'dist/\n')
+    let active = [at]
+    const worktrees = new WorktreeService(root, hooks, () => {}, undefined, undefined, undefined, {
+      recent: () => [], active: () => active
+    })
+    expect((await worktrees.clean([at]))[0]?.reason).toBe('worktree-in-use')
+    active = []
+    symlinkSync(app, link, process.platform === 'win32' ? 'junction' : 'dir')
+    expect((await worktrees.clean([at]))[0]?.reason).toBe('worktree-unsafe')
+    rmSync(link, { recursive: true })
+    mkdirSync(path.join(output, '.git'))
+    expect((await worktrees.clean([at]))[0]?.reason).toBe('worktree-nested')
+    expect(existsSync(at)).toBe(true)
   })
 
   it('keeps a worktree with another inside it, which git would delete with the ignored folder it is in', async () => {

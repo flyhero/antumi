@@ -466,27 +466,30 @@ function AwakeButton() {
 
 const EMPTY_TASKS: Record<string, Task> = {}
 
-// How many worktrees Antumi has laid out and what they take, and how many could go: they are never
-// removed of Antumi's own accord, so this is where the user sees them pile up.
+// The first scan is user-initiated even on a host with only external worktrees.
 function WorktreeButton() {
   const supported = useWorktreesSupported()
-  const list = useWorktrees((s) => s.list)
+  const { list, external, temps, scanning, stale } = useWorktrees()
   const tasks = useCore((s) => (supported && list && list.length > 0 ? s.tasks : EMPTY_TASKS))
   const open = useWindow((s) => s.worktreesOpen && !s.marketOpen)
-  if (!supported || !list || list.length === 0) return null
-  const { count, bytes, cleanable } = worktreeSummary(worktreeRows(list, tasks))
+  if (!supported) return null
+  const { count, bytes, cleanable, counting, unknown } = worktreeSummary(worktreeRows([...(list ?? []), ...external], tasks), temps)
+  const detail = [bytes || count && !counting && !unknown ? formatBytes(bytes) : '', counting && t('Storage.counting'),
+    unknown && t('Storage.unknown'), stale && t('Storage.stale')].filter(Boolean)
+  const label = scanning ? t('Storage.scanning') : !list ? t('Storage.unscanned') :
+    t('StatusBar.worktrees', { count, value2: detail.length ? ' · ' + detail.join(' · ') : '' })
   return (
     <button
       type="button"
       className="tool-button statusbar-worktrees"
-      aria-label={t('StatusBar.worktrees', { count, value2: bytes > 0 ? ` · ${formatBytes(bytes)}` : '' })}
+      aria-label={label}
       aria-pressed={open}
       data-tooltip={t('StatusBar.manageAntumiWorktrees')}
       data-tooltip-side="top-end"
       onClick={() => setWorktreesOpen(!open)}
     >
       <WorktreeIcon />
-      <span className="statusbar-label">{tr('StatusBar.worktrees', { count: count, value2: bytes > 0 ? ` · ${formatBytes(bytes)}` : '' })}</span>
+      <span className="statusbar-label">{label}</span>
       {cleanable > 0 && <span className="statusbar-label statusbar-worktrees-cleanable">{tr('StatusBar.cleanable', { cleanable: cleanable })}</span>}
     </button>
   )

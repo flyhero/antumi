@@ -30,7 +30,8 @@ export async function externalWorktrees(
   roots: readonly string[],
   tempDirs: readonly string[]
 ): Promise<ExternalWorktree[]> {
-  const listed = await Promise.all(projects.map((project) => gitWorkspaces(project).catch(() => [])))
+  const listed = []
+  for (const project of new Set(projects)) listed.push(await gitWorkspaces(project).catch(() => []))
   const dirs = new Set(listed.flatMap((entries) => entries.slice(1).filter((entry) => !entry.missing).map((entry) => entry.path)))
   const realRoots = await Promise.all(roots.map(real))
   const found = new Map<string, ExternalWorktree>()

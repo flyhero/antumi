@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Task, type ManagedWorktree } from '@antumi/protocol'
-import { externalPicked, formatBytes, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary } from './worktree-groups'
+import { Task, type ManagedWorktree, type AgentTemp } from '@antumi/protocol'
+import { externalPicked, formatBytes, summarySize, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary } from './worktree-groups'
 
 const worktree = (name: string, overrides: Partial<ManagedWorktree> = {}): ManagedWorktree => ({
   path: `/antumi/worktrees/${name}/app`, repo: '/code/app', branch: `antumi/${name}`, taskId: null, planning: false,
@@ -32,6 +32,20 @@ describe('worktree groups', () => {
   it('sums what is known, counting a deleted task\'s clean worktree as one to clean', () => {
     expect(worktreeSummary(rows)).toEqual({ count: 6, bytes: 3072, counting: true, cleanable: 3 })
     expect([-1, 0, 900, 5 * 1024 ** 2, 3.24 * 1024 ** 3].map(formatBytes)).toEqual(['0 KB', '0 KB', '1 KB', '5 MB', '3.2 GB'])
+  })
+
+  it('includes external and temp entries without adding the same nested bytes twice', () => {
+    const temps: AgentTemp[] = [{ path: 'C:\\test', id: 'temp', agent: null, owner: null, sessionId: null, createdAt: 0, endedAt: null, blocker: 'history', size: 4096 }]
+    const outside = worktreeRows([
+      worktree('other', { path: 'C:\\test\\other', place: 'elsewhere', size: 1024 }),
+      worktree('blocked', { place: 'temp', protected: 'worktree-ignored', size: null, counting: false })
+    ], {})
+    expect(worktreeSummary(outside, temps)).toEqual({ count: 3, bytes: 4096, cleanable: 1, counting: false, unknown: true })
+    expect(outside.some(pickedAtFirst)).toBe(false)
+    expect(worktreeSummary(outside, temps.map((item) => ({ ...item, size: null, counting: false }))).bytes).toBe(1024)
+    expect(summarySize(worktreeSummary(outside.slice(1)))).toBe('未知')
+    expect(summarySize(worktreeSummary(worktreeRows([worktree('busy')], {})))).toBe('统计中')
+    expect(summarySize(worktreeSummary([]))).toBe('0 KB')
   })
 
   it('puts the actual cleanup blocker before other warnings', () => {

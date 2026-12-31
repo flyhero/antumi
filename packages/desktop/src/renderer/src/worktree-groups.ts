@@ -1,6 +1,6 @@
 import { t } from './i18n'
 import { reasonText } from './labels'
-import { checkCleanWorktree, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanBlocker, type WorktreePlace } from '@antumi/protocol'
+import { checkCleanWorktree, type AgentTemp, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanBlocker, type WorktreePlace } from '@antumi/protocol'
 
 export type WorktreeRow = { worktree: ManagedWorktree; task: Task | null; conversation: Conversation | null; blocker: WorktreeCleanBlocker | null }
 
@@ -40,15 +40,38 @@ export function groupWorktrees(rows: readonly WorktreeRow[]): WorktreeGroup[] {
   return GROUP_ORDER.map((id) => ({ id, rows: sorted.filter((row) => groupOf(row) === id) })).filter((group) => group.rows.length > 0)
 }
 
-export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number }
+export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number; unknown?: boolean }
 
-export function worktreeSummary(rows: readonly WorktreeRow[]): WorktreeSummary {
+// A nested checkout is a separate item, but its parent already includes its bytes.
+export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly AgentTemp[] = []): WorktreeSummary {
+  const items = [...rows.map(({ worktree }) => worktree), ...temps]
+  const paths = new Set(items.filter((item) => item.size !== null).map((item) => item.path))
+  const included = items.filter(({ path }) => {
+    const parts = path.split(/(?=[\\/])/)
+    let parent = ''
+    for (const part of parts.slice(0, -1)) {
+      parent += part
+      if (paths.has(parent)) return false
+    }
+    return true
+  })
   return {
-    count: rows.length,
-    bytes: rows.reduce((sum, row) => sum + (row.worktree.size ?? 0), 0),
-    counting: rows.some((row) => row.worktree.size === null),
-    cleanable: rows.filter((row) => row.blocker === null).length
+    count: items.length,
+    bytes: included.reduce((sum, item) => sum + (item.size ?? 0), 0),
+    counting: items.some((item) => item.counting ?? item.size === null),
+    ...(items.some((item) => item.size === null && item.counting === false) ? { unknown: true } : {}),
+    cleanable: rows.filter((row) => row.blocker === null).length + temps.filter((item) => item.blocker === null).length
   }
+}
+
+export function summarySize(summary: WorktreeSummary): string {
+  if (summary.bytes || (!summary.counting && !summary.unknown)) return formatBytes(summary.bytes)
+  return summary.counting ? t('Storage.counting') : t('Storage.unknown')
+}
+
+export function sizeText(item: Pick<ManagedWorktree, 'size' | 'counting'>): string {
+  if (item.counting ?? item.size === null) return t('Storage.counting')
+  return item.size === null ? t('Storage.unknown') : formatBytes(item.size)
 }
 
 // Whether cleaning takes it unless the user says otherwise. Not one Antumi did not lay out: an
@@ -84,6 +107,7 @@ export function worktreeState({ worktree, blocker }: Pick<WorktreeRow, 'worktree
   if (worktree.alone) return state(t('worktreeGroups.hasCommitsThatExistOnlyHere'), 'worktree-alone')
   if (worktree.locked) return state(t('labels.lockedWithGitWorktreeLock'), 'worktree-locked')
   if (worktree.nested) return state(t('worktreeGroups.holdsOtherWorktrees', { count: worktree.nested }), 'worktree-nested')
+  if (worktree.protected) return state(reasonText(worktree.protected, worktree.protected), worktree.protected)
   if (worktree.planning) return state(t('worktreeGroups.readOnlyPlanningCheckout'))
   // Merged on the host, by squash or rebase, its commits still read as unmerged below.
   if (worktree.pullRequest?.state === 'merged') return state(t('PullRequest.worktreeMerged', { number: worktree.pullRequest.number }))

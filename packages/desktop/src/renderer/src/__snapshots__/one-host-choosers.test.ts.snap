@@ -1011,12 +1011,11 @@ exports[`a window on one host > draws the settings page webhooks as before 1`] =
 `;
 
 exports[`a window on one host > draws the worktrees page as before 1`] = `
-"<section class="worktrees-page" aria-label="Worktree">
+"<section class="worktrees-page" aria-label="Worktrees and temporary folders">
 <header class="worktrees-header">
 <div class="worktrees-heading">
-<h2>Worktree</h2>
-<p class="muted">0 total · 0 KB used · 0 cleanable</p>
-<p class="muted">By default, cleanup deletes only worktree directories. Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory.</p>
+<h2>Worktrees and temporary folders</h2>
+<p class="muted">Actual space reclaimed may differ from the estimate. Manual registration lists immediate subfolders as read-only. Branches and commits are kept. Cleaning a worktree also removes installed dependencies and build output.</p>
 </div>
 <button type="button" class="button primary worktrees-clean" disabled="">Clean selected (0)</button>
 <button type="button" class="tool-button" aria-label="Worktree settings" data-tooltip="Worktree settings">
@@ -1026,6 +1025,11 @@ exports[`a window on one host > draws the worktrees page as before 1`] = `
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 </button>
 </header>
+<div class="worktrees-discovery">
+<button type="button" class="button">Refresh recent projects</button>
+<span role="status">
+</span>
+</div>
 <p class="worktrees-empty muted">Loading…</p>
 </section>"
 `;

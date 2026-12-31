@@ -21,6 +21,7 @@ const AwakeBackendStatus = z.object({
 export const SessionIo = z.enum(['pty', 'pipe'])
 export type SessionIo = z.infer<typeof SessionIo>
 const SessionInfo = z.object({
+  tempId: z.string().uuid().optional(),
   sessionId: z.string(),
   exited: z.boolean(),
   exitCode: z.number().nullable(),
@@ -34,6 +35,7 @@ const SessionInfo = z.object({
 })
 export type SessionInfo = z.infer<typeof SessionInfo>
 const Launch = z.object({
+  tempId: z.string().uuid().optional(),
   agent: AgentKind.optional(),
   command: z.string(),
   args: z.array(z.string()),

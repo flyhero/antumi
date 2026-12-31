@@ -286,6 +286,7 @@ export function createRpcHandlers(
     serverVersion: packageJson.version,
     home: { path: homedir(), windows: process.platform === 'win32' },
     worktreesDefault: worktrees.defaultRoot(),
+    tempDefault: worktrees.temps?.roots.defaultRoot,
     maxFrameBytes: RPC_MAX_FRAME_BYTES,
     hostId,
     hostName: hostName(),
@@ -1826,8 +1827,13 @@ export function createRpcHandlers(
       return projects.suggestions()
     },
     'projects.describe': ({ paths }) => projects.describe(paths),
-    'worktrees.list': ({ conversationIds, external }) => worktrees.list(conversationIds, external),
-    'worktrees.clean': ({ paths, deleteBranch }) => worktrees.clean(paths, deleteBranch),
+    'worktrees.temps': ({ scope }) => worktrees.listTemps(scope),
+    'worktrees.cleanTemp': ({ id }) => {
+      if (!worktrees.temps) throw new Rejection('worktree-root-unsupported')
+      return worktrees.temps.clean(id)
+    },
+    'worktrees.list': ({ conversationIds, external, project }) => worktrees.list(conversationIds, external, project),
+    'worktrees.clean': ({ paths, deleteBranch, externalId }) => worktrees.clean(paths, deleteBranch, externalId),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
     'projects.icon': ({ path }) => projectIcon(path),

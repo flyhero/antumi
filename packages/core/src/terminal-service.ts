@@ -121,6 +121,11 @@ export class TerminalService {
     return this.rows().flatMap(({ exited, ...row }) => row.purpose === QUIET ? [] : [Terminal.parse({ ...row, exited: exited === 1 })])
   }
 
+  // Include quiet commands too, without reading output or closed terminal records.
+  activeFolders(): string[] {
+    return this.db.prepare('SELECT DISTINCT cwd FROM terminals WHERE exited = 0').all().map((row) => String(row.cwd))
+  }
+
   private rows(): Row[] {
     const rows: unknown[] = this.db
       .prepare(`SELECT id, session_id AS sessionId, cwd, title, created_at AS createdAt, conversation_id AS conversationId,

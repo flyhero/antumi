@@ -25,10 +25,11 @@ function remade(entry: string, copied: readonly string[]): boolean {
 export async function keptLeftovers(dir: string, repo: string | null): Promise<string[] | null> {
   let listing: string
   try {
-    listing = (await execFileAsync('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--ignored=matching'])).stdout
+    listing = (await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching'])).stdout
   } catch {
     return null
   }
+  if (!listing.includes('!! ')) return []
   const copied = repo ? ((await readProjectConfig(repo).catch(() => null))?.config.copy ?? []) : []
   return listing.split('\0').flatMap((line) => (line.startsWith('!! ') && !remade(line.slice(3), copied) ? [line.slice(3)] : []))
 }

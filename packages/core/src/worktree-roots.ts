@@ -6,6 +6,7 @@ import { shortTaskId } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { linkedWorktree } from './delegation-scope'
 import { execFileAsync } from './hidden-exec'
+import { directoryIdentity } from './directory-identity'
 import { Rejection } from './rejection'
 import { gitTopLevel } from './workspace'
 
@@ -47,6 +48,7 @@ export class WorktreeRoots {
       projectRoots?: () => Readonly<Record<string, string>>
       file?: string
       home?: string
+      temporary?: boolean
     } = {}
   ) {
     this.known = [defaultRoot]
@@ -177,6 +179,7 @@ export class WorktreeRoots {
       if (parent === existing) break
       existing = parent
     }
+    if (this.options.temporary && (root === path.dirname(root) || !await directoryIdentity(existing))) throw new Rejection('temp-root-unavailable', root)
     const real = path.join(await realpath(existing).catch(() => existing), path.relative(existing, root))
     const realDefault = await realpath(this.defaultRoot).catch(() => this.defaultRoot)
     if (root === this.defaultRoot || real === realDefault) return project === undefined ? null : this.defaultRoot

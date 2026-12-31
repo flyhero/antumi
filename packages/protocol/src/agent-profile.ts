@@ -72,7 +72,7 @@ export const AgentProfileFields = z.object({
   // globally (feature coding-rules); left out means true. A writer that does not know the field
   // keeps what the agent has.
   inheritCodingRules: z.boolean().optional(),
-  // Whether the new-conversation page offers it as a card below the bare agents (feature
+  // Whether the new-conversation page offers it as a card beside the bare agents (feature
   // agent-profile-new-conversation); left out keeps what the agent has, and a new agent starts hidden.
   showInNewConversation: z.boolean().optional()
 })

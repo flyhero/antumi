@@ -1,6 +1,6 @@
 import { forChannels, type AgentProfile } from '@antumi/protocol'
 
-// Saved agents to offer below the bare agents on the new-conversation page, newest first.
+// Saved agents to offer beside the bare agents on the new-conversation page, newest first.
 export function draftAgentProfiles(profiles: Readonly<Record<string, AgentProfile>>): AgentProfile[] {
   return Object.values(profiles)
     .filter((profile) => profile.showInNewConversation === true && profile.archivedAt === null && !forChannels(profile))

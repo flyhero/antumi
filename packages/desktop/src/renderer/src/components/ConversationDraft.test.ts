@@ -13,6 +13,8 @@ import { DraftProfileCards } from './DraftProfileCards'
 import { AgentIcon } from './icons'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { ConversationDraft } from './ConversationDraft'
+import { openConversationDraft } from '../core-store'
+import { ProjectPicker } from './ProjectPicker'
 import { initialDraftPicks, resolveDraftModel, resolveDraftPermissionMode } from '../draft-start'
 import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
 import { DEFAULT_HOST_PREFERENCES, useHostPreferences } from '../host-preferences'
@@ -134,6 +136,58 @@ describe('new conversation permission on the wire', () => {
     }
     throw new Error('Missing draft send button')
   }
+
+  it('keeps selected project paths when the draft is remounted', () => {
+    mountedDraft.values.clear()
+    useWindow.setState({
+      conversationDraftCarry: { text: '', projects: [], agent: 'codex', model: null },
+      conversationDraftProjects: null,
+      conversationDraftIssue: null
+    })
+
+    const renderMounted = () => {
+      captured.elements.length = 0
+      mountedDraft.cursor = 0
+      mountedDraft.rendering = true
+      try {
+        return renderToStaticMarkup(createElement(DraftWithCatalogEffect))
+      } finally {
+        mountedDraft.rendering = false
+      }
+    }
+
+    renderMounted()
+    const picker = captured.elements.find((element) => isValidElement<{ onChange: (paths: string[]) => void }>(element) && element.type === ProjectPicker)
+    if (!isValidElement<{ onChange: (paths: string[]) => void }>(picker)) throw new Error('missing project picker')
+    picker.props.onChange(['/repo/antumi'])
+    expect(useWindow.getState().conversationDraftProjects).toEqual({ paths: ['/repo/antumi'] })
+
+    mountedDraft.values.clear()
+    renderMounted()
+    const remountedPicker = captured.elements.find((element) => isValidElement<{ projects: readonly { path: string }[] }>(element) && element.type === ProjectPicker)
+    if (!isValidElement<{ projects: readonly { path: string }[] }>(remountedPicker)) throw new Error('missing remounted project picker')
+    expect(remountedPicker.props.projects).toEqual([{ path: '/repo/antumi', worktreePath: null }])
+  })
+
+  it('opens with the projects of the unsent draft unless it is opened with others', () => {
+    const shown = () => {
+      captured.elements.length = 0
+      renderToStaticMarkup(createElement(ConversationDraft))
+      const picker = captured.elements.find((element) => isValidElement<{ projects: readonly { path: string }[] }>(element) && element.type === ProjectPicker)
+      if (!isValidElement<{ projects: readonly { path: string }[] }>(picker)) throw new Error('missing project picker')
+      return picker.props.projects.map(({ path }) => path)
+    }
+    saveComposerDraft(null, { ...EMPTY_DRAFT, text: 'Hello', projects: ['/repo/kept'] })
+
+    openConversationDraft(TEST_HOST)
+    expect(shown()).toEqual(['/repo/kept'])
+
+    openConversationDraft(TEST_HOST, ['/repo/asked'])
+    expect(shown()).toEqual(['/repo/asked'])
+
+    openConversationDraft(TEST_HOST, undefined, null, null, null, { text: 'Hello', projects: [], agent: null, model: null })
+    expect(shown()).toEqual([])
+  })
 
   it('does not send while the default is unknown and sends Codex readOnly once it is ready', async () => {
     const sent = draft()
@@ -1016,6 +1070,40 @@ describe('saved agent cards on the new-conversation page', () => {
     renderInteractive()
     expect(tags()).toEqual([['claude', provider.name], ['codex', provider.name]])
     mountedDraft.values.clear()
+  })
+
+  it('keeps a mode picked for the saved agent away from the bare agent it runs', () => {
+    mountedDraft.values.clear()
+    const helper = saved(1, { name: '翻译助手', capability: 'develop', showInNewConversation: true })
+    configure({ profiles: { [helper.id]: helper } })
+    testCore.setState({ chatSettings: { promptSuggestions: true, defaultPermissionMode: 'ask' } })
+    const mode = () => elementsOf<ComponentProps<typeof ChatPicker>>(ChatPicker).find((props) => props.label === t('ChatHandoff.permissionMode'))?.value
+    renderInteractive()
+    const bare = mode()
+    expect(bare).not.toBe('bypass')
+    elementsOf<ComponentProps<typeof DraftProfileCards>>(DraftProfileCards)[0]?.onPick(helper.id)
+    renderInteractive()
+    captured.chooseMode = 'bypass'
+    renderInteractive()
+    renderInteractive()
+    expect(mode()).toBe('bypass')
+    elementsOf<ComponentProps<typeof DraftAgentCards>>(DraftAgentCards)[0]?.onPick('codex')
+    renderInteractive()
+    expect(mode()).toBe(bare)
+    mountedDraft.values.clear()
+  })
+
+  it('keeps the picked saved agent when the open page is asked for again with another project', () => {
+    const helper = saved(1, { showInNewConversation: true })
+    configure({ profiles: { [helper.id]: helper } })
+    useWindow.setState({ conversationDraftHost: TEST_HOST, draftProfileId: helper.id })
+    openConversationDraft(TEST_HOST, ['/code/lib'])
+    expect(useWindow.getState()).toMatchObject({ draftProfileId: helper.id, conversationDraftOpenedProfileId: null, conversationDraftProjects: { paths: ['/code/lib'] } })
+
+    // A page opened for one saved agent is left for an ordinary one.
+    openConversationDraft(TEST_HOST, undefined, null, null, helper.id)
+    openConversationDraft(TEST_HOST)
+    expect(useWindow.getState()).toMatchObject({ draftProfileId: null, conversationDraftOpenedProfileId: null })
   })
 
   it('blocks switching to a group chat while a saved agent is picked, and offers no cards when none is listed', () => {

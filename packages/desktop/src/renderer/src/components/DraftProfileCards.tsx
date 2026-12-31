@@ -27,7 +27,7 @@ export function DraftProfileCards({ cards, selected, disabled, onPick }: {
           aria-label={[card.name, card.note].filter(Boolean).join(', ')}
           className="chat-draft-agent"
           data-level={card.level}
-          data-tooltip={card.note || undefined}
+          data-tooltip={[card.name, card.note].filter(Boolean).join(' · ')}
           disabled={disabled}
           onClick={() => onPick(card.id)}
         >

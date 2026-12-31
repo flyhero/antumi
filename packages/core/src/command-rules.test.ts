@@ -130,7 +130,38 @@ describe('commandPrefixes', () => {
       'script -q /dev/null ls',
       'strace ls',
       'ltrace ls',
-      'truss ls'
+      'truss ls',
+      'arch -arm64 rm -rf build',
+      'noglob rm -rf build',
+      'nocorrect rm -rf build',
+      'direnv exec . rm -rf build',
+      'doppler run -- rm -rf build',
+      'op run -- rm -rf build',
+      'sshpass -p x ssh host',
+      'tmux new-session -d rm',
+      'screen -dm rm -rf build',
+      'hyperfine make',
+      'entr make',
+      // The shell's own words, and a subshell.
+      'if true; then rm -rf build; fi',
+      'then rm -rf build',
+      'while true; do make; done',
+      'do make',
+      '! make',
+      '{ make; }',
+      '(make)',
+      'f() { make; }',
+      // A search or a filter that can also run, delete or write: `find` kept would cover find -delete.
+      'find . -name "*.ts"',
+      '/usr/bin/find . -name x -exec rm {} +',
+      'fd -e ts',
+      "awk '{ print $1 }' x",
+      'aws-vault exec prod -- rm x',
+      // Behind a package runner, which falls back to a system command.
+      'pnpm tmux new -d rm',
+      'yarn direnv exec . rm',
+      'bun op run -- rm',
+      'pnpm find . -delete'
     ]) expect(of(wrapped), wrapped).toBeNull()
     // Versioned interpreters and additional inline-execution flags.
     for (const inline of [

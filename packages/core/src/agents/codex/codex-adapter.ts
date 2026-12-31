@@ -5,7 +5,7 @@ import { probeChatCatalog } from '../../chat-catalog'
 import { parseCodexQuick } from '../../model-metering'
 import { codexWarmupArgs } from './codex-warmup'
 import type { AgentAdapter } from '../agent-adapter'
-import { CODEX_MODES, CodexAppServer } from './codex-app-server'
+import { CODEX_MODES, CodexAppServer, isInvalidEncryptedContent } from './codex-app-server'
 import { codexAccounts, codexDefaultHome } from './codex-account'
 import { codexCommand, withUntrustedProject } from './codex-command'
 import { codexExecutable, detectCodex, findCodexCli } from './codex-cli'
@@ -31,6 +31,7 @@ export const codex: AgentAdapter = {
   usageTranscripts: { format: 'codex', home: (home) => home ?? codexDefaultHome() },
   ccSwitch: { app: 'codex', inputIncludesCache: true },
   kind: 'codex',
+  invalidSessionError: isInvalidEncryptedContent,
   maintenance: { packageName: '@openai/codex', brew: { name: 'codex', cask: true }, native: { roots: { darwin: ['.local/share/codex', '.codex/packages/standalone'], linux: ['.local/share/codex', '.codex/packages/standalone'], win32: ['AppData/Local/OpenAI/Codex'] }, args: ['update'], latestUrl: 'https://api.github.com/repos/openai/codex/releases/latest', tagPrefix: 'rust-v' } },
   createDriver: (stageId, options) => new CodexAppServer(stageId, options),
   tiersOnEveryModel: true,

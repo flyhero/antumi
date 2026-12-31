@@ -6,7 +6,7 @@ import type { ChatItem } from '@antumi/protocol'
 import type { ChatRecord, ChatStageOptions } from '../../chat-driver'
 import { parseChatRecord } from '../../chat-log'
 import { PLAN_RUN, PLAN_SAVED } from '../../plan-replies'
-import { CodexAppServer, commandDescription, unwrapShell } from './codex-app-server'
+import { CodexAppServer, commandDescription, isInvalidEncryptedContent, unwrapShell } from './codex-app-server'
 
 const OPTIONS: ChatStageOptions = { cwd: '/work/repo', extraDirs: [], resume: null }
 
@@ -1525,6 +1525,35 @@ describe('CodexAppServer rate limits', () => {
     const driver = replay([record])
     expect(driver.takeUsage()).toBeNull()
     expect(driver.logged({ method: 'account/rateLimits/updated', params: { rateLimits: limits } })).toBeNull()
+  })
+})
+
+describe('Codex invalid session errors', () => {
+  const error = { message: 'The encrypted content for item cmp_example could not be verified.', type: 'invalid_request_error', param: null, code: 'invalid_encrypted_content' }
+  const body = JSON.stringify({ type: 'error', error, status: 400 })
+
+  it.each([
+    body,
+    'Error running remote compact task: ' + body,
+    'unexpected status 400 Bad Request: ' + body + ', url: https://example.invalid',
+    'Error running remote compact task: exceeded retry limit, last status: 400 Bad Request: ' + JSON.stringify({ error }) + ', request id: test'
+  ])('recognizes a rejected encrypted item in %s', (message) => {
+    expect(isInvalidEncryptedContent(message)).toBe(true)
+  })
+
+  it.each([
+    error.message,
+    'User quoted: ' + body,
+    'Error running remote compact task: invalid_encrypted_content',
+    'unexpected status 400 Bad Request: {}, url: ' + body,
+    'unexpected status 503 Service Unavailable: ' + body,
+    JSON.stringify({ error, status: 401 }),
+    JSON.stringify({ type: 'message', error }),
+    JSON.stringify({ error: { code: 'invalid_request_error', message: body } }),
+    JSON.stringify({ error: { type: 'invalid_encrypted_content' } }),
+    body.slice(0, -1)
+  ])('ignores unrelated or ambiguous errors in %s', (message) => {
+    expect(isInvalidEncryptedContent(message)).toBe(false)
   })
 })
 

@@ -254,6 +254,8 @@ export interface AgentAdapter {
     }
   }
   readonly kind: AgentKind
+  // Only a terminal turn error can invalidate an otherwise resumable native session.
+  invalidSessionError?(message: string): boolean
   // Resolves the active backend for a new stage.
   resolveBackend?(onProvider?: boolean): Promise<string | null>
   // The user's choice among its descriptor's backends, or auto (backendChoice), at core's start and

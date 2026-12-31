@@ -237,36 +237,53 @@ const ErrorEvent = z.looseObject({
 const isUsageLimit = (info: unknown) => info === 'usageLimitExceeded'
 const HttpError = z.object({ httpStatusCode: z.number() })
 const ProviderError = z.object({
+  status: z.unknown().optional(),
+  type: z.unknown().optional(),
   error: z.object({ code: z.string().nullish(), type: z.string().nullish(), message: z.string().optional() })
 })
 const httpErrors = ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected', 'responseTooManyFailedAttempts']
 const rejectedCredentials = new Set(['invalid_api_key', 'expired_api_key', 'api_key_expired', 'invalid_token', 'expired_token', 'token_expired', 'authentication_error'])
 const openCircuits = /^(?:all channels (?:are |is )?(?:(?:in (?:a )?)?circuit[- ]breaker(?: state)?|circuit[- ]broken)(?: or (?:not available|unavailable))?|所有渠道(?:均|都|已)?(?:被)?熔断)[.!。]?$/i
 
-// Codex may wrap a response in a terminal error. Only inspect the provider status and body,
-// never the chat's output, arbitrary substrings in the error, or the URL Codex appends.
+// Codex may append a URL and request metadata after the body of a terminal HTTP error.
+function httpResponse(message: string) {
+  const match = /^(?:unexpected status |exceeded retry limit, last status: )(\d{3})\b[^:\n]*(?::\s*([\s\S]*))?$/i.exec(message)
+  if (match) return { status: Number(match[1]), body: match[2]?.split(/, (?:url|request id|cf-ray): /i, 1)[0]?.trim() }
+}
+
+// Only a terminal provider code warrants abandoning a native thread. A quoted error or
+// a human-readable description of a failure is not enough.
+export function isInvalidEncryptedContent(message: string): boolean {
+  const text = message.trim().replace(/^Error running remote compact task:\s*/i, '')
+  const response = httpResponse(text)
+  if (response && response.status !== 400) return false
+  const body = readProviderError(response?.body ?? text)
+  return body?.error.code === 'invalid_encrypted_content' && (body.status === undefined || body.status === 400)
+    && (body.type === undefined || body.type === 'error')
+}
+
 function providerFailure(error: { codexErrorInfo?: unknown; message?: string } | null | undefined): WorkFailureReason | undefined {
   if (!error) return
   const info = error.codexErrorInfo
   if (isUsageLimit(info) || info === 'rateLimitExceeded') return
-  const response = /^(?:unexpected status |exceeded retry limit, last status: )(\d{3})\b[^:\n]*(?::\s*([\s\S]*))?$/i.exec(error.message ?? '')
+  const response = httpResponse(error.message ?? '')
   const status = typeof info === 'object' && info !== null
     ? httpErrors.map((name) => HttpError.safeParse(Reflect.get(info, name)).data?.httpStatusCode).find((code) => code !== undefined)
     : undefined
-  const httpStatus = status ?? (response ? Number(response[1]) : undefined)
+  const httpStatus = status ?? response?.status
   if (httpStatus === 503) return 'model-unavailable'
   if (httpStatus !== undefined && httpStatus !== 401 && httpStatus < 500) return
   if (info === 'unauthorized' && (httpStatus === undefined || httpStatus === 401)) return 'credentials-invalid'
-  const body = response?.[2]?.split(/, (?:url|request id|cf-ray): /i, 1)[0]?.trim()
+  const body = response?.body
   if (!body) return
-  const provider = readProviderError(body)
+  const provider = readProviderError(body)?.error
   if ((httpStatus === 401 || httpStatus === undefined) &&
     (rejectedCredentials.has(provider?.code ?? '') || rejectedCredentials.has(provider?.type ?? ''))) return 'credentials-invalid'
   if (openCircuits.test(provider?.message ?? body) || provider?.code === 'all_channels_circuit_open') return 'model-unavailable'
 }
 
 function readProviderError(body: string) {
-  try { return ProviderError.safeParse(JSON.parse(body)).data?.error } catch { return undefined }
+  try { return ProviderError.safeParse(JSON.parse(body)).data } catch { return undefined }
 }
 const Resolved = z.looseObject({ requestId: Id })
 const CommandApproval = z.looseObject({

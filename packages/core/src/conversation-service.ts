@@ -162,7 +162,7 @@ export type TaskChatLaunch = TaskLaunchOptions & StageRoute & {
 // somewhere else than its last stage did.
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
 // handoffWithNext: a handoff whose file goes with the next message rather than in a turn of its own.
-type StageLaunch = { byUser?: boolean; handoffWithNext?: boolean; notice?: string; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
+type StageLaunch = { rejectedStage?: string; byUser?: boolean; handoffWithNext?: boolean; notice?: string; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
 // What a chat start had got to when it failed: the command built, the environment set, and when
 // the process was asked for.
 type StartAttempt = { command: { command: string; args: readonly string[] }; env: Record<string, string> | null; unsetEnv: readonly string[]; spawnedAt: number | null; preferred: ChatStageOptions['preferred']; backend: string | null }
@@ -331,6 +331,7 @@ export class ConversationService {
   private agentStartTimeoutSeconds: Partial<Record<AgentKind, number>> = {}
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
+  private readonly recoveringSessions = new Map<string, { cancelled: boolean; done: Promise<void> }>()
   private readonly retiring = new Set<string>()
   private readonly launchReleases = new Map<string, Promise<void>>()
   private readonly pendingLaunchRecovery = new Map<string, Promise<void>>()
@@ -454,6 +455,9 @@ export class ConversationService {
       turnFailed: (stage, turn) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
+        if (turn.error && adapterOf(stage.agent).invalidSessionError?.(turn.error)) {
+          this.recoverSession(conversation, stage, turn.id)
+        }
         const id = turnFailureId(stage.stageId, turn.id)
         const reason = turn.failureReason
         this.emit({ type: 'workFailed', notice: { id, conversationId: conversation.id, kind: 'turn', ...(reason && { reason }) } })
@@ -1844,6 +1848,8 @@ export class ConversationService {
   // Readies the agent for a message: one already up stays as it is. byUser: see setSquadGuard.
   async continue(id: string, allowBypass?: boolean, readable?: readonly string[], skipProjectSetup = false, byUser = false, beforeStart?: () => void): Promise<Conversation> {
     this.writable(id)
+    const recovery = this.recoveringSessions.get(id)
+    if (recovery) await recovery.done
     const current = this.free(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.launching.has(id)) throw new Rejection('conversation-running')
@@ -1865,6 +1871,56 @@ export class ConversationService {
     if (!current.taskId) return this.continue(id)
     if (current.sessionId && this.chats.activity(id) !== null) return current
     return this.start(id, current.agent, '', false, { planOnly: current.planOnly })
+  }
+
+  // A failed request may already have run tools. Replace the process and prepare history,
+  // but never submit a model turn or replay a user message as part of recovery.
+  private recoverSession(conversation: Conversation, stage: ChatStage, turnId: string): void {
+    const { id, sessionId, agent } = conversation
+    if (!sessionId || !this.canRecoverSession(conversation) || this.recoveringSessions.has(id)) return
+    const recovery = { cancelled: false, done: Promise.resolve() }
+    recovery.done = this.serially(id, async () => {
+      if (recovery.cancelled) return
+      const current = this.get(id)
+      const active = this.store.activeStage(id)
+      if (current.sessionId !== sessionId || current.starting || !this.canRecoverSession(current) || current.userQuestion || current.chat?.request
+        || current.delegation?.open || this.stopping.has(sessionId) || this.retiring.has(id) || this.gitSending.has(id)
+        || active?.id !== stage.stageId || !active.providerSessionId || current.lastTurn?.id !== turnId || !this.chats.restartable(id)) return
+      await this.stopSession(id)
+      if (recovery.cancelled) return
+      const stopped = this.get(id)
+      if (stopped.sessionId || stopped.agent !== agent || stopped.starting || !this.canRecoverSession(stopped) || this.retiring.has(id)
+        || this.store.lastStage(id)?.id !== active.id) return
+      await this.start(id, agent, '', false, { rejectedStage: active.id, planOnly: active.planOnly, skipProjectSetup: true })
+    }).catch((error: unknown) => {
+      if (recovery.cancelled) return
+      console.error('[antumi-core] recovering rejected agent session failed', error)
+      const old = this.store.stage(stage.stageId)
+      if (old && this.store.lastStage(id)?.id === old.id) {
+        this.chats.updateNotice(this.chatStage(conversation, old), { dir: 'note', at: Date.now(), id: 'session-recovery-failed', level: 'warning',
+          text: '自动恢复没有完成。历史记录已保留，下次打开会话时会再次尝试。' })
+      }
+    }).finally(() => this.recoveringSessions.delete(id))
+    this.recoveringSessions.set(id, recovery)
+  }
+
+  // Tasks, channels and unattended runs have their own restart and delivery rules.
+  private canRecoverSession(current: Conversation): boolean {
+    return !current.taskId && !current.channel && !current.autoInvestigationId && this.hasOwnFailureNotice(current) && !this.unattendedRun(current.id)
+  }
+
+  private rejectedSession(current: Conversation, stage: ConversationStage): boolean {
+    const rejects = adapterOf(stage.agent).invalidSessionError
+    if (!rejects || stage.rewoundAt != null || !this.canRecoverSession(current)) return false
+    // An idle replacement may have exited before the provider saved its first turn. Keep its
+    // history deferred on reopen, even if there is no native thread to resume.
+    if (stage.endedAt != null && stage.receivedSequence === this.store.maxSequence(current.id)
+      && this.chats.items(this.chatStage(current, stage)).some((item) => item.kind === 'notice' && item.id === 'session-recovered')) return true
+    if (!stage.providerSessionId) return false
+    const last = this.chats.lastTurn(current.id)
+    if (last?.stageId === stage.id ? last.state !== 'failed' : !this.store.lastTurnFailed(stage.id)) return false
+    const turn = this.chats.items(this.chatStage(current, stage)).findLast((item) => item.kind === 'turn')
+    return turn?.state === 'failed' && !!turn.error && rejects(turn.error)
   }
 
   // Stops an agent left idle on another account than its agent's active one, so the next start
@@ -1899,8 +1955,8 @@ export class ConversationService {
     if (!stage) return false
     const key = this.launches.get(sessionId)?.proxyKey
     const proxy = getActiveAgentProxy()
-    let changed = false
-    if (key && proxy) {
+    let changed = this.rejectedSession(this.get(id), stage)
+    if (!changed && key && proxy) {
       await proxy.ensureFresh(0)
       const current = proxy.systemProxyKey(stage.agent)
       changed = current !== undefined && current !== key
@@ -2712,7 +2768,10 @@ export class ConversationService {
     const outdated = Boolean(home && current.profile && previous?.providerSessionId
       && agentOutdated(this.homeTold(current, current.profile, previous.providerSessionId), agentVersion(current.profile)))
     const renewed = outdated && session.renewForInstructions === true
-    const resumable = session.nativeResume !== false && !renewed && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
+    // A core restart, or an agent busy in the background, may have deferred the replacement.
+    const rejected = previous && (previous.id === launch.rejectedStage || this.rejectedSession(current, previous))
+    const historyOnly = !!rejected && !handoff && !launch.brief && !launch.opening && !launch.deferOpening
+    const resumable = !rejected && session.nativeResume !== false && !renewed && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
     const saved = resumable && previous?.providerSessionId && (!session.preassignedId || this.store.hasProviderMessages(id, previous.providerSessionId))
       ? previous.providerSessionId : null
     const providerSessionId = saved ?? (session.preassignedId ? randomUUID() : null)
@@ -2727,7 +2786,7 @@ export class ConversationService {
     // A home renewed, or moved to its agent's new provider, hands over with the next message; one
     // renewed with a turn of its own to start says why there.
     const movedProvider = Boolean(home && previous && (previous.route?.providerId ?? null) !== (route?.providerId ?? null))
-    const renewalWaits = (renewed || movedProvider) && needsHandoff && !handoff && !launch.opening && !launch.brief
+    const renewalWaits = !historyOnly && (renewed || movedProvider) && needsHandoff && !handoff && !launch.opening && !launch.brief
     if (renewed && needsHandoff && !renewalWaits) note = note ? `${RENEWED_HOME_NOTE}\n\n${note}` : RENEWED_HOME_NOTE
     // A leader without native resume (e.g. Gemini) wakes for a result or a user message.
     // Sending the handoff as a separate turn would leave it busy when that message arrives.
@@ -2745,17 +2804,23 @@ export class ConversationService {
     if (needsHandoff) {
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
-      handoffPath = path.join(directory, `${leaderWaits || memberWaits ? stageId : randomUUID()}.md`)
+      const name = historyOnly ? `recovery-${stageId}` : leaderWaits || memberWaits ? stageId : randomUUID()
+      handoffPath = path.join(directory, `${name}.md`)
       const workspaceNote = movedWorkspace ? `这条会话的项目目录已更改，请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
-      await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
+      await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent, new Date(), historyOnly), { mode: 0o600 })
     }
     if (launch.brief) handoffPath = launch.brief
     const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null, backend, null, isolatedHistory)
     if (saved) await this.importHooks?.before(id, agent, saved)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening || leaderWaits || memberWaits }
+    const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, historyOnly, deferred: historyOnly || launch.deferOpening || leaderWaits || memberWaits }
     const started = await this.startChat(current, stage, saved !== null, transfer, launch.readable ?? [], null, provider, account, launch.beforeStart)
-    if ((leaderWaits || memberWaits) && transfer) this.renewalHandoffs.set(id, handoffMessage.bind(null, transfer.path))
+    if (historyOnly) {
+      const live = this.store.activeStage(id)
+      if (live) this.chats.updateNotice(this.chatStage(this.get(id), live), { dir: 'note', at: Date.now(), id: 'session-recovered', level: 'info',
+        text: '原上下文校验失败，已在本会话中启动新线程。可见历史将随下一条消息恢复，上一条请求未自动重发。' })
+    }
+    if (!historyOnly && (leaderWaits || memberWaits) && transfer) this.renewalHandoffs.set(id, handoffMessage.bind(null, transfer.path))
     const live = launch.notice ? this.store.activeStage(id) : null
     if (live && launch.notice) this.chats.updateNotice(this.chatStage(this.get(id), live), { dir: 'note', at: Date.now(), level: 'warning', id: `handoff:${live.id}`, text: launch.notice })
     if (transfer?.deferred && launch.opening) {
@@ -2815,7 +2880,7 @@ export class ConversationService {
     stage: ConversationStage,
     resume: boolean,
     // The file a new agent reads first, and what the user added for it.
-    handoff: { path: string; note: string; references?: ChatReference[]; images?: readonly ChatImage[]; ref?: string; deferred?: boolean } | null,
+    handoff: { path: string; note: string; references?: ChatReference[]; images?: readonly ChatImage[]; ref?: string; deferred?: boolean; historyOnly?: boolean } | null,
     readable: readonly string[],
     forkAt: string | null = null,
     // The model provider the stage runs on, with its key; the stage's route says which.
@@ -2916,7 +2981,10 @@ export class ConversationService {
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
       ...(stage.backend ? { backend: stage.backend } : {}),
-      instructions: [this.roleInstructions(current, agent, undefined, stage.id), skipProjectConfig ? PROJECT_RULES_NOTE : ''].filter(Boolean).join('\n\n'),
+      instructions: [
+        this.roleInstructions(current, agent, undefined, stage.id), skipProjectConfig ? PROJECT_RULES_NOTE : '',
+        handoff?.historyOnly ? `这是原会话恢复后的新上下文。回答第一条消息前请先阅读 ${JSON.stringify(handoff.path)} 中的可见历史，仅用作背景。不要重放历史请求或命令，仅处理当前新消息。` : ''
+      ].filter(Boolean).join('\n\n'),
       ...(skipProjectConfig ? { skipProjectConfig } : {}),
       providerSessionId: stage.providerSessionId,
       resume,
@@ -4088,6 +4156,8 @@ export class ConversationService {
   // A retry may resume in a new stage; its ref still names the original message. byUser: the user
   // sent it themselves, see setSquadGuard.
   async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void, deliveryAttempt?: string): Promise<void> {
+    const recovery = this.recoveringSessions.get(id)
+    if (recovery && !steer) await recovery.done
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
@@ -5109,6 +5179,12 @@ export class ConversationService {
   }
 
   async stop(id: string): Promise<Conversation> {
+    const recovery = this.recoveringSessions.get(id)
+    if (recovery) recovery.cancelled = true
+    return this.stopSession(id)
+  }
+
+  private async stopSession(id: string): Promise<Conversation> {
     this.deferredOpenings.delete(id)
     const pending = this.launching.get(id)
     if (pending) {

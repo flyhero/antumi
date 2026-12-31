@@ -26,6 +26,7 @@ import { providerRoute } from './conversation-route'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
 import { ChatHost } from './chat-host'
 import { ChatLog } from './chat-log'
+import { ChatTurnStore } from './chat-turn-store'
 import { Rejection } from './rejection'
 import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon, forgetTestChats } from './fake-chat-agent'
@@ -2153,6 +2154,144 @@ describe('ConversationService', () => {
     expect(daemon.killed).toEqual([{ sessionId: created.sessionId, force: false }])
     expect(service.get(other.id).sessionId).toBe(other.sessionId)
     expect(service.stages(created.id).at(-1)?.endedAt).not.toBeNull()
+  })
+
+  describe('Codex encrypted context recovery', () => {
+    const rejected = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: 'invalid_encrypted_content' }, status: 400 })
+
+    it.each(['/compact', 'publish once'])('opens one fresh thread without replaying %s or releasing held messages', async (text) => {
+      const chat = await codexOpens(service.create('codex', []))
+      const old = chat.sessionId!
+      const first = service.stages(chat.id)[0]!
+      say(chat.id, 'user', 'previous question')
+      say(chat.id, 'assistant', 'previous answer')
+      await service.send(chat.id, text)
+      const compact = text === '/compact'
+      expect(daemon.written(old)).toContainEqual(expect.objectContaining({ method: compact ? 'thread/compact/start' : 'turn/start' }))
+      const threadId = 'thread-1', turnId = 'turn-1'
+      daemon.emit(old, { method: 'turn/started', params: { threadId, turn: { id: turnId, status: 'inProgress' } } })
+      if (!compact) await service.send(chat.id, 'hold this', [], true, false, 'waiting')
+      const history = service.messages(chat.id)
+      const error = { message: compact ? 'Error running remote compact task: ' + rejected : rejected }
+      const failed = { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error } } }
+      daemon.emit(old, { method: 'error', params: { threadId, turnId, error, willRetry: false } })
+      daemon.emit(old, failed)
+      daemon.emit(old, failed)
+
+      const next = 'pipe-2'
+      await vi.waitFor(() => expect(daemon.written(next)).toContainEqual(expect.objectContaining({ method: 'initialize' })))
+      daemon.emit(next, { id: 'antumi-init', result: {} })
+      await vi.waitFor(() => expect(daemon.written(next)).toContainEqual(expect.objectContaining({ method: 'thread/start' })))
+      daemon.emit(next, { id: 'antumi-thread', result: { thread: { id: 'fresh-thread' } } })
+      await vi.waitFor(() => expect(service.chatPage(chat.id).items).toContainEqual(expect.objectContaining({ kind: 'notice', id: 'session-recovered' })))
+      expect(service.get(chat.id)).toMatchObject({ id: chat.id, sessionId: next, chat: { turn: 'idle' } })
+      expect(daemon.killed).toEqual([{ sessionId: old, force: false }])
+      expect(daemon.spawns).toHaveLength(2)
+      expect(daemon.written(next)).not.toContainEqual(expect.objectContaining({ method: expect.stringMatching(/^(thread\/resume|thread\/compact\/start|turn\/start)$/) }))
+      const stages = service.stages(chat.id)
+      expect(stages).toMatchObject([{ id: first.id, providerSessionId: threadId }, { conversationId: chat.id, providerSessionId: 'fresh-thread' }])
+      expect(stages[0]?.endedAt).not.toBeNull()
+      expect(service.messages(chat.id)).toEqual(history)
+      const file = path.join(root, 'sessions', chat.id, 'handoffs', `recovery-${stages[1]!.id}.md`)
+      const instructions = daemon.spawns[1]!.args.find((arg) => arg.startsWith('developer_instructions='))
+      const note = JSON.parse(instructions!.slice('developer_instructions='.length))
+      expect(note).toContain(JSON.stringify(file))
+      expect(note).toContain('不要重放')
+      const content = readFileSync(file, 'utf8')
+      expect(content).toContain('previous question')
+      expect(content).toContain('previous answer')
+      expect(content).toContain(text)
+      expect(content).not.toContain('hold this')
+      const items = service.chatPage(chat.id).items
+      expect(content).toContain('不要重放')
+      if (!compact) expect(items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [{ ref: 'waiting', text: 'hold this', held: true }] })
+
+      await service.send(chat.id, 'next question')
+      expect(daemon.written(next).at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'fresh-thread', input: [{ type: 'text', text: 'next question' }] } })
+      daemon.emit(next, { method: 'turn/completed', params: { threadId: 'fresh-thread', turn: { id: 'next-turn', status: 'completed' } } })
+      await settle()
+      expect(service.messages(chat.id).map((message) => message.text)).toEqual([...history.map((message) => message.text), 'next question'])
+      if (!compact) expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [{ ref: 'waiting', held: true }] })
+    })
+
+    // The app observes completed turns in main; the fake daemon has no statistics listener.
+    function persistTurns(conversationId: string) {
+      const original = service.stages(conversationId)[0]!
+      const turns = new ChatTurnStore(path.join(root, 'antumi.db'), {
+        facts: (cid, sid) => service.stageFacts(cid, sid),
+        stages: () => service.chatStageRefs(),
+        items: (cid, sid) => service.stageChatItems(cid, sid)
+      })
+      try {
+        turns.observe(conversationId, service.stageChatItems(conversationId, original.id))
+      } finally {
+        turns.close()
+      }
+    }
+
+    it('keeps the failed stage intact if replacement fails and recovers on the next open', async () => {
+      const chat = await codexOpens(service.create('codex', []))
+      const request = daemon.request
+      const spawn = vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+        if (method === 'spawnPipe') throw new Rejection('spawn-failed')
+        return request(method, params)
+      })
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await service.send(chat.id, 'do this once')
+      const threadId = 'thread-1', id = 'failed'
+      daemon.emit(chat.sessionId!, { method: 'turn/started', params: { threadId, turn: { id, status: 'inProgress' } } })
+      daemon.emit(chat.sessionId!, { method: 'turn/completed', params: { threadId, turn: { id, status: 'failed', error: { message: rejected } } } })
+      persistTurns(chat.id)
+      await vi.waitFor(() => expect(service.chatPage(chat.id).items).toContainEqual(expect.objectContaining({ kind: 'notice', id: 'session-recovery-failed' })))
+      expect(service.stages(chat.id)).toMatchObject([{ providerSessionId: threadId }])
+      expect(service.get(chat.id).sessionId).toBeNull()
+      const history = service.messages(chat.id)
+      spawn.mockRestore()
+      const opened = await codexOpens(service.continue(chat.id), 'replacement')
+      expect(daemon.written(opened.sessionId!)).toContainEqual(expect.objectContaining({ method: 'thread/start' }))
+      expect(daemon.written(opened.sessionId!)).not.toContainEqual(expect.objectContaining({ method: 'turn/start' }))
+      expect(service.messages(chat.id)).toEqual(history)
+    })
+
+    it('honours a simultaneous stop and defers history on cold restart, even if the new thread exits before its first prompt', async () => {
+      const chat = await codexOpens(service.create('codex', []))
+      say(chat.id, 'assistant', 'prior context')
+      await service.send(chat.id, 'do this once')
+      const threadId = 'thread-1', id = 'failed'
+      daemon.emit(chat.sessionId!, { method: 'turn/started', params: { threadId, turn: { id, status: 'inProgress' } } })
+      daemon.emit(chat.sessionId!, { method: 'turn/completed', params: { threadId, turn: { id, status: 'failed', error: { message: rejected } } } })
+      await service.stop(chat.id)
+      expect(daemon.spawns).toHaveLength(1)
+      persistTurns(chat.id)
+      const history = service.messages(chat.id)
+      for (const name of ['fresh', 'reopened']) {
+        service = serve()
+        const opened = await codexOpens(service.continue(chat.id), name)
+        const frames = daemon.written(opened.sessionId!)
+        expect(frames).toContainEqual(expect.objectContaining({ method: 'thread/start' }))
+        expect(frames).not.toContainEqual(expect.objectContaining({ method: expect.stringMatching(/^(thread\/resume|turn\/start)$/) }))
+        const stage = service.stages(chat.id).at(-1)!
+        const file = path.join(root, 'sessions', chat.id, 'handoffs', `recovery-${stage.id}.md`)
+        expect(readFileSync(file, 'utf8')).toContain('prior context')
+        expect(service.messages(chat.id)).toEqual(history)
+        await service.stop(chat.id)
+      }
+    })
+
+    it('ignores quoted, retryable and child errors and an unrelated terminal failure', async () => {
+      const chat = await codexOpens(service.create('codex', []))
+      const pipe = chat.sessionId!
+      await service.send(chat.id, rejected)
+      const threadId = 'thread-1', turnId = 'turn-1'
+      daemon.emit(pipe, { method: 'turn/started', params: { threadId, turn: { id: turnId, status: 'inProgress' } } })
+      daemon.emit(pipe, { method: 'error', params: { threadId, turnId, willRetry: true, error: { message: rejected } } })
+      daemon.emit(pipe, { method: 'turn/completed', params: { threadId: 'child', turn: { id: 'child-turn', status: 'failed', error: { message: rejected } } } })
+      daemon.emit(pipe, { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { message: 'network timeout' } } } })
+      await settle()
+      expect(service.get(chat.id)).toMatchObject({ sessionId: pipe, chat: { turn: 'idle' } })
+      expect(daemon.killed).toEqual([])
+      expect(daemon.spawns).toHaveLength(1)
+    })
   })
 
   it('starts a fresh Codex thread when a rejected first prompt left no saved rollout', async () => {

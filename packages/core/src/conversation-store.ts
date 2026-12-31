@@ -503,6 +503,12 @@ export class ConversationStore {
     return row ? stage(row) : null
   }
 
+  // Avoid rebuilding a successful stage's log just to check for a rejected provider session.
+  lastTurnFailed(stageId: string): boolean {
+    return this.db.prepare('SELECT state FROM chat_turns WHERE stage_id = ? ORDER BY ended_at DESC, rowid DESC LIMIT 1')
+      .get(stageId)?.state === 'failed'
+  }
+
   latestStage(id: string, agent: AgentKind): ConversationStage | null {
     const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? AND agent = ? ORDER BY rowid DESC LIMIT 1`).get(id, agent)
     return row ? stage(row) : null

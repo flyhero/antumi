@@ -11,11 +11,13 @@ import { agentWork } from './agent-work'
 import type { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryReviews } from './agent-memory-review'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
+import { createConnector, installConnectorFolder, removeConnector } from './agents/connector/connector-install'
 import { suggestForProject } from './project-config-suggest'
 import { hostName } from './host-identity'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
+import type { ConnectorInfo, Environment } from '@antumi/protocol'
 import { holdsPullRequests, browserHostOf, codexSpritesheetFile, mobileAccounts, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
@@ -31,6 +33,7 @@ import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
 import { MobilePreviews } from './mobile-previews'
+import { mobileReplyImage } from './mobile-reply-image'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { readNativeCheckinStatus } from './native-checkin'
@@ -79,6 +82,7 @@ import type { DiscussionService } from './discussion-service'
 import type { DiscussionPresetService } from './discussion-preset-service'
 import { AgentDeviceApps } from './agent-device-apps'
 import { AgentTerminals } from './agent-terminals'
+import { AgentUploads } from './agent-uploads'
 import { AgentCliInstaller } from './agent-cli-installation'
 import { dashboardSince, summarizeDashboard } from './dashboard-stats'
 import { PortService } from './port-service'
@@ -492,7 +496,7 @@ export function createRpcHandlers(
   conversations.setTitleGenerator(async (conversation, prompt) => (await quick.ask(conversation.agent, prompt,
     chatSettings.current().titleModels[conversation.agent], {
       kind: 'title', conversationId: conversation.id, baseline: () => conversations.costBaseline(conversation.id)
-    }, conversations.quickProvider(conversation.id))).text)
+    }, conversations.quickProvider(conversation.id), { allowDriver: true })).text)
   // The small model rewrites an agent's last reply as an issue's summary when it drafted none.
   writeback?.setCondenser(async (conversationId, platform, reply, guidance, audience) => {
     const conversation = conversations.get(conversationId)
@@ -523,6 +527,7 @@ export function createRpcHandlers(
       return conversations.askDeviceApp(id, `${what} · ${name}`, name)
     }
   )
+  const agentUploads = new AgentUploads((id) => conversations.get(id).agent, browser, (id, site, files) => conversations.askUpload(id, site, files))
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
   const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection, beforeItem?: string) => {
     const result = conversations.chatPage(id, before, limit, beforeItem)
@@ -799,6 +804,17 @@ export function createRpcHandlers(
   }
   sources.automatic?.setRepairStarter(startRepair)
 
+  // Added or removed, the machine is looked at again and what was read of the old ones let go.
+  const connectorsChanged = (): Promise<Environment> => {
+    conversations.invalidateCli('connector')
+    return environment.check(true)
+  }
+  const connectorAdded = async (id: string): Promise<ConnectorInfo> => {
+    const added = (await connectorsChanged()).connectors?.find((each) => each.id === id)
+    if (!added) throw new Rejection('connector-invalid', id)
+    return added
+  }
+
   return {
     'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
     'support.star': ({ identity }) => projectStar?.star(identity) ?? { ok: false, problem: 'unavailable' },
@@ -967,11 +983,12 @@ export function createRpcHandlers(
     'squads.dispatch': ({ id, memberId, instruction, capability, retryOf, scope, workspace }) => squadService().dispatch(id, memberId, instruction, capability, retryOf, scope, workspace),
     'squads.steer': async ({ id, workId, text }) => { await squadService().steer(id, workId, text); return OK },
     'squads.finish': async ({ id, summary }) => { await squadService().finish(id, summary); return OK },
-    'git.openProject': async ({ path }) => {
+    'git.openProject': async ({ path, folder }) => {
       const project = await git.openProject(path)
-      projects.remember([project.project])
+      projects.remember([folder ?? project.project])
       return project
     },
+    'git.repositories': ({ path }) => git.repositories(path),
     'git.status': (target) => git.status(target),
     'git.favorite': async ({ ref, favorite, ...target }) => { await git.favorite(target, ref, favorite); return OK },
     'git.history': ({ ref, offset, query, tips, ...target }) => git.history(target, ref, offset, query, tips),
@@ -1136,6 +1153,14 @@ export function createRpcHandlers(
       const bytes = await previews.read(conversationId, path, resource)
       return bytes ? { data: bytes.toString('base64') } : null
     },
+    'mobile.replyImage': (ref) => {
+      const item = conversations.chatItem(ref.conversationId, ref.stageId, ref.itemId)
+      const extra = conversations.replyImageRoot(ref.conversationId, ref.stageId)
+      return mobileReplyImage(ref.path, item, [
+        ...previewProjects(ref.conversationId).map((path) => ({ path })),
+        conversations.previewRoot(ref.conversationId), ...(extra ? [extra] : [])
+      ], attachments.store)
+    },
     'mobile.openPreview': (ref, connection) => mobilePreviews.open(connection, ref),
     'mobile.readPreview': ({ id, offset, length }, connection) => ({ data: mobilePreviews.read(connection, id, offset, length).toString('base64') }),
     'files.readBytes': ({ conversationId, roots, path, offset, length, download }, connection) =>
@@ -1203,8 +1228,9 @@ export function createRpcHandlers(
     'mcpServers.signOut': async ({ name }) => { await mcpServerStore().signOut(name); return OK },
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
-    'sessionImports.list': async ({ discoverOnly }) => {
+    'sessionImports.list': async ({ discoverOnly, range, cursor }) => {
       if (discoverOnly && process.platform === 'darwin') return { sessions: [], sources: await imports().discover() }
+      if (range && !discoverOnly) return { ...await imports().listPage(range, cursor), warnings: imports().diagnostics() }
       return { sessions: await imports().list(), warnings: imports().diagnostics() }
     },
     'workbenchImports.detect': () => workbenchImports().detect(),
@@ -1292,7 +1318,14 @@ export function createRpcHandlers(
     'system.agentCliStatus': ({ agent, refresh }) => maintenance().list(agent, refresh),
     'system.upgradeAgentCli': ({ agent }) => maintenance().upgrade(agent),
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
-    'system.environment': ({ refresh }) => environment.check(refresh ?? false),
+    'system.environment': ({ refresh }) => refresh ? environment.recheck() : environment.check(),
+    'connectors.install': async ({ path }) => connectorAdded((await installConnectorFolder(path)).manifest.id),
+    'connectors.create': async (params) => connectorAdded((await createConnector(params)).manifest.id),
+    'connectors.remove': async ({ id }) => {
+      await removeConnector(id)
+      await connectorsChanged()
+      return { ok: true }
+    },
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
     'tasks.list': ({ status }, connection) => service.list(status).filter((task) => readsTask(connection, task)),
     'tasks.get': ({ id }, connection) => {
@@ -1332,8 +1365,8 @@ export function createRpcHandlers(
     'tasks.branches': ({ id }) => service.branches(id),
     'tasks.changes': ({ id }) => service.changes(id),
     'tasks.diff': ({ id, repo, file }) => service.diff(id, repo, file),
-    'conversations.list': ({ includeTasks, includeSquads, includeDelegates, includeWaitingMembers }, connection) =>
-      conversations.list(includeTasks, includeSquads, includeDelegates, includeWaitingMembers).filter((chat) => readsAgent(connection, chat.agent)),
+    'conversations.list': ({ includeTasks, includeSquads, includeDelegates, includeWaitingMembers, membersOnly }, connection) =>
+      conversations.list(includeTasks, includeSquads, includeDelegates, includeWaitingMembers, membersOnly).filter((chat) => readsAgent(connection, chat.agent)),
     'conversations.get': ({ id }) => conversations.get(id),
     'conversations.startReport': ({ id }) => conversations.startReport(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),
@@ -1608,7 +1641,7 @@ export function createRpcHandlers(
     'browser.select': ({ conversationId, tabId, ...params }) => browser.select(conversationId, tabId, params),
     'browser.wait': ({ conversationId, tabId, ...params }) => browser.wait(conversationId, tabId, params),
     'browser.console': ({ conversationId, tabId, sinceNavigation, requestId }) => browser.console(conversationId, tabId, sinceNavigation ?? false, requestId),
-    'browser.upload': ({ conversationId, tabId, ref, files }) => browser.upload(conversationId, tabId, ref, files),
+    'browser.upload': ({ conversationId, tabId, ref, files }) => agentUploads.run(conversationId, tabId, ref, files),
     'browser.downloads': ({ conversationId, tabId }, connection) => browser.downloads(connection, conversationId, tabId),
     'browser.downloadAction': async ({ id, action }, connection) => { await browser.downloadAction(connection, id, action); return OK },
     'browser.close': async ({ conversationId, tabId }) => {
@@ -1646,7 +1679,7 @@ export function createRpcHandlers(
       }
       return browser.shareTab(connection, tabId, conversationId)
     },
-    'browser.capture': ({ tabId, mode, accent }, connection) => browser.capture(connection, tabId, mode, accent),
+    'browser.capture': ({ tabId, ...options }, connection) => browser.capture(connection, tabId, options),
     'browser.cancelCapture': async ({ tabId }, connection) => { await browser.cancelCapture(connection, tabId); return OK },
     'browser.devtools': async ({ tabId }, connection) => { await browser.devtools(connection, tabId); return OK },
     'browser.userConsole': ({ tabId, requestId }, connection) => browser.userConsole(connection, tabId, requestId),
@@ -1856,6 +1889,7 @@ export function createRpcHandlers(
     'schedules.cancel': ({ id }) => schedules.cancel(id),
     'schedules.runNow': ({ id }) => schedules.runNow(id),
     'schedules.clear': () => { schedules.clear(); return OK },
+    'schedules.dismiss': ({ id }) => { schedules.dismiss(id); return OK },
     'mobile.routines': () => routines.list().map(routineSummary),
     'routines.list': () => routines.list(),
     'routines.previewCron': ({ expression }) => routines.previewCron(expression),

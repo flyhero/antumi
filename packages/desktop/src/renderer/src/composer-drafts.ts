@@ -13,7 +13,8 @@ import type { MentionedText } from './chat-mentions'
 // Drafts kept before images were have none.
 const Quote = z.object({
   id: z.string(), source: z.string().nullable(), text: z.string(), note: z.string(),
-  anchor: z.object({ diff: z.string(), rows: z.array(z.string()) }).optional()
+  anchor: z.object({ diff: z.string(), rows: z.array(z.string()) }).optional(),
+  image: z.string().optional()
 })
 const Draft = z.object({
   text: z.string(), mentions: z.array(ChatReference), images: z.array(ChatImage).default([]),
@@ -50,6 +51,17 @@ function load(): Record<string, StoredDraft> {
 }
 
 let drafts = load()
+
+// What was typed in another window that shows the same chats is here when its input next opens.
+export function followComposerDrafts(): () => void {
+  const adopt = (event: StorageEvent) => {
+    if (event.key !== STORAGE_KEY) return
+    drafts = load()
+    listeners.forEach((listener) => listener())
+  }
+  window.addEventListener('storage', adopt)
+  return () => window.removeEventListener('storage', adopt)
+}
 
 // The new-conversation page has a slot for each host: what is attached is in that host's core. This
 // machine has the one there was before there were several. A draft from then is of the only host there

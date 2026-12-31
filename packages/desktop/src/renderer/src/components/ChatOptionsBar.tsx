@@ -14,9 +14,9 @@ import { askConfirm } from '../confirm-dialog'
 import { accountPickerOptions } from './AccountPicker'
 import { ChatPicker, modelMeta, type PickerOption } from './ChatPicker'
 import { ContextUsage } from './ContextUsage'
-import { ModelRoutePicker } from './ModelRoutePicker'
+import { ModelRoutePicker, type RoutePermission } from './ModelRoutePicker'
 import { RouteBadge, routeText } from './RouteBadge'
-import { agentLabel } from '../labels'
+import { useAgentIdentity } from '../agent-identity'
 import { useHostPlace } from '../host-place'
 import { usePreferences } from '../preferences'
 import { useNow } from '../usage-format'
@@ -177,6 +177,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const host = useHostKey()
   const perform = usePerform()
   const { id, agent, chatOptions: next } = conversation
+  const identity = useAgentIdentity(conversation)
   // One of an agent that only reads, told so rather than fenced, is the user's to switch.
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId) || (conversation.readOnlyByInstruction ? readOnlyManaged(conversation) : Boolean(conversation.workspaceReadOnly))
   // A team member's mode, not its model, is the user's to adjust for the rest of its run.
@@ -330,9 +331,18 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     refreshing: refreshingCatalog,
     refreshFailed: refreshCatalogFailed
   }
+  const permissionPicker: RoutePermission | undefined = target
+    ? handoffPermission(id, target)
+    : optionsSupported && (repairPermission || modes.length > 0) ? {
+        ...permission,
+        buttonIcon: modeIcon(permission.value) ?? <ShieldCheckIcon />,
+        label: permissionLabel,
+        tone: modeTone(permission.value),
+        title: permissionHint
+      } : undefined
   const route = (
     <ModelRoutePicker
-      agents={handoff?.agents.length ? handoff.agents : [{ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }]}
+      agents={handoff?.agents.length ? handoff.agents : [{ value: agent, label: identity.label, icon: <AgentIcon agent={agent} icon={identity.icon} /> }]}
       agent={target?.agent ?? agent}
       onAgent={handoff && ((value) => {
         const picked = handoff.targets.find((each) => each === value)
@@ -340,6 +350,10 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
         else cancelHandoff(id)
       })}
       {...(target ? target.route : own)}
+      permission={!repairPermission && permissionPicker ? {
+        ...permissionPicker,
+        buttonIcon: !target && modeManaged ? <LockIcon /> : permissionPicker.buttonIcon
+      } : undefined}
       providerFixed={!target && Boolean(fixedRoute)}
       providersLocked={!target && Boolean(conversation.starting)}
       // The agent at work restarts on another provider, so the menu goes first; one taking over
@@ -359,17 +373,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
         {route}
         <span className="chat-dock-spacer" />
       </>}
-      {target ? <HandoffModePicker conversationId={id} target={target} /> : optionsSupported && (repairPermission || modes.length > 0) && (
-        <ChatPicker
-          {...permission}
-          buttonIcon={modeIcon(permission.value) ?? <ShieldCheckIcon />}
-          label={permissionLabel}
-          placeholder={permissionLabel}
-          tone={modeTone(permission.value)}
-          title={permissionHint}
-          align="end"
-        />
-      )}
+      {permissionPicker && <ChatPicker {...permissionPicker} placeholder={permissionPicker.label} align="end" />}
       {!target && repairPermission?.note && <span className="chat-repair-note">{repairPermission.note}</span>}
       {switchingPermission && (
         <span className="chat-suggestion-hint" role="status">{t('ChatOptionsBar.switchingPermission')}</span>
@@ -380,21 +384,17 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
 }
 
 // The permission mode the agent taking over starts in, where core takes it.
-function HandoffModePicker({ conversationId, target }: { conversationId: string; target: NonNullable<ComposerHandoff['target']> }) {
-  if (!target.mode) return null
-  return (
-    <ChatPicker
-      buttonIcon={modeIcon(target.mode) ?? <ShieldCheckIcon />}
-      label={t('ChatHandoff.permissionMode')}
-      value={target.mode}
-      placeholder={t('ChatHandoff.permissionMode')}
-      options={modeOptions(target.agent, target.modes)}
-      tone={modeTone(target.mode)}
-      align="end"
-      onChange={(value) => {
-        const picked = ChatPermissionMode.safeParse(value)
-        if (picked.success) chooseHandoffMode(conversationId, picked.data)
-      }}
-    />
-  )
+function handoffPermission(conversationId: string, target: NonNullable<ComposerHandoff['target']>): RoutePermission | undefined {
+  if (!target.mode) return undefined
+  return {
+    buttonIcon: modeIcon(target.mode) ?? <ShieldCheckIcon />,
+    label: t('ChatHandoff.permissionMode'),
+    value: target.mode,
+    options: modeOptions(target.agent, target.modes),
+    tone: modeTone(target.mode),
+    onChange: (value) => {
+      const picked = ChatPermissionMode.safeParse(value)
+      if (picked.success) chooseHandoffMode(conversationId, picked.data)
+    }
+  }
 }

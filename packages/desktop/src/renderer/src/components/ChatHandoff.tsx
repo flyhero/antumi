@@ -3,9 +3,10 @@ import { accountsSupported, agentDescriptor, checkTaskHandoff, offersServiceTier
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalogState } from '../agent-models'
 import { providerFor, servingProviders } from '../model-provider-choice'
 import { cancelHandoff, chooseHandoffAccount, chooseHandoffModel, chooseHandoffProvider, useHandoffs, type PendingHandoff } from '../chat-handoff'
-import { useCore, useTaskHandoffSupported, useHostKey, usePerform } from '../core-store'
+import { useChatImageLimit, useCore, useTaskHandoffSupported, useHostKey, usePerform } from '../core-store'
 import { openHostSettings } from '../front-host'
 import { useInstalledAgents } from '../installed-agents'
+import { useAgentIdentity, useNewAgentNames } from '../agent-identity'
 import { agentLabel, reasonText } from '../labels'
 import { usePreferences } from '../preferences'
 import { useNow } from '../usage-format'
@@ -218,11 +219,14 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const usage = useCore((s) => s.usage)
   const now = useNow(60_000)
   const from = task?.agent ?? conversation.agent
+  const current = useAgentIdentity({ agent: from, backend: conversation.backend })
+  const names = useNewAgentNames()
   // Saved agents, group chat and team members keep the agent they were configured with; a team
   // member's work can go to another through its team, a saved agent's too (for that run).
   const locked = Boolean((conversation.profile && !member) || conversation.discussionId || conversation.helperOf || (conversation.squadRunId && !member) || conversation.parentConversationId)
   const targets = (!task || taskSupported) && !locked ? installed.filter((agent) => agent !== from) : []
   const picked = pending && targets.includes(pending.agent) ? pending : null
+  const imageLimit = useChatImageLimit(picked?.agent ?? null)
   // A team member's handoff takes no speed tier or own account (squads.handoffMember).
   const handing = useHandoffRoute(conversation, picked, { models: modelsSupported, provider: providerSupported, route: routeSupported && !member })
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
@@ -234,7 +238,8 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
     : memberWork?.state === 'queued' ? t('ChatHandoff.memberQueued')
     : memberWork?.state === 'completed' ? t('ChatHandoff.memberDone')
     : images.length > 0 ? t('ChatHandoff.memberImages') : null
-  const blocker = found ? reasonText(found, found) : memberBlocker ?? (images.length > 0 && !imagesSupported ? t('ChatHandoff.thisCoreCannotHandOffImagesYet') : null)
+  const blocker = found ? reasonText(found, found) : memberBlocker ?? (images.length > 0 && !imagesSupported ? t('ChatHandoff.thisCoreCannotHandOffImagesYet')
+    : picked && images.length > imageLimit ? t('ChatImages.upToImagesPerMessage', { MAX_CHAT_IMAGES: imageLimit }) : null)
   const stopsRunning = !task && !member && conversation.sessionId !== null && turn !== 'idle'
   const targetBackend = useAgentBackend(picked?.agent ?? null, Boolean(handing?.onProvider))
   // A task still planned goes on planning, whoever takes it; a team member's mode core settles as its team's.
@@ -255,14 +260,14 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const runsOn = (agent: AgentKind) => (chosen && name ? (providerFor(providers, chosen, agent) ? t('ChatHandoff.keepsProvider', { value1: name }) : t('ChatHandoff.ownAccountInstead', { value1: name })) : null)
   const agents = targets.length === 0 ? [] : [from, ...targets].map((agent) => ({
     value: agent,
-    label: agentLabel(agent),
-    icon: <AgentIcon agent={agent} />,
+    label: agent === from ? current.label : names.label(agent),
+    icon: <AgentIcon agent={agent} icon={agent === from ? current.icon : names.icon(agent)} />,
     description: agent === from ? null : runsOn(agent),
     level: providerFor(providers, chosen, agent) ? undefined : quotaLevel(quotaVerdict(usage?.[agent], now))
   }))
   const send = async (note: string, references?: ChatReference[]) => {
     if (!target || blocker) return false
-    if (stopsRunning && !await askConfirm({ message: t('ChatHandoff.stopTheCurrentAndHandOffTo', { value1: agentLabel(from), value2: agentLabel(target.agent) }), confirm: t('ConfirmDialog.stopAndHandOff') })) return false
+    if (stopsRunning && !await askConfirm({ message: t('ChatHandoff.stopTheCurrentAndHandOffTo', { value1: current.label, value2: names.label(target.agent) }), confirm: t('ConfirmDialog.stopAndHandOff') })) return false
     if (!target.options.modelProvider && !handing?.onProvider && !await confirmQuota(host, target.agent, modelText(target.model), target.route.account || null)) return false
     const attachments = images.length ? { images: images.map((image) => image.id) } : {}
     const { model, effort, modelProvider } = target.options

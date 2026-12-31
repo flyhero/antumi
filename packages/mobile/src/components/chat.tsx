@@ -7,15 +7,15 @@ import {
 } from 'lucide-react-native'
 import {
   agentDescriptor, agentResultCallIds, browserToolKind, commandExitCode, deliveredResults, diffCounts, formatTokens, isCommandTool, isPlanApproval, isPreviewTool, isSubagent,
-  isTerminalRunTool, parseHandoffMessage, parseQuotes, previewPages, proposalOf, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
-  type RoutineRunNote, type AgentKind, type ChatDecision, type ChatTodo, type PreviewFile, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
+  isMarkdownDocument, isTerminalRunTool, parseHandoffMessage, parseQuotes, previewPages, proposalOf, quoteShown, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
+  type RoutineRunNote, type AgentKind, type ChatDecision, type ChatTodo, type PreviewFile, type MobilePreviewRef, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
 } from '@antumi/protocol'
 import { compactionLabel, questionLine, readableNotice, routineNoteText, runLabel, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from '../chat-text'
 import { parseDiffLines } from '../diff-lines'
 import { dockFolded } from '../dock-fold'
 import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
-import { canOperate, computerOf, discardImageUri, imageUri, openRoutineConversation, respond, retryTurn, useSession, viewsOnly } from '../session'
+import { canOperate, computerOf, discardImageUri, imageUri, openRoutineConversation, replyImageInfo, replyImageUri, respond, retryTurn, useSession, viewsOnly } from '../session'
 import { runError } from '../routines'
 import { runSummary, toolDetail, toolLabel } from '../tool-labels'
 import { push } from '../navigation'
@@ -55,22 +55,25 @@ export type Approval = Extract<ChatItem, { kind: 'approval' }>
 export type Question = Extract<ChatItem, { kind: 'question' }>
 export type Tool = Extract<ChatItem, { kind: 'tool' }>
 
-export function ChatImageView({ image, size }: { image: ChatImage; size?: number }) {
+export function ChatImageView({ image, size }: { image: ChatImage | MobilePreviewRef; size?: number }) {
   const theme = useTheme()
   const status = useSession((state) => state.status)
   const computer = useSession((state) => state.current)
   const pairedAt = useSession((state) => computerOf(state)?.pairedAt)
-  const key = computer + '/' + pairedAt + '/' + image.id
+  const key = JSON.stringify([computer, pairedAt, 'id' in image ? image.id : image])
   const [result, setResult] = useState<{ key: string; status: typeof status; uri: string | null } | null>(null)
   const [retry, setRetry] = useState(0)
   const [viewing, setViewing] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    void imageUri(image.id).then((uri) => { if (live) setResult({ key, status, uri }) })
+    const loading = 'id' in image ? imageUri(image.id) : replyImageUri(image)
+    void loading.then((uri) => { if (live) setResult({ key, status, uri }) })
     return () => { live = false }
-  }, [key, image.id, status, retry])
-  const uri = result?.key === key ? result.uri : null
-  const failed = !uri && result?.key === key && result.status === status && status !== 'connecting'
+  }, [key, status, retry])
+  const current = result?.key === key ? result : null
+  const dimensions = 'id' in image ? image : replyImageInfo(image)
+  const uri = current?.uri
+  const failed = !uri && current?.status === status && status !== 'connecting'
   const open = () => {
     if (uri) setViewing(key)
     else if (failed) {
@@ -78,13 +81,15 @@ export function ChatImageView({ image, size }: { image: ChatImage; size?: number
       setRetry((count) => count + 1)
     }
   }
-  const width = size ?? Math.min(220, image.width)
-  const height = size ?? (width * image.height) / image.width
+  // Core will not give this one: the reply's words are all there is to show.
+  if (dimensions === null) return null
+  const width = size ?? Math.min(220, dimensions?.width ?? 220)
+  const height = size ?? (dimensions ? width * dimensions.height / dimensions.width : 64)
   return (
     <>
       <Pressable accessibilityRole="imagebutton" accessibilityLabel={t(failed ? 'retryImage' : 'viewImage')} disabled={!uri && !failed} onPress={open} style={[styles.image, { width, height, backgroundColor: theme.raised }]}>
-        {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => {
-          discardImageUri(image.id, uri)
+        {uri && dimensions ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => {
+          discardImageUri(dimensions.id, uri)
           setResult({ key, status, uri: null })
           setViewing(null)
         }} /> : failed ? <>
@@ -92,7 +97,7 @@ export function ChatImageView({ image, size }: { image: ChatImage; size?: number
           {width >= 120 ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('retry')}</Text> : null}
         </> : <ActivityIndicator color={theme.text3} />}
       </Pressable>
-      {viewing === key && uri ? <ImageViewer uri={uri} width={image.width} height={image.height} onClose={() => setViewing(null)} /> : null}
+      {viewing === key && uri && dimensions ? <ImageViewer uri={uri} width={dimensions.width} height={dimensions.height} onClose={() => setViewing(null)} /> : null}
     </>
   )
 }
@@ -112,13 +117,13 @@ export function ChatFileCard({ file, width = 220 }: { file: UploadedFile; width?
 
 // What the user said, as they said it: a handoff's own note, the quotes it opens with as cards,
 // and the rest in the bubble. Results core brings back from delegations read as their own card.
-export const UserMessage = memo(function UserMessage({ item, agent }: { item: Extract<ChatItem, { kind: 'user' }>; agent: AgentKind }) {
+export const UserMessage = memo(function UserMessage({ item, agent, backend }: { item: Extract<ChatItem, { kind: 'user' }>; agent: AgentKind; backend?: string | null }) {
   const theme = useTheme()
   if (agentResultCallIds(item).length > 0) return <DelegationResults item={item} />
   const files = uploadedFiles(item.references)
   const written = textWithoutUploadedFiles(item.text, item.references)
   const handoff = parseHandoffMessage(written)
-  const said = handoff ? handoff.note || t('handoffNoNote', { agent: agentName(agent) }) : withoutMessageNotes(written)
+  const said = handoff ? handoff.note || t('handoffNoNote', { agent: agentName(agent, backend) }) : withoutMessageNotes(written)
   const { quotes, body } = parseQuotes(said)
   const label = handoff ? t('handoff') : runLabel(written) ?? (item.steer ? t('steer') : null)
   return (
@@ -128,7 +133,7 @@ export const UserMessage = memo(function UserMessage({ item, agent }: { item: Ex
       {label ? <Text style={[type.micro, { color: theme.text3 }]}>{label}</Text> : null}
       {quotes.map((quote, index) => (
         <View key={index} style={[styles.quote, { backgroundColor: theme.raised, borderLeftColor: theme.borderStrong }]}>
-          <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={4}>{quote.text}</Text>
+          <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={4}>{quoteShown(quote)}</Text>
           {quote.note ? <Text style={[type.secondary, { color: theme.text }]}>{quote.note}</Text> : null}
         </View>
       ))}
@@ -275,8 +280,8 @@ function ToolTrail({ tool }: { tool: Tool }) {
   )
 }
 
-// The pages a call showed, each opened on a screen of its own: one running here would take the
-// chat's scrolling, and every one of them its memory.
+// The pages a call showed and the documents it wrote, each opened on a screen of its own: one running here would
+// take the chat's scrolling, and every one of them its memory.
 function PreviewCards({ tool, pages }: { tool: Tool; pages: readonly PreviewFile[] }) {
   const theme = useTheme()
   const conversationId = useContext(ChatId)
@@ -289,7 +294,7 @@ function PreviewCards({ tool, pages }: { tool: Tool; pages: readonly PreviewFile
           <Pressable key={path} accessibilityRole="button" accessibilityLabel={t('viewPreviewOf', { title: name })}
             onPress={() => { tap(); push({ name: 'preview', id: conversationId, stageId: tool.stageId, itemId: tool.id, path, title: name }) }}
             style={({ pressed }) => [styles.preview, { backgroundColor: pressed ? theme.press : theme.surface, borderColor: theme.border }]}>
-            <View style={[styles.fileIcon, { backgroundColor: theme.raised }]}><Globe size={16} color={theme.textMuted} /></View>
+            <View style={[styles.fileIcon, { backgroundColor: theme.raised }]}>{isMarkdownDocument(path) ? <FileText size={16} color={theme.textMuted} /> : <Globe size={16} color={theme.textMuted} />}</View>
             <View style={styles.flex}>
               <Text style={[type.secondary, { color: theme.text }]} numberOfLines={1}>{name}</Text>
               {title ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{file}</Text> : null}
@@ -302,7 +307,7 @@ function PreviewCards({ tool, pages }: { tool: Tool; pages: readonly PreviewFile
   )
 }
 
-function ToolLine({ tool }: { tool: Tool }) {
+function ToolLine({ tool, documents }: { tool: Tool; documents?: readonly string[] }) {
   const theme = useTheme()
   const relative = useRelative()
   const agents = useSession((s) => s.agents)
@@ -338,7 +343,7 @@ function ToolLine({ tool }: { tool: Tool }) {
           {tool.output ? <CodeBox text={tool.output} /> : null}
         </View>
       )) : null}
-      {pages.length > 0 ? <PreviewCards tool={tool} pages={pages} /> : null}
+      {pages.length > 0 || documents ? <PreviewCards tool={tool} pages={[...pages, ...(documents ?? []).map((path) => ({ path, title: null }))]} /> : null}
       {tool.images?.length ? <View style={styles.toolImages}>{tool.images.map((image) => <ChatImageView key={image.id} image={image} />)}</View> : null}
     </View>
   )
@@ -346,10 +351,11 @@ function ToolLine({ tool }: { tool: Tool }) {
 
 // A run of tool calls: one line when it is one call, else folded behind what the run did ("读取 3 个
 // 文件，运行 2 个命令"), or what the running call says it does.
-export const ToolGroup = memo(function ToolGroup({ tools }: { tools: readonly Tool[] }) {
+export const ToolGroup = memo(function ToolGroup({ tools, documents }: { tools: readonly Tool[]; documents?: readonly string[] }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
-  if (tools.length === 1) return <ToolLine tool={tools[0]!} />
+  // A call that wrote a document has changes, so it always stands alone.
+  if (tools.length === 1) return <ToolLine tool={tools[0]!} documents={documents} />
   const run = toolRunStatus(tools)
   const headline = tools.find((tool) => tool.status === 'running')?.description ?? runSummary(tools)
   const counters = [run.failed ? t('runFailed', { count: run.failed }) : null, run.denied ? t('runDenied', { count: run.denied }) : null, run.interrupted ? t('runInterrupted', { count: run.interrupted }) : null].filter(Boolean).join(' · ')
@@ -436,46 +442,61 @@ type DockMeasure = Pick<ScrollViewProps, 'onLayout' | 'onContentSizeChange'>
 // Folds the card when the room its body is given cannot show the request (see dock-fold); measure
 // goes on its DockBody. typing: in a field of the card's own, which must stay in view instead.
 // whole: an approval, which is shown in full or not at all (dock-fold's DockRoom.whole).
-function useDockFolded(typing = false, whole = false): { folded: boolean; measure: DockMeasure } {
+// fold and unfold: the user's own, to read the chat behind it; the card's draft is kept meanwhile.
+function useDockFolded(typing = false, whole = false): { folded: boolean; measure: DockMeasure; fold: () => void; unfold: () => void } {
   const { height, fontScale } = useWindowDimensions()
   const keyboard = useKeyboardHeight()
   const [body, setBody] = useState<number | null>(null)
   const [content, setContent] = useState<number | null>(null)
   const [latched, setLatched] = useState(false)
-  const folded = dockFolded({ keyboard, window: height, fontScale, typing, whole, body, content, folded: latched })
+  const [putDown, setPutDown] = useState(false)
+  const crowded = dockFolded({ keyboard, window: height, fontScale, typing, whole, body, content, folded: latched })
   // Remembered from render to render; set while rendering, React re-renders at once.
-  if (folded !== latched) setLatched(folded)
+  if (crowded !== latched) setLatched(crowded)
   return {
-    folded,
+    folded: putDown || crowded,
+    fold: () => setPutDown(true),
+    unfold: () => setPutDown(false),
     measure: { onLayout: (event) => setBody(event.nativeEvent.layout.height), onContentSizeChange: (_width, next) => setContent(next) }
   }
 }
 
 // A folded card: what kind of request and what it asks, on one line; tapped, the keyboard goes and
 // the card opens in full again.
-function FoldedDock({ icon, label, summary }: { icon: ReactNode; label: string; summary: string }) {
+function FoldedDock({ icon, label, summary, who, onOpen }: { icon: ReactNode; label: string; summary: string; who?: Asker; onOpen: () => void }) {
   const theme = useTheme()
+  const text = who ? t('groupMemberSaid', { name: who.name, text: summary }) : summary
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label} · ${summary}`} accessibilityState={{ expanded: false }} onPress={() => { tap(); void KeyboardController.dismiss() }}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} · ${text}`} accessibilityState={{ expanded: false }} onPress={() => { tap(); onOpen(); void KeyboardController.dismiss() }}
       style={[styles.dock, styles.dockFolded, { backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadow }]}>
       {icon}
       <Text style={[type.sectionLabel, { color: theme.waiting }]}>{label}</Text>
-      <Text style={[type.secondary, styles.flex, { color: theme.text }]} numberOfLines={1}>{summary}</Text>
+      <Text style={[type.secondary, styles.flex, { color: theme.text }]} numberOfLines={1}>{text}</Text>
       <ChevronUp size={16} color={theme.text3} />
     </Pressable>
   )
 }
 
+// Whose request a card is, where the chat has several agents.
+export interface Asker { name: string; mark: ReactNode }
+
 // "需要你确认 · 1/3": what kind of request, and where it stands among those open.
-// who: whose request it is, at the right, where the chat has several agents.
-function DockKicker({ icon, label, open, who }: { icon: ReactNode; label: string; open?: number; who?: ReactNode }) {
+// who goes at the right. Tapped, the card folds.
+function DockKicker({ icon, label, open, who, onFold }: { icon: ReactNode; label: string; open?: number; who?: Asker; onFold: () => void }) {
   const theme = useTheme()
+  const text = open && open > 1 ? `${label} · 1/${open}` : label
   return (
-    <View style={styles.kicker}>
+    <Pressable accessibilityRole="button" accessibilityLabel={[text, who?.name, t('foldText')].filter(Boolean).join(' · ')} accessibilityState={{ expanded: true }} hitSlop={{ top: 14, bottom: 8, left: 14, right: 14 }} onPress={() => { tap(); onFold() }} style={styles.kicker}>
       {icon}
-      <Text style={[type.sectionLabel, { color: theme.waiting }]}>{open && open > 1 ? `${label} · 1/${open}` : label}</Text>
-      {who ? <View style={styles.kickerWho}>{who}</View> : null}
-    </View>
+      <Text style={[type.sectionLabel, { color: theme.waiting }]}>{text}</Text>
+      <View style={styles.kickerEnd}>
+        {who ? <>
+          {who.mark}
+          <Text style={[type.sectionLabel, styles.kickerName, { color: theme.text }]} numberOfLines={1}>{who.name}</Text>
+        </> : null}
+        <ChevronDown size={16} color={theme.text3} />
+      </View>
+    </Pressable>
   )
 }
 
@@ -488,7 +509,7 @@ export function approvalTool(items: readonly ChatItem[], item: Approval): Tool |
 
 // tool: the call it asks about, whose input holds the whole command where the title has only its
 // first line.
-export function ApprovalDock({ item, tool, conversation, who }: { item: Approval; tool: Tool | undefined; conversation: Conversation; who?: ReactNode }) {
+export function ApprovalDock({ item, tool, conversation, who }: { item: Approval; tool: Tool | undefined; conversation: Conversation; who?: Asker }) {
   const theme = useTheme()
   const relative = useRelative()
   const command = isCommandRequest(item.tool)
@@ -515,12 +536,12 @@ export function ApprovalDock({ item, tool, conversation, who }: { item: Approval
     setBusy(null)
   }
   const open = conversation.chat?.request?.requestId === item.requestId ? conversation.chat.request.open : undefined
-  const { folded, measure } = useDockFolded(false, true)
-  if (folded) return <FoldedDock icon={<Shield size={14} color={theme.waiting} strokeWidth={2.2} />} label={t('needsApproval')} summary={title} />
+  const { folded, measure, fold, unfold } = useDockFolded(false, true)
+  if (folded) return <FoldedDock icon={<Shield size={14} color={theme.waiting} strokeWidth={2.2} />} label={t('needsApproval')} summary={title} who={who} onOpen={unfold} />
   return (
     <DockCard>
+      <DockKicker icon={<Shield size={14} color={theme.waiting} strokeWidth={2.2} />} label={t('needsApproval')} open={open} who={who} onFold={fold} />
       <DockBody measure={measure}>
-        <DockKicker icon={<Shield size={14} color={theme.waiting} strokeWidth={2.2} />} label={t('needsApproval')} open={open} who={who} />
         <Text style={[type.rowTitle, { color: theme.text }]} numberOfLines={3}>{title}</Text>
         {plan && item.detail ? (
           // A plan is the agent's Markdown, read in full before it runs.
@@ -558,12 +579,12 @@ export function ApprovalDock({ item, tool, conversation, who }: { item: Approval
   )
 }
 
-export function QuestionDock({ item, conversation, who }: { item: Question; conversation: Conversation; who?: ReactNode }) {
+export function QuestionDock({ item, conversation, who }: { item: Question; conversation: Conversation; who?: Asker }) {
   const theme = useTheme()
   const [draft, setDraft] = useState(EMPTY_QUESTION_DRAFT)
   const [busy, setBusy] = useState(false)
   const [typing, setTyping] = useState(false)
-  const { folded, measure } = useDockFolded(typing)
+  const { folded, measure, fold, unfold } = useDockFolded(typing)
   const body = useRef<DockScroll>(null)
   const tops = useRef<Record<string, number>>({})
   const answered = (question: ChatQuestion) => isQuestionAnswered(draft, question)
@@ -579,6 +600,12 @@ export function QuestionDock({ item, conversation, who }: { item: Question; conv
     setDraft((current) => writeQuestionAnswer(current, question, text))
   }
   const complete = item.questions.every(answered)
+  // The field goes with the card and may never say it lost focus.
+  const putAway = () => {
+    if (typing) void KeyboardController.dismiss()
+    setTyping(false)
+    fold()
+  }
   const submit = () => {
     const answers = collectQuestionAnswers(item.questions, draft)
     confirmTap()
@@ -586,10 +613,10 @@ export function QuestionDock({ item, conversation, who }: { item: Question; conv
     void respond(conversation.id, item.requestId, 'allow', { answers, ...shownWith(item) }).finally(() => setBusy(false))
   }
   const open = conversation.chat?.request?.requestId === item.requestId ? conversation.chat.request.open : undefined
-  if (folded) return <FoldedDock icon={<StatusGlyph status="waiting" />} label={t('asksYou')} summary={item.questions[0]?.question ?? ''} />
+  if (folded) return <FoldedDock icon={<StatusGlyph status="waiting" />} label={t('asksYou')} summary={item.questions[0]?.question ?? ''} who={who} onOpen={unfold} />
   return (
     <DockCard>
-      <DockKicker icon={<StatusGlyph status="waiting" />} label={t('asksYou')} open={open} who={who} />
+      <DockKicker icon={<StatusGlyph status="waiting" />} label={t('asksYou')} open={open} who={who} onFold={putAway} />
       {item.async ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('asyncQuestion')}</Text> : null}
       <DockBody ref={body} measure={measure}>
       {/* Never cut short: a proposal is agreed to on what this says (shownWith). */}
@@ -794,8 +821,13 @@ export function ChecklistSteps({ todos }: { todos: readonly ChatTodo[] }) {
   ))
 }
 
-export const AssistantText = memo(function AssistantText({ text }: { text: string }) {
-  return <Markdown text={text} />
+export const AssistantText = memo(function AssistantText({ text, stageId, itemId }: { text: string; stageId?: string; itemId?: string }) {
+  const conversationId = useContext(ChatId)
+  const supported = useSession((s) => s.welcome?.features.includes('mobile-reply-images'))
+  const renderImage = supported && conversationId && stageId && itemId
+    ? (path: string) => <ChatImageView key={path} image={{ conversationId, stageId, itemId, path }} />
+    : undefined
+  return <Markdown text={text} renderImage={renderImage} />
 })
 
 // The last reply of a run nobody waited on that had nothing to say: core's mark for it reads as that.
@@ -875,7 +907,8 @@ const styles = StyleSheet.create({
     elevation: 6, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 1, shadowRadius: 20
   },
   kicker: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  kickerWho: { marginLeft: 'auto', flexShrink: 1 },
+  kickerEnd: { marginLeft: 'auto', flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  kickerName: { flexShrink: 1 },
   code: { fontFamily: mono, fontSize: 13, lineHeight: 18, borderRadius: radius.tile, paddingHorizontal: space.md, paddingVertical: 9, overflow: 'hidden' },
   plan: { borderRadius: radius.control, padding: space.md },
   dockBody: { flexGrow: 0, flexShrink: 1 },

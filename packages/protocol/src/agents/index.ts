@@ -1,6 +1,7 @@
 import type { UiLocale } from '../localization'
 import { AGENT_KINDS, type AgentKind } from '../agent'
 import { ChatPermissionMode } from '../chat'
+import { DEFAULT_CHAT_IMAGES, UNMEASURED_CHAT_IMAGES } from '../attachments'
 import type { AgentDescriptor, AgentModeText } from './agent-descriptor'
 import { claude } from './claude'
 import { codex } from './codex'
@@ -25,19 +26,27 @@ import { doubao } from './doubao'
 import { raccoon } from './raccoon'
 import { openclaw } from './openclaw'
 import { penguin } from './penguin'
+import { connector } from './connector'
 
 export type { AgentDescriptor, AgentModeText } from './agent-descriptor'
 export { datedModel, modelPrice } from './model-prices'
 export { CODEX_CHAT_COMMANDS } from './codex'
 
 // One entry per agent kind: one left out fails to compile.
-export const AGENT_DESCRIPTORS = { claude, codex, cursor, opencode, pi, dsh, antigravity, zcode, kimi, gemini, codebuddy, codearts, trae, omp, hermes, workbuddy, mcode, qoder, qodercn, kiro, doubao, raccoon, openclaw, penguin } satisfies Record<AgentKind, AgentDescriptor>
+export const AGENT_DESCRIPTORS = { claude, codex, cursor, opencode, pi, dsh, antigravity, zcode, kimi, gemini, codebuddy, codearts, trae, omp, hermes, workbuddy, mcode, qoder, qodercn, kiro, doubao, raccoon, openclaw, penguin, connector } satisfies Record<AgentKind, AgentDescriptor>
 
 export const AGENT_READS = Object.values(AGENT_DESCRIPTORS).flatMap((agent) => agent.clientRead ? [agent.clientRead] : [])
 
 export function agentDescriptor(kind: AgentKind, locale: UiLocale = 'zh-CN'): AgentDescriptor {
   const descriptor = AGENT_DESCRIPTORS[kind]
   return locale === 'en' ? { ...descriptor, ...descriptor.translations?.en } : descriptor
+}
+
+// Images one message to the agent may carry. features: those of the core that takes it, as one
+// without chat-image-limits refuses more than the default whoever the agent is.
+export function chatImageLimit(kind: AgentKind | null, features: readonly string[]): number {
+  if (!kind || !features.includes('chat-image-limits')) return DEFAULT_CHAT_IMAGES
+  return agentDescriptor(kind).capabilities.chatImages ?? UNMEASURED_CHAT_IMAGES
 }
 
 export function agentCliOwner(kind: AgentKind): AgentKind {
@@ -57,5 +66,7 @@ export function agentsUsingCli(kind: AgentKind): readonly AgentKind[] {
 // A mode a stage reports, as the agent names it; undefined for one Antumi has no name for.
 export function agentModeText(kind: AgentKind, mode: string, locale: UiLocale = 'zh-CN'): AgentModeText | undefined {
   const known = ChatPermissionMode.safeParse(mode)
-  return known.success ? agentDescriptor(kind, locale).modes[known.data] : undefined
+  if (!known.success) return undefined
+  const { modes, mappedModes } = agentDescriptor(kind, locale)
+  return modes[known.data] ?? mappedModes?.[known.data]
 }

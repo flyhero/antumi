@@ -42,13 +42,14 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isHome, isLocked, latestStartedAgent, mobileAccounts, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PLUGIN_INTERFACE_VERSION, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal, isTaskOver } from '@antumi/protocol'
+import { AUTO_BACKEND, isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isHome, isLocked, latestStartedAgent, mobileAccounts, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PLUGIN_INTERFACE_VERSION, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, DEFAULT_ACCOUNT, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal, isTaskOver } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
 import { EnvironmentService } from './environment-check'
 import { AgentRunStore } from './agent-run-store'
 import { ChatTurnStore } from './chat-turn-store'
+import { rereadLoginPath } from './login-path'
 import { MilestoneStore } from './milestone-store'
 import { SmallModelStore } from './small-model-store'
 import { AttachmentStore } from './attachment-store'
@@ -88,7 +89,7 @@ import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
 import { joinLinks, TaskStore } from './task-store'
 import { UsageLimitResumes } from './usage-limit-resume'
-import { ScheduleService } from './schedule-service'
+import { ScheduleService, type PinnedAccount } from './schedule-service'
 import { HomeRunNotes } from './home-run-notes'
 import { runPrecheck } from './routine-precheck'
 import { RoutineService, routineSummary } from './routine-service'
@@ -785,17 +786,19 @@ const analytics = new UsageAnalytics(paths.database, {
 })
 usage.decorateWith((entry) => analytics.withRates(entry))
 // Each agent's quota as what runs on it next sees it: its active account's, or, every account
-// being spent, the one that lifts first, which it will move to then.
+// being spent, the one that lifts first, which it will move to then. pinned: the account one
+// conversation was given, which it stays on whatever the others have.
 const standingUsage = {
-  list: () => AGENT_KINDS.flatMap((agent) => {
+  list: (pinned?: PinnedAccount) => AGENT_KINDS.flatMap((agent) => {
     const readings = usage.list().filter((entry) => entry.agent === agent)
+    if (pinned?.agent === agent && accounts.exists(agent, pinned.account)) return readings.filter((entry) => usageAccount(entry) === pinned.account)
     const active = readings.find((entry) => usageAccount(entry) === accounts.activeOf(agent))
     if (!active || !accounts.autoSwitching() || quotaVerdict(active, Date.now()).state !== 'exhausted') return active ? [active] : []
     const lifts = (entry: AgentUsage) => quotaVerdict(entry, Date.now()).window?.resetsAt ?? Number.POSITIVE_INFINITY
     const signedIn = new Set(accounts.list().accounts.filter((account) => account.agent === agent && account.signedIn).map((account) => account.id))
     return [readings.filter((entry) => signedIn.has(usageAccount(entry))).reduce((first, entry) => (lifts(entry) < lifts(first) ? entry : first), active)]
   }),
-  refresh: async () => { await usage.refresh(); return standingUsage.list() }
+  refresh: async (agents: ReadonlySet<AgentKind>) => { await usage.refresh(false, agents); return standingUsage.list() }
 }
 
 const schedules = new ScheduleService(paths.database, {
@@ -831,7 +834,7 @@ const schedules = new ScheduleService(paths.database, {
 const automation = new UsageAutomation(paths.database, {
   accounts: () => accounts.list(),
   waitForAccounts: (agent) => accounts.whenInitialCheckSettled(agent),
-  usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
+  usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account), reads: (agent) => usage.readsOf(agent),
   switchAccount: (agent, account) => accounts.switchFrom(agent, account, usage.list(), Date.now()),
   consume: (agent, account, request, credit) => usage.useResetCredit(agent, request, credit, account),
   warmup: async (agent, account) => {
@@ -982,9 +985,14 @@ conversations.setDelegationStatus((id) => {
 conversations.setDelegationAvailable((id, agent) => profiles.delegates(id, agent) || Boolean(squadCalls?.targets(id, agent).length))
 
 const terminals = new TerminalService(paths.database, daemon, (list) => server?.broadcast('terminals.changed', { terminals: list }), Date.now, new ShellPrompt(path.join(paths.home, 'shell')))
-// Looked for where the daemon looks: it was started with the same PATH as core.
 const environment = new EnvironmentService({
   pathEnv: process.env.PATH ?? '',
+  // The adapters and every launch read core's own PATH, so what is found is also what runs.
+  rereadPath: async () => {
+    const pathEnv = await rereadLoginPath()
+    if (pathEnv) process.env.PATH = pathEnv
+    return pathEnv
+  },
   platform: process.platform,
   signedIn,
   authentication,
@@ -1076,7 +1084,8 @@ function chooseBackends(settings: ChatSettings): void {
   let changed = false
   for (const agent of AGENT_KINDS) {
     const adapter = adapterOf(agent)
-    const choice = backendChoice(settings, agent)
+    // The user's connectors come and go: the adapter takes one no longer there as auto.
+    const choice = agentDescriptor(agent).dynamicBackends ? settings.agentBackends?.[agent] ?? AUTO_BACKEND : backendChoice(settings, agent)
     if (!adapter.chooseBackend || choice === null || backendChoices.get(agent) === choice) continue
     const starting = !backendChoices.has(agent)
     backendChoices.set(agent, choice)
@@ -1117,6 +1126,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   announcements.settingsChanged()
   loginPoints.setEnabled(raccoonLoginPointsOn(settings))
   usage.setPaused(settings.disabledAgents ?? [])
+  usage.setReads(settings.quotaReads ?? {})
   server?.broadcast('system.chatSettingsChanged', { settings })
   const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
   const nextProjectColors = settings.projectColors ?? {}
@@ -1146,6 +1156,7 @@ let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? nul
 let lastProjectColors = initialChatSettings.projectColors
 let lastDisabledAgents = initialChatSettings.disabledAgents
 usage.setPaused(initialChatSettings.disabledAgents ?? [])
+usage.setReads(initialChatSettings.quotaReads)
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)
@@ -1363,13 +1374,16 @@ daemon.onEvent((event) => {
     // A routine's precheck: no agent, so it spent nothing and nothing it was is shown.
     if (terminals.isQuiet(sessionId)) return terminals.handleExit(sessionId, event.exitCode)
     const installation = terminals.list().some((terminal) => terminal.sessionId === sessionId && !terminal.conversationId && terminal.command)
+    // The stage as it ran, before its end is recorded.
+    const conversation = conversationsStore.bySession(sessionId)
+    const stage = conversation && conversationsStore.activeStage(conversation.id)
     notifyAttached(sessionId, (connection) => connection.notify('sessions.exit', { sessionId, exitCode: event.exitCode }))
     conversations.handleExit(sessionId, event.exitCode)
     terminals.handleExit(sessionId, event.exitCode)
-    if (installation) void environment.check(true).then((detected) => cliMaintenance.refreshInstalled(detected))
+    if (installation) void environment.recheck().then((detected) => cliMaintenance.refreshInstalled(detected))
       .catch((error: unknown) => console.error('[antumi-core] post-install detection failed', error))
-    // An agent that ended is when the numbers most likely moved.
-    void usage.refresh()
+    // An agent that ended is when its account's numbers most likely moved; on a model provider they did not.
+    if (stage?.sessionId === sessionId && !stage.route) void usage.refreshOne(stage.agent, stage.account ?? DEFAULT_ACCOUNT)
     refreshAwake()
   } else {
     conversations.handleStderr(sessionId, event.data)
@@ -1801,6 +1815,7 @@ usage.start()
 modelProviders.startQuotaMonitoring(quotaAlerts)
 planUsage.start()
 pluginSystem.quotas.start()
+pluginSystem.backgrounds.start()
 pullRequests.current?.start()
 pullRequests.watcher?.start()
 analytics.start()

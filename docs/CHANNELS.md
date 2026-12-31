@@ -47,7 +47,7 @@ Slack / 飞书  ⇄(出站长连接)⇄  channel-gateway（core 的子进程）
 
 功能标记 `channels`（没有 `ChannelService` 的 core 不宣布）。新增企业微信时，`PROTOCOL_VERSION` 升到 20。桌面、core 和手机客户端需配套升级，daemon 协议不变。这些方法都不在 `MOBILE_METHODS` 里。
 
-- `ChannelFields`：用户填的部分。`profileId`、`platform`、`enabled`、`projectPaths`、`allowedUsers`、`allowedPlaces`（能 @ 它的群聊）、`allowDirect`、`dailyPerUser`（默认 20）、`dailyTotal`（200）、`maxConcurrent`（2）、`turnTimeoutSec`（300），以及 `open`（这个接入的会话是否放开，可选；保存时不带就保留已存的，新建时不带是锁死；`Channel` 里 core 总是带上）`ownerOpen`（主人自己提问时是否放开，见「认出主人」）和只对放开的会话起作用的 `openTurnTimeoutSec`（见「放开的会话」）。谁都不填、也没有绑定主人，就谁都问不了。
+- `ChannelFields`：用户填的部分。`profileId`、`platform`、`enabled`、`projectPaths`、`allowedUsers`、`allowedPlaces`（能 @ 它的群聊）、`allowGroupMembers`（可选，默认关闭；打开后白名单群内所有成员都能提问，不必逐个列在 `allowedUsers` 里；保存时不带就保留已存的，锁死 / 放开的检查按保留后的值做）、`allowDirect`、`dailyPerUser`（默认 20）、`dailyTotal`（200）、`maxConcurrent`（2）、`turnTimeoutSec`（300），以及 `open`（这个接入的会话是否放开，可选；保存时不带就保留已存的，新建时不带是锁死；`Channel` 里 core 总是带上）`ownerOpen`（主人自己提问时是否放开，见「认出主人」）和只对放开的会话起作用的 `openTurnTimeoutSec`（见「放开的会话」）。谁都不填、也没有绑定主人，就谁都问不了。
 - `Channel`：给客户端看的。多出 `id`、`stored`（存了哪几个凭据，永远不带值）、`tenant` / `tenantName` / `botUserId`（连上后平台说的）、`state`（`off` / `connecting` / `connected` / `failed`）、`error`。
 - `ChannelInput`：保存用。没有 `id` 就是新建；`credentials` 里没给或给 `null` 的凭据保留已存的。
 - `ChannelRequest`：一次提问的记录。`asker`、`place`、`direct`、`text`、`images`（张数）、`state`（`queued` / `running` / `answered` / `failed` / `refused` / `timeout`）、`refusal`、`redacted`、`conversationId`、起止时间、`totalTokens`、`toolCalls`。
@@ -150,7 +150,7 @@ ChannelGatewayToCore =
 2. **过滤**：`isBot`、机器人自己的消息、编辑 / 撤回等子类型、空文本 → `dropped:*`。
 3. **接入与租户**：接入启用、`tenant` 等于连上时回填的值（挡住 Slack Connect 的外部组织）。
 4. **配对码**：正等着配对时，私聊里的 6 位数字当配对码处理（见「认出主人」），回一句结果，`pairing`，不进后面的步骤。
-5. **白名单**：已绑定的主人私聊直接放行，在群里只看群在不在名单里。其他人：`kind='mention'` 要求频道在 `allowedChannels`；`kind='direct'` 要求 `allowDirect`；两者都要求 `user` 在 `allowedUsers`。不过 → 发一条「没有权限」，带上提问人的 ID 和这个群 / 频道的 ID，好让对方转给主人去加（飞书里看不到这两个 ID）；同一人同一处每天最多一次，`refused:acl`。
+5. **白名单**：已绑定的主人私聊直接放行，在群里只看群在不在名单里。其他人：`kind='mention'` 要求群在 `allowedPlaces`；`kind='direct'` 要求 `allowDirect`；群里默认还要求 `user` 在 `allowedUsers`，打开 `allowGroupMembers` 后白名单群内任何成员都能提问，包括以后进群的和 Slack 工作区的访客，其他组织的人仍由上一步挡住（企业微信的消息不带组织，不区分）；私聊仍要求 `user` 在 `allowedUsers`。不过 → 发一条「没有权限」，带上提问人的 ID 和这个群 / 频道的 ID，好让对方转给主人去加（飞书里看不到这两个 ID）；同一人同一处每天最多一次，`refused:acl`。
 6. **图片和其他附件**：图片支持，见下面「图片」。图片以外的文件（`otherFiles > 0`）→ 回「只支持图片，其他文件请贴文字」，继续处理文字和图片。
 7. **额度**（主人不受限，也不占其他人的总数）：一个事务里数当天 `channel_requests`（该人、该接入）再插入新行（预留）。超了 → `refused:quota`，回「今天的次数用完了」。
 8. **找串**：`thread_key` = Slack `channel:thread_ts ?? ts`，飞书 `chat_id:root_id ?? message_id`，钉钉 `conversationId:msgId`（没有话题，群里每次 @ 都是新串）；私聊 = `channel`，空闲超过 4 小时换新串。按 `(channel_id, thread_key, asker)` 找 `channel_threads`。**串里换了人就是另一个会话**，所以 Agent 的上下文里只有提问人自己的话。
@@ -309,7 +309,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 
 **时限。** 接入的 `openTurnTimeoutSec` 只对放开的会话起作用，界面在接入对话框「用量」里叫「放开时单次最长」，只在这个接入选了放开时显示：跟随回答超时（不设或 `null`，用 `turnTimeoutSec`）、自定分钟数（最长 24 小时）、不限（`0`）。不限时，一次提问只在回合结束、出错或主人停止时结束。`channels.save` 不传这个字段就保留原值。锁死的会话只看 `turnTimeoutSec`。
 
-**后续回合。** 一次提问仍对应它之后的第一个回合，这一回合的回复是它的回答，计额度和时限。委派和团队的结果在回合结束后作为新消息交回；由交回的结果开始的回合结束时，最后的回复补发到同一个串，每个回合只发一次（`channel_result_posts` 记着，重启后也不重发）。补发不挂在任何提问的记录上，不计额度；补发那一刻接入停用了、或提问人或地点已不在授权里，这条回复就不发，之后也不补。这样的回合或主人自己引出的回合在跑时，串里新来的提问排队，回合结束后再处理。主人在 Antumi 里说的话，和由它引出的回复，都不发到平台。
+**后续回合。** 一次提问仍对应它之后的第一个回合，这一回合的回复是它的回答，计额度和时限。委派和团队的结果在回合结束后作为新消息交回；由交回的结果开始的回合结束时，最后的回复补发到同一个串，每个回合只发一次（`channel_result_posts` 记着，重启后也不重发）。补发不挂在任何提问的记录上，不计额度；补发那一刻接入停用了、提问人或地点已不在授权里、或这个串的下一个提问已不会接着用这个会话（归档了、改回锁死、绑定或解绑了主人），这条回复就不发，之后也不补。这样的回合或主人自己引出的回合在跑时，串里新来的提问排队，回合结束后再处理。主人在 Antumi 里说的话，和由它引出的回复，都不发到平台。
 
 **平台工具和建任务**在放开的会话里任何回合都能用，按会话最新的那次提问检查接入、提问人和地点，调用也记在那次提问上。「一条消息最多一个任务」照旧，同一次提问的后续回合拿回的是已建的那个任务。接入改了「允许创建任务」时，放开的会话在下一个提问前重启，拿到新的工具表。
 
@@ -338,7 +338,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 - 路径规则：只接受 `项目名/相对路径`；`realpath` 后必须在 `realpath(项目根)` 之内（照 `ConversationFiles.write` 的检查），符号链接跳出去的拒绝。
 - **只读 git 没忽略的文件**（`git ls-files --cached --others --exclude-standard`，`findFiles` 已有同样的用法）；非 git 项目不能选。`.git/` 目录本身不可读。
 - 再加一层按名字的黑名单（`holdsSecret`）：`.env*`、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.keystore`、`*.jks`、`*.kdbx`、`id_rsa*` 等、`.npmrc`、`.netrc`、`.pypirc`、`.htpasswd`、`credential(s)*`、`secret(s)*`，以及 `.git`、`.ssh`、`.aws`、`.gnupg` 目录。顺着符号链接走到的真实路径也查一遍。
-- 每次调用写 `channel_tool_calls`（记在会话当前在跑的提问上），被拒绝的也记，目标后面带 ✗。所有读取都经过这里，所以「读了哪些文件」的记录是完整的。
+- 每次调用写 `channel_tool_calls`（记在会话当前在跑的提问上），被拒绝的也记，目标后面带 ✗。每次调用都按当前设置重新检查接入、提问人和地点，锁死的会话只在处理当前提问时能调。所有读取都经过这里，所以「读了哪些文件」的记录是完整的。
 
 ## 输出处理（`core/src/channel-output.ts`）
 

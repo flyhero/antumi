@@ -1,14 +1,15 @@
 import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
-import { MAX_CHAT_IMAGES, chatReferencesIn, parseQuotes, type ChatImage, type ChatReference } from '@antumi/protocol'
+import { chatImageLimit, chatReferencesIn, parseQuotes, type ChatImage, type ChatReference } from '@antumi/protocol'
 import { saidText } from './chat-state'
-import { identifyQuotes, readQuotes } from './chat-quotes'
+import { identifyQuotes, readQuotes, type ChatQuote } from './chat-quotes'
 import { composerDraft, saveComposerEdit, type ComposerDraft } from './composer-drafts'
 import { useWindow } from './window-store'
 import { t } from './i18n'
+import { coreOf, hostOf } from './hosts'
 import type { MentionedText } from './chat-mentions'
 
-export type ComposerInsertion = { text: string; images: readonly ChatImage[]; references?: ChatReference[]; draft?: ComposerDraft }
+export type ComposerInsertion = { text: string; images: readonly ChatImage[]; references?: ChatReference[]; quotes?: readonly ChatQuote[]; draft?: ComposerDraft }
 
 export function appendComposerInsertion(current: MentionedText, insertion: ComposerInsertion): MentionedText {
   if (!insertion.text) return current
@@ -29,7 +30,8 @@ function editImages(id: string, incoming: readonly ChatImage[]): ChatImage[] {
 }
 
 export function canEditInComposer(id: string, message: ComposerInsertion): boolean {
-  if (editImages(id, message.images).length <= MAX_CHAT_IMAGES) return true
+  const { conversations, rpc } = coreOf(hostOf(id)).getState()
+  if (editImages(id, message.images).length <= chatImageLimit(conversations[id]?.agent ?? null, rpc?.features ?? [])) return true
   useWindow.setState({ error: t('ChatDelivery.editImagesFull') })
   return false
 }

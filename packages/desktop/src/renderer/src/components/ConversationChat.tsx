@@ -22,7 +22,7 @@ import { useOutOfReach } from '../host-links'
 import { useHostPlace } from '../host-place'
 import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from '../chat-disclosure'
 import { compactionTitle, isCompaction, noticeSummary, readableNotice } from '../chat-notices'
-import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
+import { BROWSER_QUOTE, parseQuotes, quoteShown, withoutQuoteMarkers } from '../chat-quotes'
 import { formatTokens, isSubagent, thoughtFor, workedFor } from '../chat-tools'
 import { useCodingRulesEnabled, useConversationArchiveSupported, useConversationRuleSnapshots, useCore, usePerform, useHostKey } from '../core-store'
 import { clearChatTodoReveal, showError, showConversationRules, showTaskRules, useWindow } from '../window-store'
@@ -33,11 +33,12 @@ import type { StageRuleSnapshot } from '@antumi/protocol'
 import { findTodoChatTool } from '../todo-chat-locate'
 import { SourceTaskDraftButton, useSourceRepair } from './SourceTaskDraftButton'
 import { shownAccountName } from '../agent-accounts'
-import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
+import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface, type ChatVariant } from './chat-surface'
 import { archiveConversation, forkConversation } from './ConversationActions'
 import { conversationFailureKeys, crashFailureKey, dismissConversationFailure, dismissPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { editMessage, useMessageEdit } from '../message-edits'
-import { agentLabel, chatDayAndTime, dayAndTime, messageTime } from '../labels'
+import { useAgentIdentity } from '../agent-identity'
+import { chatDayAndTime, dayAndTime, messageTime } from '../labels'
 import { usePreferences } from '../preferences'
 import { ChatDock } from './ChatDock'
 import { ChatMessageList } from './ChatMessageList'
@@ -52,6 +53,7 @@ import { ChatMarkdown, ChatRoots } from './ChatMarkdown'
 import { ChatUserText } from './ChatUserText'
 import { ChatFilesContext, useChatContextMenu, useChatFiles } from './ChatContextMenu'
 import { canRevealFile } from '../desktop-bridge'
+import { useGitlessProjects } from '../gitless-projects'
 import { FILE_MANAGER, resolveChatFile, revealChatFile, showResolvedFile, useFilePreviewSupported } from '../file-actions'
 import { fileScopeKey, useFileTabs } from '../file-tabs'
 import { sameFile } from '../inspector-file'
@@ -73,7 +75,7 @@ import { ChatPreviewCard, ChatPreviewRun } from './ChatPreviewCard'
 import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
 import { useChatTypeface } from '../chat-typeface'
-import { freshKeys, useJustFinished } from '../chat-motion'
+import { freshKeys } from '../chat-motion'
 import { acknowledgeInitialMessage, discardFailedInitialMessage, forgetInitialMessage, releaseInitialMessage, sendInitialMessage, useInitialMessages, type InitialMessage } from '../initial-messages'
 import { acknowledgeChatDeliveries, discardChatDelivery, forgetChatDelivery, NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from '../chat-deliveries'
 import { sendChatDelivery, synchronizeChatDelivery } from '../chat-delivery-send'
@@ -152,9 +154,10 @@ function StageDivider({ conversationId, stage, task }: { conversationId: string;
   const snapshot = stageRules ? stageRules.byStage(stage.id) : null
   const where = stage.planOnly ? t('ConversationChat.readOnlyPlanning') : task ? t('ConversationChat.runningInWorktree') : ''
   const attempt = attempts && attempts.length > 0 ? t('ConversationChat.attempt', { value1: 1 + attempts.filter((each) => each.at <= stage.startedAt).length }) : ''
+  const identity = useAgentIdentity(stage)
   return (
     <>
-      <div className="chat-stage">{agentLabel(stage.agent)} · {chatDayAndTime(stage.startedAt)}{where}{attempt}</div>
+      <div className="chat-stage">{identity.label} · {chatDayAndTime(stage.startedAt)}{where}{attempt}</div>
       {snapshot && stageRules && <ChatStageRulesRow snapshot={snapshot} onOpenInspector={stageRules.openInspector} />}
     </>
   )
@@ -312,8 +315,8 @@ function UserQuotes({ quotes }: { quotes: ReturnType<typeof parseQuotes>['quotes
     <div className="chat-user-quotes">
       {quotes.map((quote, index) => (
         <div key={index} className="chat-user-quote">
-          <button type="button" className="chat-user-quote-text" disabled={!quote.source} title={quote.source ? t('ConversationChat.jumpToOriginalQuote') : undefined} onClick={() => quote.source && jump(quote.source)}>
-            {quote.text}
+          <button type="button" className="chat-user-quote-text" disabled={!quote.source || quote.source === BROWSER_QUOTE} title={quote.source === BROWSER_QUOTE ? quote.text : quote.source ? t('ConversationChat.jumpToOriginalQuote') : undefined} onClick={() => quote.source && jump(quote.source)}>
+            {quoteShown(quote)}
           </button>
           {quote.note && <div className="chat-user-quote-note">{quote.note}</div>}
         </div>
@@ -373,6 +376,8 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
   const investigation = useContext(InvestigationPrompt)
   const reference = investigation?.messageKey === itemKey(item) ? <InvestigationReference source={investigation.source} title={investigation.title} /> : null
   const handoff = parseHandoffMessage(item.text)
+  const answeredBy = byStage.get(item.stageId) ?? current
+  const answered = useAgentIdentity(answeredBy)
   // A helper's handoff is the main conversation's context, given with its first message.
   const withMainContext = useCore((state) => Boolean(handoff && state.conversations[conversationId]?.helperOf))
   const scheduled = scheduledRunIn(item.text)
@@ -382,7 +387,7 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
     return (
       <>
         {reference}
-        <div className="chat-user-handoff">{tr('ConversationChat.handedOffToWithNoAdditionalInstructions', { value1: agentLabel((byStage.get(item.stageId) ?? current).agent) })}</div>
+        <div className="chat-user-handoff">{tr('ConversationChat.handedOffToWithNoAdditionalInstructions', { value1: answered.label })}</div>
         {!pending && <UserMessageFooter conversationId={conversationId} item={item} />}
       </>
     )
@@ -412,7 +417,8 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
   )
 }
 
-function InitialMessageEntry({ id, agent, message, inHistory }: { id: string; agent: AgentKind; message: InitialMessage; inHistory: boolean }) {
+function InitialMessageEntry({ id, conversation, message, inHistory }: { id: string; conversation: Conversation; message: InitialMessage; inHistory: boolean }) {
+  const agentName = useAgentIdentity(conversation).label
   const host = useHostKey()
   const perform = usePerform()
   const rpc = useCore((state) => state.rpc)
@@ -452,7 +458,7 @@ function InitialMessageEntry({ id, agent, message, inHistory }: { id: string; ag
       ) : (
         <div className="chat-working" role="status">
           <Spinner />
-          <span>{message.phase === 'starting' ? t('ChatComposer.starting', { value1: agentLabel(agent) }) : t('ChatComposer.sendingFirstMessage')}</span>
+          <span>{message.phase === 'starting' ? t('ChatComposer.starting', { value1: agentName }) : t('ChatComposer.sendingFirstMessage')}</span>
         </div>
       )}
     </>
@@ -524,7 +530,7 @@ function ChatNotice({ conversationId, item }: { conversationId: string; item: No
   )
 }
 
-const ChatVariant = createContext<'full' | 'compact'>('full')
+const ShownVariant = createContext<ChatVariant>('full')
 const FoldedTurns = createContext<ReadonlySet<string>>(new Set())
 
 function helperDuration(turn: TurnItem, workMs: number | null = null): string {
@@ -562,7 +568,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   ending: TurnItem | undefined
   blockKey: string
 }) {
-  const compact = useContext(ChatVariant) === 'compact'
+  const compact = useContext(ShownVariant) === 'compact'
   const { byStage, current } = useContext(ChatAgent)
   const replyAgent = byStage.get(item.stageId)?.agent ?? current.agent
   const visualization = agentDescriptor(replyAgent).inlineVisualizations === 'codex' ? { conversationId, stageId: item.stageId } : undefined
@@ -606,7 +612,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
 function Item({ conversationId, item, completedAt, blockKey }: { conversationId: string; item: ChatItem; completedAt: number | undefined; blockKey: string }) {
   const ending = useContext(Endings).get(blockKey)
   const tools = useContext(ToolItems)
-  const compact = useContext(ChatVariant) === 'compact'
+  const compact = useContext(ShownVariant) === 'compact'
   const { byStage, current } = useContext(ChatAgent)
   switch (item.kind) {
     case 'user':
@@ -662,16 +668,17 @@ const ChatAgent = createContext<ChatAgents>({ current: { agent: 'claude', model:
 // Opens the agent's turn under the user's message: its icon and name, the model it runs and how
 // hard it reasons, and when the message it answers came in. While that turn runs, a ring turns around the icon; one waiting
 // on the user holds it still, in the colour of the request.
-function TurnHead({ at, stageId, live }: { at: number; stageId: string; live: 'running' | 'awaiting' | null }) {
+const TurnHead = memo(function TurnHead({ at, stageId, live }: { at: number; stageId: string; live: 'running' | 'awaiting' | null }) {
   const { current, byStage, latest } = useContext(ChatAgent)
-  const { agent, model, effort, provider, account, profile } = (stageId !== latest && byStage.get(stageId)) || current
+  const { agent, model, effort, provider, account, profile, backend } = (stageId !== latest && byStage.get(stageId)) || current
   const saved = useSavedProfile(profile?.id)
   const place = useHostPlace()
+  const identity = useAgentIdentity({ agent, backend })
   const accountLabel = useCore((s) => shownAccountName(s.accounts, agent, account, place))
   return (
     <div className="chat-turn-head">
-      <span className="chat-turn-head-icon" data-live={live ?? undefined} aria-hidden="true">{saved && profile ? <AgentAvatar id={profile.id} /> : <AgentIcon agent={agent} />}</span>
-      <span className="chat-turn-head-name">{saved && profile ? profile.name : agentLabel(agent)}</span>
+      <span className="chat-turn-head-icon" data-live={live ?? undefined} aria-hidden="true">{saved && profile ? <AgentAvatar id={profile.id} /> : <AgentIcon agent={agent} icon={identity.icon} />}</span>
+      <span className="chat-turn-head-name">{saved && profile ? profile.name : identity.label}</span>
       {model && <span className="chat-turn-head-model" title={t('ConversationChat.model', { model: model })}>{model}</span>}
       {model && effort && <span className="chat-turn-head-effort" title={t('ConversationChat.reasoningEffort', { value1: effortLabel(effort) })}>{effortLabel(effort)}</span>}
       {provider && <span className="chat-turn-head-provider" title={t('RouteBadge.onProvider', { value1: provider })}>{provider}</span>}
@@ -679,7 +686,7 @@ function TurnHead({ at, stageId, live }: { at: number; stageId: string; live: 'r
       <MessageTime at={at} />
     </div>
   )
-}
+})
 
 // The user's message a block is, if it is one: the head goes under it.
 function userItem(block: ChatBlock): Extract<ChatItem, { kind: 'user' }> | null {
@@ -717,7 +724,7 @@ type FoldState = { reveal: (key: string | null, path: string) => void }
 const Folds = createContext<FoldState>({ reveal: () => {} })
 
 const TurnFold = memo(function TurnFold({ foldKey, conversationId, turn, blocks, task, replies, steps, workMs }: { foldKey: string; conversationId: string; turn: TurnItem; blocks: readonly ChatBlock[]; task: boolean; replies: ReadonlyMap<string, number>; steps: number; workMs: number | null }) {
-  const compact = useContext(ChatVariant) === 'compact'
+  const compact = useContext(ShownVariant) === 'compact'
   const [open, setOpen] = useDisclosure(foldKey)
   // The header stays where the work is, so the fold opens under the line that opened it.
   return (
@@ -730,7 +737,10 @@ const TurnFold = memo(function TurnFold({ foldKey, conversationId, turn, blocks,
         </button>
         {open && (
           <div className="chat-fold-body">
-            {blocks.map((block, index) => <ActivityBlock key={block.key} conversationId={conversationId} block={block} next={blocks[index + 1]} task={task} replies={replies} />)}
+            {blocks.map((block, index) => {
+              const next = blocks[index + 1]
+              return <ActivityBlock key={block.key} conversationId={conversationId} block={block} connected={Boolean(activityOf(block) && next && activityOf(next))} task={task} replies={replies} />
+            })}
           </div>
         )}
       </div>
@@ -741,7 +751,8 @@ const TurnFold = memo(function TurnFold({ foldKey, conversationId, turn, blocks,
 // The files a finished turn changed, under its answer: three up front, then the rest on demand.
 // A file in the projects opens its current diff in the inspector, where changes are available; one
 // with no git diff (a chat without a project, a plan under ~/.claude) opens in the files panel, or at
-// the turn's own edit when it is gone. Review is offered only when some file is in the projects.
+// the turn's own edit when it is gone; one in a project without git opens at the turn's edit. Review
+// is offered only when git can show some file.
 function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: { conversationId: string; fold: string; files: readonly TurnFile[]; turn: TurnItem; reply: { key: string; text: string } | null; collapsible: boolean }) {
   const [showAll, setShowAll] = useDisclosure(`changes:${fold}`)
   // The reply above shares its translation by its key; it is the one that comes into view to start
@@ -755,10 +766,12 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
   const { added, removed } = files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 })
   const hidden = Math.max(files.length - 3, 0)
   const shown = showAll ? files : files.slice(0, 3)
-  const inProject = (path: string) => surface.changes !== null && surface.inProject(path)
-  const reviewable = files.some((file) => inProject(file.path))
-  const summary = turnSummary(turn, true)
   const host = useHostKey()
+  const inProject = (path: string) => surface.changes !== null && surface.inProject(path)
+  const gitless = useGitlessProjects(host, surface.changes)
+  const withoutGit = (path: string) => gitless?.includes(surface.projectOf?.(path) ?? '') ?? false
+  const reviewable = files.some((file) => inProject(file.path) && !withoutGit(file.path))
+  const summary = turnSummary(turn, true)
   const scope = useChatFiles()
   const previewSupported = useFilePreviewSupported()
   const revealable = scope !== null && previewSupported && canRevealFile(host)
@@ -795,7 +808,9 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
             const outside = surface.changes !== null && !inProject(file.path)
             const previewable = scope !== null && previewSupported && !surface.noSidePanel && file.change !== 'delete'
             const active = scope !== null && panelOpen && activeFile !== null && sameFile(file.path, activeFile, scope.roots)
-            const hint = !outside ? file.path
+            const gitlessFile = !outside && withoutGit(file.path)
+            const hint = gitlessFile ? t('ConversationChat.noGitClickToViewThisTurnSEdits', { value1: file.path })
+              : !outside ? file.path
               : previewable ? t('ConversationChat.outsideProjectClickToPreview', { value1: file.path })
               : t('ConversationChat.outsideProjectClickToViewThisTurnS', { value1: file.path })
             const showIn = t('ChatMarkdown.showIn', { FILE_MANAGER: FILE_MANAGER(), value2: name })
@@ -803,7 +818,8 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
               <div key={file.path} className="chat-changes-row" data-file-path={file.path} data-active={active || undefined}>
                 <button type="button" className="chat-changes-file" data-change={file.change} title={hint}
                   onClick={() => {
-                    if (inProject(file.path)) surface.showFileChange(file.path, edit)
+                    if (gitlessFile) folds.reveal(edit.fold, file.path)
+                    else if (inProject(file.path)) surface.showFileChange(file.path, edit)
                     else if (previewable) void preview(file.path, edit.fold)
                     else folds.reveal(edit.fold, file.path)
                   }}>
@@ -848,19 +864,18 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
   )
 }
 
-const ActivityBlock = memo(function ActivityBlock({ next, ...props }: Parameters<typeof Block>[0] & { next: ChatBlock | undefined }) {
-  const activity = activityOf(props.block)
-  return <ChatActivityStep activity={activity} connected={Boolean(activity && next && activityOf(next))}><Block {...props} /></ChatActivityStep>
+const ActivityBlock = memo(function ActivityBlock({ connected, ...props }: Parameters<typeof Block>[0] & { connected: boolean }) {
+  return <ChatActivityStep activity={activityOf(props.block)} connected={connected}><Block {...props} /></ChatActivityStep>
 })
 
 // `fresh` is a block that arrived while the chat was open: it enters with a motion.
 const Block = memo(function Block({ conversationId, block, task, replies, fresh }: { conversationId: string; block: ChatBlock; task: boolean; replies: ReadonlyMap<string, number>; fresh?: boolean }) {
-  const compact = useContext(ChatVariant) === 'compact'
+  const brief = useContext(ShownVariant) !== 'full'
   const entering = fresh || undefined
   if (block.kind === 'teamDelegation') return <div className="chat-entry" data-entry-key={block.key}>{block.calls.map((call) => <TeamCallCard key={call.id} call={call} />)}</div>
   if (block.kind === 'taskDelegation') return <div className="chat-entry" data-entry-key={block.key}>{block.calls.map((call) => <TaskCallCard key={call.id} call={call} />)}</div>
   if (block.kind === 'delegation') return <div className="chat-entry" data-entry-key={block.key}><ChatDelegationGroup calls={block.calls} fresh={fresh} /></div>
-  if (compact && block.kind === 'changes') return null
+  if (brief && block.kind === 'changes') return null
   if (block.kind === 'browser') return <ChatCopyRegion text={block.tools.map(copyTextForItem).join('\n\n')}><div className="chat-entry" data-fresh={entering}><ChatBrowserRun tools={block.tools} /></div></ChatCopyRegion>
   if (block.kind === 'tools') return <ChatCopyRegion text={block.tools.map(copyTextForItem).join('\n\n')}><div className="chat-entry" data-fresh={entering}><ChatToolRun tools={block.tools} /></div></ChatCopyRegion>
   if (block.kind === 'agents') return <ChatCopyRegion text={block.tools.map(copyTextForItem).join('\n\n')}><div className="chat-entry" data-fresh={entering}><ChatSubagents tools={block.tools} fresh={fresh} /></div></ChatCopyRegion>
@@ -870,7 +885,7 @@ const Block = memo(function Block({ conversationId, block, task, replies, fresh 
   if (block.kind === 'fold') return <TurnFold foldKey={block.key} conversationId={conversationId} turn={block.turn} blocks={block.blocks} task={task} replies={replies} steps={block.steps} workMs={block.workMs} />
   const { entry } = block
   const merged = useContext(MergedTurns)
-  if (compact && entry.kind === 'stage') return null
+  if (brief && entry.kind === 'stage') return null
   if (entry.kind === 'item' && entry.item.kind === 'turn' && merged.has(block.key)) return null
   return (
     <ChatCopyRegion text={entry.kind === 'item' ? copyTextForItem(entry.item) : ''}>
@@ -951,7 +966,7 @@ function ConversationExitNotice({ conversation }: { conversation: Conversation }
 // A conversation whose latest stage runs in chat mode: every stage in order, then the composer.
 // What it does beyond itself comes from the surface it is shown on: a free conversation's own
 // unless another is given, as a task's chat does.
-export function ConversationChat({ conversation, surface, onHandoff, variant = 'full' }: { conversation: Conversation; surface?: ChatSurface; onHandoff?: (agent?: AgentKind) => void; variant?: 'full' | 'compact' }) {
+export function ConversationChat({ conversation, surface, onHandoff, variant = 'full' }: { conversation: Conversation; surface?: ChatSurface; onHandoff?: (agent?: AgentKind) => void; variant?: ChatVariant }) {
   const perform = usePerform()
   const { id } = conversation
   const initialMessage = useInitialMessages((messages) => messages[id])
@@ -976,7 +991,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const findRequest = useChatFindRequest(id)
   const { seekFound } = find
   useEffect(() => {
-    if (findRequest === null || variant === 'compact') return
+    if (findRequest === null || variant !== 'full') return
     takeChatFindRequest(id)
     findOpened()
     seekFound(findRequest.query, findRequest.target)
@@ -1084,7 +1099,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const { calls: teamCalls } = useTeamCalls(id)
   const { calls: taskCalls } = useTaskCalls(id)
   const blocks = useKept(useMemo<readonly ChatBlock[]>(() => {
-    const grouped = chatBlocks(entries, { foldTurns: variant === 'compact' || foldTurns })
+    const grouped = chatBlocks(entries, { foldTurns: variant !== 'full' || foldTurns })
     const agents = page && calls?.length ? withDelegations(grouped, calls, Boolean(page.before)) : grouped
     const teams = page && teamCalls?.length ? withTeamDelegations(agents, teamCalls, Boolean(page.before)) : agents
     return page && taskCalls?.length ? withTaskDelegations(teams, taskCalls, Boolean(page.before)) : teams
@@ -1104,7 +1119,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     const carried = new Set<string>()
     // A turn with a change card moves these actions below that card.
     for (const block of blocks) {
-      if (variant !== 'compact' && block.kind === 'changes' && block.reply) {
+      if (variant === 'full' && block.kind === 'changes' && block.reply) {
         found.delete(block.reply.key)
         carried.add(block.reply.key)
       }
@@ -1161,7 +1176,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     const { quotes, body } = parseQuotes(saidText(entry.item.text))
     return [{ key: block.key, text: `${quotes.length ? t('ChatComposer.quotes', { value1: quotes.length }) : ''}${body || t('ConversationChat.handoff')}` }]
   }), [blocks, getLanguage()])
-  useChatReading(conversation, entries, sent.at(-1)?.key, variant !== 'compact')
+  useChatReading(conversation, entries, sent.at(-1)?.key, variant === 'full')
   const shownSent = useRef(sent)
   shownSent.current = sent
   const replyTo = useCallback((key: string) => replyExcerpt(shownBlocks.current, key, shownSent.current), [])
@@ -1182,16 +1197,17 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   // Each stage has one; the running stage's is the newest.
   const state = useMemo(() => items.findLast((item): item is Extract<ChatItem, { kind: 'state' }> => item.kind === 'state') ?? null, [items, getLanguage()])
 
-  // A plan the agent proposes opens beside the conversation, once; the user may close it again.
+  // A plan the agent proposes opens beside the conversation, once; the user may close it again. In a
+  // dialog there is nothing beside it, and only the user leaves for where there is.
   const waitingPlan = pending.find(isPlanApproval)
   const waitingPlanKey = waitingPlan ? itemKey(waitingPlan) : null
   const shownPlan = useRef<string | null>(null)
   const showPlan = shown.showPlan
   useEffect(() => {
-    if (!waitingPlanKey || shownPlan.current === waitingPlanKey) return
+    if (variant === 'dialog' || !waitingPlanKey || shownPlan.current === waitingPlanKey) return
     shownPlan.current = waitingPlanKey
     showPlan(waitingPlanKey)
-  }, [waitingPlanKey, showPlan])
+  }, [variant, waitingPlanKey, showPlan])
 
   // The browser's live view opens beside the conversation when the agent first uses it, once per
   // conversation; a call still running keeps old history from opening it on a revisit.
@@ -1199,10 +1215,10 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const shownBrowser = useRef<string | null>(null)
   const showBrowser = shown.showBrowser
   useEffect(() => {
-    if (!browserCall || shownBrowser.current === conversation.id || !shouldOpenBrowser()) return
+    if (variant === 'dialog' || !browserCall || shownBrowser.current === conversation.id || !shouldOpenBrowser()) return
     shownBrowser.current = conversation.id
     showBrowser()
-  }, [browserCall, conversation.id, showBrowser])
+  }, [variant, browserCall, conversation.id, showBrowser])
 
   // The working line comes and goes with the turn, below the entries: pinned to the end, the list
   // follows it too.
@@ -1322,7 +1338,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const todoReveal = useWindow((s) => s.chatTodoReveal?.conversationId === id ? s.chatTodoReveal : null)
   const { setOpen: setFindOpen } = find
   useEffect(() => {
-    if (!todoReveal || !page || variant === 'compact') return
+    if (!todoReveal || !page || variant !== 'full') return
     let cancelled = false
     const finishFound = (tool: Extract<ChatItem, { kind: 'tool' }>) => {
       clearChatTodoReveal(todoReveal.seq)
@@ -1385,10 +1401,10 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const effort = state?.effort ?? conversation.chatOptions?.effort ?? null
   const states = useKept(useMemo<readonly ChatItem[]>(() => items.filter((item) => item.kind === 'state'), [items]), keepList)
   const agentInfo = useMemo(() => ({
-    current: { agent: conversation.agent, model: modelId ? (state?.models.find((each) => each.id === modelId)?.label ?? modelId) : null, effort, provider: conversation.route?.reason === 'served' ? conversation.route.name : null, account: stages.at(-1)?.agent === conversation.agent ? stages.at(-1)?.account ?? null : null, profile: conversation.profile ?? null },
+    current: { agent: conversation.agent, model: modelId ? (state?.models.find((each) => each.id === modelId)?.label ?? modelId) : null, effort, provider: conversation.route?.reason === 'served' ? conversation.route.name : null, account: stages.at(-1)?.agent === conversation.agent ? stages.at(-1)?.account ?? null : null, profile: conversation.profile ?? null, backend: conversation.backend ?? null },
     byStage: stageAgents(stages, states),
     latest: stages.at(-1)?.id ?? null
-  }), [conversation.agent, conversation.route, modelId, state?.models, effort, stages, states, getLanguage()])
+  }), [conversation.agent, conversation.backend, conversation.route, modelId, state?.models, effort, stages, states, getLanguage()])
   const turnStartedAt = conversation.chat?.turnStartedAt
   const since = turnStartedAt === undefined ? items.findLast((item) => item.kind === 'user')?.at ?? null : turnStartedAt
   // How much the running turn has written, thinking included, counted from the text on screen, which the
@@ -1420,7 +1436,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id, perform])
   const dockWaiting = useMemo(() => <><TaskReviews conversation={conversation} /><DelegationRequests conversation={conversation} /></>, [conversation, getLanguage()])
   return (
-    <ChatVariant.Provider value={variant}>
+    <ShownVariant.Provider value={variant}>
     <InvestigationPrompt.Provider value={investigation}>
     <FoldedTurns.Provider value={foldedTurns}>
     <ChatSurfaceContext.Provider value={shown}>
@@ -1446,7 +1462,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <Quotable.Provider value={quotable}>
     <StageRules.Provider value={stageRules}>
     <div className="chat-view" data-variant={variant} data-conversation-id={id} ref={view} data-searching={find.searching || undefined} data-width={width} {...typeface}>
-      {variant !== 'compact' && <ChatFind key={id} state={find} scope={view} container={list} onOpen={findOpened} hasOlder={Boolean(page?.before)} loadOlder={loadOlder} />}
+      {variant === 'full' && <ChatFind key={id} state={find} scope={view} container={list} onOpen={findOpened} hasOlder={Boolean(page?.before)} loadOlder={loadOlder} />}
       <div className="chat-list-frame">
         <div
           className="chat-list"
@@ -1479,7 +1495,8 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
             const head = sentAt !== null && (next ? userAt(next) === null : live !== null)
             const stageId = activityStageId(block)
             const former = stageId ? formerScopes.get(stageId) : undefined
-            const activity = <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
+            const connected = Boolean(activityOf(block) && next && activityOf(next))
+            const activity = <ActivityBlock conversationId={id} block={block} connected={connected} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
             return (
               <Fragment key={block.key}>
                 {block.key === repairOpening && repairActions}
@@ -1494,7 +1511,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           })}
           {!repairOpening && repairActions}
           {initialMessage && !items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}` && item.delivery === 'submitted') && (
-            <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} inHistory={items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
+            <InitialMessageEntry id={id} conversation={conversation} message={initialMessage} inHistory={items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
           )}
           {conversation.preparing && <InvestigationPreparing conversation={conversation} />}
           {(turn === 'running' || turn === 'awaiting') && (
@@ -1518,12 +1535,12 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
             >{tr('ConversationChat.jumpToLatest', { value1: <ArrowDownIcon /> })}</button>
           )}
         </div>
-        {variant !== 'compact' && <ChatMessageList key={id} conversationId={id} messages={sent} list={list} replyTo={replyTo} onJump={jump} />}
+        {variant === 'full' && <ChatMessageList key={id} conversationId={id} messages={sent} list={list} replyTo={replyTo} onJump={jump} />}
       </div>
       <ProjectRunNotice conversationId={conversation.id} />
       {variant !== 'compact' && <ConversationExitNotice conversation={conversation} />}
-      <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={dockWaiting} />
-      {variant !== 'compact' && !isLocked(conversation) && <SelectionComment
+      <ChatDock variant={variant} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={dockWaiting} />
+      {variant === 'full' && !isLocked(conversation) && <SelectionComment
         conversationId={id}
         container={list}
         region=".chat-assistant, .chat-user"
@@ -1559,6 +1576,6 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </ChatSurfaceContext.Provider>
     </FoldedTurns.Provider>
     </InvestigationPrompt.Provider>
-    </ChatVariant.Provider>
+    </ShownVariant.Provider>
   )
 }

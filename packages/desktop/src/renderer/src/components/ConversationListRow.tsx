@@ -1,19 +1,20 @@
 import { memo, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { shallow } from 'zustand/shallow'
-import { checkMoveConversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
+import { checkArchiveDiscussion, checkMoveConversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
 import type { HostKey } from '../../../shared/backend-location'
 import { requestChatFind } from '../chat-find-requests'
-import { sameItem, type ListItem } from '../conversation-list-items'
+import { sameItem, taskArchived, type ListItem } from '../conversation-list-items'
 import { familySummary, relationLabel } from '../conversation-list-lineage'
 import { canSplit } from '../conversation-split'
 import { conversationGlyph, conversationState, shortTimeAgo } from '../conversation-state'
-import { selectTask, useCore } from '../core-store'
-import { discussionProgress, renameDiscussion } from '../discussions'
+import { selectTask, useConversationArchiveSupported, useConversationPinSupported, useCore, useDiscussionArchiveSupported, useTaskRowsSupported } from '../core-store'
+import { archiveDiscussion, discussionProgress, renameDiscussion, setDiscussionPinned } from '../discussions'
 import { useHostPreferences } from '../host-preferences'
 import type { RowMark } from '../host-marks'
 import { HostScope, useHostKey } from '../host-scope'
 import { getLanguage, t } from '../i18n'
-import { agentLabel, STATUS_LABEL } from '../labels'
+import { useAgentIdentity } from '../agent-identity'
+import { STATUS_LABEL } from '../labels'
 import { usePreferences, type Preferences } from '../preferences'
 import type { PullRequestLine } from '../pull-requests'
 import type { ProjectDragSource } from '../sidebar-order'
@@ -23,7 +24,7 @@ import { conversationActivity, type TeamStatus } from '../work-activity'
 import { ProfileAvatar } from './AgentAvatar'
 import { ChannelOrigin } from './ChannelOrigin'
 import { ContextUsage } from './ContextUsage'
-import { renameConversation } from './ConversationActions'
+import { archiveConversation, conversationPlacing, pinConversation, renameConversation, RowQuickActions, type RowQuickAction } from './ConversationActions'
 import { ConversationGroupActivity } from './ConversationGroupActivity'
 import type { useConversationPeek } from './ConversationPeek'
 import { ConversationMark } from './ConversationStatus'
@@ -103,19 +104,20 @@ export type RowProps = {
 // Beside a row's title: a child's relation to its root, or a root's family in counts, with what its
 // hidden rows are up to while folded.
 function RowLineage({ relation, family, expanded }: Pick<RowProps, 'relation' | 'family' | 'expanded'>) {
+  if (relation === 'delegated') return null
   if (relation) return <span className="conversation-relation">{relationLabel(relation)}</span>
   if (!family) return null
   const summary = familySummary(family)
   return <>
-    <span className="conversation-family-chip" title={summary}>{summary}</span>
+    <span className="conversation-family-counts"><span className="conversation-family-chip" title={summary}>{summary}</span></span>
     {!expanded && <ConversationGroupActivity items={family.children.map((child) => child.item)} />}
   </>
 }
 
 // A root's fold, after its age. Clicked, it folds rather than opens the row; keyboards reach the
 // same fold through the row's own toggle (see `row`).
-function FamilyFold({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
-  return <span className="conversation-family-fold" data-expanded={expanded || undefined} title={expanded ? t('ChatVisualization.collapse') : t('ChatVisualization.expand')}
+function FamilyFold({ family, expanded, onToggle }: { family: NonNullable<RowProps['family']>; expanded: boolean; onToggle: () => void }) {
+  return <span className="conversation-family-fold" data-expanded={expanded || undefined} title={`${expanded ? t('ChatVisualization.collapse') : t('ChatVisualization.expand')} · ${familySummary(family)}`}
     onClick={(event) => { event.stopPropagation(); event.preventDefault(); onToggle() }}>
     <ChevronDownIcon />
   </span>
@@ -168,7 +170,7 @@ function standing(conversation: Conversation, pull: PullRequestLine | undefined)
 function ConversationMeta({ conversation, pull, heading = 'none', origin = null }: { conversation: Conversation; pull?: PullRequestLine; heading?: GroupBy; origin?: string | null }) {
   const host = useHostKey()
   useHostPreferences((p) => p.projectNames)
-  const agent = agentLabel(conversation.agent)
+  const { label: agent, icon } = useAgentIdentity(conversation)
   const activity = conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? standing(conversation, pull)
   const paths = conversation.projectGroupPath ? [conversation.projectGroupPath, ...conversation.projectPaths.slice(1)] : conversation.projectPaths
@@ -177,7 +179,8 @@ function ConversationMeta({ conversation, pull, heading = 'none', origin = null 
   return (
     <>
       <OriginLabel label={origin} />
-      {conversation.source && <><span className="conversation-source-info" title={sourceLabel(conversation.source)}>{sourceLabel(conversation.source)}</span><span aria-hidden="true">·</span></>}
+      {/* The row's mark already says which source; its name stays in the tooltip. */}
+      {conversation.source && <><span className="conversation-source-info" title={sourceLabel(conversation.source)}>{conversation.source.key}</span><span aria-hidden="true">·</span></>}
       {/* Opened for a chat platform's asker, which the title alone does not say. */}
       {conversation.channel && <><span className="conversation-source-info"><ChannelOrigin conversation={conversation} /></span><span aria-hidden="true">·</span></>}
       {conversation.autoInvestigationId && <span className="conversation-auto-label">{t('AutoInvestigation.automatic')}</span>}
@@ -185,7 +188,7 @@ function ConversationMeta({ conversation, pull, heading = 'none', origin = null 
           icon takes it instead, so a saved agent under a source shows its avatar here. */}
       {heading !== 'agent' && (conversation.source && conversation.profile
         ? <span className="conversation-agent" role="img" aria-label={conversation.profile.name} title={conversation.profile.name}><ProfileAvatar profile={conversation.profile} /></span>
-        : (conversation.profile || conversation.source) && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>)}
+        : (conversation.profile || conversation.source) && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} icon={icon} /></span>)}
       {projects !== null && <><span className="conversation-projects">{marked && heading !== 'project' && paths[0] && <ProjectIcon path={paths[0]} />}{projects}</span>{' · '}</>}
       <span className="conversation-live" data-state={activity?.state}>{state}</span>
     </>
@@ -213,7 +216,7 @@ function TaskMark({ task, conversation, team, waiting = false }: { task: Task; c
 function TaskMeta({ task, conversation, team, pull, heading = 'none', origin = null }: { task: Task; conversation: Conversation; team?: TeamStatus; pull?: PullRequestLine; heading?: GroupBy; origin?: string | null }) {
   const host = useHostKey()
   useHostPreferences((p) => p.projectNames)
-  const agent = agentLabel(conversation.agent)
+  const { label: agent, icon } = useAgentIdentity(conversation)
   const activity = conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? standing(conversation, pull)
   const projects = metaProjects(host, task.repos.map((repo) => repo.path), heading === 'project')
@@ -222,7 +225,7 @@ function TaskMeta({ task, conversation, team, pull, heading = 'none', origin = n
       <OriginLabel label={origin} />
       {heading !== 'agent' && (conversation.profile
         ? <span className="conversation-agent" role="img" aria-label={conversation.profile.name} title={conversation.profile.name}><ProfileAvatar profile={conversation.profile} /></span>
-        : <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>)}
+        : <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} icon={icon} /></span>)}
       {team ? <>
         <span className="conversation-live conversation-task-status" data-state={team.glyph} data-status={task.status}>{team.label}</span>
         {projects !== null && <> · {projects}</>}
@@ -248,6 +251,79 @@ function DiscussionMeta({ discussion, heading = 'none' }: { discussion: Discussi
   )
 }
 
+// What a row offers under the pointer: its menu's pin and archive, on the same terms.
+export function itemQuickActions(
+  item: ListItem,
+  support: { pin: boolean; archive: boolean; discussionArchive: boolean; taskRows: boolean }
+): RowQuickAction[] {
+  const actions: RowQuickAction[] = []
+  if (item.kind === 'conversation') {
+    const { conversation } = item
+    const { archived, busy, ...may } = conversationPlacing(conversation)
+    const pinned = conversation.pinnedAt != null
+    if (support.pin && may.pin) {
+      actions.push({
+        kind: 'pin',
+        label: pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin'),
+        active: pinned,
+        onClick: () => void pinConversation(conversation.id, !pinned),
+      })
+    }
+    if (support.archive && may.archive) {
+      actions.push({
+        kind: 'archive',
+        label: archived ? t('ArchivedBar.unarchive') : t('ConversationActions.archive'),
+        disabled: !archived && busy,
+        title: !archived && busy ? t('ConversationActions.waitUntilTheAgentFinishesThisTurn') : undefined,
+        onClick: () => void archiveConversation(conversation.id, !archived),
+      })
+    }
+    return actions
+  }
+  if (item.kind === 'discussion') {
+    const { discussion } = item
+    const archived = discussion.archivedAt !== null
+    const pinned = discussion.pinnedAt !== null
+    if (!archived) {
+      actions.push({
+        kind: 'pin',
+        label: pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin'),
+        active: pinned,
+        onClick: () => void setDiscussionPinned(discussion.id, !pinned),
+      })
+    }
+    if (support.discussionArchive) {
+      const blocked = !archived && checkArchiveDiscussion(discussion) !== null
+      actions.push({
+        kind: 'archive',
+        label: archived ? t('ArchivedBar.unarchive') : t('ConversationActions.archive'),
+        disabled: blocked,
+        title: blocked ? t('SidebarDiscussions.waitUntilMembersFinishOrPauseFirst') : undefined,
+        onClick: () => void archiveDiscussion(discussion.id, !archived),
+      })
+    }
+    return actions
+  }
+  if (support.taskRows && !taskArchived(item.task)) {
+    const pinned = item.conversation.pinnedAt != null
+    actions.push({
+      kind: 'pin',
+      label: pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin'),
+      active: pinned,
+      onClick: () => void pinConversation(item.conversation.id, !pinned),
+    })
+  }
+  return actions
+}
+
+export function ItemQuickActions({ item, withFold, onMenu }: { item: ListItem; withFold?: boolean; onMenu: (event: MouseEvent<HTMLElement>) => void }) {
+  const pin = useConversationPinSupported()
+  const archive = useConversationArchiveSupported()
+  const discussionArchive = useDiscussionArchiveSupported()
+  const taskRows = useTaskRowsSupported()
+  return <RowQuickActions actions={itemQuickActions(item, { pin, archive, discussionArchive, taskRows })} withFold={withFold} onContextMenu={onMenu} />
+}
+
 // A row stands for itself: it is drawn again only as something it shows changes, however many there
 // are beside it, on its host or another.
 export const ConversationListRow = memo(function ConversationListRow(props: RowProps) {
@@ -256,6 +332,7 @@ export const ConversationListRow = memo(function ConversationListRow(props: RowP
     {item.kind === 'conversation' ? <ConversationRow {...props} conversation={item.conversation} pull={item.pull} />
       : item.kind === 'discussion' ? <DiscussionRow {...props} discussion={item.discussion} />
       : <TaskRow {...props} task={item.task} conversation={item.conversation} team={item.team} pull={item.pull} />}
+    {!props.renaming && !props.interrupted && <ItemQuickActions item={item} withFold={Boolean(props.family)} onMenu={(event) => props.actions.menu(item.id, event)} />}
   </HostScope>
 }, (a, b) => {
   const { item, family, ...rest } = a
@@ -315,7 +392,7 @@ function ConversationRow({ conversation, pull, host, heading, mark, interrupted,
         {pane !== undefined
           ? <span className="pane-chip" data-active={current} aria-label={t('ConversationList.inPane', { value1: pane })}>{pane}</span>
           : <Age at={conversation.updatedAt} now={now} />}
-        {family && <FamilyFold expanded={expanded} onToggle={() => actions.toggleFamily(host, conversation.id)} />}
+        {family && <FamilyFold family={family} expanded={expanded} onToggle={() => actions.toggleFamily(host, conversation.id)} />}
       </span>
       {conversation.context && <ContextUsage context={conversation.context} showTokens shape="meter" />}
     </span>
@@ -384,7 +461,7 @@ function TaskRow({ task, conversation, team, pull, host, heading, mark, interrup
       <RowLineage relation={relation} family={family} expanded={expanded} />
     </span>
     <span className="conversation-trailing">
-      <span className="conversation-trailing-top"><ShortMark mark={mark} interrupted={interrupted} /><Age at={Math.max(task.updatedAt, conversation.updatedAt)} now={now} />{family && <FamilyFold expanded={expanded} onToggle={() => actions.toggleFamily(host, task.id)} />}</span>
+      <span className="conversation-trailing-top"><ShortMark mark={mark} interrupted={interrupted} /><Age at={Math.max(task.updatedAt, conversation.updatedAt)} now={now} />{family && <FamilyFold family={family} expanded={expanded} onToggle={() => actions.toggleFamily(host, task.id)} />}</span>
       {conversation.context && <ContextUsage context={conversation.context} showTokens shape="meter" />}
     </span>
     {meta}

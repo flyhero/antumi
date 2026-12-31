@@ -49,6 +49,20 @@ describe('environment check', () => {
   // These agents offer installation even when no companion app is present.
   const others = (installations: readonly { agent: string }[] = []) => installations.filter((each) => each.agent !== 'antigravity' && each.agent !== 'kimi' && each.agent !== 'gemini' && each.agent !== 'codebuddy' && each.agent !== 'codearts' && each.agent !== 'trae' && each.agent !== 'omp' && each.agent !== 'workbuddy' && each.agent !== 'mcode' && each.agent !== 'qoder' && each.agent !== 'qodercn' && each.agent !== 'kiro' && each.agent !== 'doubao')
 
+  it.skipIf(process.platform === 'win32')('finds a CLI in a directory the shell added since, only when asked to look again', async () => {
+    fakeTool('codex', 'codex-cli 0.156.1')
+    const rereadPath = vi.fn(async () => bin)
+    const service = new EnvironmentService({ pathEnv: '', rereadPath, platform: process.platform, applicationDirs: [root], signedIn: {} })
+    const codex = (environment: Awaited<ReturnType<typeof service.check>>) => environment.checks.find((check) => check.tool === 'codex')?.path
+    expect(codex(await service.check(true))).toBeNull()
+    expect(rereadPath).not.toHaveBeenCalled()
+    // A refresh asked beside it waits for the new PATH.
+    const [again, beside] = await Promise.all([service.recheck(), service.check(true)])
+    expect([codex(again), codex(beside)]).toEqual([path.join(bin, 'codex'), path.join(bin, 'codex')])
+    expect(again.searchPath).toEqual([bin])
+    expect(rereadPath).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps runtime details returned by the Antigravity detector', async () => {
     const runtime = { active: 'managed-acp' as const, available: ['agy-cli' as const] }
     vi.spyOn(antigravity, 'detect').mockResolvedValue({ status: 'missing', version: null, path: null, signedIn: null, runtime })
@@ -436,5 +450,43 @@ describe('environment check', () => {
       signedIn: true,
       nativeAccountLogin: true
     })
+  })
+
+  it('reports the installed connectors with their icons, and folders that did not load', async () => {
+    const adapters = path.join(root, 'adapters')
+    mkdirSync(path.join(adapters, 'alpha'), { recursive: true })
+    writeFileSync(path.join(adapters, 'alpha', 'manifest.json'), JSON.stringify({
+      protocol: 'antumi-adapter/1',
+      id: 'alpha',
+      label: '阿尔法',
+      command: { argv: [process.execPath, 'acp'], env: { API_KEY: 'secret' } },
+      environment: { install: '安装' },
+      icon: 'icon.svg',
+      translations: { en: { label: 'Alpha' } }
+    }))
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    writeFileSync(path.join(adapters, 'alpha', 'icon.svg'), svg)
+    mkdirSync(path.join(adapters, 'broken'), { recursive: true })
+    const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: {} })
+    const environment = await service.check()
+    // Never what it starts with, which may hold a key: this goes to every client.
+    expect(environment.connectors).toEqual([{
+      id: 'alpha',
+      label: '阿尔法',
+      labelEn: 'Alpha',
+      icon: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+      found: true,
+      install: '安装'
+    }])
+    expect(environment.connectorProblems).toHaveLength(1)
+    expect(environment.connectorProblems?.[0]?.error).toContain('manifest.json')
+    expect(environment.checks.find((check) => check.tool === 'connector')).toMatchObject({ status: 'ok', runtime: { active: 'alpha', available: ['alpha'] } })
+  })
+  it('names the folders that did not load though no connector did, and leaves the kind out', async () => {
+    mkdirSync(path.join(root, 'adapters', 'broken'), { recursive: true })
+    const environment = await new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: {} }).check()
+    expect(environment.connectorProblems).toHaveLength(1)
+    expect(environment.connectors).toBeUndefined()
+    expect(environment.checks.some((check) => check.tool === 'connector')).toBe(false)
   })
 })

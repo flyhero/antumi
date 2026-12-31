@@ -4,8 +4,7 @@ import { useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { t } from '../i18n'
 import { HelperPanel } from './HelperPanel'
 import { useHelper, useHelperSupported, withHelperTab } from '../helper-conversations'
-import { GitInspector } from './GitInspector'
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { openTodoCount, type Conversation, type FolderChanges } from '@antumi/protocol'
 import { pathShortener, usePlans } from '../chat-state'
 import { refreshConversationRuleSnapshots, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
@@ -17,7 +16,7 @@ import { summarizeConversationRules } from '../coding-rules-presentation'
 import { RulesInspector } from './RulesInspector'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
 import { ChatPlanView } from './ChatPlan'
-import { ChangedFiles, CommitList, fetchFolderChanges, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
+import { ChangedFiles, CommitList, fetchFolderChanges, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount } from './Inspector'
 import { TodoPanel } from './TodoPanel'
 import { useConversationTodos, useTodosShown } from '../conversation-todos'
 import { projectName } from './ProjectPicker'
@@ -26,6 +25,8 @@ import { DiffCommentConversation } from './DiffComments'
 import { useSourceUpdateSummary } from '../source-updates'
 import { SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { SourceWritebackPanel, useSourceWriteback } from './SourceWritebackPanel'
+
+const GitInspector = lazy(() => import('./GitInspector').then((m) => ({ default: m.GitInspector })))
 
 // Read again whenever the conversation changes (every agent turn and exit), the window regains
 // focus, or the user refreshes. An older core without the method has nothing to show; nor does
@@ -87,8 +88,6 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const { calls } = useAgentCalls(delegationSupported ? conversation.id : null)
   const helperSupported = useHelperSupported(conversation)
   const helper = useHelper(helperSupported ? conversation.id : null)
-  const conversationId = conversation.id
-  const gitRevision = useCore((state) => state.gitRevision)
   const rpc = useCore((state) => state.rpc)
   const wanted = useWindow((state) => state.conversationInspectorTab)
   const selectedPlan = useWindow((state) => state.conversationPlan)
@@ -111,17 +110,20 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const changes = useFolderChanges(conversation.id, conversation.updatedAt, refreshCount)
   const heads = useProjectHeads({ kind: 'conversation', id: conversation.id }, conversation.updatedAt, refreshCount)
   const fileCount = changes?.reduce((sum, folder) => sum + folder.files.length, 0) ?? 0
-  const visibleFolders = changes?.filter((folder) => folder.head !== null || folder.files.length > 0) ?? []
-  const orderedFiles = selected
-    ? flattenInspectorChanges(visibleFolders.map((folder) => ({ project: folder.path, files: folder.files })), changedFilesView)
-    : []
-  const diffNavigation = selected
-    ? createDiffFileNavigation(
-        orderedFiles,
-        changedFileIndex(orderedFiles, selected, selected.project),
-        (entry) => showInspectorFile('conversation', conversation.id, entry.project, entry.file)
-      )
-    : null
+  const viewingDiff = selected !== null
+  const orderedFiles = useMemo(() => {
+    if (!viewingDiff || !changes) return []
+    const visibleFolders = changes.filter((folder) => folder.head !== null || folder.files.length > 0)
+    return flattenInspectorChanges(visibleFolders.map((folder) => ({ project: folder.path, files: folder.files })), changedFilesView)
+  }, [changes, changedFilesView, viewingDiff])
+  const diffNavigation = useMemo(() => {
+    if (!selected) return null
+    return createDiffFileNavigation(
+      orderedFiles,
+      changedFileIndex(orderedFiles, selected, selected.project),
+      (entry) => showInspectorFile('conversation', conversation.id, entry.project, entry.file)
+    )
+  }, [orderedFiles, selected, conversation.id])
   return (
     <InspectorPanel
       label={t('ConversationInspector.conversationInspector')}
@@ -163,7 +165,9 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
         ) : tab === 'plan' ? (
           <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={showConversationPlan} />
         ) : tab === 'branch' ? (
-          <GitInspector target={{ kind: 'conversation', id: conversation.id }} heads={heads} updatedAt={conversation.updatedAt} refresh={refreshCount} maximized={gitMaximized} onMaximize={() => setGitMaximized((value) => !value)} />
+          <Suspense fallback={null}>
+            <GitInspector target={{ kind: 'conversation', id: conversation.id }} heads={heads} updatedAt={conversation.updatedAt} refresh={refreshCount} maximized={gitMaximized} onMaximize={() => setGitMaximized((value) => !value)} />
+          </Suspense>
         ) : selected && rpc ? (
           <FileDiffView
             file={pathShortener([selected.project])(selected.file)}
@@ -173,6 +177,7 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
             onBack={clearInspectorFile}
             edit={selected.edit}
             navigation={diffNavigation}
+            withoutGit={heads.some((head) => head.path === selected.project && head.branch === null)}
           />
         ) : (
           <ChangeList changes={changes} onOpen={(project, file) => showInspectorFile('conversation', conversation.id, project, file)} />

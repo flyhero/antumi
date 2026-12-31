@@ -718,6 +718,17 @@ describe('ChannelService', () => {
       expect(posts()).not.toContain('echo: 委派结果：登录在 src/auth.ts')
     })
 
+    it('posts no returned result once the conversation no longer fits open/owner policy', async () => {
+      profiles = [developer]
+      await ask()
+      const conversation = await answered()
+      channel = await channels.save({ ...channel, open: false })
+      await handBack(conversation.id)
+      await settle()
+      await deliverAll()
+      expect(posts()).not.toContain('echo: 委派结果：登录在 src/auth.ts')
+    })
+
     it('holds a question asked while a returned result is being worked on, then answers it', async () => {
       profiles = [developer]
       channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10 })
@@ -957,6 +968,11 @@ describe('ChannelService', () => {
       const own = await answered()
       expect(own.channel?.open).toBe(true)
       expect(channels.unpairOwner(channel.id).owner).toBeNull()
+      // Still let in as anyone else is, but a delegation's result of the owner's is not posted.
+      await conversations.send(own.id, '委派结果', [], false, false, 'agent-result:55555555-5555-4555-8555-555555555555')
+      await settle()
+      await deliverAll()
+      expect(posts()).not.toContain('echo: 委派结果')
       await ask({ kind: 'direct', place: 'D1', text: '接着说' })
       const after = await answered()
       expect(after.id).not.toBe(own.id)
@@ -994,6 +1010,14 @@ describe('ChannelService', () => {
       expect(channels.openings(profile.id)).toContain(true)
       await expect(channels.save({ ...base, id: alone.id, allowedUsers: ['U1'] })).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
     })
+
+    it('holds a save that leaves allowGroupMembers out to what is kept of it', async () => {
+      profiles = [{ ...developer, agent: 'opencode' }]
+      const base = { profileId: profile.id, platform: 'feishu' as const, open: false, ownerOpen: true }
+      const alone = await channels.save({ ...base, allowGroupMembers: true })
+      await expect(channels.save({ ...base, id: alone.id, allowedPlaces: ['C1'] })).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
+      expect(await channels.save({ ...base, id: alone.id, allowedPlaces: ['C1'], allowGroupMembers: false })).toMatchObject({ allowedPlaces: ['C1'], allowGroupMembers: false })
+    })
   })
 
   it('takes an event once, however often it is delivered', async () => {
@@ -1020,6 +1044,21 @@ describe('ChannelService', () => {
     expect(channels.requests(channel.id, null, 10).items).toEqual([])
     expect(posts()).toEqual(['你没有向我提问的权限。要开通，把你的 ID `U9` 和这里的 ID `C1` 发给我的主人。', '你没有向我提问的权限。要开通，把你的 ID `U1` 和这里的 ID `C9` 发给我的主人。'])
     expect(store.outcomes(channel.id)).toEqual(['refused:acl', 'refused:acl', 'refused:acl', 'dropped:tenant', 'dropped:ignorable', 'dropped:ignorable'])
+  })
+
+  it('lets anyone in an allowed group ask when allowGroupMembers is on, and keeps direct messages named', async () => {
+    await ask({ user: 'U9' })
+    expect(store.outcomes(channel.id)).toEqual(['refused:acl'])
+    channel = await channels.save({ ...channel, allowGroupMembers: true })
+    await ask({ user: 'U9' })
+    await ask({ user: 'U9', kind: 'direct', place: 'D1' })
+    await ask({ user: 'U9', place: 'C9' })
+    expect(store.outcomes(channel.id)).toEqual(['refused:acl', 'accepted', 'refused:acl', 'refused:acl'])
+    expect(channels.requests(channel.id, null, 10).items.map((request) => request.asker)).toEqual(['U9'])
+    // A save from a client that does not know the field keeps it.
+    const { allowGroupMembers: _unknown, ...older } = channel
+    channel = await channels.save(older)
+    expect(channel.allowGroupMembers).toBe(true)
   })
 
   it('takes a direct message only where direct messages are let', async () => {
@@ -1741,5 +1780,41 @@ describe('ChannelService', () => {
     const hugeSent = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post')).slice(mediumSent.length)
     expect(hugeSent.length).toBeGreaterThan(1)
     expect(hugeSent.every((message) => message.op === 'post')).toBe(true)
+  })
+
+  it('refuses locked channel project tools once the asker is revoked, the channel is disabled, or no question is running', async () => {
+    daemon.reply = () => {}
+    await ask()
+    const [request] = channels.requests(channel.id, null, 1).items
+    const conversationId = request!.conversationId!
+    expect((await channels.callTool(conversationId, 'project_read', { path: 'app/src/auth.ts' })).isError).toBe(false)
+
+    await channels.save({ id: channel.id, profileId: profile.id, platform: channel.platform, allowedUsers: [] })
+    expect(await channels.callTool(conversationId, 'project_read', { path: 'app/src/auth.ts' })).toEqual({
+      text: '提问人或聊天已不在接入的授权范围内。',
+      isError: true
+    })
+
+    // Refused, it is written down against the question too.
+    expect(channels.toolCalls(request!.id)).toMatchObject([
+      { tool: 'project_read', target: expect.not.stringContaining('✗') },
+      { tool: 'project_read', target: '{"path":"app/src/auth.ts"} ✗' }
+    ])
+
+    await channels.save({ id: channel.id, profileId: profile.id, platform: channel.platform, allowedUsers: ['U1'], enabled: false })
+    expect(await channels.callTool(conversationId, 'project_read', { path: 'app/src/auth.ts' })).toEqual({
+      text: '这个接入当前停用了。',
+      isError: true
+    })
+
+    await channels.save({ id: channel.id, profileId: profile.id, platform: channel.platform, allowedUsers: ['U1'], enabled: true })
+    const sessionId = conversations.get(conversationId).sessionId!
+    daemon.emit(sessionId, { type: 'assistant', uuid: 'u_done', parent_tool_use_id: null, message: { id: 'm_done', content: [{ type: 'text', text: 'done' }] } })
+    daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: 'done', terminal_reason: 'completed', duration_ms: 10 })
+    await settle()
+    expect(await channels.callTool(conversationId, 'project_read', { path: 'app/src/auth.ts' })).toEqual({
+      text: '只能在处理当前提问时使用。',
+      isError: true
+    })
   })
 })

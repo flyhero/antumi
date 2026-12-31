@@ -86,6 +86,13 @@ describe('a conversation opened for an asker', () => {
   it('reads one saved before open was known as locked', () => {
     const parsed = ConversationChannel.parse(channel)
     expect(parsed.open).toBeUndefined()
+    expect(parsed.direct).toBeUndefined()
+    expect(isLocked({ channel: parsed })).toBe(true)
+  })
+
+  it.each([true, false])('keeps the chat type independent of access (direct: %s)', (direct) => {
+    const parsed = ConversationChannel.parse({ ...channel, direct })
+    expect(parsed.direct).toBe(direct)
     expect(isLocked({ channel: parsed })).toBe(true)
   })
 })

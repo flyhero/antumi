@@ -1,6 +1,6 @@
 # 聊天平台接入
 
-> Slack、飞书（含 Lark）、钉钉、企业微信和 Discord 都已实现。飞书用真实的应用联调过，Lark 有用户用真实的应用在用，Slack、钉钉和 Discord 还没有联调过。实现状态见文末。
+> Slack、飞书（含 Lark）、钉钉、企业微信和 Discord 都已实现。飞书用真实的应用联调过，Lark 有用户用真实的应用在用，Discord 用真实的机器人试过私聊，Slack 和钉钉还没有联调过。实现状态见文末。
 
 给智能体接上聊天平台：同事在 Slack、飞书、Lark、钉钉、企业微信或 Discord 里 @ 它，它读指定的项目来答疑、查问题；接入开启「允许创建任务」后，也能按工作指令把明确需求收进任务。接入默认锁死：不改代码，也碰不到这台电脑上别的东西。锁不锁由用户为每个接入选，主人自己和其他人分开选（见「认出主人」）；放开时它按自己的权限模式直接干活，见「放开的会话」。
 
@@ -51,7 +51,7 @@ Slack / 飞书  ⇄(出站长连接)⇄  channel-gateway（core 的子进程）
 - `Channel`：给客户端看的。多出 `id`、`stored`（存了哪几个凭据，永远不带值）、`tenant` / `tenantName` / `botUserId`（连上后平台说的）、`state`（`off` / `connecting` / `connected` / `failed`）、`error`。
 - `ChannelInput`：保存用。没有 `id` 就是新建；`credentials` 里没给或给 `null` 的凭据保留已存的。
 - `ChannelRequest`：一次提问的记录。`asker`、`place`、`direct`、`text`、`images`（张数）、`state`（`queued` / `running` / `answered` / `failed` / `refused` / `timeout`）、`refusal`、`redacted`、`conversationId`、起止时间、`totalTokens`、`toolCalls`。
-- `Conversation.channel`：`{ channelId, platform, asker, place, open?, owner? }`，可选字段，旧 core 不带。`open` 见「放开的会话」，`owner` 表示建会话时提问的是已绑定的主人；旧 core 读到时丢掉它，当成锁死的。
+- `Conversation.channel`：`{ channelId, platform, asker, place, direct?, thread?, open?, owner? }`，可选字段，旧 core 不带。`open` 见「放开的会话」，`owner` 表示建会话时提问的是已绑定的主人；旧 core 读到时丢掉它，当成锁死的。`direct` 记录平台判定的私聊或群聊，旧记录缺少它时类型未知。`thread` 是群聊的话题根消息 ID，没有话题不代表私聊。
 
 | 方法 | 参数 → 结果 |
 |---|---|
@@ -315,6 +315,8 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 
 **设置变了。** 会话建立时的档位和是不是主人写在 `Conversation.channel` 里，不会改。提问时和现在该有的不一样（改了档位、绑定或解绑），这个串就另开一个会话（`stillFits`），所以收紧和解绑从下一条消息起生效；正在跑的那次照常跑完。
 
+**回复谁能看到。** 主人放开时，启动说明会写明当前是与主人的一对一私聊，或是其他成员也能看到回复的群聊。旧会话缺少这条信息时保留群聊隐私提醒。主人下次提问时，若原会话没有记录类型或与本次消息不符，就另开会话，保留旧记录。私聊本身不改变身份、工具权限或审批规则。
+
 绑定了主人的平台账号，就能指挥放开的智能体：账号被盗等于这份权限被别人拿到，绑定时界面写明它会按哪一档跑。
 
 ## 放开的会话
@@ -554,7 +556,7 @@ Discord 是 `toDiscord`：标题认到三级，更深的写成粗体；表格放
 | 桌面端「聊天平台」区块 | 在一次性的测试实例里用界面添加、保存、看到失败状态 |
 | 从 Slack 提问到回答 | 只对本地的假 Slack 验证过。**真实的 Slack 工作区没有联调过**：需要建一个应用、拿到两个 token |
 | 从企业微信提问到回答 | 已通过本地 WebSocket 及渠道服务测试，真实企业微信租户尚未联调 |
-| 从 Discord 提问到回答 | 只对本地的假 Discord 验证过，协议照官方文档（2026-12-31）写。**真实的 Discord 服务器没有联调过** |
+| 从 Discord 提问到回答 | 协议照官方文档（2026-12-31）写。用真实的机器人试过：连接、私聊回答、英文的「没有权限」提示和表情标记。**频道里 @ 开子区、子区里接着问只对本地的假 Discord 验证过** |
 | 从钉钉提问到回答 | 只对本地的假钉钉验证过，帧格式照官方 Node SDK（`dingtalk-stream` 2.1.6-beta.1）写的。**真实的钉钉应用没有联调过** |
 | 从 Lark 提问到回答 | 接口和帧与飞书相同，只换了域名。有用户用真实的 Lark 应用接入，提问和回答正常（2026-11-27 的用户反馈）；我们自己没有联调过 |
 | 从飞书提问到回答 | 用真实的飞书应用联调通过（2026-11-15）：应用建在飞书个人账号自己的组织里，从桌面端填凭据、连上长连接，到在飞书里提问收到回答。帧格式照官方 Node SDK 1.76.0 写的 |

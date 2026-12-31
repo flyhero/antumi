@@ -753,9 +753,11 @@ export class ChannelService {
 
   // Whether an asker's thread goes on in a conversation as the channel is set now: still there, not
   // archived, and as one opened for them now would be.
-  private goesOn(conversationId: string, channel: StoredChannel, asker: string): boolean {
+  private goesOn(conversationId: string, channel: StoredChannel, asker: string, direct?: boolean): boolean {
     try {
       const { archivedAt, channel: opened } = this.options.conversations.get(conversationId)
+      // Only a new question needs a fresh owner prompt when the audience was unknown or changed.
+      if (direct !== undefined && opened?.open && opened.owner && opened.direct !== direct) return false
       return archivedAt == null && stillFits(opened, opensFor(channel, asker), isOwner(channel, asker))
     } catch { return false }
   }
@@ -1117,11 +1119,14 @@ export class ChannelService {
     const open = opensFor(channel, queued.asker)
     // The user may have deleted it, or archived it, or since set otherwise what this asker gets:
     // the thread then goes on in a new one.
-    if (conversationId && !this.goesOn(conversationId, channel, queued.asker)) conversationId = null
+    if (conversationId && !this.goesOn(conversationId, channel, queued.asker, queued.direct)) conversationId = null
     if (!conversationId) {
       const title = `${queued.asker}：${queued.text || '（图片）'}`.replace(/\s+/g, ' ').slice(0, TITLE_CHARS)
       // A direct chat's conversation outlives any one message, so only a group's thread is told.
-      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place, ...(!queued.direct && thread.replyThread ? { thread: thread.replyThread } : {}) }
+      const where = {
+        channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place, direct: queued.direct,
+        ...(!queued.direct && thread.replyThread ? { thread: thread.replyThread } : {})
+      }
       const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
       let created: Conversation
       const unfit = checkChannelProfile(profile, open)

@@ -39,6 +39,7 @@ import { usePortPolling } from './port-state'
 import { useUpdateFeed } from './update-state'
 import { useMaintenancePolling } from './maintenance-updates'
 import { ReleaseNotesDialog } from './components/ReleaseNotesDialog'
+import { MacPermissionGuide } from './components/MacPermissionGuide'
 import { useBackendLocationFeed } from './backend-location-state'
 import { useStaleDaemonFeed } from './stale-daemon-state'
 import { AppDanmaku } from './components/AppDanmaku'
@@ -292,6 +293,7 @@ export function App() {
       </main>}
       <EachHost><HostUpkeep /></EachHost>
       <FrontScope><FrontUpkeep />{!welcoming && <ActiveSetupGuide />}</FrontScope>
+      {!welcoming && <MacPermissionGuide />}
       <FrontScope><ReleaseNotesDialog /></FrontScope>
       {/* After the workspace: where drag regions overlap, the later one wins, and the sidebar and
           pane headers under it are drag regions. */}

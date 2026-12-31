@@ -8522,6 +8522,40 @@ export interface MessageValues {
   "PluginRecords.newer": NoValues
   "PluginRecords.kept": NoValues
   "PluginRecords.refused": NoValues
+  "MacPermissions.title": NoValues
+  "MacPermissions.summary": NoValues
+  "MacPermissions.manage": NoValues
+  "MacPermissions.intro": NoValues
+  "MacPermissions.folders": NoValues
+  "MacPermissions.folderHint": NoValues
+  "MacPermissions.choose": NoValues
+  "MacPermissions.collapse": NoValues
+  "MacPermissions.folderCheck": NoValues
+  "MacPermissions.disk": NoValues
+  "MacPermissions.diskHint": NoValues
+  "MacPermissions.reviewDisk": NoValues
+  "MacPermissions.diskHelp": NoValues
+  "MacPermissions.micHint": NoValues
+  "MacPermissions.screenHint": NoValues
+  "MacPermissions.allow": NoValues
+  "MacPermissions.settings": NoValues
+  "MacPermissions.check": NoValues
+  "MacPermissions.granted": NoValues
+  "MacPermissions.readable": NoValues
+  "MacPermissions.restricted": NoValues
+  "MacPermissions.unavailable": NoValues
+  "MacPermissions.openError": NoValues
+  "MacPermissions.resetError": NoValues
+  "MacPermissions.requestError": NoValues
+  "MacPermissions.saveError": NoValues
+  "MacPermissions.done": NoValues
+  "Native.permissionDocuments": NoValues
+  "Native.permissionDesktop": NoValues
+  "Native.permissionDownloads": NoValues
+  "Native.permissionMicLabel": NoValues
+  "Native.permissionScreen": NoValues
+  "Native.permissionConfirm": { name: unknown }
+  "Native.permissionReset": NoValues
   "Native.about": NoValues
   "Native.services": NoValues
   "Native.hide": NoValues

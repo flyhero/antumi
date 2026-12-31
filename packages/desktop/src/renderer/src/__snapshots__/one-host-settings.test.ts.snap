@@ -968,11 +968,20 @@ exports[`draws general as before 1`] = `
 </div>
 <div class="settings-row">
 <div class="settings-row-text">
-<div id="id1" class="settings-row-label">Launch Antumi at login</div>
+<div id="id1" class="settings-row-label">Set up app permissions</div>
+<p class="settings-row-description">Files and folders, full disk access, microphone and screen recording</p>
+</div>
+<div class="settings-row-control">
+<button type="button" class="button" aria-labelledby="id1">Manage</button>
+</div>
+</div>
+<div class="settings-row">
+<div class="settings-row-text">
+<div id="id2" class="settings-row-label">Launch Antumi at login</div>
 </div>
 <div class="settings-row-control">
 <label class="switch">
-<input type="checkbox" role="switch" aria-labelledby="id1" disabled=""/>
+<input type="checkbox" role="switch" aria-labelledby="id2" disabled=""/>
 <span class="switch-track" aria-hidden="true">
 </span>
 </label>
@@ -980,12 +989,12 @@ exports[`draws general as before 1`] = `
 </div>
 <div class="settings-row">
 <div class="settings-row-text">
-<div id="id2" class="settings-row-label">Background animations</div>
+<div id="id3" class="settings-row-label">Background animations</div>
 <p class="settings-row-description">Keep looping animations playing while the window is in the background.</p>
 </div>
 <div class="settings-row-control">
 <label class="switch">
-<input type="checkbox" role="switch" aria-labelledby="id2" checked=""/>
+<input type="checkbox" role="switch" aria-labelledby="id3" checked=""/>
 <span class="switch-track" aria-hidden="true">
 </span>
 </label>
@@ -993,13 +1002,13 @@ exports[`draws general as before 1`] = `
 </div>
 </div>
 </section>
-<section class="settings-subsection" aria-labelledby="id3">
-<h3 id="id3" class="settings-subsection-title">
+<section class="settings-subsection" aria-labelledby="id4">
+<h3 id="id4" class="settings-subsection-title">
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Storage</h3>
 <div class="settings-card">
 <div class="settings-row">
 <div class="settings-row-text">
-<div id="id4" class="settings-row-label">Attachments and images</div>
+<div id="id5" class="settings-row-label">Attachments and images</div>
 <p class="settings-row-description">Counting… this reads every conversation&#x27;s history and may take a few seconds.</p>
 </div>
 <div class="settings-row-control">
@@ -1008,7 +1017,7 @@ exports[`draws general as before 1`] = `
 </div>
 <div class="settings-row">
 <div class="settings-row-text">
-<div id="id5" class="settings-row-label">Automatic clearing</div>
+<div id="id6" class="settings-row-label">Automatic clearing</div>
 <p class="settings-row-description">Deleting a conversation or task also deletes attachments only it used, except those used in the last week.</p>
 </div>
 <div class="settings-row-control">

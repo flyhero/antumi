@@ -4,6 +4,7 @@ declare const location: { readonly hash: string } | undefined
 
 contextBridge.exposeInMainWorld('antumi', {
   platform: process.platform,
+  macPermissions: (command: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:mac-permissions', command),
   desktopPetSupported: ipcRenderer.sendSync('antumi:desktop-pet-supported') === true,
   desktopPetSync: (config: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:desktop-pet-sync', config),
   desktopPetAttention: (unseen: string[]): void => ipcRenderer.send('antumi:desktop-pet-attention', unseen),

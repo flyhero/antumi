@@ -50,7 +50,7 @@ pnpm dist:linux  # → packages/desktop/dist/Antumi-<版本>-linux-x86_64.AppIma
 
 给 WSL 和远程服务器用的后端包（`resources/linux-backend/`，见 [WSL.md](WSL.md)、[REMOTE.md](REMOTE.md)）：Linux 的要在 Linux 上编，Mac 的由 `pack-mac-backend.mjs` 打，只有 Release 工作流打的包带着；本机 `dist:*` 打出来的没有，设置里也就不出现「运行位置」。
 
-`<版本>` 取自 `packages/desktop/package.json`。耗时约 1–3 分钟。日志里出现 `skipped macOS application code signing … 0 valid identities found` 是正常的：没有 Apple 证书，App 走 ad-hoc 签名。
+`<版本>` 取自 `packages/desktop/package.json`。耗时约 1–3 分钟。没有 Apple 证书时，electron-builder 可能提示跳过签名。打包脚本已在此前用下文指定的证书签名，未配置时用 ad-hoc 签名。
 
 **打一个带 beta 版本号的包，但不改仓库**：把构建拆开，给 electron-builder 临时覆盖版本号（`<下一版>` 按上面的规则算）：
 
@@ -72,6 +72,29 @@ hdiutil verify dist/Antumi-<版本>-macos-arm64.dmg                             
 ```
 
 `packages/desktop/dist/` 不进 git，产物留在那里，把完整路径告诉用户即可。
+
+## macOS 固定签名
+
+首次启用时，由发布维护者在自己的 Mac 上创建一张用于代码签名的自签名证书，导出包含私钥的加密 `.p12`，离线备份。可以在「钥匙串访问」的证书助理中创建，证书类型选「代码签名」。不需要修改系统信任或让用户安装证书。不要在每次构建时重新生成，也不要把私钥或密码放进仓库、日志或安装包。
+
+从 `security find-identity -p codesigning` 找出这张证书的 40 位十六进制指纹。自签名证书可能不在有效身份列表中，所以这里不加 `-v`。在 GitHub 仓库的 Settings → Secrets and variables → Actions 配置三项。
+
+| 类型 | 名称 | 值 |
+| --- | --- | --- |
+| Variable | `ANTUMI_MAC_SIGN_IDENTITY` | 该证书的指纹，用于指定签名身份和核对产物 |
+| Secret | `ANTUMI_MAC_P12_BASE64` | 加密的 `.p12` 的 Base64 内容，可用 `base64 -i release.p12 \| pbcopy` 复制 |
+| Secret | `ANTUMI_MAC_P12_PASSWORD` | 导出时的密码 |
+
+Release 只在 macOS 打包任务中导入证书，用临时钥匙串给两种架构签名，任务结束时移除。三项全空时，未启用固定签名，工作流会警告并沿用 ad-hoc。配置不全、密码错误或证书与指纹不符会中止发布。启用后请保留指纹变量，避免密钥缺失时误发临时签名包。只在可信提交上运行有权读取发布密钥的工作流。
+
+本地测试可用自己的代码签名证书。在钥匙串里保留私钥，在仓库根目录运行以下命令。
+
+```bash
+CSC_IDENTITY_AUTO_DISCOVERY=false ANTUMI_MAC_SIGN_IDENTITY='替换为上面的指纹' pnpm dist:mac
+codesign -d -r- packages/desktop/dist/mac-arm64/Antumi.app
+```
+
+核对两次构建的 `designated` 行，应用标识和证书指纹应相同。首次从 ad-hoc 切换或日后更换证书，macOS 可能需要重新授权。自签名没有 Apple 公证，首次打开下载的安装包仍可能被系统拦截。
 
 ## 正式发版
 

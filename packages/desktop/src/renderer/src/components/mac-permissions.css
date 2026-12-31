@@ -1,0 +1,39 @@
+.mac-permissions.modal { overflow: auto; }
+.mac-permissions .modal-body { padding: 24px; gap: 14px; }
+.mac-permissions h2[tabindex='-1']:focus { outline: none; }
+.mac-permissions p { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.55; }
+.mac-permissions .permission-intro { margin-top: -8px; font-size: 14px; }
+.permission-list > * + * { border-top: 1px solid var(--border); }
+.permission-row, .permission-folder, .permission-actions, .permission-granted {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.permission-row { padding: 15px 0; }
+.permission-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--radius);
+  background: var(--fill-2);
+  color: var(--text-muted);
+}
+.permission-icon svg { width: 21px; height: 21px; }
+.permission-detail { flex: 1; min-width: 110px; }
+.permission-detail strong { font-weight: 600; font-size: 15px; }
+.permission-detail p { margin-top: 3px; }
+.mac-permissions .button { font-size: 13px; }
+.mac-permissions .button svg, .permission-granted svg { width: 15px; height: 15px; }
+.mac-permissions .button[aria-expanded=true] svg { transform: rotate(180deg); }
+.permission-folders { padding: 12px; background: var(--fill); border-radius: var(--radius); margin-bottom: 12px; }
+.permission-folder { justify-content: space-between; margin-top: 10px; }
+.permission-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; color: var(--text-muted); font-size: 13px; }
+.permission-granted { color: var(--project-green); gap: 5px; font-weight: 500; }
+.mac-permissions .modal-footer { margin: 0; }
+.mac-permissions .modal-submit { min-width: 80px; font-size: 14px; }
+@media (max-width: 540px) {
+  .permission-row { flex-wrap: wrap; }
+  .permission-row > :last-child { margin-left: auto; }
+}

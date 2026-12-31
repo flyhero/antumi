@@ -45,6 +45,7 @@ declare global {
       onCloseBehaviorChanged?(listener: (behavior: unknown) => void): () => void
       onCloseConfirmRequest?(listener: () => void): () => void
       platform: string
+      macPermissions?(command: unknown): Promise<unknown>
       // What only the page in a browser answers for (docs/WEB.md); absent in the desktop.
       web?: WebClient
       onFullScreenChange(listener: (fullScreen: boolean) => void): () => void

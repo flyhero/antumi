@@ -1403,7 +1403,7 @@ pnpm dist:win     # 产物在 packages/desktop/dist/Antumi-<版本>-windows-x64.
 
 几个注意点：
 
-- **macOS 签名**：没有 Apple 开发者证书，打包时由 afterPack 钩子 `packages/desktop/scripts/mac-adhoc-sign.mjs` 给 App 做 ad-hoc 签名：由内向外逐个签，`Resources/backend` 里 node-pty 的 `pty.node` 和 `spawn-helper` 也签上，最后用 `codesign --verify --deep --strict` 检查。找到证书时，electron-builder 会在这之后重签并覆盖。不能放在 afterSign：electron-builder 26.0 没签任何东西时会跳过那个钩子。这个签名不过 Gatekeeper，但少不了：签名坏掉的 App（Electron 原来的签名在打包改写 Info.plist 后就失效了），macOS 不让它发系统通知，请求在 App 里就报 `UNErrorDomain` 错误 1，根本到不了通知中心。
+- **macOS 签名**：`packages/desktop/scripts/mac-sign.mjs` 在 electron-builder 的 afterPack 阶段由内向外逐个签名，包括 `Resources/backend` 下的 `pty.node` 和 `spawn-helper`，最后用 `codesign --verify --deep --strict` 检查。配置[固定自签名证书](RELEASING.md#macos-固定签名)后，额外校验证书指纹。同一应用标识和证书让 macOS 能跨版本识别应用，沿用用户原来的隐私授权。没有配置时用 ad-hoc 签名修复打包改写 Info.plist 后失效的 Electron 签名，保证系统通知可用。两种方式都没有 Apple 公证。
 - **在别的 Mac 上安装**：拖进「应用程序」，`xattr -dr com.apple.quarantine /Applications/Antumi.app`（或双击被拦后去「系统设置 → 隐私与安全性」点「仍要打开」），然后打开；第一次发通知时选「允许」。本机构建的不带隔离属性，直接打开即可。用下面的命令确认签名完好，应该看到 `valid on disk` 和 `Identifier=dev.antumi.desktop`：
 
   ```bash
@@ -1443,7 +1443,7 @@ Linux 上只有 AppImage 换自己（`app-image-swap.ts`）：运行中的 AppIm
 
 [Release 工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时运行：校验五个应用包的版本号与标签一致、运行类型检查和测试，分别在 macOS 和 Windows 上打包，再创建 GitHub Release 并上传 DMG 和 EXE。发布说明取自 `CHANGELOG.md` 和 `CHANGELOG.en.md` 的对应版本，中文在前；带 `-alpha`、`-beta` 等后缀的版本标为预发布。
 
-发布前先更新并提交版本号和更新日志，再创建、推送标签，例如 `v2026.12.0`。工作流使用内置 `GITHUB_TOKEN`，仅发布阶段有 `contents: write` 权限，无需额外配置个人令牌或签名证书。macOS 继续使用 ad-hoc 签名，Windows 安装包不签名。
+发布前先更新并提交版本号和更新日志，再创建、推送标签，例如 `v2026.12.0`。工作流使用内置 `GITHUB_TOKEN`，仅发布阶段有 `contents: write` 权限，无需额外配置个人令牌。macOS 可配置固定签名，Windows 安装包不签名。
 
 也可以在 Actions → Release → Run workflow 中选择 `main`，输入已推送的标签手动运行。两个平台都构建成功后才发布；中途失败留下的草稿可重跑，已发布的 Release 不会被覆盖。工作流须先提交、推送到默认分支，首次 GitHub 运行才能验证云端构建环境。
 

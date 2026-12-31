@@ -1,10 +1,5 @@
-// electron-builder's afterPack hook: an ad-hoc signature for the mac app, so a build made without a
-// certificate still carries a valid one. Without it the app keeps Electron's own signature, which
-// packaging broke by rewriting Info.plist, and macOS refuses such an app its system notifications.
-// When a certificate is found, electron-builder signs after this and replaces it. afterSign cannot
-// do this job: electron-builder 26.0 skips that hook when it signed nothing. Nothing may change the
-// app after this (fuses, were any configured, flip after afterPack: they would need
-// resetAdHocDarwinSignature).
+// electron-builder skips afterSign when it has no Apple identity. Even local builds need a valid
+// signature for notifications because packaging changes Electron's Info.plist.
 import { execFileSync } from 'node:child_process'
 import { closeSync, openSync, readdirSync, readSync } from 'node:fs'
 import path from 'node:path'
@@ -40,12 +35,30 @@ function codeIn(dir, found = []) {
 
 const depth = (file) => file.split(path.sep).length
 
-export default async function adhocSign({ electronPlatformName, appOutDir, packager }) {
+// A full fingerprint avoids selecting another certificate with the same common name.
+export function macSigning(env) {
+  const { ANTUMI_MAC_SIGN_IDENTITY: fingerprint, ANTUMI_MAC_KEYCHAIN: keychain } = env
+  if (!fingerprint && !keychain) return { sign: ['--sign', '-'], verify: [] }
+  if (!fingerprint || !/^[a-f0-9]{40}$/i.test(fingerprint)) {
+    throw new Error('ANTUMI_MAC_SIGN_IDENTITY must be a 40-digit certificate fingerprint')
+  }
+  if (env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || env.CSC_LINK || env.CSC_NAME) {
+    throw new Error('Disable Apple signing with CSC_IDENTITY_AUTO_DISCOVERY=false when using a fixed self-signed identity')
+  }
+  return {
+    sign: ['--sign', fingerprint, '--timestamp=none', ...(keychain ? ['--keychain', keychain] : [])],
+    verify: [`-R=certificate leaf = H"${fingerprint}"`]
+  }
+}
+
+export default async function signMac({ electronPlatformName, appOutDir, packager }) {
   if (electronPlatformName !== 'darwin') return
+  const { sign, verify } = macSigning(process.env)
   const app = path.join(appOutDir, `${packager.appInfo.productFilename}.app`)
+  const codesign = (args) => execFileSync('/usr/bin/codesign', args, { stdio: ['ignore', 'ignore', 'inherit'] })
   // Inside out: codesign seals what a bundle holds, so whatever it holds is signed first.
   const pieces = codeIn(app).sort((a, b) => depth(b) - depth(a))
-  for (const piece of [...pieces, app]) execFileSync('codesign', ['--force', '--sign', '-', piece], { stdio: ['ignore', 'ignore', 'inherit'] })
-  execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: ['ignore', 'ignore', 'inherit'] })
-  console.log(`  • ad-hoc signed  ${pieces.length + 1} pieces of ${path.basename(app)}`)
+  for (const piece of [...pieces, app]) codesign(['--force', ...sign, piece])
+  codesign(['--verify', '--deep', '--strict', ...verify, app])
+  console.log(`  • ${verify.length ? 'self' : 'ad-hoc'} signed  ${pieces.length + 1} pieces of ${path.basename(app)}`)
 }

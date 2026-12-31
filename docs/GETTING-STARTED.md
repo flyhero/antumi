@@ -147,20 +147,16 @@ Antumi 是一个任务优先的多智能体管理器，有 macOS、Windows、Lin
 
 | 系统 | 下载以它结尾的文件 | 第一次打开 |
 | --- | --- | --- |
-| macOS · Apple Silicon | `macos-arm64.dmg` | 拖进「应用程序」，再去掉隔离属性（见下） |
+| macOS · Apple Silicon | `macos-arm64.dmg` | 拖进「应用程序」，从那里打开 |
 | macOS · Intel | `macos-x64.dmg` | 同上 |
 | Windows · x64 | `windows-x64.exe` | SmartScreen 拦一下，点「更多信息 → 仍要运行」 |
 | Linux · x64 | `linux-amd64.deb` 或 `linux-x86_64.AppImage` | deb 用 `sudo apt install ./文件名`；AppImage 加执行权限后运行 |
 | Android | `android-arm64-v8a.apk` | 在「手机端」版本里下载，装好后和电脑配对，见「在手机上使用」 |
 | 鸿蒙 | `harmony-unsigned.hap` | 没有签名，要开开发者模式、用自己的华为账号签名后安装，见「在手机上使用」 |
 
-macOS 只有 ad-hoc 签名，装好后先在终端运行一次：
+Antumi 未经 Apple 公证。首次打开时如果 macOS 提示无法验证开发者，请先确认安装包来自项目的 GitHub 发布页。确认可信后，可到「系统设置 → 隐私与安全性」点「仍要打开」。
 
-```bash
-xattr -dr com.apple.quarantine /Applications/Antumi.app
-```
-
-不想敲命令时，可以先双击被拦一次，再到「系统设置 → 隐私与安全性」点「仍要打开」。
+在 Antumi 的「设置 → 通用」中可以逐个检查文件夹访问，按需设置完全磁盘访问、麦克风和屏幕录制。这些权限都可选。应用更换签名时，macOS 可能需要你重新授权。
 
 - **macOS 通知：** 不要在 dmg 里直接运行，否则系统通知发不出来。第一次发通知时选「允许」；错过了就到「系统设置 → 通知 → Antumi」打开「允许通知」，样式选「横幅」或「提示」。
 - **Linux：** Ubuntu 22.04 及以上用 AppImage 要先 `sudo apt install libfuse2`。Ubuntu 23.10 及以上若报 sandbox 错误，改用 deb，或加 `--no-sandbox`。
@@ -854,7 +850,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ### 安装与环境
 
-**macOS 提示「已损坏」或无法打开？** 应用只有 ad-hoc 签名。装到「应用程序」后在终端运行一次 `xattr -dr com.apple.quarantine /Applications/Antumi.app`；或先双击被拦一次，再到「系统设置 → 隐私与安全性」点「仍要打开」。
+**macOS 提示应用已损坏？** 请从项目的 GitHub 发布页重新下载，若仍有提示，请勿运行。
 
 **收不到系统通知？** 不要在 dmg 里直接运行 Antumi。第一次发通知时选「允许」；错过了就到「系统设置 → 通知 → Antumi」打开「允许通知」，样式选「横幅」或「提示」。
 

@@ -147,20 +147,16 @@ Installers are on the [latest release page on GitHub](https://github.com/flyhero
 
 | System | Download the file ending in | First launch |
 | --- | --- | --- |
-| macOS · Apple Silicon | `macos-arm64.dmg` | Drag it into Applications, then remove the quarantine attribute (below) |
+| macOS · Apple Silicon | `macos-arm64.dmg` | Drag it into Applications and open it there |
 | macOS · Intel | `macos-x64.dmg` | Same |
 | Windows · x64 | `windows-x64.exe` | SmartScreen stops it once: click “More info → Run anyway” |
 | Linux · x64 | `linux-amd64.deb` or `linux-x86_64.AppImage` | deb: `sudo apt install ./filename`; AppImage: make it executable and run it |
 | Android | `android-arm64-v8a.apk` | From the phone app releases; once installed, pair it with the computer (see “On your phone”) |
 | HarmonyOS | `harmony-unsigned.hap` | Unsigned: turn on developer mode and sign it with your own Huawei account (see “On your phone”) |
 
-macOS builds carry only an ad-hoc signature. After installing, run this once in a terminal:
+Antumi is not notarized by Apple. If macOS cannot verify the developer, check that you downloaded Antumi from the project's GitHub release. If you trust that copy, choose **Open Anyway** in System Settings → Privacy & Security.
 
-```bash
-xattr -dr com.apple.quarantine /Applications/Antumi.app
-```
-
-If you would rather not type a command, double-click the app once to be stopped, then click “Open Anyway” under System Settings → Privacy & Security.
+In Antumi, open **Settings → General** to check access to individual folders and manage Full Disk Access, Microphone and Screen Recording. These permissions are optional. After a signing change, macOS may ask again.
 
 - **macOS notifications:** do not run Antumi from inside the dmg, or system notifications cannot be sent. Choose Allow the first time one is sent; if you missed it, open System Settings → Notifications → Antumi, turn on Allow Notifications, and choose Banners or Alerts.
 - **Linux:** on Ubuntu 22.04 or later, an AppImage needs `sudo apt install libfuse2` first. On Ubuntu 23.10 or later, if it fails with a sandbox error, use the deb, or add `--no-sandbox`.
@@ -853,7 +849,7 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 
 ### Installation and environment
 
-**macOS says the app is “damaged” or will not open.** The app carries only an ad-hoc signature. After installing it in Applications, run `xattr -dr com.apple.quarantine /Applications/Antumi.app` once in a terminal; or double-click it once to be stopped, then click “Open Anyway” in System Settings → Privacy & Security.
+**macOS says the app is damaged.** Download a fresh copy from the project’s GitHub release. If the warning persists, do not run it.
 
 **No system notifications?** Do not run Antumi from inside the dmg. Choose Allow the first time one is sent; if you missed it, open System Settings → Notifications → Antumi, turn on Allow Notifications and choose Banners or Alerts.
 

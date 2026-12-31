@@ -274,6 +274,38 @@ jobs:
       - if: runner.os == 'Linux'
         name: Check the remote backend on Ubuntu 24.04
         run: node packages/desktop/scripts/smoke-linux-backend.mjs packages/desktop/build/linux-backend/backend-linux-x64.tar.gz
+      - name: Import the macOS release identity
+        if: runner.os == 'macOS'
+        id: mac-signing
+        shell: bash
+        env:
+          FINGERPRINT: ${{ vars.ANTUMI_MAC_SIGN_IDENTITY }}
+          P12: ${{ secrets.ANTUMI_MAC_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.ANTUMI_MAC_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FINGERPRINT$P12$P12_PASSWORD" ]]; then
+            echo "::warning::No macOS release identity configured. Using ad-hoc signing."
+            exit 0
+          fi
+          if [[ ! "$FINGERPRINT" =~ ^[[:xdigit:]]{40}$ || -z "$P12" || -z "$P12_PASSWORD" ]]; then
+            echo "::error::Incomplete macOS signing configuration. See docs/RELEASING.md."
+            exit 1
+          fi
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/antumi-sign.XXXXXXXX")
+          keychain="$dir/release.keychain-db"
+          password=$(openssl rand -hex 32)
+          trap 'rm -f "$dir/identity.p12"' EXIT
+          printf '%s' "$P12" | base64 -D > "$dir/identity.p12"
+          security create-keychain -p "$password" "$keychain"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$dir/identity.p12" -k "$keychain" -f pkcs12 -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security find-identity -p codesigning "$keychain" | grep -Fiq "$FINGERPRINT"
+          echo "ANTUMI_MAC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "ANTUMI_MAC_SIGN_IDENTITY=$FINGERPRINT" >> "$GITHUB_ENV"
       # electron-builder fetches Electron and its packaging tools from GitHub releases once, without
       # retrying; a 504 there failed a whole release, so the build gets a few spaced tries.
       - name: Build installer
@@ -285,6 +317,12 @@ jobs:
             sleep $((attempt * 60))
           done
           exit 1
+      - name: Remove the macOS release keychain
+        if: always() && steps.mac-signing.outputs.keychain != ''
+        shell: bash
+        env:
+          KEYCHAIN: ${{ steps.mac-signing.outputs.keychain }}
+        run: security delete-keychain "$KEYCHAIN"
       - if: runner.os == 'Linux'
         name: Check the deb unpacks across mount points
         run: node packages/desktop/scripts/deb-hard-links.mjs packages/desktop/dist/Antumi-*-linux-amd64.deb

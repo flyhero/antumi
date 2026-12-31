@@ -14,6 +14,8 @@ import { leavesPreviewHost, PREVIEW_SCHEME } from '../shared/file-preview'
 import { previewResponse, servePreview } from './file-preview'
 import { createIpcSenderGuards } from './ipc-sender'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
+import { PermissionCommand } from '../shared/mac-permissions'
+import { macPermissionGuide } from './mac-permissions'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
 import { trayIconPath, trayMenuTemplate, WindowCloseController } from './system-tray'
@@ -669,6 +671,13 @@ ipcMain.handle('antumi:wallpaper-set-bytes', (event, bytes: unknown) => {
 ipcMain.handle('antumi:wallpaper-clear', async (event) => {
   if (!validWallpaperSender(event)) return false
   return wallpaperStore.clear().then(() => true, () => false)
+})
+
+const permissions = process.platform === 'darwin' ? macPermissionGuide(uiText) : null
+ipcMain.handle('antumi:mac-permissions', (event, command: unknown) => {
+  if (!permissions || !fromMain(event.sender) || event.senderFrame !== event.sender.mainFrame) return null
+  const parsed = PermissionCommand.safeParse(command)
+  return parsed.success ? permissions.run(parsed.data) : null
 })
 
 // Built-in voice input: audio capture happens in the main window while model downloads, encrypted

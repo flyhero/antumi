@@ -32,6 +32,7 @@ import { WorktreeRootSettings } from './WorktreeRootSettings'
 import { ProjectWorktreeRootDialog } from './ProjectWorktreeRootDialog'
 import { PullRequestSettings } from './PullRequestSettings'
 import { agentLabel, agoText } from '../labels'
+import { hasMacPermissions, openMacPermissions } from './MacPermissionGuide'
 import { appVersion, canManageLoginItem, canNotify, canShowIsland, canShowPet, canShowRequestPopup, getLoginItem, setLoginItem } from '../desktop-bridge'
 import { updateCloseBehavior, useCloseBehavior, useCloseBehaviorSupported } from '../close-behavior'
 import type { CloseBehavior } from '../../../shared/close-behavior'
@@ -198,6 +199,8 @@ function GeneralSettings() {
       <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
         control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
           options={languageOptions(OFFERED_LANGUAGES)} />} />
+      {hasMacPermissions() && <SettingsRow label={t('MacPermissions.title')} description={t('MacPermissions.summary')}
+        control={(labelId) => <button type="button" className="button" aria-labelledby={labelId} onClick={openMacPermissions}>{t('MacPermissions.manage')}</button>} />}
       {canManageLoginItem() && <StartupSettings />}
       {closeBehavior && <WindowTraySettings />}
       <SettingsRow label={t('SettingsPage.playBackgroundAnimations')} description={t('SettingsPage.playBackgroundAnimationsDescription')}
@@ -1137,6 +1140,7 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
     own: [
       'language', 'locale', ...OFFERED_LANGUAGES.map(nativeLanguageName), '语言', t('language.interfaceLanguage'),
       'performance', 'battery', '性能', '省电', t('SettingsPage.playBackgroundAnimations'), t('SettingsPage.playBackgroundAnimationsDescription'),
+      ...(hasMacPermissions() ? [t('MacPermissions.title'), t('MacPermissions.summary')] : []),
       ...(loginItem ? [
         'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',
         t('Startup.title'), t('Startup.openAtLoginLabel')

@@ -44,10 +44,13 @@ protocols:
   - name: Antumi
     schemes: [antumi]
 # With no certificate the mac app would ship a broken signature and get no system notifications.
-afterPack: scripts/mac-adhoc-sign.mjs
+afterPack: scripts/mac-sign.mjs
 mac:
   category: public.app-category.developer-tools
   extendInfo:
+    NSDocumentsFolderUsageDescription: Antumi needs access to the project files you work with in Documents.
+    NSDesktopFolderUsageDescription: Antumi needs access to the project files you work with on your Desktop.
+    NSDownloadsFolderUsageDescription: Antumi needs access to files you use from Downloads.
     NSMicrophoneUsageDescription: Antumi uses the microphone for built-in voice input in chat composers.
   # From docs/branding/antumi-icon-knot.png, laid on macOS's icon grid: an 824px rounded square on a
   # 1024px canvas, with room for its shadow.

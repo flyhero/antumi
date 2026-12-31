@@ -377,10 +377,11 @@ function isCallsNote(paragraph: string): boolean {
     || [true, false].some((teams) => [true, false].some((tasks) => named(handedOutNote(slot, { teams, tasks }))))
 }
 const TOOL_SLOT = '\u0000tool\u0000'
-const KNOWLEDGE_BASE_NOTE = /^用户的 (?:Obsidian|Markdown) 知识库在 .+。处理任务或遇到问题前，先查知识库/
+// Transcripts from before agents were asked to consult it first go straight on to the writing rules.
+const KNOWLEDGE_BASE_NOTE = /^用户的 (?:Obsidian|Markdown) 知识库在 .+。(?:处理任务或遇到问题前，先查知识库|仅在用户要求时写入；)/
 const ROLE_NOTE = /^你是用户配置的智能体「[^」\n]+」。\n/
 
-// Where the user's notes are, to consult before a task and where a task may leave its summary.
+// Where the user's notes are, that they are consulted first, and how to treat them.
 export function knowledgeBaseNote(base: KnowledgeBase): string {
   const obsidian = knowledgeBaseKind(base) === 'obsidian'
   const format = obsidian

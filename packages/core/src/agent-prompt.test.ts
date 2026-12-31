@@ -170,6 +170,8 @@ describe('withoutStartNote: what a message carried ahead of the user’s words, 
   it('takes off the knowledge base note, whatever the write switch is', () => {
     expect(withoutStartNote(`${knowledgeBaseNote({ path: '/notes', write: true })}\n\n你好`)).toBe('你好')
     expect(withoutStartNote(`${knowledgeBaseNote({ path: '/notes', write: false })}\n\n你好`)).toBe('你好')
+    // As transcripts from before it asked to consult the notes first carry it.
+    expect(withoutStartNote('用户的 Markdown 知识库在 /notes。仅在用户要求时写入；用户明确要求修改已有笔记时可以改，否则只新建或追加；不删除、不改名；用普通 Markdown，笔记之间使用相对路径链接，遵循已有笔记格式。\n\n你好')).toBe('你好')
   })
 
   it('leaves the user’s own words whole: one that quotes a note, one with no note, and a note in the middle', () => {

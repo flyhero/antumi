@@ -1616,6 +1616,13 @@ export class ConversationService {
     const switched = launch.session === 'resume' && conversation.agent !== task.agent
     const same = !regrouped && !switched && (conversation.planOnly ?? false) === launch.planOnly && Boolean(conversation.workspaceReadOnly) === Boolean(launch.workspaceReadOnly) && Boolean(conversation.readOnlyByInstruction) === Boolean(launch.workspaceReadOnly && launch.readOnlyByInstruction)
     if (live && launch.session === 'resume' && same) {
+      // A squad can wake its leader without going through the interactive send path.
+      const active = this.store.activeStage(id)
+      if (active && await this.lostMcp(conversation, active) && this.store.activeStage(id)?.id === active.id
+        && !this.launching.has(id) && this.chats.restartable(id)) {
+        await this.stop(id)
+        return this.startForTask(task, launch)
+      }
       if (launch.profile) this.store.setProfile(id, launch.profile)
       if (launch.deferOpening && launch.opening) this.deferredOpenings.set(id, { text: launch.opening.text, imageIds: [...launch.opening.imageIds], handoffPath: null })
       return this.get(id)
@@ -1943,6 +1950,14 @@ export class ConversationService {
   // on as the one before. In memory: an agent that outlived a core restart is left as it is.
   private readonly stageSignIns = new Map<string, string>()
 
+  // A tool error is not a lost connection. Only the adapter can confirm that its own MCP
+  // process is gone. Never interrupt a running turn or a question to reconnect.
+  private async lostMcp(conversation: Conversation, stage: ConversationStage): Promise<boolean> {
+    const check = adapterOf(stage.agent).launch?.mcpDisconnected
+    if (!this.mcp || !check || !stage.providerSessionId || !this.chats.restartable(conversation.id)) return false
+    return check(this.agentStage(conversation, stage))
+  }
+
   // An idle process reads sign-in and proxy settings only at launch. Its caller resumes the session.
   async leaveStaleLaunch(id: string): Promise<boolean> {
     const free = () => {
@@ -1955,7 +1970,8 @@ export class ConversationService {
     if (!stage) return false
     const key = this.launches.get(sessionId)?.proxyKey
     const proxy = getActiveAgentProxy()
-    let changed = this.rejectedSession(this.get(id), stage)
+    const currentChat = this.get(id)
+    let changed = this.rejectedSession(currentChat, stage) || await this.lostMcp(currentChat, stage)
     if (!changed && key && proxy) {
       await proxy.ensureFresh(0)
       const current = proxy.systemProxyKey(stage.agent)
@@ -3031,7 +3047,7 @@ export class ConversationService {
       let env: Record<string, string> = { ...corePath, ...command.env }
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
-        const prepared = recovery && recoveryFailure
+        const prepared = recovery?.prepare && recoveryFailure
           ? await recovery.prepare(agentStage, agentLaunch, recoveryFailure)
           : await launch.prepare(agentStage, options.mcp, agentLaunch)
         if (prepared.command) command.command = prepared.command
@@ -3107,7 +3123,7 @@ export class ConversationService {
       try {
         await this.chats.open(opened, sessionId, 0, true)
         checkingReady = true
-        await launch?.ready(agentStage, opening.abort.signal)
+        await launch?.ready(agentStage, opening.abort.signal, options.mcp)
         checkingReady = false
       } finally {
         // Authentication can finish just as stop arrives. Honour a confirmed stop before any
@@ -3488,7 +3504,7 @@ export class ConversationService {
   }
 
   private agentStage(conversation: Conversation, stage: ConversationStage): AgentStage {
-    return { sessionsRoot: this.sessionsRoot, conversationId: conversation.id, stageId: stage.id, planOnly: Boolean(stage.planOnly || workspaceReadOnlyFor(conversation)) }
+    return { sessionsRoot: this.sessionsRoot, conversationId: conversation.id, stageId: stage.id, planOnly: Boolean(stage.planOnly || workspaceReadOnlyFor(conversation)), backend: stage.backend }
   }
 
   // Remembered for the conversation's next start once the stage took it: a model or effort here,

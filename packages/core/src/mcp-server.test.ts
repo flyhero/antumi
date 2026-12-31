@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { takeImageMarkers } from '@antumi/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { coreUrl, createRpcClient, RpcError, takeImageMarkers, type CoreEndpoint } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { pngBytes } from './image-fixtures'
-import { checkPreviewFile, conversationToolLimits, createMcpHandler, serveMcpLines, storingPreview, type McpResponse } from './mcp-server'
+import { checkPreviewFile, conversationToolLimits, createMcpHandler, mcpCore, serveMcpLines, storingPreview, type McpResponse } from './mcp-server'
 
 const frame = (method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
 const notification = (method: string) => JSON.stringify({ jsonrpc: '2.0', method })
@@ -16,6 +16,69 @@ const resultText = (response: unknown): string => {
   const first: unknown = content[0]
   return typeof first === 'object' && first !== null && 'text' in first && typeof first.text === 'string' ? first.text : ''
 }
+
+describe('MCP connection to core', () => {
+  const endpoint = { port: 1234, token: 'test', pid: 1, protocolVersion: 1 }
+  const connection = (send = (_frame: string) => {}) => ({
+    ...createRpcClient(send), close: vi.fn(), closed: Promise.resolve(), features: []
+  })
+
+  afterEach(() => { vi.useRealTimers() })
+
+  it('waits for publication and reads the new endpoint after a refused handshake', async () => {
+    vi.useFakeTimers()
+    const fresh = { ...endpoint, port: 9876, token: 'new' }
+    const read = vi.fn<() => Promise<CoreEndpoint | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce(endpoint).mockResolvedValue(fresh)
+    const rpc = connection()
+    const connect = vi.fn().mockRejectedValueOnce(new Error('cannot connect to Antumi core')).mockResolvedValue(rpc)
+    const withCore = mcpCore('/test', read, connect)
+    const work = vi.fn(async () => 'ok')
+    const opening = withCore(work)
+    await vi.advanceTimersByTimeAsync(99)
+    expect(connect).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(connect.mock.calls).toEqual([[coreUrl(endpoint)]])
+    expect(work).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await opening).toEqual('ok')
+    expect(connect).toHaveBeenLastCalledWith(coreUrl(fresh))
+    expect(work).toHaveBeenCalledExactlyOnceWith(rpc)
+    expect(rpc.close).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([null, endpoint])('bounds retries when core stays unavailable (%j)', async (current) => {
+    vi.useFakeTimers()
+    const read = vi.fn(async () => current)
+    const connect = vi.fn().mockRejectedValue(new Error('connection closed'))
+    const work = vi.fn()
+    const failed = expect(mcpCore(undefined, read, connect)(work)).rejects.toThrow(current ? 'connection closed' : 'Antumi core 没有运行')
+    await vi.advanceTimersByTimeAsync(1850)
+    await failed
+    expect(read).toHaveBeenCalledTimes(5)
+    expect(connect).toHaveBeenCalledTimes(current ? 5 : 0)
+    expect(work).not.toHaveBeenCalled()
+  })
+
+  it.each([new RpcError('connection closed', -32000, 'forbidden'), new Error('protocol mismatch'), new Error('system.hello timed out')])('does not retry a terminal handshake error (%s)', async (error) => {
+    const connect = vi.fn().mockRejectedValue(error)
+    await expect(mcpCore(undefined, async () => endpoint, connect)(vi.fn())).rejects.toBe(error)
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
+  it('never replays a request whose reply was lost and reconnects for the next call', async () => {
+    const send = vi.fn(() => queueMicrotask(() => rpc.failAll(new Error('connection closed'))))
+    const rpc = connection(send)
+    const next = connection()
+    const connect = vi.fn().mockResolvedValueOnce(rpc).mockResolvedValue(next)
+    const withCore = mcpCore(undefined, async () => endpoint, connect)
+    await expect(withCore((client) => client.call('conversations.send', { id: 'chat', text: 'once' }))).rejects.toThrow('connection closed')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(rpc.close).toHaveBeenCalledTimes(1)
+    expect(await withCore(async (client) => client)).toBe(next)
+    expect(next.close).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('antumi MCP server', () => {
   const handle = createMcpHandler({ preview: checkPreviewFile })

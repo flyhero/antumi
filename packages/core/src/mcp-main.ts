@@ -34,7 +34,7 @@ const { values } = parseArgs({
 
 // Speaks MCP on stdout, so nothing else may print there.
 const readyFile = values['ready-file']
-const ready = readyFile ? () => writePrivateJson(readyFile, { ready: true }) : undefined
+const ready = readyFile ? () => writePrivateJson(readyFile, { ready: true, pid: process.pid }) : undefined
 const onList = values['ready-on-list']
 const off = (values.off ?? '').split(',').flatMap((each) => {
   const group = AntumiToolGroup.safeParse(each.trim())

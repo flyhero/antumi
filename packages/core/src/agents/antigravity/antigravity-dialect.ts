@@ -69,8 +69,13 @@ export const antigravityDialect: AcpDialect = {
   toolOutput,
   providerError: (text) => antigravityProviderError(text, 'zh-CN', 'managed-acp'),
   toolRuntimeError: (rawOutput) => antigravityToolFailureError(rawOutput, 'zh-CN', 'managed-acp'),
-  // Its session takes no additional directories.
-  startNote: (options) => options.extraDirs.length ? `此会话还包含以下项目，请按绝对路径访问；命令分别指定各项目的工作目录：\n${options.extraDirs.map((dir) => `- ${dir}`).join('\n')}` : null
+  startNote: (options) => [
+    // Its session takes no additional directories.
+    options.extraDirs.length ? `此会话还包含以下项目，请按绝对路径访问；命令分别指定各项目的工作目录：\n${options.extraDirs.map((dir) => `- ${dir}`).join('\n')}` : null,
+    options.mcp && !options.lockdown
+      ? `若所需的 Antumi MCP 工具未单独列出，且有 call_mcp_tool，可用它调用本会话获准使用的工具。ServerName 填 "${RESERVED_MCP_SERVER_NAME}"，ToolName 填服务提供的实际工具名，Arguments 传参数对象。若执行结果不明，先核实状态，不要重复执行有副作用的操作。`
+      : null
+  ].filter(Boolean).join('\n\n') || null
 }
 
 export const antigravityAgyCliDialect: AcpDialect = {

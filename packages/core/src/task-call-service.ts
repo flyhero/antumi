@@ -32,6 +32,8 @@ type Options = {
   trust(paths: string[]): Promise<unknown>
   // What else the conversation handed out and has open (delegations, teams), against the same limit.
   openElsewhere(id: string): number
+  // Has the user clear repositories found inside the conversation's folder, for an agent asked about them (AgentTaskRepositories).
+  nested?: { asks(id: string): boolean; clear(id: string, repositories: readonly string[]): Promise<void> }
 }
 export type TaskDispatch = {
   title: string; brief: string; projects?: string[] | undefined; profileId?: string | undefined; plan?: boolean | undefined; ref: string
@@ -129,6 +131,18 @@ export class TaskCallService {
   }
 
   async dispatch(id: string, input: TaskDispatch): Promise<TaskCall> {
+    const cleared = new Set<string>()
+    for (;;) {
+      const placed = await this.place(id, input, cleared)
+      if (!Array.isArray(placed)) return placed
+      // Out of the queue: every other call would wait on the user's answer too.
+      await this.options.nested?.clear(id, placed)
+      for (const repository of placed) cleared.add(repository)
+    }
+  }
+
+  // The task made, or the repositories the user has to clear before it is, once nothing else stands in its way.
+  private place(id: string, input: TaskDispatch, cleared: ReadonlySet<string>): Promise<TaskCall | string[]> {
     return this.serially(async () => {
       if (this.closed) throw new Rejection('core-stopping')
       const title = input.title.trim()
@@ -157,6 +171,8 @@ export class TaskCallService {
       const allowBypass = permissionMode === agentBypassMode(target.agent) && this.chats.allowsBypass(id)
       await this.chats.validateStartOptions(target.agent, { permissionMode: plan ? 'plan' : permissionMode, model: target.model, effort: target.effort }, target.modelProvider ?? undefined)
       await this.options.trust(projects)
+      const uncleared = this.options.nested?.asks(id) ? projects.filter((project) => !parent.projectPaths.includes(project)) : []
+      if (uncleared.some((project) => !cleared.has(project))) return uncleared
       const at = Date.now()
       const call = TaskCall.parse({
         id: randomUUID(), parentId: id, taskId: randomUUID(), ref: input.ref, title, brief, profileId: target.profile?.id ?? null, name: target.name, agent: target.agent,

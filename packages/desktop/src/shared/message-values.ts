@@ -4210,6 +4210,9 @@ export interface MessageValues {
   "ChatRequestCards.approvalNeededRespondBelow": { what: unknown }
   "ChatRequestCards.agentWantsToOpen": { value1: unknown }
   "ChatRequestCards.agentWantsToUpload": { value1: unknown }
+  "ChatRequestCards.allowRepositoriesForThisConversation": NoValues
+  "ChatRequestCards.agentWantsTaskInRepositories": NoValues
+  "ChatRequestCards.repositoriesRunOutsideSandbox": NoValues
   "ChatRequestCards.agentWantsToRunInTheTerminal": { value1: unknown }
   "ChatRequestCards.approvalNeeded": { value1: unknown }
   "ChatRequestCards.whyAgentIsAsking": { value1: unknown }

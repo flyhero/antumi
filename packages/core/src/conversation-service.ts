@@ -4592,6 +4592,12 @@ export class ConversationService {
     return this.askInChat(id, { kind: 'terminal-run', command, cwd }).then((answer) => answer.decision)
   }
 
+  // Asks the user, in the running chat, whether a task may go to these repositories inside the
+  // conversation's folder; the same card and answers again.
+  askTaskRepositories(id: string, repositories: readonly string[]): Promise<ChatDecision> {
+    return this.askInChat(id, { kind: 'task-repositories', repositories: [...repositories] }).then((answer) => answer.decision)
+  }
+
   // Asks the user, in the running chat, whether the agent may open the pull request it drafted
   // (its title, and branch → base); the same card and answers again.
   askPullRequest(id: string, title: string, detail: string): Promise<ChatDecision> {

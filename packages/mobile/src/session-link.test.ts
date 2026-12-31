@@ -1006,6 +1006,22 @@ describe('stale phone conversation status', () => {
   })
 })
 
+it('tells recent projects it could not read from having none', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+  const phone = link()
+  transport.mockResolvedValue(phone.connection)
+  try {
+    await session.connect(computer.key)
+    phone.call.mockRejectedValueOnce(new Error('timed out'))
+    expect(await session.recentProjects()).toBeNull()
+    phone.call.mockResolvedValueOnce([])
+    expect(await session.recentProjects()).toEqual([])
+  } finally {
+    await session.disconnect()
+  }
+})
+
 it('starts a conversation without a project folder and sends the first message', async () => {
   await session.boot()
   session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })

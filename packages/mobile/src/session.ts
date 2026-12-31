@@ -2133,8 +2133,9 @@ export async function projectFolders(path?: string) {
   return connection.call('mobile.projectFolders', { path })
 }
 
-export async function recentProjects(): Promise<string[]> {
-  return (await call('projects.recent', {})) ?? []
+// Null when the computer could not be asked, which is not the same as having none.
+export function recentProjects(): Promise<string[] | null> {
+  return call('projects.recent', {})
 }
 
 function keepTask(task: Task): void {

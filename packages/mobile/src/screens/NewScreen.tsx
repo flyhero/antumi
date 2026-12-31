@@ -34,9 +34,10 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
   const keyboardOpen = useKeyboardCovers()
   const [kind, setKind] = useState<NewKind>(initial)
   const task = kind === 'task'
-  const { projects, project, agents, agent, backend, setAgent, agentsFailed, retryAgents } = useStartChoices(initialAgent)
+  const { projects, project, projectsFailed, retryProjects, agents, agent, backend, setAgent, agentsFailed, retryAgents } = useStartChoices(initialAgent)
   // The primary first; until the user picks, the project the choices start on.
   const [chosen, setChosen] = useState<string[] | null>(null)
+  // A task needs a project, so one cleared for a conversation still starts on it.
   const picked = useMemo(() => {
     if (chosen && (!task || chosen.length > 0)) return chosen
     return project ? [project] : []
@@ -195,6 +196,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
                     <Chip icon={Zap} label={t('chipSpeed')} value={options.serviceTier ? serviceTierName(options.serviceTiers, options.serviceTier) : t('followDefault')} onPress={() => setSheet('serviceTier')} />
                   ) : null}
                 </View>
+                {projectsFailed ? <View style={styles.inline}><Muted>{t('projectsUnavailable')}</Muted><Button label={t('retry')} onPress={retryProjects} /></View> : null}
                 {agentsFailed ? <View style={styles.inline}><Muted>{t('agentsUnavailable')}</Muted><Button label={t('retry')} onPress={retryAgents} /></View>
                   : agents?.length === 0 ? <Muted>{t('noAgents')}</Muted> : null}
                 {note?.text && note.tone !== 'muted' ? <Text style={[type.meta, { color: note.tone === 'danger' ? theme.danger : theme.waiting }]}>{note.text}</Text> : null}

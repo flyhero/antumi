@@ -20,20 +20,24 @@ import { radius, space, type, useTheme } from '../theme'
 export function useStartChoices(initialAgent?: AgentKind) {
   const [projects, setProjects] = useState<string[] | null>(null)
   const [project, setProject] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const choices = useReadyAgents(undefined, initialAgent)
   // Asked again on each connection, so a sheet opened while reconnecting fills in once online.
   const welcome = useSession((state) => state.welcome)
   useEffect(() => {
     if (!welcome) return
     let live = true
+    setFailed(false)
     void recentProjects().then((list) => {
       if (!live) return
+      if (!list) return setFailed(true)
       setProjects(list)
       setProject((current) => current ?? list[0] ?? null)
     })
     return () => { live = false }
-  }, [welcome])
-  return { projects, project, setProject, ...choices }
+  }, [welcome, attempt])
+  return { projects, project, setProject, projectsFailed: failed && projects === null, retryProjects: () => setAttempt((current) => current + 1), ...choices }
 }
 
 export function useReadyAgents(exclude?: AgentKind, initial?: AgentKind) {

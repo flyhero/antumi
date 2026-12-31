@@ -2,11 +2,11 @@ import type { HostKey } from '../../../shared/backend-location'
 import { getLanguage, localized, t, tr, useLocale } from '../i18n'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { shallow } from 'zustand/shallow'
-import { ConversationSort, openTodoCount, type Conversation, type ItemOrigin, type LineageNode, type OriginKind } from '@antumi/protocol'
+import { ConversationSort, type Conversation, type ItemOrigin, type LineageNode, type OriginKind } from '@antumi/protocol'
 import { markConversationsRead, openBeside, perform, selectConversation, selectTask, useCore, useSplitPanes } from '../core-store'
 import { useWindow } from '../window-store'
-import { arrangeItems, compareItems, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemOrigin, itemSourceKey, itemTitle, mergePriorities, shownFamilies, shownRows, sortItems, type ItemGroup, type ListItem, type OpenTodos } from '../conversation-list-items'
-import { useAllTodos } from '../conversation-todos'
+import { arrangeItems, compareItems, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemOrigin, itemSourceKey, itemTitle, mergePriorities, shownFamilies, shownRows, sortItems, type ItemGroup, type ListItem } from '../conversation-list-items'
+import { overviewShown, useOpenTodos } from '../conversation-todos'
 import { foldedChildren, originSource, type OriginTarget } from '../conversation-list-lineage'
 import { arrangePart, listFeatures, listPreferences, listRows, listState, mergedProjectOrder, mergeGroups, type HostGroup, type ListPart } from '../conversation-list-hosts'
 import { foldGroup, useGroupFolds } from '../conversation-group-folds'
@@ -315,7 +315,7 @@ function ViewMenu({ at, trigger, archived, kinds, hosts, groupBy, onClose }: Vie
           />
         ))}
       </MenuSubmenu>
-      <MenuCheckboxItem label={t('ConversationList.activityFirst')} checked={activityFirst} onSelect={() => setPreference('conversationActivityFirst', !activityFirst)} />
+      {sortBy !== 'manual' && <MenuCheckboxItem label={t('ConversationList.activityFirst')} checked={activityFirst} onSelect={() => setPreference('conversationActivityFirst', !activityFirst)} />}
       {archived > 0 && (
         <>
           <div className="menu-separator" role="separator" />
@@ -474,7 +474,8 @@ export const ConversationList = memo(function ConversationList() {
   const groupBy = savedGroup === 'host' && !several ? 'project' : savedGroup
   const savedSort = usePreferences((p) => p.conversationSort)
   const sortBy = savedSort === 'manual' ? 'recent' : savedSort
-  const activityFirst = usePreferences((p) => p.conversationActivityFirst)
+  // An order set by hand stays as it was set.
+  const activityFirst = usePreferences((p) => p.conversationActivityFirst) && savedSort !== 'manual'
   const savedKinds = usePreferences((p) => p.conversationKinds)
   const hostFilter = useShownHosts('conversationHiddenHosts')
   const showArchived = usePreferences((p) => p.showArchivedConversations)
@@ -484,12 +485,9 @@ export const ConversationList = memo(function ConversationList() {
   const stateOf = (host: HostKey) => states.find((each) => each.host === host)?.value
   const onlyHost = hostFilter.shown.length === 1 ? hostFilter.shown[0] : undefined
   const preferences = useEachHost(useHostPreferences.of, listPreferences, shallow)
-  // Conversations with anything left to do, kept stable while the same lists stay open; each
-  // host only uses them when its core offers the overview and the user keeps to-dos on.
-  const allTodos = useAllTodos()
-  const openTodoKey = useMemo(() => Object.keys(allTodos).filter((id) => openTodoCount(allTodos[id] ?? []) > 0).sort().join('\n'), [allTodos])
-  const openTodos = useMemo<OpenTodos>(() => Object.fromEntries(openTodoKey ? openTodoKey.split('\n').map((id): [string, true] => [id, true]) : []), [openTodoKey])
-  const todoHosts = useHosts((s) => (s.rpc?.features.includes('todo-overview') ?? false) && s.chatSettings?.userTodos !== false)
+  // A host's to-dos count only where its core gathers them and the user keeps them on.
+  const openTodos = useOpenTodos(activityFirst)
+  const todoHosts = useHosts(overviewShown)
   // Group chats are listed beside conversations where core runs them, and started tasks where core
   // sends their chats; the view menu can keep to one kind.
   const offers = states.map(({ value }) => listFeatures(value, several))

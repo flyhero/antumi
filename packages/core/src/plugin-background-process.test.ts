@@ -134,3 +134,38 @@ describe('consent to a process that stays', () => {
     expect(plugins.list()[0]?.version).toBe('1.1.0')
   })
 })
+
+describe('consent to what a market entry may leave out', () => {
+  const installing = async (more: Record<string, unknown>) => {
+    const directory = path.join(root, 'package')
+    await pluginFixture(directory, { source: null, extra: more })
+    running = await systemFixture(root, undefined, VERSION)
+    const { plugins } = running
+    const install = (approval: Record<string, unknown>) => plugins.install({ kind: 'local', path: directory }, false, { id: 'demo.source', version: '1.0.0', ...approval })
+    const added = async (approval: Record<string, unknown> = {}) => {
+      const refused = await install(approval).catch((error: unknown) => error)
+      expect(refused).toMatchObject({ reason: 'plugin-access-widened' })
+      return PluginWidenedRefusal.parse(refused instanceof Error && 'payload' in refused ? refused.payload : null).added
+    }
+    return { plugins, install, added }
+  }
+  const none = { antumi: [], network: [], files: [], processes: [] }
+
+  it('names the variables a first install reads when the approval says nothing of any', async () => {
+    const { plugins, install, added } = await installing({ access: { antumi: [] }, env: ['HOME', 'TRACKER_TOKEN'], contributes: { commands: [{ id: 'go', title: 'Go' }] } })
+    expect(await added()).toEqual({ ...none, env: ['TRACKER_TOKEN'] })
+    expect(plugins.list()).toEqual([])
+    await install({ added: { ...none, env: ['TRACKER_TOKEN'] } })
+    expect(plugins.list()).toHaveLength(1)
+  })
+
+  it('names being asked about what members do, once', async () => {
+    const { plugins, install, added } = await installing({
+      access: { antumi: [{ scope: 'conversations:read' }, { scope: 'conversations:content' }, { scope: 'tools:refuse' }] }, engines: { antumi: '>=0.27.0 <1.0.0' },
+      contributes: { beforeTool: { label: 'Guard', match: { kinds: ['command'] }, members: true } }
+    })
+    expect(await added()).toEqual({ ...none, members: true })
+    await install({ members: true })
+    expect(plugins.list()).toHaveLength(1)
+  })
+})

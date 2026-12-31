@@ -8966,6 +8966,8 @@
     "addedMcpRemote": "MCP 服务 {name}：智能体会把工具调用发到 {url}",
     "addedMcpScript": "MCP 服务 {name}：智能体会运行插件里的脚本",
     "addedTools": "给智能体的工具（{name}）：智能体会把参数发给插件后台，并读它返回的内容",
+    "addedMembers": "团队成员和委派成员动手前也会先问它：它能看到要运行的命令，也能拦下",
+    "unlistedBody": "插件市场没有列出下面这些，确认后才会安装。",
     "kindMarkdownTheme": "Markdown 主题",
     "kindPalette": "界面配色"
   },

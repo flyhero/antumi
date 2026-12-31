@@ -63,12 +63,12 @@ describe('plugin access lists', () => {
   })
 
   const empty = { antumi: [], network: [], files: [], processes: [] }
-  const pack = (fields: { access?: unknown; entry?: boolean; env?: string[]; mcpServers?: Array<{ name: string; main: string } | { name: string; url: string }> } = {}) => ({
+  const pack = (fields: { access?: unknown; entry?: boolean; env?: string[]; mcpServers?: Array<{ name: string; main: string } | { name: string; url: string }>; members?: boolean } = {}) => ({
     id: 'acme.pack',
     ...(fields.access === undefined ? {} : { access: access(fields.access) }),
     ...(fields.entry ? { entry: { runtime: 'node', main: 'main.mjs' } } : {}),
     ...(fields.env ? { env: fields.env } : {}),
-    contributes: { ...(fields.mcpServers ? { mcpServers: fields.mcpServers } : {}) }
+    contributes: { ...(fields.mcpServers ? { mcpServers: fields.mcpServers } : {}), ...(fields.members === undefined ? {} : { beforeTool: { members: fields.members } }) }
   })
   it.each<[string, ReturnType<typeof pack>, ReturnType<typeof pack>, PluginAccessAdded | null]>([
     ['the same pack', pack({ mcpServers: [{ name: 'docs', url: 'https://mcp.example.com' }] }), pack({ mcpServers: [{ name: 'docs', url: 'https://mcp.example.com' }] }), null],
@@ -82,6 +82,8 @@ describe('plugin access lists', () => {
     ['a newly requested host env variable', pack({ env: ['PUBLIC_URL'] }), pack({ env: ['PUBLIC_URL', 'AWS_SECRET_ACCESS_KEY'] }), { ...empty, env: ['AWS_SECRET_ACCESS_KEY'] }],
     ['only folders and the locale', pack(), pack({ env: ['HOME', 'APPDATA', 'LANG'] }), null],
     ['a token named as Antumi\'s own', pack(), pack({ env: ['HOME', 'ANTUMI_GITHUB_TOKEN'] }), { ...empty, env: ['ANTUMI_GITHUB_TOKEN'] }],
+    ['being asked about members too', pack({ members: false }), pack({ members: true }), { ...empty, members: true }],
+    ['being asked about members as before', pack({ members: true }), pack({ members: true }), null],
     ['an env variable dropped', pack({ env: ['PUBLIC_URL'] }), pack(), null]
   ])('counts what a version adds beyond its access list: %s', (_, before, after, added) => {
     expect(pluginAccessAdded(before, after)).toEqual(added)
@@ -95,6 +97,8 @@ describe('plugin access lists', () => {
     expect(accessCovered(added, { ...added, code: undefined })).toBe(false)
     expect(accessCovered(added, { ...added, network: [] })).toBe(false)
     expect(accessCovered(added, { ...added, env: [] })).toBe(false)
+    expect(accessCovered({ ...empty, members: true }, empty)).toBe(false)
+    expect(accessCovered({ ...empty, members: true }, { ...empty, members: true })).toBe(true)
     expect(accessCovered(added, { ...added, mcpServers: [{ name: 'docs', url: 'https://b.example.com/mcp' }] })).toBe(false)
     expect(accessCovered({ ...empty, files: [{ path: '~/notes', mode: 'read' }] }, { ...empty, files: [{ path: '~/notes', mode: 'write' }] })).toBe(true)
   })

@@ -8966,6 +8966,8 @@
     "addedMcpRemote": "MCP server {name}: agents send tool calls to {url}",
     "addedMcpScript": "MCP server {name}: agents run a script from the plugin",
     "addedTools": "Tools for agents ({name}): agents send arguments to the plugin’s backend and read what it returns",
+    "addedMembers": "Team members and delegated members ask it first too: it sees their commands and can stop them",
+    "unlistedBody": "The plugin market did not list these. The plugin is installed only if you confirm.",
     "kindMarkdownTheme": "Markdown theme",
     "kindPalette": "Palette"
   },

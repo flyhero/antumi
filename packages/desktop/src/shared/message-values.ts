@@ -8269,6 +8269,8 @@ export interface MessageValues {
   "PluginAccess.addedMcpRemote": { name: unknown; url: unknown }
   "PluginAccess.addedMcpScript": { name: unknown }
   "PluginAccess.addedTools": { name: unknown }
+  "PluginAccess.addedMembers": NoValues
+  "PluginAccess.unlistedBody": NoValues
   "PluginAccess.kindMarkdownTheme": NoValues
   "PluginAccess.kindPalette": NoValues
   "PluginMarket.title": NoValues

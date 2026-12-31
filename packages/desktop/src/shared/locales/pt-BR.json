@@ -8966,6 +8966,8 @@
     "addedMcpRemote": "MCP servidor {name}: agentes enviam chamadas de ferramenta para {url}",
     "addedMcpScript": "MCP servidor {name}: os agentes executam um script do plugin",
     "addedTools": "Ferramentas para agentes ({name}): os agentes enviam argumentos ao backend do plugin e leem o que ele retorna",
+    "addedMembers": "Membros da equipe e membros delegados também o consultam antes: ele vê os comandos e pode impedir",
+    "unlistedBody": "O mercado de plugins não listou estes itens. O plugin só será instalado se você confirmar.",
     "kindMarkdownTheme": "Markdown tema",
     "kindPalette": "Paleta"
   },

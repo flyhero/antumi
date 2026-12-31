@@ -8,8 +8,9 @@ export function scopeText(scope: PluginAccessScope): string {
 export type AccessLine = { id: string; text: string; why?: string }
 // antumi is enforced by core; declared is the plugin's own word, which Antumi does not hold it to;
 // brings, of what a version adds, is code, MCP servers and a process that stays, which Antumi runs or hands its agents;
+// asks, what else Antumi asks it about before it is done;
 // env, the environment variables Antumi starts handing its backend.
-export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[]; env: AccessLine[] }
+export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[]; asks: AccessLine[]; env: AccessLine[] }
 
 function reason(grant: PluginAccessGrant): string | undefined {
   return translation(grant.translations)?.why ?? grant.why
@@ -33,6 +34,7 @@ export function accessView(access: PluginAccess | PluginAccessAdded): AccessView
       ...(added.background ? [{ id: 'background', text: t('PluginBackground.added') }] : []),
       ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.tools ? t('PluginAccess.addedTools', { name: server.name }) : server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) }))
     ],
+    asks: added.members ? [{ id: 'members', text: t('PluginAccess.addedMembers') }] : [],
     env: notableEnv(added.env ?? []).map((name) => ({ id: `env:${name}`, text: name }))
   }
 }

@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { PluginInstalledRow } from './components/PluginInstalledRow'
 import { describe, expect, it, vi } from 'vitest'
 import { RpcError, type PluginApproval, type PluginInfo, type PluginWidenedRefusal } from '@antumi/protocol'
-import { inspectionApproval, updateApproval, withApproval, withKeptData } from './plugin-approval'
+import { approving, inspectionApproval, updateApproval, withApproval, withKeptData } from './plugin-approval'
 import { renderToStaticMarkup } from './test-host'
 
 const none = { antumi: [], network: [], files: [], processes: [] }
@@ -88,5 +88,18 @@ describe('plugin approvals', () => {
     await expect(withKeptData(install, async () => null)).resolves.toBeNull()
     expect(install).toHaveBeenCalledTimes(1)
     await expect(withKeptData(async () => { throw widened() }, ask)).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+  })
+
+  it('does not ask again about what was agreed to before the kept data came up', async () => {
+    const added = { ...none, env: ['TRACKER_TOKEN'] }
+    const agree = vi.fn(async () => true)
+    const approved = approving('demo.plugin', { id: 'demo.plugin', version: '1.0.0' }, agree)
+    const install = (keptData?: string) => approved(async (approval) => {
+      if (!approval?.added) throw widened({ version: '1.0.0', added })
+      if (!keptData) throw new RpcError('kept', -32000, 'plugin-kept-data', { from: null })
+      return info()
+    })
+    await expect(withKeptData(install, async () => 'use')).resolves.toMatchObject({ id: 'demo.plugin' })
+    expect(agree).toHaveBeenCalledTimes(1)
   })
 })

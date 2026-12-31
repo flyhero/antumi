@@ -1,6 +1,14 @@
 /* A member's questions to its caller, on the delegation card and its record. */
 .agent-call-questions { display: flex; flex-direction: column; gap: 8px; margin: 0 16px 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .delegation-record .agent-call-questions { margin: 0; }
+
+/* Above the composer, keep the current question in view even with a long previous answer.
+   The delegation card and record already scroll with their page. */
+.agent-requests > .agent-call-questions { max-height: clamp(128px, 60dvh - 160px, 400px); }
+.agent-requests .agent-call-question-list { flex-shrink: 0; max-height: min(112px, 10dvh); overflow-y: auto; }
+.agent-requests .agent-call-question[data-open] { overflow-y: auto; }
+.agent-requests .agent-call-question-options .button { max-width: 100%; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+
 .agent-call-question-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .agent-call-question { display: flex; flex-direction: column; gap: 4px; margin: 0; }
 .agent-call-question p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }

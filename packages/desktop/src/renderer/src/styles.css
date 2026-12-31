@@ -8690,7 +8690,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   white-space: nowrap;
 }
 .chat-ask-count { font-size: 12px; font-variant-numeric: tabular-nums; }
-.chat-ask-async { flex-shrink: 0; font-size: 12px; white-space: nowrap; }
+.chat-ask-async { font-size: 12px; }
+.chat-ask-toggle { flex-shrink: 0; margin-left: auto; font-size: 12px; white-space: nowrap; }
+.chat-ask-summary { padding: 0; }
 .chat-ask-question { font-weight: 600; overflow-wrap: anywhere; }
 .chat-ask-context { margin: 0; max-height: 120px; overflow-y: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-ask-hint { margin-left: 8px; font-size: 12px; font-weight: 400; }

@@ -128,6 +128,11 @@ export function ConversationDraft() {
     if (requested && requested !== lastRequest.current) setProjectPaths([...requested.paths])
     lastRequest.current = requested
   }, [requested])
+  const changeProjectPaths = (paths: string[]) => {
+    touch('projects')
+    setProjectPaths(paths)
+    useWindow.setState({ conversationDraftProjects: { paths: [...paths] } })
+  }
   const investigateSupported = useSourceInvestigateSupported()
   const draftIssue = useWindow((s) => s.conversationDraftIssue)
   const issue = investigateSupported ? draftIssue : null
@@ -763,7 +768,7 @@ export function ConversationDraft() {
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">
               <HostPicker value={host} onChange={(next) => { if (next) void setHost(next) }} label={t('BackendLocation.title')} upOnly placement="above" disabled={busy || Boolean(issue)} title={issue ? t('HostChoice.fixedByIssue', { host: hostName(host) }) : undefined} />
-              <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={(paths) => { touch('projects'); setProjectPaths(paths) }} locked={busy} wanted={projectWanted} />
+              <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={changeProjectPaths} locked={busy} wanted={projectWanted} />
               {moved?.projects && told.projects && <ProjectsHint was={moved.projects} all={projectPaths.length === 0} />}
               {branches.options?.git && (
                 <DraftBranchPicker

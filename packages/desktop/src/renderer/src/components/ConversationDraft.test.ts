@@ -10,6 +10,7 @@ import { setLocale, t } from '../i18n'
 import { ChatPicker } from './ChatPicker'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { ConversationDraft } from './ConversationDraft'
+import { ProjectPicker } from './ProjectPicker'
 import { initialDraftPicks, resolveDraftModel, resolveDraftPermissionMode } from '../draft-start'
 import { testCore, renderToStaticMarkup, TEST_HOST } from '../test-host'
 import { useHostPreferences } from '../host-preferences'
@@ -131,6 +132,38 @@ describe('new conversation permission on the wire', () => {
     }
     throw new Error('Missing draft send button')
   }
+
+  it('keeps selected project paths when the draft is remounted', () => {
+    mountedDraft.values.clear()
+    useWindow.setState({
+      conversationDraftCarry: { text: '', projects: [], agent: 'codex', model: null },
+      conversationDraftProjects: null,
+      conversationDraftIssue: null
+    })
+
+    const renderMounted = () => {
+      captured.elements.length = 0
+      mountedDraft.cursor = 0
+      mountedDraft.rendering = true
+      try {
+        return renderToStaticMarkup(createElement(DraftWithCatalogEffect))
+      } finally {
+        mountedDraft.rendering = false
+      }
+    }
+
+    renderMounted()
+    const picker = captured.elements.find((element) => isValidElement<{ onChange: (paths: string[]) => void }>(element) && element.type === ProjectPicker)
+    if (!isValidElement<{ onChange: (paths: string[]) => void }>(picker)) throw new Error('missing project picker')
+    picker.props.onChange(['/repo/antumi'])
+    expect(useWindow.getState().conversationDraftProjects).toEqual({ paths: ['/repo/antumi'] })
+
+    mountedDraft.values.clear()
+    renderMounted()
+    const remountedPicker = captured.elements.find((element) => isValidElement<{ projects: readonly { path: string }[] }>(element) && element.type === ProjectPicker)
+    if (!isValidElement<{ projects: readonly { path: string }[] }>(remountedPicker)) throw new Error('missing remounted project picker')
+    expect(remountedPicker.props.projects).toEqual([{ path: '/repo/antumi', worktreePath: null }])
+  })
 
   it('does not send while the default is unknown and sends Codex readOnly once it is ready', async () => {
     const sent = draft()

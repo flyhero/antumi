@@ -384,7 +384,7 @@ export class PluginProcess {
         } satisfies Partial<SourceProvider> : {}),
         ...(source.writeback === 1 ? {
           transitions: (settings, credential, key, signal) => this.call('transitions', { source: source.id, settings, credential, key }, signal),
-          transition: (settings, credential, key, id, signal) => this.call('transition', { source: source.id, settings, credential, key, id }, signal),
+          transition: (settings, credential, key, id, signal, values) => this.call('transition', { source: source.id, settings, credential, key, id, ...(values ? { values } : {}) }, signal),
           ...(source.writebackComment === false ? {} : { comment: (settings: SourceSettings, credential: SourceCredential, key: string, { mentions, ...comment }: { markdown: string; writeId: string; mentions?: readonly SourceUser[] }, signal: AbortSignal) => this.call('comment', { source: source.id, settings, credential, key, ...comment, ...(mentions?.length && source.commentMentions === 1 ? { mentions: [...mentions] } : {}) }, signal) })
         } satisfies Partial<SourceProvider> : {}),
         envCredential: () => credential,

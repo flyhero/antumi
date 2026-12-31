@@ -508,9 +508,9 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
         return source.transitions(settings, credential, key, signal)
       }
       case 'transition': {
-        const { settings, credential, key, id } = pluginSchemas.transition.params.parse(params)
+        const { settings, credential, key, id, values } = pluginSchemas.transition.params.parse(params)
         if (!source.transition) throw new SourceError('request-failed', '来源不支持回写')
-        return source.transition(settings, credential, key, id, signal)
+        return source.transition(settings, credential, key, id, signal, { ...(values ? { values } : {}) })
       }
       case 'comment': {
         const { settings, credential, key, markdown, writeId, mentions } = pluginSchemas.comment.params.parse(params)

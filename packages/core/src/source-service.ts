@@ -33,6 +33,7 @@ import {
   type SourceSnapshot,
   type SourceWritebackConfig,
   type SourceTransitions as Transitions,
+  type SourceTransitionValues,
   type WritebackLane,
   type WritebackOptions,
   type WritebackPerson,
@@ -1082,7 +1083,7 @@ export class SourceService {
       // Whether the plugin writes mentions itself; otherwise they go before the text as @name.
       mentions,
       transitions: () => run((signal) => provider.transitions!(settings, credential, source.key, signal), SourceTransitions),
-      transition: (id: string) => run((signal) => provider.transition!(settings, credential, source.key, id, signal), SourceStatusResult),
+      transition: (id: string, values?: SourceTransitionValues) => run((signal) => provider.transition!(settings, credential, source.key, id, signal, values), SourceStatusResult),
       comment: (markdown: string, writeId: string, people: readonly SourceUser[] = []) => !provider.comment
         ? Promise.reject(new Rejection('source-writeback-no-comments', `${provider.name} 不支持发评论`))
         : run((signal) => provider.comment!(settings, credential, source.key, { markdown: markdown.slice(0, MAX_WRITEBACK_COMMENT), writeId, ...(mentions && people.length ? { mentions: people } : {}) }, signal), SourceCommentResult)

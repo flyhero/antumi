@@ -1,11 +1,12 @@
-import { mkdir, readdir, rmdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { isFinished, shortTaskId, type RepoStartOptions, type Task, type TaskRepo, type TaskStart } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import { repoStartOptions, resolveStart } from './task-start'
 import { execFileAsync } from './hidden-exec'
-import { removeGitWorktree } from './git-workspaces'
+import { keptLeftovers } from './worktree-leftovers'
+import { directoryIdentity } from './directory-identity'
 
 
 export type WorkspaceEntry = {
@@ -180,13 +181,17 @@ async function worktreeGit(dir: string, args: readonly string[]): Promise<void> 
 
 // `args` add the worktree at `worktreePath`.
 async function addWorktree(topLevel: string, worktreePath: string, args: readonly string[]): Promise<void> {
+  let parent = path.dirname(worktreePath)
+  while (await lstat(parent).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')) {
+    if (parent === path.dirname(parent)) throw new Rejection('worktree-unsafe')
+    parent = path.dirname(parent)
+  }
+  if (!await directoryIdentity(parent)) throw new Rejection('worktree-unsafe')
   await mkdir(path.dirname(worktreePath), { recursive: true })
-  // A folder deleted by hand leaves git's record of it, which refuses the path. Only that record
-  // goes, not every lost one as prune would, and without force, so a locked worktree stays.
-  try {
-    await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', worktreePath])
-  } catch {
-    // Never recorded, or locked: adding says why if it still cannot.
+  // Even an empty directory can belong to someone else. Let Git reject stale registrations.
+  if (!await directoryIdentity(path.dirname(worktreePath)) ||
+      !await lstat(worktreePath).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')) {
+    throw new Rejection('worktree-failed', worktreePath)
   }
   await worktreeGit(topLevel, ['worktree', 'add', ...args])
 }
@@ -240,6 +245,7 @@ export async function prepareWorkspace(
     if (reference) {
       entries.push({ name, source: repo.path, dir: repo.path, branch: null, base: null, startRef: null, start: null, topLevel, created: false, reference })
     } else if (repo.worktreePath && (await isDirectory(repo.worktreePath))) {
+      if (!await directoryIdentity(repo.worktreePath)) throw new Rejection('worktree-unsafe')
       entries.push({ name, source: repo.path, dir: repo.worktreePath, branch: repo.branch, base: null, startRef, start: repo.start, topLevel, created: false, reference })
     } else if (!topLevel) {
       entries.push({ name, source: repo.path, dir: repo.path, branch: null, base: null, startRef, start: null, topLevel, created: false, reference })
@@ -250,18 +256,15 @@ export async function prepareWorkspace(
       const repoBranch = repo.branch ?? branch
       let start = repo.start
       const created = !(await isDirectory(worktreePath))
-      // A leftover from a run that failed part-way is picked up as is, and a branch left by an
-      // earlier, since-removed worktree is checked out again rather than recreated.
-      if (created) {
-        if (await branchExists(topLevel, repoBranch)) {
-          await addWorktree(topLevel, worktreePath, [worktreePath, repoBranch])
-        } else {
-          const pinned = pinnedStarts.get(repo.path)
-          const resolved = pinned ? { commit: pinned, start: { ref: 'HEAD', commit: pinned, note: null, at } } : await resolveStart(topLevel, startRef, base, at)
-          // --no-track: the branch is the task's own, not a copy of the one it started from.
-          await addWorktree(topLevel, worktreePath, ['--no-track', '-b', repoBranch, worktreePath, resolved.commit])
-          start = resolved.start
-        }
+      if (!created) throw new Rejection('worktree-failed', worktreePath)
+      if (await branchExists(topLevel, repoBranch)) {
+        await addWorktree(topLevel, worktreePath, [worktreePath, repoBranch])
+      } else {
+        const pinned = pinnedStarts.get(repo.path)
+        const resolved = pinned ? { commit: pinned, start: { ref: 'HEAD', commit: pinned, note: null, at } } : await resolveStart(topLevel, startRef, base, at)
+        // --no-track: the branch is the task's own, not a copy of the one it started from.
+        await addWorktree(topLevel, worktreePath, ['--no-track', '-b', repoBranch, worktreePath, resolved.commit])
+        start = resolved.start
       }
       entries.push({ name, source: repo.path, dir: worktreePath, branch: repoBranch, base, startRef, start, topLevel, created, reference })
     }
@@ -305,7 +308,7 @@ export async function restoreWorktree(repo: string, dir: string, branch: string 
 
 // A conversation started in worktrees: each project's repo gets one under the conversation's
 // directory, on a branch of its own from what the project has checked out. Uncommitted changes
-// stay behind in the project. A start tried again with the same id finds what it laid out.
+// stay behind in the project.
 // primaryStart: the commit the first project's branch starts from, where the user picked one;
 // every other one starts from its project's HEAD.
 export type ConversationWorktree = { dir: string; topLevel: string; created: boolean }
@@ -321,31 +324,17 @@ export async function prepareConversationWorktrees(conversationId: string, proje
     topLevels.push(topLevel)
   }
   const taken = new Set<string>()
-  const made: { topLevel: string; dir: string; branched: boolean; created: boolean }[] = []
-  try {
-    for (const topLevel of topLevels) {
-      const dir = path.join(worktreesRoot, shortId, uniqueName(path.basename(topLevel), taken))
-      if (await isDirectory(dir)) {
-        made.push({ topLevel, dir, branched: false, created: false })
-        continue
-      }
-      const branched = !(await branchExists(topLevel, branch))
-      // --no-track: the branch is the conversation's own, not a copy of the one it started from.
-      const base = topLevel === topLevels[0] && primaryStart ? primaryStart : 'HEAD'
-      await addWorktree(topLevel, dir, branched ? ['--quiet', '--no-track', '-b', branch, dir, base] : ['--quiet', dir, branch])
-      made.push({ topLevel, dir, branched, created: true })
-    }
-  } catch (error) {
-    // What this start laid out holds nothing yet, and goes without force; a leftover it picked up stays.
-    for (const { topLevel, dir, branched } of made) {
-      if (!branched) continue
-      await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', dir]).catch(() => {})
-      await execFileAsync('git', ['-C', topLevel, 'branch', '-d', branch]).catch(() => {})
-    }
-    await rmdir(path.join(worktreesRoot, shortId)).catch(() => {})
-    throw error
+  // Keep partial starts and their branches for explicit review. A hook may already
+  // have written ignored data or launched a process in an earlier checkout.
+  const made: ConversationWorktree[] = []
+  for (const topLevel of topLevels) {
+    const dir = path.join(worktreesRoot, shortId, uniqueName(path.basename(topLevel), taken))
+    const branched = !(await branchExists(topLevel, branch))
+    const base = topLevel === topLevels[0] && primaryStart ? primaryStart : 'HEAD'
+    await addWorktree(topLevel, dir, branched ? ['--quiet', '--no-track', '-b', branch, dir, base] : ['--quiet', dir, branch])
+    made.push({ topLevel, dir, created: true })
   }
-  return made.map(({ dir, topLevel, created }) => ({ dir, topLevel, created }))
+  return made
 }
 
 async function worktreeOutput(dir: string, args: readonly string[]): Promise<string> {
@@ -493,6 +482,9 @@ export async function prepareRefineWorkspace(
     }
     const checkout = path.join(root, uniqueName(path.basename(topLevel), taken))
     const exists = await isDirectory(checkout)
+    const receipt = planningCreated.get(checkout)
+    if (exists && (!receipt || receipt.taskId !== task.id || receipt.repo !== topLevel ||
+        receipt.identity !== await directoryIdentity(checkout))) throw new Rejection('worktree-unsafe')
     if (exists && !refresh) {
       dirs.push(checkout)
       continue
@@ -502,8 +494,16 @@ export async function prepareRefineWorkspace(
       dirs.push(repo.path)
       continue
     }
-    if (exists) await worktreeGit(checkout, ['checkout', '--quiet', '--detach', resolved.commit])
-    else await addWorktree(topLevel, checkout, ['--quiet', '--detach', checkout, resolved.commit])
+    if (exists) {
+      const held = await worktreeOutput(checkout, ['for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)'])
+      if (!held || (await keptLeftovers(checkout, topLevel))?.length !== 0 ||
+          await directoryIdentity(checkout) !== receipt?.identity) throw new Rejection('worktree-unsafe')
+      await worktreeGit(checkout, ['checkout', '--quiet', '--no-overwrite-ignore', '--detach', resolved.commit])
+    } else {
+      await addWorktree(topLevel, checkout, ['--quiet', '--detach', checkout, resolved.commit])
+      const identity = await directoryIdentity(checkout)
+      if (identity) planningCreated.set(checkout, { identity, taskId: task.id, repo: topLevel })
+    }
     dirs.push(checkout)
     starts.set(checkout, resolved.start)
   }
@@ -526,18 +526,15 @@ export async function prepareRefineWorkspace(
   return { cwd: first, dirs, landed, starts, references }
 }
 
-// Once the task runs in its worktrees, its planning checkouts go. The agent only read there, but
-// one holding changes after all stays (removing without force refuses it), as does one whose
-// commit no ref contains, which only that checkout still holds.
-export async function removePlanningCheckouts(taskId: string, worktreesRoot: string): Promise<void> {
-  const root = planningRoot(worktreesRoot, taskId)
-  const names = await readdir(root).catch(() => [])
-  for (const name of names) {
-    const checkout = path.join(root, name)
-    const kept = await execFileAsync('git', ['-C', checkout, 'for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)'])
-      .then(({ stdout }) => stdout.trim() !== '', () => false)
-    if (kept) await removeGitWorktree(checkout).catch(() => {})
+// Only checkouts whose creation this core witnessed qualify for planning cleanup.
+// After a restart the manager treats them like any other unverified checkout.
+const planningCreated = new Map<string, { identity: string; taskId: string; repo: string }>()
+
+export async function removePlanningCheckouts(taskId: string, root: string,
+  remove: (dir: string, identity: string, repo: string) => Promise<boolean>): Promise<void> {
+  for (const [dir, receipt] of planningCreated) {
+    if (receipt.taskId !== taskId || path.dirname(dir) !== planningRoot(root, taskId)) continue
+    if (await directoryIdentity(dir) !== receipt.identity ||
+        await remove(dir, receipt.identity, receipt.repo).catch(() => false)) planningCreated.delete(dir)
   }
-  // Only empty folders go: a task directory keeps any worktree in it.
-  for (const dir of [root, path.dirname(root)]) await rmdir(dir).catch(() => {})
 }

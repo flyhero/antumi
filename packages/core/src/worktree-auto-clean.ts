@@ -5,9 +5,7 @@ const SWEEP_MS = 60 * 60_000
 // After the daemon has handed back the chats it still runs, so none reads as idle while it works.
 const FIRST_SWEEP_MS = 60_000
 
-// Cleans the worktrees of conversations put away, and of tasks and conversations deleted, once they
-// have lain that way longer than the user allows (ChatSettings.worktreeCleanDays), hourly and
-// whenever that changes. Each goes through the usual cleaning, which looks at it again as it stands.
+// Pass the live setting through to the locked check before each removal.
 export class WorktreeAutoClean {
   private timer: ReturnType<typeof setInterval> | undefined
   private first: ReturnType<typeof setTimeout> | undefined
@@ -16,7 +14,7 @@ export class WorktreeAutoClean {
   constructor(
     private readonly days: () => number | null,
     private readonly idle: (before: number) => Promise<string[]>,
-    private readonly clean: (paths: readonly string[]) => Promise<WorktreeCleanResult[]>,
+    private readonly clean: (paths: readonly string[], cutoff: () => number | null) => Promise<WorktreeCleanResult[]>,
     private readonly now: () => number = Date.now
   ) {}
 
@@ -46,6 +44,11 @@ export class WorktreeAutoClean {
     if (days === null) return 0
     const paths = await this.idle(this.now() - days * DAY_MS)
     if (paths.length === 0) return 0
-    return (await this.clean(paths)).filter((result) => result.removed).length
+    const cutoff = () => {
+      const current = this.days()
+      return current === null ? null : this.now() - current * DAY_MS
+    }
+    if (cutoff() === null) return 0
+    return (await this.clean(paths, cutoff)).filter((result) => result.removed).length
   }
 }

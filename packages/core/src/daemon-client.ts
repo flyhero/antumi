@@ -70,14 +70,17 @@ export class DaemonClient implements SessionHost {
   }
 
   async request<M extends DaemonMethod>(method: M, params: DaemonParams<M>): Promise<DaemonResult<M>> {
-    if (!this.temps || !('agent' in params) || !params.agent || !('env' in params)) return this.send(method, params)
+    if (!this.temps || !('env' in params)) return this.send(method, params)
+    const source = params.agent ?? params.tempSource
+    if (!source) return this.send(method, params)
     this.assertConnected()
-    const temp = await this.temps.prepare(params.agent, params.env, params.unsetEnv)
+    const temp = await this.temps.prepare(source, params.env, params.unsetEnv)
     let result: DaemonResult<M>
     try {
       result = await this.send(method, { ...params, ...temp })
     } catch (error) {
-      this.temps.started(temp.tempId, null, error instanceof Rejection && error.reason !== 'daemon-unavailable')
+      this.temps.started(temp.tempId, null, error instanceof Rejection &&
+        ['unknown-method', 'daemon-retiring', 'agent-cli-maintenance-running', 'agent-cli-active'].includes(error.reason))
       throw error
     }
     if ('sessionId' in result) this.temps.started(temp.tempId, result.sessionId)

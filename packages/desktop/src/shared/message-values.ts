@@ -6198,6 +6198,11 @@ export interface MessageValues {
   "Storage.active": NoValues
   "Storage.history": NoValues
   "Storage.unconfirmed": NoValues
+  "Storage.oldCore": NoValues
+  "Storage.checking": NoValues
+  "Storage.next": NoValues
+  "Storage.forget": NoValues
+  "Storage.full": NoValues
   "WorktreeManager.cleanable": NoValues
   "WorktreeManager.taskCompletedOrCancelledWithNoUncommittedChanges": NoValues
   "WorktreeManager.taskOrConversationNotFound": NoValues

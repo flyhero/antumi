@@ -806,7 +806,10 @@ export const MIGRATIONS = [
   `CREATE TABLE agent_temp (
     id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, root TEXT NOT NULL, identity TEXT NOT NULL,
     agent TEXT, owner TEXT, sessionId TEXT UNIQUE, createdAt INTEGER NOT NULL, endedAt INTEGER
-  );`
+  );`,
+  `ALTER TABLE agent_temp ADD COLUMN idle INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE agent_temp ADD COLUMN boot TEXT;
+   CREATE INDEX agent_temp_history ON agent_temp(root) WHERE agent IS NULL;`
 ]
 
 

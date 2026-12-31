@@ -105,6 +105,8 @@ describe('TerminalService', () => {
     const opened = await service.open(root)
     expect(opened).toMatchObject({ cwd: root, title: path.basename(root), sessionId: 'session-1' })
     expect(daemon.spawns[0]).toMatchObject({ ...userShell(), cwd: root })
+    expect(daemon.spawns[0]?.tempSource).toBeUndefined()
+    expect(daemon.spawns[0]?.agent).toBeUndefined()
     // What it starts carries the tab, to find a server the shell outlives.
     expect(daemon.spawns[0]?.env).toMatchObject({ ANTUMI_OWNER: `terminal:${opened.id}` })
     expect((await service.open(path.join(root, 'missing'))).cwd).toBe(os.homedir())
@@ -210,6 +212,7 @@ describe('TerminalService', () => {
   it('runs a project command with its own title and environment, and says when it ends', async () => {
     const run = await service.run('conv-1', root, 'pnpm install', { title: 'setup · app', env: { ANTUMI_ROOT_PATH: '/code/app' }, purpose: 'setup' })
     expect(run).toMatchObject({ title: 'setup · app', purpose: 'setup' })
+    expect(daemon.spawns[0]?.tempSource).toBe('setup')
     expect(daemon.spawns[0]?.env).toMatchObject({ ANTUMI_ROOT_PATH: '/code/app' })
     const ended = service.waitForExit(run.id)
     service.handleExit(run.sessionId, 1)
@@ -320,8 +323,10 @@ describe('TerminalService', () => {
     let acknowledge = () => {}
     const spawn = new Promise<{ sessionId: string }>((resolve) => { acknowledge = () => resolve({ sessionId }) })
     const requests = vi.spyOn(daemon, 'request').mockImplementationOnce(() => spawn)
-    const running = service.run('conv-1', root, 'pnpm install')
+    const running = service.run('conv-1', root, 'pnpm install', { agent: 'codex' })
+    expect(service.activeFolders()).toContain(root)
     await expect.poll(() => requests.mock.calls[0]?.[0]).toBe('spawn')
+    expect(requests.mock.calls[0]?.[1]).toMatchObject({ agent: 'codex' })
     const stopped = vi.fn()
     const stopping = service.stopForConversation('conv-1').then(stopped)
     await Promise.resolve()

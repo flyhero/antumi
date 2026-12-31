@@ -30,6 +30,8 @@ export const ManagedWorktree = z.object({
   // external-worktrees). Antumi never removes it of its own accord.
   place: WorktreePlace.optional(),
   externalId: z.string().uuid().optional(),
+  cleanId: z.string().uuid().optional(),
+  measurementUnsafe: z.boolean().optional(),
   // The project it belongs to: the repo's main working tree; null when git cannot say.
   repo: z.string().nullable(),
   // Null when it has no branch checked out, as a planning checkout has not.
@@ -96,7 +98,7 @@ export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delega
 // again. A task still under way keeps its own, and so does a conversation not archived. A
 // delegation's goes once the call ends: its branch is what the caller merges, not the folder.
 export function checkCleanWorktree(
-  worktree: Pick<ManagedWorktree, 'protected' | 'changes' | 'locked' | 'alone' | 'nested' | 'inUse' | 'conversationId' | 'conversationArchived' | 'agentCall'>,
+  worktree: Pick<ManagedWorktree, 'counting' | 'measurementUnsafe' | 'protected' | 'changes' | 'locked' | 'alone' | 'nested' | 'inUse' | 'conversationId' | 'conversationArchived' | 'agentCall'>,
   task: Pick<Task, 'status'> | null
 ): WorktreeCleanBlocker | null {
   if (task && task.status !== 'done' && task.status !== 'abandoned') return 'task-active'
@@ -108,7 +110,8 @@ export function checkCleanWorktree(
   if (worktree.changes > 0) return 'worktree-dirty'
   // Git ignores a worktree in an ignored folder, and would delete it with the rest.
   if (worktree.nested) return 'worktree-nested'
-  return worktree.alone ? 'worktree-alone' : worktree.protected ?? null
+  if (worktree.alone) return 'worktree-alone'
+  return worktree.protected ?? (worktree.counting || worktree.measurementUnsafe ? 'worktree-unsafe' : null)
 }
 
 // The worktrees a conversation goes by that could go once it is archived or deleted: no task's or
@@ -116,7 +119,7 @@ export function checkCleanWorktree(
 // members going with it (delegated), whose call has ended. Core looks at each again as it cleans.
 export function cleanableOnceAway(list: readonly ManagedWorktree[], conversationId: string, delegated = false): string[] {
   return list
-    .filter((worktree) => worktree.conversationId === conversationId && !worktree.taskId && (delegated || !worktree.agentCall) && !worktree.planning)
+    .filter((worktree) => !worktree.place && worktree.conversationId === conversationId && !worktree.taskId && (delegated || !worktree.agentCall) && !worktree.planning)
     .filter((worktree) => checkCleanWorktree({ ...worktree, conversationArchived: true, inUse: false }, null) === null)
     .map((worktree) => worktree.path)
 }

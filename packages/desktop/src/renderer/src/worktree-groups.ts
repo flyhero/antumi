@@ -42,26 +42,41 @@ export function groupWorktrees(rows: readonly WorktreeRow[]): WorktreeGroup[] {
 
 export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number; unknown?: boolean }
 
+// Interpret paths on the host that owns them, including a Windows core used from macOS.
+export function inventoryPath(value: string): string {
+  if (!/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(value)) return value.replace(/\/+$/, '') || '/'
+  return value.replaceAll('\\', '/').replace(/([^/])\/+/g, '$1/').replace(/\/+$/, '').toLowerCase()
+}
+
 // A nested checkout is a separate item, but its parent already includes its bytes.
 export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly AgentTemp[] = []): WorktreeSummary {
-  const items = [...rows.map(({ worktree }) => worktree), ...temps]
-  const paths = new Set(items.filter((item) => item.size !== null).map((item) => item.path))
-  const included = items.filter(({ path }) => {
-    const parts = path.split(/(?=[\\/])/)
-    let parent = ''
-    for (const part of parts.slice(0, -1)) {
-      parent += part
-      if (paths.has(parent)) return false
-    }
-    return true
-  })
-  return {
-    count: items.length,
-    bytes: included.reduce((sum, item) => sum + (item.size ?? 0), 0),
-    counting: items.some((item) => item.counting ?? item.size === null),
-    ...(items.some((item) => item.size === null && item.counting === false) ? { unknown: true } : {}),
-    cleanable: rows.filter((row) => row.blocker === null).length + temps.filter((item) => item.blocker === null).length
+  const items = new Map<string, { size: number | null; cleanable: boolean; counting: boolean }>()
+  const add = (item: AgentTemp | ManagedWorktree, cleanable: boolean) => {
+    const key = inventoryPath(item.path)
+    const previous = items.get(key)
+    items.set(key, {
+      size: item.size ?? previous?.size ?? null,
+      cleanable: !previous && cleanable,
+      counting: !!previous?.counting || (item.counting ?? item.size === null)
+    })
   }
+  for (const row of rows) add(row.worktree, !row.blocker)
+  for (const temp of temps) add(temp, !temp.blocker)
+  let bytes = 0
+  let cleanable = 0
+  let counting = false
+  let unknown = false
+  for (const [key, item] of items) {
+    if (item.cleanable) cleanable++
+    if (item.counting) counting = true
+    if (item.size === null && !item.counting) unknown = true
+    let nested = false
+    for (let i = key.lastIndexOf('/'); i > 0; i = key.lastIndexOf('/', i - 1)) {
+      if (items.get(key.slice(0, i))?.size != null) { nested = true; break }
+    }
+    if (!nested) bytes += item.size ?? 0
+  }
+  return { count: items.size, bytes, counting, cleanable, ...(unknown ? { unknown } : {}) }
 }
 
 export function summarySize(summary: WorktreeSummary): string {
@@ -108,6 +123,8 @@ export function worktreeState({ worktree, blocker }: Pick<WorktreeRow, 'worktree
   if (worktree.locked) return state(t('labels.lockedWithGitWorktreeLock'), 'worktree-locked')
   if (worktree.nested) return state(t('worktreeGroups.holdsOtherWorktrees', { count: worktree.nested }), 'worktree-nested')
   if (worktree.protected) return state(reasonText(worktree.protected, worktree.protected), worktree.protected)
+  if (worktree.counting) return { text: t('Storage.checking'), warn: false }
+  if (worktree.measurementUnsafe) return state(t('Storage.unsafe'), 'worktree-unsafe')
   if (worktree.planning) return state(t('worktreeGroups.readOnlyPlanningCheckout'))
   // Merged on the host, by squash or rebase, its commits still read as unmerged below.
   if (worktree.pullRequest?.state === 'merged') return state(t('PullRequest.worktreeMerged', { number: worktree.pullRequest.number }))

@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readdirSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROCESS_OWNER_ENV, rpcSchemas } from '@antumi/protocol'
 import { AgentTemps } from './agent-temp'
 import { TaskStore } from './task-store'
+import { WorktreeService } from './worktree-service'
 import { WorktreeRoots } from './worktree-roots'
 
 describe('agent temp ownership', () => {
@@ -15,11 +16,13 @@ describe('agent temp ownership', () => {
   let temps: AgentTemps
   let changes: number
   let active: string | undefined
-  const open = () => new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp'), { picked: () => selected }), () => changes++, (dir) => active === dir)
+  let boot = 'linux/first'
+  const open = () => new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp'), { picked: () => selected }), () => changes++, () => active ? [active] : [], async () => boot)
   beforeEach(() => {
     home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'agent-temp-')))
     file = path.join(home, 'test.db')
     new TaskStore(file).close()
+    boot = 'linux/first'
     selected = null
     changes = 0
     active = undefined
@@ -42,10 +45,10 @@ describe('agent temp ownership', () => {
     expect(await temps.clean(second.tempId)).toMatchObject({ removed: false, reason: 'temp-unconfirmed' })
     temps.close()
     temps = open()
-    temps.reconcile([{ sessionId: 'one', exited: false, exitCode: null }, { sessionId: 'two', tempId: second.tempId, exited: true, exitCode: 1 }])
+    temps.reconcile([{ sessionId: 'one', exited: false, exitCode: null }, { sessionId: 'two', tempId: second.tempId, tempIdle: true, exited: true, exitCode: 1 }])
     await expect.poll(() => existsSync(second.env.TEMP)).toBe(false)
     expect((await temps.list()).entries).toMatchObject([{ agent: 'claude', owner: 'stage', blocker: 'active' }])
-    temps.exit('one')
+    temps.exit('one', true)
     await expect.poll(() => existsSync(first.env.TEMP)).toBe(false)
   })
 
@@ -53,7 +56,7 @@ describe('agent temp ownership', () => {
     const launch = await temps.prepare('codex', {})
     active = launch.env.TEMP
     temps.started(launch.tempId, 'session')
-    temps.exit('session')
+    temps.exit('session', true)
     await expect.poll(() => changes).toBe(2)
     expect((await temps.clean(launch.tempId)).reason).toBe('temp-active')
     active = undefined
@@ -66,14 +69,14 @@ describe('agent temp ownership', () => {
     mkdirSync(target)
     symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
     temps.close()
-    temps = new AgentTemps(file, new WorktreeRoots(path.join(link, 'temp')), () => {})
+    temps = new AgentTemps(file, new WorktreeRoots(path.join(link, 'temp')), () => {}, undefined, async () => null)
     await expect(temps.prepare('codex', {})).rejects.toMatchObject({ reason: 'temp-root-unavailable' })
     expect(existsSync(path.join(target, 'temp'))).toBe(false)
   })
 
   it('handles exit before the reply and explicit launch refusal', async () => {
     const early = await temps.prepare('codex', {})
-    temps.exit('early')
+    temps.exit('early', true)
     temps.started(early.tempId, 'early')
     const refused = await temps.prepare('claude', {})
     temps.started(refused.tempId, null, true)
@@ -85,7 +88,7 @@ describe('agent temp ownership', () => {
     const note = path.join(launch.env.TMP, 'keep')
     writeFileSync(note, 'data')
     temps.started(launch.tempId, 'one')
-    temps.exit('one')
+    temps.exit('one', true)
     await expect.poll(() => changes).toBe(2)
     temps.close()
     selected = path.join(home, 'new')
@@ -109,7 +112,7 @@ describe('agent temp ownership', () => {
     const dir = launch.env.TEMP
     renameSync(dir, dir + '-saved')
     mkdirSync(dir)
-    temps.exit('one')
+    temps.exit('one', true)
     await expect.poll(() => changes).toBe(2)
     expect((await temps.clean(launch.tempId)).reason).toBe('temp-changed')
     expect(existsSync(dir)).toBe(true)
@@ -145,5 +148,102 @@ describe('agent temp ownership', () => {
     mkdirSync(old)
     expect((await temps.list()).entries[0]?.blocker).toBe('changed')
     await expect(temps.list('relative')).rejects.toMatchObject({ reason: 'temp-root-unavailable' })
+  })
+
+  it('keeps an exited parent unconfirmed across reconnect until idle is proven', async () => {
+    const { tempId, env } = await temps.prepare('codex', {})
+    temps.exit('early')
+    temps.started(tempId, 'early')
+    temps.disconnected()
+    const session = { sessionId: 'early', tempId, exited: true, exitCode: 0 }
+    temps.reconcile([session])
+    expect((await temps.clean(tempId)).reason).toBe('temp-unconfirmed')
+    expect(existsSync(env.TEMP)).toBe(true)
+    temps.close()
+    temps = open()
+    expect((await temps.list()).entries[0]?.blocker).toBe('unconfirmed')
+    temps.reconcile([{ ...session, tempIdle: true }])
+    await expect.poll(() => existsSync(env.TEMP)).toBe(false)
+  })
+
+  it('accepts a different kernel boot session for an ordinary launch, never just a new core', async () => {
+    const { tempId, env } = await temps.prepare('codex', {})
+    temps.started(tempId, 'normal')
+    temps.exit('normal')
+    expect((await temps.clean(tempId)).reason).toBe('temp-unconfirmed')
+    temps.close()
+    boot = 'linux/second'
+    temps = open()
+    expect((await temps.clean(tempId)).removed).toBe(true)
+    expect(existsSync(env.TMP)).toBe(false)
+  })
+
+  it('rolls back an empty unregistered directory and retries a failed database delete', async () => {
+    const db = new DatabaseSync(file)
+    try {
+      db.exec("CREATE TRIGGER refuse BEFORE INSERT ON agent_temp BEGIN SELECT RAISE(ABORT,'failed'); END")
+      await expect(temps.prepare('codex', {})).rejects.toThrow()
+      expect(readdirSync(path.join(home, 'temp'))).toEqual([])
+      db.exec("DROP TRIGGER refuse; CREATE TRIGGER refuse BEFORE DELETE ON agent_temp BEGIN SELECT RAISE(ABORT,'failed'); END")
+      const launch = await temps.prepare('codex', {})
+      temps.started(launch.tempId, null, true)
+      await expect.poll(() => changes).toBe(2)
+      expect(existsSync(launch.env.TEMP)).toBe(false)
+      db.exec('DROP TRIGGER refuse')
+      expect((await temps.clean(launch.tempId)).removed).toBe(true)
+      expect((await temps.list()).entries).toEqual([])
+    } finally { db.close() }
+  })
+
+  it('continues at item 129, pages the registry and forgets history without touching disk', async () => {
+    const scope = path.join(home, 'scope')
+    mkdirSync(scope)
+    for (let i = 0; i < 129; i++) mkdirSync(path.join(scope, String(i)))
+    const first = await temps.list(scope)
+    expect(first.entries).toHaveLength(128)
+    expect(first.truncated).toBe(true)
+    const second = await temps.list(scope, true)
+    expect(second.truncated).toBe(false)
+    expect(second.next).toBeTruthy()
+    const tail = await temps.list(undefined, false, second.next)
+    expect(new Set([...second.entries, ...tail.entries].map((row) => row.id)).size).toBe(129)
+    const row = tail.entries[0]!
+    expect(temps.forgetHistory(row.id)).toBe(true)
+    expect(existsSync(row.path)).toBe(true)
+    expect(temps.forgetHistory((await temps.prepare('codex', {})).tempId)).toBe(false)
+  })
+
+  it('caps cumulative history and takes one active-folder snapshot per page', async () => {
+    const db = new DatabaseSync(file)
+    try {
+      db.exec("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<512) INSERT INTO agent_temp(id,path,root,identity,createdAt) SELECT n, 'missing-'||n, '.', 'unknown', n FROM seq")
+    } finally { db.close() }
+    temps.close()
+    let reads = 0
+    temps = new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {}, () => { reads++; return [] }, async () => boot)
+    const result = await temps.list(home)
+    expect(result.entries.length).toBe(128)
+    expect(result.full).toBe(true)
+    expect(reads).toBe(1)
+  })
+
+  it('caches unknown measurements across legacy list notifications and retries on refresh', async () => {
+    const missing = path.join(home, 'absent')
+    const launch = await temps.prepare('codex', {})
+    const [entry] = (await temps.list()).entries
+    vi.spyOn(temps, 'list').mockImplementation(async () => ({ truncated: false, entries: [{ ...entry!, path: missing }] }))
+    const notify = vi.fn()
+    const service = new WorktreeService(home, { list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {} },
+      notify, undefined, undefined, undefined, undefined, temps)
+    expect((await service.listTemps()).entries[0]?.counting).toBe(true)
+    await expect.poll(() => notify.mock.calls.length).toBe(1)
+    expect((await service.listTemps()).entries[0]).toMatchObject({ size: null, counting: false })
+    mkdirSync(missing)
+    expect((await service.listTemps()).entries[0]?.counting).toBe(false)
+    expect(notify).toHaveBeenCalledTimes(1)
+    await service.listTemps(undefined, false, undefined, true)
+    await expect.poll(() => notify.mock.calls.length).toBe(2)
+    expect((await service.listTemps()).entries[0]?.size).toBe(0)
+    expect(existsSync(launch.env.TEMP)).toBe(true)
   })
 })

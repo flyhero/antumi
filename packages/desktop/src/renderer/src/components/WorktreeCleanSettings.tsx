@@ -9,16 +9,17 @@ import { Segmented, SettingsRow, Toggle } from './SettingsControls'
 export function WorktreeCleanSettings() {
   const host = useHostKey()
   const days = useCore((state) => state.chatSettings?.worktreeCleanDays)
+  const safe = useCore((state) => state.rpc?.features.includes('worktree-safe-clean'))
   if (days === undefined) return null
   return <>
     <SettingsRow
       label={t('WorktreeCleanSettings.cleanUpUnusedWorktrees')}
-      description={t('WorktreeCleanSettings.description')}
+      description={t(safe ? 'WorktreeCleanSettings.description' : 'Storage.oldCore')}
       control={(labelId) => (
-        <Toggle labelId={labelId} checked={days !== null} onChange={(on) => void setChatSettings(host, { worktreeCleanDays: on ? DEFAULT_WORKTREE_CLEAN_DAYS : null })} />
+        <Toggle disabled={!safe && days === null} labelId={labelId} checked={days !== null} onChange={(on) => void setChatSettings(host, { worktreeCleanDays: on ? DEFAULT_WORKTREE_CLEAN_DAYS : null })} />
       )}
     />
-    {days !== null && (
+    {safe && days !== null && (
       <SettingsRow
         label={t('WorktreeCleanSettings.after')}
         control={(labelId) => (

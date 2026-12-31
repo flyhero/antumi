@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { branchKey, branchSlug, normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, projectHeadDetails, removePlanningCheckouts, withKnownWorktrees } from './workspace'
+import { WorktreeService } from './worktree-service'
+import { prepareConversationWorktrees, restoreWorktree, branchKey, branchSlug, normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, projectHeadDetails, removePlanningCheckouts, withKnownWorktrees } from './workspace'
 
 describe('branchKey', () => {
   it('keeps an issue key as it is, and strips what a branch name should not carry', () => {
@@ -148,7 +149,7 @@ describe('prepareWorkspace', () => {
     expect(withKnownWorktrees(repos, [extra, primary]).map((each) => each.reference)).toEqual([false, true])
   })
 
-  it('lays out again, on its branch, a worktree whose folder was deleted by hand', async () => {
+  it('keeps stale registrations and branches instead of removing a path before adding', async () => {
     const source = repo()
     const root = tempDir()
     const first = await prepareWorkspace(task(source), [], root)
@@ -160,12 +161,33 @@ describe('prepareWorkspace', () => {
     rmSync(elsewhere, { recursive: true, force: true })
     rmSync(first.cwd, { recursive: true, force: true })
 
-    const again = await prepareWorkspace({ ...task(source), repos: first.repos }, [], root)
-    expect(again.cwd).toBe(first.cwd)
-    expect(git(again.cwd, 'rev-parse', 'HEAD')).toBe(work)
-    expect(git(again.cwd, 'symbolic-ref', '--short', 'HEAD')).toBe(first.repos[0]?.branch)
+    await expect(prepareWorkspace({ ...task(source), repos: first.repos }, [], root)).rejects.toMatchObject({ reason: 'worktree-failed' })
+    expect(git(source, 'rev-parse', first.repos[0]!.branch!)).toBe(work)
     expect(registered(source)).toMatch(/^worktree .*elsewhere$/m)
-    expect(again.repos[0]?.start).toEqual(first.repos[0]?.start)
+  })
+
+  it('does not even create parents through a redirected worktree root', async () => {
+    const source = repo()
+    const target = tempDir()
+    const root = path.join(tempDir(), 'link')
+    symlinkSync(target, root, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(prepareWorkspace(task(source), [], root)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+    expect(existsSync(path.join(target, '76b8c0de'))).toBe(false)
+  })
+
+  it('keeps a pre-existing checkout and the partial start when another project collides', async () => {
+    const first = repo()
+    const second = repo()
+    const root = tempDir()
+    const id = task(first).id
+    const name = path.basename(first)
+    const collision = path.join(root, id.slice(0, 8), path.basename(second) === name ? name + '-2' : path.basename(second))
+    git(second, 'worktree', 'add', '-q', '-b', 'mine', collision)
+    await expect(prepareConversationWorktrees(id, [first, second], root)).rejects.toMatchObject({ reason: 'worktree-failed' })
+    expect(await restoreWorktree(second, collision, null, 'HEAD')).toBe(false)
+    expect(git(collision, 'branch', '--show-current')).toBe('mine')
+    expect(git(first, 'branch', '--list', 'antumi/76b8c0de')).toContain('antumi/76b8c0de')
+    expect(existsSync(path.join(root, id.slice(0, 8), name))).toBe(true)
   })
 
   it('starts a new branch from origin\'s default branch, not what the project has checked out', async () => {
@@ -244,16 +266,42 @@ describe('prepareWorkspace', () => {
     const sources = ['clean', 'edited', 'committed'].map((name) => clone(origin, name))
     const root = tempDir()
     const planning = { ...task(sources[0]!), repos: sources.map((source) => ({ path: source, worktreePath: null, branch: null, startRef: null, start: null })) }
+    const service = new WorktreeService(root, { list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {} }, () => {})
+    const remove = () => removePlanningCheckouts(planning.id, root, service.cleanPlanning.bind(service))
     const [clean, edited, committed] = (await prepareRefineWorkspace(planning, [], root)).dirs
     writeFileSync(path.join(edited!, 'notes.md'), 'draft')
     git(committed!, 'commit', '-q', '--allow-empty', '-m', 'only here')
 
-    await removePlanningCheckouts(planning.id, root)
+    await remove()
     expect([clean, edited, committed].map((dir) => existsSync(dir!))).toEqual([false, true, true])
     expect(git(sources[0]!, 'worktree', 'list')).not.toContain('.planning')
     rmSync(edited!, { recursive: true, force: true })
     rmSync(committed!, { recursive: true, force: true })
-    await removePlanningCheckouts(planning.id, root)
-    expect(existsSync(path.join(root, '76b8c0de'))).toBe(false)
+    await remove()
+    // No receipt for the parent directory itself.
+    expect(existsSync(path.join(root, '76b8c0de'))).toBe(true)
+  })
+
+  it('does not remove an unrecorded planning checkout, ignored output or a busy checkout', async () => {
+    const source = clone(repo(), 'app')
+    const root = tempDir()
+    const planning = task(source)
+    const { cwd } = await prepareRefineWorkspace(planning, [], root)
+    const foreign = path.join(path.dirname(cwd), 'mine')
+    git(source, 'worktree', 'add', '-q', '--detach', foreign)
+    const active = [cwd]
+    const service = new WorktreeService(root, { list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {} },
+      () => {}, undefined, undefined, undefined, { recent: () => [], active: () => active })
+    const remove = () => removePlanningCheckouts(planning.id, root, service.cleanPlanning.bind(service))
+    await remove()
+    expect(existsSync(cwd)).toBe(true)
+    active.length = 0
+    writeFileSync(path.join(source, '.git', 'info', 'exclude'), 'build/\n')
+    mkdirSync(path.join(cwd, 'build'))
+    const unique = path.join(cwd, 'build', 'personal.log')
+    writeFileSync(unique, 'keep')
+    await remove()
+    expect(existsSync(unique)).toBe(true)
+    expect(existsSync(foreign)).toBe(true)
   })
 })

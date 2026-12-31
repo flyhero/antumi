@@ -59,7 +59,6 @@ import { BrowserService, WATCH_ALL } from './browser-service'
 import { WebhookNotices } from './webhook-notices'
 import { CredentialStore } from './credential-store'
 import { AgentTemps } from './agent-temp'
-import { within } from './delegation-scope'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
 import { PluginOrigins } from './plugin-origins'
@@ -193,7 +192,7 @@ const pullRequestStore = new PullRequestStore(paths.database)
 const tempRoots = new WorktreeRoots(path.join(paths.home, 'agent-temp'), { picked: () => chatSettings.current().tempRoot, home: paths.home, temporary: true })
 const activeFolders = () => terminals.activeFolders()
 const temps = new AgentTemps(paths.database, tempRoots, () => server?.broadcast('worktrees.changed', {}),
-  (dir) => activeFolders().some((cwd) => within(dir, cwd)))
+  activeFolders)
 const daemon = new DaemonClient(paths.daemonSocket, temps)
 const conversationsStore = new ConversationStore(paths.database)
 const runs = new AgentRunStore(paths.database)
@@ -1276,6 +1275,7 @@ const worktrees = new WorktreeService(worktreeRoots, service, (sizes) => server?
   recent: () => projects.recent(),
   active: activeFolders
 }, temps)
+service.planningCleanup = (dir, identity, repo) => worktrees.cleanPlanning(dir, identity, repo)
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>
   server?.broadcast('system.awakeChanged', { status })
 )
@@ -1298,7 +1298,7 @@ const autoArchive = new ConversationAutoArchive(
 const worktreeAutoClean = new WorktreeAutoClean(
   () => chatSettings.current().worktreeCleanDays,
   (before) => worktrees.idle(before),
-  (paths) => worktrees.clean(paths)
+  (paths, cutoff) => worktrees.cleanIdle(paths, cutoff)
 )
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
 const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), {
@@ -1379,7 +1379,7 @@ daemon.onEvent((event) => {
       sessionStream.push({ sessionId, data: event.data, offset: event.offset })
     }
   } else if (event.event === 'exit') {
-    temps.exit(sessionId)
+    temps.exit(sessionId, event.tempIdle)
     sessionStream.forget(sessionId)
     // A routine's precheck: no agent, so it spent nothing and nothing it was is shown.
     if (terminals.isQuiet(sessionId)) return terminals.handleExit(sessionId, event.exitCode)

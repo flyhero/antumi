@@ -515,7 +515,7 @@ export function createRpcHandlers(
       const conversation = conversations.get(id)
       return { agent: conversation.agent, cwd: conversation.workspacePath }
     },
-    (id, cwd, command) => terminals.run(id, cwd, command),
+    (id, cwd, command, agent) => terminals.run(id, cwd, command, { agent }),
     (id, command, cwd) => conversations.askTerminal(id, command, cwd),
     (cwd) => terminals.requireFolder(cwd)
   )
@@ -1827,13 +1827,14 @@ export function createRpcHandlers(
       return projects.suggestions()
     },
     'projects.describe': ({ paths }) => projects.describe(paths),
-    'worktrees.temps': ({ scope }) => worktrees.listTemps(scope),
+    'worktrees.temps': ({ scope, resume, before, refresh }) => worktrees.listTemps(scope, resume, before, refresh),
+    'worktrees.forgetHistory': ({ id }) => worktrees.temps?.forgetHistory(id) ?? false,
     'worktrees.cleanTemp': ({ id }) => {
       if (!worktrees.temps) throw new Rejection('worktree-root-unsupported')
       return worktrees.temps.clean(id)
     },
-    'worktrees.list': ({ conversationIds, external, project }) => worktrees.list(conversationIds, external, project),
-    'worktrees.clean': ({ paths, deleteBranch, externalId }) => worktrees.clean(paths, deleteBranch, externalId),
+    'worktrees.list': ({ conversationIds, external, project, refresh, paths }) => worktrees.list(conversationIds, external, project, refresh, paths),
+    'worktrees.clean': ({ paths, deleteBranch, externalId, cleanIds }) => worktrees.clean(paths, deleteBranch, externalId, cleanIds),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
     'projects.icon': ({ path }) => projectIcon(path),

@@ -18,7 +18,7 @@ async function isDirectory(dir: string): Promise<boolean> {
 
 const inside = (dir: string, parent: string) => dir === parent || dir.startsWith(parent + path.sep)
 
-// Under a folder the user picked, which may hold more, only what is named by a short id is Antumi's.
+// Limit discovery under a custom root. The layout is not proof of ownership.
 export const SHORT_ID = /^[0-9a-f]{8}$/i
 
 // Whether Git ignores the directory at `relative` in `repo`. A pattern with a trailing slash

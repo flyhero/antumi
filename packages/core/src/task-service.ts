@@ -353,8 +353,11 @@ export class TaskService {
   }
 
   // A task's planning checkouts, under whichever root they went.
+  planningCleanup?: Parameters<typeof removePlanningCheckouts>[2]
+
   private async removePlanning(taskId: string): Promise<void> {
-    for (const root of this.roots.all()) await removePlanningCheckouts(taskId, root)
+    if (!this.planningCleanup) return
+    for (const root of this.roots.all()) await removePlanningCheckouts(taskId, root, this.planningCleanup)
   }
 
   list(status?: TaskStatus): Task[] {

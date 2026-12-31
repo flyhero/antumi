@@ -6714,7 +6714,7 @@
   "Storage": {
     "title": "工作树与临时目录",
     "label": "智能体临时目录",
-    "description": "每个新启动的智能体进程使用独立子目录。确认退出后仅清理空目录，改位置后旧目录仍在原处。",
+    "description": "每次启动智能体时使用独立子目录，仅在确认没有进程使用时清理空目录。更改位置后旧目录仍保留。",
     "unscanned": "目录 · 未扫描",
     "scanning": "正在扫描目录…",
     "counting": "统计中",
@@ -6724,7 +6724,7 @@
     "refresh": "刷新最近项目",
     "project": "按项目查找…",
     "scope": "登记历史目录…",
-    "truncated": "只检查了前 128 项，可选择更小的范围。",
+    "truncated": "继续检查下 128 项",
     "temps": "临时目录",
     "legacy": "手动登记",
     "confirm": "清理这个空的临时目录？\n{path}",
@@ -6736,7 +6736,12 @@
     "changed": "缺失、链接或身份变化，已保留",
     "active": "使用中",
     "history": "来源未知，只读",
-    "unconfirmed": "未确认退出，已保留"
+    "unconfirmed": "无法确认后台进程已结束，已保留",
+    "oldCore": "此后端不支持安全清理。请升级后端，当前列表只供查看。",
+    "checking": "检查目录安全性…",
+    "next": "下一页临时目录",
+    "forget": "移除登记（保留文件）",
+    "full": "历史登记已达 512 项。可移除登记后继续查找。"
   },
   "WorktreeManager": {
     "cleanable": "可以清理",
@@ -6785,8 +6790,8 @@
     "freed": "已清理目录的统计大小为 {size}",
     "elsewhere": "其他位置",
     "elsewhereNote": "不在存放位置、智能体的隔离目录或临时目录里，由智能体或你自己建的",
-    "storage": "存放位置里自己建的",
-    "storageNote": "在 worktree 存放位置里，但不是 Antumi 建的",
+    "storage": "归属未确认",
+    "storageNote": "位于工作树存放位置，未能核实归属。仅可逐项确认清理，保留分支。",
     "agentFolder": "智能体的隔离目录",
     "agentFolderNote": "智能体给它的子任务建的",
     "temp": "临时目录",
@@ -7738,7 +7743,7 @@
   },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "自动清理用不上的 worktree",
-    "description": "归档、删除或已合并完成的会话和任务，其 worktree 到期清理。有未提交改动、独有提交或自放的忽略文件时保留，分支不删。",
+    "description": "仅自动清理确认归属的闲置工作树。保留有改动、独有提交或忽略文件的目录，分支不删。",
     "after": "清理时间",
     "days": "{each} 天后",
     "all": "全部 worktree",

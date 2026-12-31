@@ -537,12 +537,14 @@ function MoveButton({ task, to, labelled }: { task: Task; to: TaskStatus; labell
 
 // A finished task's worktrees can go: their commits stay on the branch, and going on lays them out
 // again. Core checks each as it stands; an older core has nothing to clean with.
-function useWorktreeCleaning(task: Task): (() => void) | null {
+function useWorktreeCleaning(task: Task): { disabled: boolean; hint: string; run: () => void } | null {
   const host = useHostKey()
   const supported = useWorktreesSupported()
+  const safe = useCore((s) => s.rpc?.features.includes('worktree-safe-clean'))
   const paths = task.repos.flatMap((repo) => (repo.worktreePath ? [repo.worktreePath] : []))
   if (!supported || paths.length === 0 || (task.status !== 'done' && task.status !== 'abandoned')) return null
-  return () => void import('./WorktreeManager').then(({ cleanWithConfirm }) => cleanWithConfirm(host, paths, paths.length > 1 ? t('TaskActions.thisTaskSWorktrees', { value1: paths.length }) : t('TaskActions.thisTaskSWorktree')))
+  const run = () => void import('./WorktreeManager').then(({ cleanTaskWorktrees }) => cleanTaskWorktrees(host, task.id, paths, paths.length > 1 ? t('TaskActions.thisTaskSWorktrees', { value1: paths.length }) : t('TaskActions.thisTaskSWorktree')))
+  return { disabled: !safe, hint: t(safe ? 'TaskActions.branchKept' : 'Storage.oldCore'), run }
 }
 
 type TaskChatExport = Pick<Conversation, 'id' | 'title'>
@@ -599,11 +601,13 @@ function MoreMenu({ task, chat }: { task: Task; chat: TaskChatExport | null }) {
             <button
               type="button"
               className="menu-item"
+              disabled={clean.disabled}
+              title={clean.hint}
               onClick={() => {
                 close()
-                clean()
+                clean.run()
               }}
-            >{tr('TaskActions.cleanWorktree', { value1: <span className="menu-item-icon"><FolderRemoveIcon /></span>, value2: <span className="menu-item-path">{t('TaskActions.branchKept')}</span> })}</button>
+            >{tr('TaskActions.cleanWorktree', { value1: <span className="menu-item-icon"><FolderRemoveIcon /></span>, value2: <span className="menu-item-path">{clean.hint}</span> })}</button>
           )}
           {cancelling && (
             <button
@@ -931,7 +935,7 @@ export function TaskContextMenu({ task, at, onClose, onRename, chat = null, onOp
       {pinnable && chat && <MenuItem label={pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin')} icon={<PinIcon />} onSelect={pick(() => void pinConversation(chat.id, !pinned))} />}
       <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
       <MenuItem label={t('TaskActions.copyTaskId_2008')} icon={<CopyIcon />} hint={`${shortTaskId(task.id)}…`} onSelect={pick(() => copyTaskId(task.id))} />
-      {clean && <MenuItem label={t('TaskActions.cleanWorktree_2009')} icon={<FolderRemoveIcon />} hint={t('TaskActions.branchKept')} onSelect={pick(clean)} />}
+      {clean && <MenuItem label={t('TaskActions.cleanWorktree_2009')} icon={<FolderRemoveIcon />} disabled={clean.disabled} hint={clean.hint} onSelect={pick(clean.run)} />}
       {cancelling && <MenuItem label={cancelling.label} icon={<cancelling.Icon />} onSelect={pick(cancelling.run)} />}
       <PluginCommandMenuItems place="task" target={{ kind: 'task', id: task.id }} onClose={onClose} />
       <div className="menu-separator" role="separator" />

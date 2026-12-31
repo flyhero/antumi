@@ -43,7 +43,7 @@ export type HostedProcess = {
 export type ProcessEvents = {
   output(data: string, source?: OutputSource): void
   errorOutput(data: string, source?: OutputSource): void
-  exit(exitCode: number): void
+  exit(exitCode: number, tempIdle?: boolean): void
 }
 
 type Session = {
@@ -58,6 +58,7 @@ type Session = {
   agent?: AgentKind
   upgradeId?: string
   tempId?: string
+  tempIdle?: boolean
   owner?: string
   stopReason?: 'cancelled' | 'timed-out'
   timer?: ReturnType<typeof setTimeout>
@@ -106,6 +107,7 @@ export function createSessionHost(emit: (event: DaemonEvent, source?: OutputSour
   function info(session: Session): SessionInfo {
     return {
       sessionId: session.id,
+      ...(session.tempIdle ? { tempIdle: true } : {}),
       ...(session.tempId ? { tempId: session.tempId } : {}),
       exited: session.exitCode !== null,
       exitCode: session.exitCode,
@@ -130,10 +132,11 @@ export function createSessionHost(emit: (event: DaemonEvent, source?: OutputSour
           stderr?.append(data)
           emit({ event: 'stderr', sessionId, data }, source)
         },
-        exit: (exitCode) => {
+        exit: (exitCode, idle) => {
           if (session.timer) clearTimeout(session.timer)
           session.exitCode = exitCode
-          emit({ event: 'exit', sessionId, exitCode })
+          session.tempIdle = !!session.tempId && idle === true
+          emit({ event: 'exit', sessionId, exitCode, ...(session.tempIdle ? { tempIdle: true } : {}) })
         }
       })
     } catch (error) {

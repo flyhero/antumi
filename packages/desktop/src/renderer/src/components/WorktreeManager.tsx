@@ -15,7 +15,7 @@ import { CheckIcon, CloseIcon, FolderIcon, GearIcon, TerminalIcon } from './icon
 import { openHostSettings } from '../front-host'
 import { Spinner } from './Spinner'
 import { projectName, useProjectLocation } from './ProjectPicker'
-import type { AgentTemp, WorktreeBranchResult } from '@antumi/protocol'
+import { checkCleanWorktree, type ManagedWorktree, type AgentTemp, type WorktreeBranchResult } from '@antumi/protocol'
 import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
 import { joinSemicolons } from '../text-punctuation'
 import { coreOf } from '../hosts'
@@ -38,8 +38,13 @@ const FREED_SHOWN_MS = 6_000
 const CLEAN_NOTE = () => t('WorktreeManager.branchesAndCommitsAreKeptWorktreesAreRecreated')
 
 // Asks first, then says what was kept and why; what went needs no word. Null when the user declined.
-export async function cleanWithConfirm(host: HostKey, paths: readonly string[], subject: string, onProgress?: (progress: CleanProgress) => void, offerBranchCleanup = false, caution?: string, externalId?: string): Promise<CleanProgress | null> {
-  if (paths.length === 0) return null
+export async function cleanWithConfirm(host: HostKey, paths: readonly string[], subject: string, targets: readonly ManagedWorktree[], onProgress?: (progress: CleanProgress) => void, offerBranchCleanup = false, caution?: string): Promise<CleanProgress | null> {
+  if (!coreOf(host).getState().rpc?.features.includes('worktree-safe-clean')) return null
+  const byPath = new Map(targets.map((row) => [row.path, row]))
+  if (!paths.length || paths.some((path) => {
+    const row = byPath.get(path)
+    return !row || (row.place ? !row.externalId || !caution || paths.length !== 1 : !row.cleanId)
+  })) return null
   const supportsBranches = offerBranchCleanup && coreOf(host).getState().rpc?.features.includes('worktree-branch-clean')
   const kept = supportsBranches ? t('WorktreeManager.branchCleanupConfirmation') : CLEAN_NOTE()
   const note = caution ? `${caution}\n\n${kept}` : kept
@@ -48,12 +53,28 @@ export async function cleanWithConfirm(host: HostKey, paths: readonly string[], 
     ? await askConfirmWithOption({ ...request, option: { label: t('WorktreeManager.deleteMergedLocalBranches'), checked: false } })
     : await askConfirm(request) ? { option: false } : null
   if (!choice) return null
-  const progress = await whileCleaning(host, () => cleanOneByOne(paths, (path) => cleanWorktrees(host, [path], choice.option, externalId), onProgress))
+  const progress = await whileCleaning(host, () => cleanOneByOne(paths, (path) => {
+    const row = byPath.get(path)
+    return cleanWorktrees(host, [path], choice.option, row?.externalId, row?.cleanId ? [row.cleanId] : undefined)
+  }, onProgress))
   if (progress.failed.size > 0) {
     const reasons = [...new Set([...progress.failed.values()].map((reason) => reasonText(reason, reason)))]
     showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: progress.failed.size, value2: joinSemicolons(reasons) }))
   }
   return progress
+}
+
+export async function cleanTaskWorktrees(host: HostKey, taskId: string, paths: string[], subject: string) {
+  if (!coreOf(host).getState().rpc?.features.includes('worktree-safe-clean')) return
+  const rows = await perform(host, (rpc) => rpc.call('worktrees.list', { paths }))
+  const task = coreOf(host).getState().tasks[taskId]
+  if (!rows || !task) return
+  for (const path of paths) {
+    const row = rows.find((item) => item.path === path && item.taskId === taskId && !item.place && item.cleanId)
+    const blocker = row ? checkCleanWorktree(row, task) : 'worktree-unsafe'
+    if (blocker) return showError(reasonText(blocker, blocker))
+  }
+  await cleanWithConfirm(host, paths, subject, rows)
 }
 
 function branchOutcome(branch: WorktreeBranchResult): string {
@@ -136,7 +157,7 @@ function Row({ row, now, checked, onToggle, cleaning, failure, locked, cleanExte
   )
 }
 
-function TempGroup({ entries, locked, clean }: { entries: AgentTemp[]; locked: boolean; clean: (entry: AgentTemp) => void }) {
+function TempGroup({ entries, locked, clean, forget }: { forget: (id: string) => void; entries: AgentTemp[]; locked: boolean; clean: (entry: AgentTemp) => void }) {
   const host = useHostKey()
   if (!entries.length) return null
   return (
@@ -154,6 +175,7 @@ function TempGroup({ entries, locked, clean }: { entries: AgentTemp[]; locked: b
             <span className="worktree-state" title={state}>{state}</span>
             <span className="worktree-size">{sizeText(entry)}</span>
             <span className="worktree-actions">
+              {!entry.agent && <button type="button" disabled={locked} className="button ghost worktree-open" onClick={() => forget(entry.id)}>{t('Storage.forget')}</button>}
               {!entry.blocker && <button type="button" disabled={locked} className="button ghost worktree-open" onClick={() => clean(entry)}>{t('SettingsPage.cleanup')}</button>}
               {canRevealFile(host) && <button type="button" className="tool-button" aria-label={t('ChatContextMenu.showInFileManager')} onClick={() => void revealFile(host, [entry.path])}><FolderIcon /></button>}
             </span>
@@ -168,8 +190,9 @@ function TempGroup({ entries, locked, clean }: { entries: AgentTemp[]; locked: b
 // they are. Nothing goes without asking, and only what loses nothing can be picked.
 export function WorktreeManager() {
   const host = useHostKey()
-  const { list, external, temps, scanning, stale, truncated, project } = useWorktrees()
+  const { list, external, temps, scanning, stale, truncated, project, scope, next, full } = useWorktrees()
   const supported = useCore((s) => s.rpc?.features.includes('agent-temp'))
+  const safe = useCore((s) => s.rpc?.features.includes('worktree-safe-clean'))
   // Its computer is out of reach before it told of any: how it stands is all there is to say.
   const untold = useHostAway() !== null && list === null
   const tasks = useCore((s) => s.tasks)
@@ -199,7 +222,7 @@ export function WorktreeManager() {
     const timer = setTimeout(() => setFreed(null), FREED_SHOWN_MS)
     return () => clearTimeout(timer)
   }, [freed])
-  const isPicked = (row: WorktreeRow) => !row.worktree.place && row.blocker === null && pickedAtFirst(row) !== toggled.has(row.worktree.path)
+  const isPicked = (row: WorktreeRow) => !!safe && !row.worktree.place && row.blocker === null && pickedAtFirst(row) !== toggled.has(row.worktree.path)
   const pickedRows = live.filter(isPicked)
   const picked = pickedRows.map((row) => row.worktree.path)
   const now = Date.now()
@@ -214,7 +237,7 @@ export function WorktreeManager() {
     setBusy(true)
     setFreed(null)
     const offerBranches = start.some((row) => row.task && row.worktree.branch && !row.worktree.planning && picked.includes(row.worktree.path))
-    const done = await cleanWithConfirm(host, picked, t('WorktreeManager.worktrees', { value1: picked.length }), (next) => setCleaning({ rows: start, progress: next }), offerBranches)
+    const done = await cleanWithConfirm(host, picked, t('WorktreeManager.worktrees', { value1: picked.length }), pickedRows.map((row) => row.worktree), (next) => setCleaning({ rows: start, progress: next }), offerBranches)
     setCleaning(null)
     setBusy(false)
     if (!done) return
@@ -227,9 +250,9 @@ export function WorktreeManager() {
   const cleanExternal = async (row: WorktreeRow) => {
     setBusy(true)
     try {
-      const { path, externalId } = row.worktree
+      const { path } = row.worktree
       const caution = t('WorktreeManager.externalCaution', externalPicked([row], Date.now()))
-      const done = await cleanWithConfirm(host, [path], path, undefined, false, caution, externalId)
+      const done = await cleanWithConfirm(host, [path], path, [row.worktree], undefined, false, caution)
       if (done) setFailures(done.failed)
     } finally { setBusy(false) }
   }
@@ -240,6 +263,10 @@ export function WorktreeManager() {
       const result = await whileCleaning(host, () => perform(host, (rpc) => rpc.call('worktrees.cleanTemp', { id: entry.id })))
       if (result?.reason) showError(reasonText(result.reason, result.reason))
     } finally { setBusy(false) }
+  }
+  const forget = async (id: string) => {
+    if (!safe) return
+    await whileCleaning(host, () => perform(host, (rpc) => rpc.call('worktrees.forgetHistory', { id })))
   }
   const discover = async (kind: 'project' | 'scope') => {
     const dir = await pickFolder(host, undefined, kind === 'project' ? t('Storage.project') : t('Storage.scope'))
@@ -257,7 +284,7 @@ export function WorktreeManager() {
           <p className="muted">{tr('WorktreeManager.cleanupDeletesOnlyWorktreeDirectories', { CLEAN_NOTE: CLEAN_NOTE() })}</p>
         </div>
         {freed !== null && <span className="worktrees-freed" role="status"><CheckIcon />{t('WorktreeManager.freed', { size: formatBytes(freed) })}</span>}
-        <button type="button" className="button primary worktrees-clean" data-cleaning={progress ? '' : undefined} disabled={locked || picked.length === 0} onClick={() => void clean()}>
+        <button type="button" className="button primary worktrees-clean" data-cleaning={progress ? '' : undefined} disabled={!safe || locked || picked.length === 0} onClick={() => void clean()}>
           {progress
             ? <><Spinner />{t('WorktreeManager.cleaningProgress', { done: progress.removed.size + progress.failed.size, total: progress.total })}</>
             : tr('WorktreeManager.cleanSelected', { value1: picked.length })}
@@ -271,16 +298,19 @@ export function WorktreeManager() {
       </header>
       <HostAway />
       <div className="worktrees-discovery">
-        <button type="button" className="button" disabled={locked} onClick={() => void scanWorktrees(host, { project: null })}>{t('Storage.refresh')}</button>
-        {supported && canPickFolder() && <>
+        <button type="button" className="button" disabled={locked} onClick={() => void scanWorktrees(host, { project: null, refresh: true })}>{t('Storage.refresh')}</button>
+        {safe && supported && canPickFolder() && <>
           <button type="button" className="button" disabled={locked} onClick={() => void discover('project')}>{t('Storage.project')}</button>
           <button type="button" className="button" disabled={locked} onClick={() => void discover('scope')}>{t('Storage.scope')}</button>
         </>}
         <span role="status">{scanning ? t('Storage.scanning') : stale ? t('Storage.stale') : null}</span>
         {project && <span className="mono">{project}</span>}
-        {truncated && <span>{t('Storage.truncated')}</span>}
+        {!safe && <span>{t('Storage.oldCore')}</span>}
+        {full && <span>{t('Storage.full')}</span>}
+        {truncated && !full && safe && scope && <button type="button" className="button" disabled={locked} onClick={() => void scanWorktrees(host, { scope, resume: true })}>{t('Storage.truncated')}</button>}
+        {next && safe && <button type="button" className="button" disabled={locked} onClick={() => void scanWorktrees(host, { before: next })}>{t('Storage.next')}</button>}
       </div>
-      <TempGroup entries={temps} locked={locked} clean={(entry) => void cleanTemp(entry)} />
+      <TempGroup entries={temps} locked={locked || !safe} forget={(id) => void forget(id)} clean={(entry) => void cleanTemp(entry)} />
       {branchResults && (
         <section className="worktree-group" aria-live="polite" aria-label={t('WorktreeManager.branchResults')}>
           <h3 className="worktree-group-title">{t('WorktreeManager.branchResults')}</h3>

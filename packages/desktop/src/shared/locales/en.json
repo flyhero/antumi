@@ -6714,7 +6714,7 @@
   "Storage": {
     "title": "Worktrees and temporary folders",
     "label": "Agent temporary folder",
-    "description": "Each new agent process gets its own folder. Empty folders are removed on confirmed exit. Existing folders stay where they are.",
+    "description": "Each agent launch gets its own folder. Empty folders are cleaned only when no process can still be using them. Changing the location leaves existing folders in place.",
     "unscanned": "Storage · not scanned",
     "scanning": "Scanning folders…",
     "counting": "Counting…",
@@ -6724,7 +6724,7 @@
     "refresh": "Refresh recent projects",
     "project": "Scan one project…",
     "scope": "Register legacy folders…",
-    "truncated": "Only the first 128 entries were checked. Choose a smaller folder to see more.",
+    "truncated": "Check the next 128 entries",
     "temps": "Temporary folders",
     "legacy": "Manually registered",
     "confirm": "Remove this empty temporary folder?\n{path}",
@@ -6736,7 +6736,12 @@
     "changed": "Missing, linked or replaced · kept",
     "active": "In use",
     "history": "Unknown origin · read only",
-    "unconfirmed": "Exit unconfirmed · kept"
+    "unconfirmed": "Background processes may still be using this folder",
+    "oldCore": "This core cannot clean folders safely. The list is read-only until you update core.",
+    "checking": "Checking folder safety…",
+    "next": "Next page of temporary folders",
+    "forget": "Forget entry (keep files)",
+    "full": "The 512-entry history limit has been reached. Forget entries to continue."
   },
   "WorktreeManager": {
     "cleanable": "Cleanable",
@@ -6785,8 +6790,8 @@
     "freed": "Removed folders measured at {size}",
     "elsewhere": "Other locations",
     "elsewhereNote": "Made by an agent or by you, outside the worktree location, agents’ own folders and temporary folders",
-    "storage": "Your own in the worktree location",
-    "storageNote": "In the worktree location, but not made by Antumi",
+    "storage": "Unverified ownership",
+    "storageNote": "In worktree storage with no verified owner. Confirm each removal separately. Branches are kept.",
     "agentFolder": "Agents’ own folders",
     "agentFolderNote": "Made by an agent for its subtasks",
     "temp": "Temporary folders",
@@ -7738,7 +7743,7 @@
   },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "Clean up unused worktrees automatically",
-    "description": "Worktrees of archived, deleted or merged-and-finished work are cleaned up when due. Kept if there are uncommitted changes, unique commits or your own ignored files; branches stay.",
+    "description": "Only verified idle worktrees are cleaned automatically. Folders with changes, unique commits or ignored files are kept. Branches are kept.",
     "after": "Clean up after",
     "days": "after {each} {each, plural, one {day} other {days}}",
     "all": "All worktrees",

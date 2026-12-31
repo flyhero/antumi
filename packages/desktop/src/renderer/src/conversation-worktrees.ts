@@ -9,29 +9,37 @@ import type { HostKey } from '../../shared/backend-location'
 
 // Whether core cleans an archived conversation's worktree and lays it out again when it is taken out.
 export function archivedWorktreesSupported(host: HostKey | null): boolean {
-  return coreOf(host).getState().rpc?.features.includes('archived-worktrees') ?? false
+  const features = coreOf(host).getState().rpc?.features
+  return !!features?.includes('worktree-safe-clean') && features.includes('archived-worktrees')
 }
+
+export type WorktreeOffer = { path: string; cleanId: string }
 
 // Read from core as it stands: the list kept for the status bar may predate the conversation.
 // Only theirs, as looking at every worktree takes seconds; an older core lists every one anyway.
 // delegates: the members going with them, whose worktrees core lists under the member's id.
-export async function worktreesToOffer(host: HostKey | null, conversationIds: readonly string[], delegates: readonly string[] = []): Promise<string[]> {
+export async function worktreesToOffer(host: HostKey | null, conversationIds: readonly string[], delegates: readonly string[] = []): Promise<WorktreeOffer[]> {
   const { own, delegated } = await worktreesToOfferByOwner(host, conversationIds, delegates)
   return [...own, ...delegated]
 }
 
 // The same, telling theirs from their members': only theirs are laid out again when taken out.
-export async function worktreesToOfferByOwner(host: HostKey | null, conversationIds: readonly string[], delegates: readonly string[] = []): Promise<{ own: string[]; delegated: string[] }> {
+export async function worktreesToOfferByOwner(host: HostKey | null, conversationIds: readonly string[], delegates: readonly string[] = []): Promise<{ own: WorktreeOffer[]; delegated: WorktreeOffer[] }> {
   const rpc = coreOf(host).getState().rpc
   if (!rpc || !archivedWorktreesSupported(host)) return { own: [], delegated: [] }
   const list = await rpc.call('worktrees.list', { conversationIds: [...conversationIds, ...delegates] }).catch(() => null)
   if (!list) return { own: [], delegated: [] }
-  return { own: conversationIds.flatMap((id) => cleanableOnceAway(list, id)), delegated: delegates.flatMap((id) => cleanableOnceAway(list, id, true)) }
+  const offer = (id: string, member = false) => cleanableOnceAway(list, id, member).flatMap((path) => {
+    const cleanId = list.find((row) => row.path === path)?.cleanId
+    return cleanId ? [{ path, cleanId }] : []
+  })
+  return { own: conversationIds.flatMap((id) => offer(id)), delegated: delegates.flatMap((id) => offer(id, true)) }
 }
 
 // Cleans them, saying which stayed and why; true when every one went.
-export async function cleanAway(host: HostKey | null, paths: readonly string[]): Promise<boolean> {
-  const results = await cleanWorktrees(host, paths)
+export async function cleanAway(host: HostKey | null, offers: readonly WorktreeOffer[]): Promise<boolean> {
+  if (!offers.length) return false
+  const results = await cleanWorktrees(host, offers.map((item) => item.path), false, undefined, offers.map((item) => item.cleanId))
   if (!results) return false
   const failed = results.filter((result) => !result.removed)
   if (failed.length > 0) {

@@ -85,7 +85,7 @@ const QUIET_STOP_MS = 2000
 const QUIET_READ = 16_000
 
 // A command Antumi runs for a project rather than for the agent: its own tab title and environment.
-export type RunOptions = { title?: string; env?: Record<string, string>; purpose?: TerminalPurpose }
+export type RunOptions = { agent?: AgentKind; title?: string; env?: Record<string, string>; purpose?: TerminalPurpose }
 
 // Rows live in `terminals`, which TaskStore's migrations create. They outlive a core restart
 // because the daemon keeps the shells running; reconcile drops the ones it no longer has.
@@ -121,9 +121,18 @@ export class TerminalService {
     return this.rows().flatMap(({ exited, ...row }) => row.purpose === QUIET ? [] : [Terminal.parse({ ...row, exited: exited === 1 })])
   }
 
-  // Include quiet commands too, without reading output or closed terminal records.
+  private readonly launching = new Map<symbol, string>()
+
+  private async startingIn<T>(cwd: string, run: () => Promise<T>): Promise<T> {
+    const key = Symbol()
+    this.launching.set(key, cwd)
+    try { return await run() } finally { this.launching.delete(key) }
+  }
+
+  // Include quiet commands and launches not yet written to the terminals table.
   activeFolders(): string[] {
-    return this.db.prepare('SELECT DISTINCT cwd FROM terminals WHERE exited = 0').all().map((row) => String(row.cwd))
+    const running = this.db.prepare('SELECT DISTINCT cwd FROM terminals WHERE exited = 0').all().map((row) => String(row.cwd))
+    return [...new Set([...this.launching.values(), ...running])]
   }
 
   private rows(): Row[] {
@@ -151,6 +160,10 @@ export class TerminalService {
   // In the folder the user is looking at when there is one, else their home. colorPrompt: a shell
   // whose prompt the user never set gets one in colour (ShellPrompt).
   async open(cwd: string | undefined, colorPrompt = false): Promise<Terminal> {
+    return this.startingIn(cwd ?? os.homedir(), () => this.openShell(cwd, colorPrompt))
+  }
+
+  private async openShell(cwd: string | undefined, colorPrompt: boolean): Promise<Terminal> {
     const folder = cwd && path.isAbsolute(cwd) && (await stat(cwd).catch(() => null))?.isDirectory() ? cwd : os.homedir()
     const shell = userShell()
     // Without its files the shell still opens, only with the prompt it came with.
@@ -172,7 +185,7 @@ export class TerminalService {
   async run(conversationId: string, cwd: string, command: string, options: RunOptions = {}): Promise<Terminal> {
     const pending = this.spawning.get(conversationId) ?? new Set<Promise<Terminal>>()
     this.spawning.set(conversationId, pending)
-    const spawning = this.spawnCommand(conversationId, cwd, command, options)
+    const spawning = this.startingIn(cwd, () => this.spawnCommand(conversationId, cwd, command, options))
     pending.add(spawning)
     try {
       return await spawning
@@ -191,7 +204,11 @@ export class TerminalService {
     const shell = commandShell(command)
     // Owned by the conversation rather than the tab: a server it starts outlives a closed tab.
     const env = { ...terminalEnv(), ...options.env, ...ownedBy({ kind: 'conversation', id: conversationId }) }
-    const { sessionId } = await this.daemon.request('spawn', { command: shell.command, args: shell.args, cwd, env, cols: 120, rows: 32 })
+    const tempSource = options.purpose === 'setup' || options.purpose === 'check' ? options.purpose : undefined
+    const { sessionId } = await this.daemon.request('spawn', {
+      command: shell.command, args: shell.args, cwd, env, cols: 120, rows: 32,
+      ...(options.agent ? { agent: options.agent } : {}), ...(tempSource ? { tempSource } : {})
+    })
     const title = options.title ?? (command.length > 60 ? `${command.slice(0, 59)}…` : command)
     const purpose = options.purpose ?? null
     const terminal = { id: randomUUID(), sessionId, cwd, title, createdAt: this.now(), conversationId, command, purpose }
@@ -222,9 +239,13 @@ export class TerminalService {
   // (spawnCommand), but over pipes: it is given nothing to read, and no tab shows it. Resolves once it
   // ended, or was stopped with all it started for running over its time or by the signal; an exit code
   // of null where the daemon lost it. Rejects where it could not be started.
-  async runQuietly(cwd: string, command: string, { timeoutMs, tail = DEFAULT_TAIL, signal }: { timeoutMs: number; tail?: number; signal?: AbortSignal }): Promise<QuietRun> {
+  runQuietly(cwd: string, command: string, options: { timeoutMs: number; tail?: number; signal?: AbortSignal }): Promise<QuietRun> {
+    return this.startingIn(cwd, () => this.runPrecheck(cwd, command, options))
+  }
+
+  private async runPrecheck(cwd: string, command: string, { timeoutMs, tail = DEFAULT_TAIL, signal }: { timeoutMs: number; tail?: number; signal?: AbortSignal }): Promise<QuietRun> {
     const id = randomUUID()
-    const { sessionId } = await this.daemon.request('spawnPipe', { ...commandShell(command), cwd, env: { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id }) } })
+    const { sessionId } = await this.daemon.request('spawnPipe', { ...commandShell(command), tempSource: 'precheck', cwd, env: { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id }) } })
     this.quiet.add(sessionId)
     let timedOut = false
     let stopping: ReturnType<typeof setTimeout> | undefined
@@ -290,7 +311,8 @@ export class TerminalService {
 
   // An agent's CLI signing in to an account: its own argv, no shell, pointed at the account's folder.
   signIn(argv: AccountAuthCommand, env: Record<string, string>, title: string, agent?: AgentKind, cwd?: string, unsetEnv?: readonly string[]): Promise<Terminal> {
-    return this.runFinite({ command: argv.command, args: [...argv.args] }, title, [argv.command, ...argv.args].join(' '), env, agent, cwd, unsetEnv, argv.io)
+    return this.startingIn(cwd ?? os.homedir(), () =>
+      this.runFinite({ command: argv.command, args: [...argv.args] }, title, [argv.command, ...argv.args].join(' '), env, agent, cwd, unsetEnv, argv.io))
   }
 
   async upgradeCli(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }): Promise<Terminal> {

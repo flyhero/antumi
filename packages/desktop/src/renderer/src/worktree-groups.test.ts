@@ -104,4 +104,16 @@ describe('worktree groups', () => {
     const [outer] = worktreeRows([worktree('outer', { nested: 2 })], {})
     expect(outer && worktreeState(outer)).toEqual({ text: '里面还有 2 个 worktree', warn: true })
   })
+
+  it('uses remote Windows path rules for duplicate sources, nested drive paths and UNC shares', () => {
+    const items = worktreeRows([
+      worktree('a', { path: 'D:\\Root\\', size: 40 }),
+      worktree('b', { path: 'd:/ROOT\\a', size: 20, counting: true }),
+      worktree('c', { path: '\\\\server\\Share\\Folder', size: 60 }),
+      worktree('d', { path: '//SERVER/share/folder\\x', size: 30, inUse: true })
+    ], {})
+    const temp: AgentTemp = { path: 'd:/root', id: 'a', agent: null, owner: null, sessionId: null, createdAt: 0, endedAt: null, blocker: 'history', size: 40 }
+    expect(worktreeSummary(items, [temp])).toEqual({ count: 4, bytes: 100, counting: true, cleanable: 1 })
+    expect(pickedAtFirst(items[1]!)).toBe(false)
+  })
 })

@@ -107,11 +107,12 @@ export async function projectGroupPaths(directories: Iterable<string>): Promise<
   return groups
 }
 
-export async function removeGitWorktree(checkout: string): Promise<void> {
+export async function removeGitWorktree(checkout: string, verify: () => Promise<void>): Promise<void> {
   const output = await git(checkout, ['rev-parse', '--git-common-dir'])
   const common = path.resolve(checkout, output.replace(/\r?\n$/, ''))
   // Git cannot remove its own working directory on Windows. The shared Git directory is outside
   // any linked worktree and still knows it; do not override Git's checks with --force.
+  await verify()
   await execFileAsync('git', ['-C', common, '--git-dir=.', 'worktree', 'remove', path.resolve(checkout)])
 }
 

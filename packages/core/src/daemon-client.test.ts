@@ -41,7 +41,7 @@ describe('daemon method discovery', () => {
           // As a daemon from before TRAE: its agent enum lacks it, and zod says so at the field.
           const params = z.object({ agent: z.enum(['claude', 'codex']).optional(), cwd: z.string() }).safeParse(request.params)
           if (!params.success) reply({ error: params.error.message })
-          else if (params.data.cwd === 'refuse') reply({ error: 'refused' })
+          else if (params.data.cwd === 'refuse') reply({ error: managed ? 'daemon-retiring' : 'refused' })
           else reply({ result: { sessionId: 'pipe-1' } })
         } else {
           reply({ error: 'unknown-method' })
@@ -59,7 +59,7 @@ describe('daemon method discovery', () => {
     })
     const db = path.join(root, 'test.db')
     if (managed) new TaskStore(db).close()
-    const temps = managed ? new AgentTemps(db, new WorktreeRoots(path.join(realpathSync(root), 'temp')), () => {}) : undefined
+    const temps = managed ? new AgentTemps(db, new WorktreeRoots(path.join(realpathSync(root), 'temp')), () => {}, undefined, async () => null) : undefined
     if (temps) close.push(async () => temps.close())
     const client = new DaemonClient(socketPath, temps)
     close.push(async () => client.stop())
@@ -86,6 +86,19 @@ describe('daemon method discovery', () => {
     expect(first?.tempId).not.toBe(legacy?.tempId)
     await expect.poll(async () => (await temps?.list())?.entries.length).toBe(2)
     expect(existsSync(refused!.env.TEMP!)).toBe(false)
+  })
+
+  it('isolates project commands carrying a core-owned purpose without changing a user launch', async () => {
+    const { client, requests, temps } = await connect(true, true)
+    const launch = { command: 'stub', args: [], cwd: 'test', env: { TMP: 'old' } }
+    await client.request('spawnPipe', { ...launch, tempSource: 'check' })
+    await client.request('spawnPipeClean', launch)
+    const [check, plain] = requests.map((request) => daemonSchemas.spawnPipe.params.parse(DaemonRequest.parse(request).params))
+    expect(check?.tempId).toBeDefined()
+    expect(check?.env.TMP).not.toBe('old')
+    expect(plain?.tempId).toBeUndefined()
+    expect(plain?.env.TMP).toBe('old')
+    expect((await temps?.list())?.entries[0]?.agent).toBe('check')
   })
 
   it('recognizes an implemented method without a feature flag, without starting a process', async () => {

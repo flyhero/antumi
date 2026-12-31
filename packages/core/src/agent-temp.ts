@@ -1,36 +1,75 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, opendir, rmdir } from 'node:fs/promises'
+import type { Dir } from 'node:fs'
+import { lstat, mkdir, opendir, readFile, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { AgentTemp, PROCESS_OWNER_ENV, type WorktreeCleanResult } from '@antumi/protocol'
 import { withoutEnv, type SessionInfo } from '@antumi/protocol/node'
 import { directoryIdentity } from './directory-identity'
+import { execFileAsync } from './hidden-exec'
+import { realOrPlanned, within } from './delegation-scope'
 import { Rejection } from './rejection'
 import type { WorktreeRoots } from './worktree-roots'
 
-const Stored = AgentTemp.omit({ blocker: true, size: true, counting: true }).extend({ root: z.string(), identity: z.string() })
+const Stored = AgentTemp.omit({ blocker: true, size: true, counting: true }).extend({ root: z.string(), identity: z.string(), idle: z.number(), boot: z.string().nullable() })
 type Stored = z.infer<typeof Stored>
 const VARIABLES = ['TEMP', 'TMP', 'TMPDIR']
 const HISTORY_LIMIT = 128
+const MAX_HISTORY = 512
+
+// A change of kernel boot session rules out even a detached grandchild. Neither
+// a daemon restart nor the passage of time proves that. No probe at startup.
+async function bootSession(): Promise<string | null> {
+  if (process.platform === 'win32') {
+    if (!process.env.SystemRoot || !path.isAbsolute(process.env.SystemRoot)) return null
+    const exe = path.join(process.env.SystemRoot, 'System32', 'wevtutil.exe')
+    const { stdout } = await execFileAsync(exe, ['qe', 'System', '/q:*[System[Provider[@Name="Microsoft-Windows-Kernel-General"] and EventID=12]]', '/c:1', '/rd:true', '/f:xml'], { timeout: 3000 })
+    const started = stdout.match(/<Data Name=['"]StartTime['"]>([^<]+)<\/Data>/)?.[1]
+    return started && Number.isFinite(Date.parse(started)) ? 'windows/' + started : null
+  }
+  const value = process.platform === 'linux' ? await readFile('/proc/sys/kernel/random/boot_id', 'utf8')
+    : process.platform === 'darwin' ? (await execFileAsync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'])).stdout : ''
+  return z.string().uuid().safeParse(value.trim()).success ? process.platform + '/' + value.trim() : null
+}
+
+export type TempPage = { entries: AgentTemp[]; truncated: boolean; next?: number; full?: boolean }
 
 export class AgentTemps {
   private readonly db: DatabaseSync
   private readonly live = new Set<string>()
   private readonly removing = new Set<string>()
   private readonly starting = new Set<string>()
-  private readonly earlyExits = new Set<string>()
+  private readonly earlyExits = new Map<string, boolean>()
+  private boot?: Promise<string | null>
+  private cursor?: { root: string; identity: string; dir: Dir }
+  private discovering = false
 
   constructor(
     file: string,
     readonly roots: WorktreeRoots,
     private readonly changed: () => void,
-    private readonly inUse: (dir: string) => boolean = () => false
+    private readonly active: () => readonly string[] = () => [],
+    private readonly readBoot: () => Promise<string | null> = bootSession
   ) {
     this.db = new DatabaseSync(file)
   }
 
-  close(): void { this.db.close() }
+  close(): void {
+    void this.cursor?.dir.close().catch(() => {})
+    this.db.close()
+  }
+
+  private currentBoot(): Promise<string | null> {
+    return this.boot ??= this.readBoot().catch(() => null)
+  }
+
+  private async activeDirs(): Promise<string[]> {
+    const folders = this.active()
+    const result = new Set(folders)
+    for (const dir of folders) result.add(await realOrPlanned(dir).catch(() => dir))
+    return [...result]
+  }
 
   async prepare(agent: string, env: Record<string, string>, unsetEnv: string[] = []) {
     const root = this.roots.current()
@@ -44,13 +83,19 @@ export class AgentTemps {
         if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw new Rejection('temp-root-unavailable', root)
       }
     }
+    const boot = await this.currentBoot()
     const parent = await directoryIdentity(root)
     if (!parent || path.dirname(root) === root) throw new Rejection('temp-root-unavailable', root)
     await mkdir(dir, { mode: 0o700 })
     const identity = await directoryIdentity(dir)
     if (!identity?.startsWith(parent + '/')) throw new Rejection('temp-root-unavailable', root)
-    this.db.prepare('INSERT INTO agent_temp (id,path,root,identity,agent,owner,createdAt) VALUES (?,?,?,?,?,?,?)')
-      .run(id, dir, root, identity, agent, env[PROCESS_OWNER_ENV] ?? null, Date.now())
+    try {
+      this.db.prepare('INSERT INTO agent_temp (id,path,root,identity,agent,owner,createdAt,boot) VALUES (?,?,?,?,?,?,?,?)')
+        .run(id, dir, root, identity, agent, env[PROCESS_OWNER_ENV] ?? null, Date.now(), boot)
+    } catch (error) {
+      if (await directoryIdentity(dir) === identity) await rmdir(dir).catch(() => {})
+      throw error
+    }
     this.starting.add(id)
     this.changed()
     return {
@@ -66,7 +111,8 @@ export class AgentTemps {
     if (sessionId) {
       this.db.prepare('UPDATE agent_temp SET sessionId=? WHERE id=? AND endedAt IS NULL').run(sessionId, id)
       this.live.add(sessionId)
-      if (this.earlyExits.delete(sessionId)) this.exit(sessionId)
+      const idle = this.earlyExits.get(sessionId)
+      if (this.earlyExits.delete(sessionId)) this.exit(sessionId, idle)
     } else if (refused) {
       this.finish(id)
     }
@@ -76,30 +122,37 @@ export class AgentTemps {
   disconnected(): void { this.live.clear() }
 
   reconcile(sessions: readonly SessionInfo[]): void {
-    for (const { sessionId, tempId, exited } of sessions) {
+    for (const { sessionId, tempId, exited, tempIdle } of sessions) {
       if (tempId) this.db.prepare('UPDATE agent_temp SET sessionId=? WHERE id=? AND sessionId IS NULL AND endedAt IS NULL AND agent IS NOT NULL').run(sessionId, tempId)
-      if (exited) this.exit(sessionId)
+      if (exited) this.exit(sessionId, tempIdle)
       else this.live.add(sessionId)
     }
   }
 
-  exit(sessionId: string): void {
+  exit(sessionId: string, idle = false): void {
     this.live.delete(sessionId)
-    const row = this.db.prepare('SELECT id FROM agent_temp WHERE sessionId=? AND endedAt IS NULL').get(sessionId)
-    if (row) this.finish(String(row.id))
-    else if (this.starting.size) this.earlyExits.add(sessionId)
+    const row = this.db.prepare('SELECT id FROM agent_temp WHERE sessionId=? AND idle=0').get(sessionId)
+    if (row && idle) this.finish(String(row.id))
+    else if (row) {
+      this.db.prepare('UPDATE agent_temp SET endedAt=COALESCE(endedAt,?) WHERE id=?').run(Date.now(), String(row.id))
+      this.changed()
+    } else if (this.starting.size) this.earlyExits.set(sessionId, idle)
   }
 
   private finish(id: string): void {
-    this.db.prepare('UPDATE agent_temp SET endedAt=? WHERE id=?').run(Date.now(), id)
+    this.db.prepare('UPDATE agent_temp SET endedAt=?,idle=1 WHERE id=?').run(Date.now(), id)
     void this.clean(id).catch((error) => console.error('[antumi-core] temp cleanup', error))
   }
 
-  private async blocker(row: Stored): Promise<AgentTemp['blocker']> {
+  private async blocker(row: Stored, active: readonly string[]): Promise<AgentTemp['blocker']> {
     if (path.dirname(row.path) !== row.root || await directoryIdentity(row.path) !== row.identity) return 'changed'
     if (!row.agent) return 'history'
-    if (this.starting.has(row.id) || (row.sessionId && this.live.has(row.sessionId)) || this.inUse(row.path)) return 'active'
-    if (row.endedAt === null) return 'unconfirmed'
+    if (this.starting.has(row.id) || (row.sessionId && this.live.has(row.sessionId)) || active.some((dir) => within(row.path, dir))) return 'active'
+    if (row.idle !== 1 && row.idle !== 2) {
+      const current = row.boot && await this.currentBoot()
+      if (!current || current === row.boot || current.split('/')[0] !== row.boot?.split('/')[0]) return 'unconfirmed'
+      if (current.startsWith('windows/') && Date.parse(current.slice(8)) <= row.createdAt) return 'unconfirmed'
+    }
     if (row.path !== path.join(row.root, row.id) || !z.string().uuid().safeParse(row.id).success) return 'changed'
     try {
       const dir = await opendir(row.path)
@@ -116,13 +169,17 @@ export class AgentTemps {
     const kept = (why: string) => ({ path: row.path, removed: false, reason: 'temp-' + why })
     this.removing.add(id)
     try {
-      const blocker = await this.blocker(row)
+      if (await this.alreadyRemoved(row)) return this.forgetRemoved(row)
+      const blocker = await this.blocker(row, await this.activeDirs())
       if (blocker) return kept(blocker)
+      const active = await this.activeDirs()
       if (await directoryIdentity(row.path) !== row.identity) return kept('changed')
-      if ((row.sessionId && this.live.has(row.sessionId)) || this.inUse(row.path)) return kept('active')
+      if ((row.sessionId && this.live.has(row.sessionId)) || active.some((dir) => within(row.path, dir)) ||
+          this.active().some((dir) => !active.includes(dir))) return kept('active')
+      // Persist intent before rmdir. A failed DELETE can then be retried after restart.
+      this.db.prepare('UPDATE agent_temp SET idle=2 WHERE id=?').run(id)
       await rmdir(row.path)
-      this.db.prepare('DELETE FROM agent_temp WHERE id=?').run(id)
-      return { path: row.path, removed: true, reason: null }
+      return this.forgetRemoved(row)
     } catch {
       return kept('unavailable')
     } finally {
@@ -131,29 +188,69 @@ export class AgentTemps {
     }
   }
 
-  // User-selected, immediate children only. No name or marker grants ownership.
-  private async discover(root: string): Promise<boolean> {
-    if (path.dirname(root) === root || !await directoryIdentity(root)) throw new Rejection('temp-root-unavailable', root)
-    let visited = 0
-    const insert = this.db.prepare('INSERT OR IGNORE INTO agent_temp (id,path,root,identity,createdAt) VALUES (?,?,?,?,?)')
-    for await (const entry of await opendir(root)) {
-      if (++visited > HISTORY_LIMIT) return true
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
-      const dir = path.join(root, entry.name)
-      const identity = await directoryIdentity(dir)
-      if (identity) insert.run(randomUUID(), dir, root, identity, Date.now())
-    }
-    return false
+  private async alreadyRemoved(row: Stored): Promise<boolean> {
+    return row.idle === 2 && !!row.agent && path.join(row.root, row.id) === row.path &&
+      await directoryIdentity(row.root) === row.identity.slice(0, row.identity.lastIndexOf('/')) &&
+      await lstat(row.path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')
   }
 
-  async list(scope?: string): Promise<{ entries: AgentTemp[]; truncated: boolean }> {
-    const truncated = scope ? await this.discover(scope) : false
+  private forgetRemoved(row: Stored): WorktreeCleanResult {
+    this.db.prepare('DELETE FROM agent_temp WHERE id=? AND idle=2').run(row.id)
+    return { path: row.path, removed: true, reason: null }
+  }
+
+  forgetHistory(id: string): boolean {
+    const removed = this.db.prepare('DELETE FROM agent_temp WHERE id=? AND agent IS NULL').run(id).changes !== 0
+    if (removed) this.changed()
+    return removed
+  }
+
+  // Keep one bounded cursor so continuation never has to walk the previous pages.
+  private async discover(root: string, resume: boolean): Promise<{ truncated: boolean; full?: boolean }> {
+    const identity = await directoryIdentity(root)
+    if (path.dirname(root) === root || !identity) throw new Rejection('temp-root-unavailable', root)
+    if (this.discovering) throw new Rejection('temp-unavailable')
+    this.discovering = true
+    try {
+      if (!resume || this.cursor?.root !== root || this.cursor.identity !== identity) {
+        await this.cursor?.dir.close().catch(() => {})
+        this.cursor = { root, identity, dir: await opendir(root) }
+      }
+      let remaining = MAX_HISTORY - Number(this.db.prepare('SELECT count(*) AS n FROM agent_temp WHERE agent IS NULL').get()?.n)
+      const insert = this.db.prepare('INSERT OR IGNORE INTO agent_temp (id,path,root,identity,createdAt) VALUES (?,?,?,?,?)')
+      for (let i = 0; i < HISTORY_LIMIT; i++) {
+        if (remaining <= 0) return { truncated: true, full: true }
+        const entry = await this.cursor.dir.read()
+        if (!entry) {
+          await this.cursor.dir.close()
+          this.cursor = undefined
+          return { truncated: false }
+        }
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+        const dir = path.join(root, entry.name)
+        const child = await directoryIdentity(dir)
+        if (child?.startsWith(identity + '/')) remaining -= Number(insert.run(randomUUID(), dir, root, child, Date.now()).changes)
+      }
+      return { truncated: true }
+    } finally {
+      this.discovering = false
+    }
+  }
+
+  async list(scope?: string, resume = false, before = Number.MAX_SAFE_INTEGER): Promise<TempPage> {
+    const page = scope ? await this.discover(scope, resume) : { truncated: false }
     const entries: AgentTemp[] = []
-    for (const data of this.db.prepare('SELECT * FROM agent_temp ORDER BY createdAt DESC').all()) {
+    const active = await this.activeDirs()
+    const rows = this.db.prepare('SELECT rowid AS position,* FROM agent_temp WHERE rowid<? ORDER BY rowid DESC LIMIT ?').all(before, HISTORY_LIMIT + 1)
+    for (const data of rows.slice(0, HISTORY_LIMIT)) {
       const row = Stored.parse(data)
-      const blocker = await this.blocker(row)
+      if (await this.alreadyRemoved(row)) {
+        try { this.forgetRemoved(row); continue } catch { /* Retry next time. */ }
+      }
+      const blocker = await this.blocker(row, active)
       entries.push(AgentTemp.parse({ ...row, blocker, size: blocker === null ? 0 : null }))
     }
-    return { entries, truncated }
+    const next = rows.length > HISTORY_LIMIT ? Number(rows[HISTORY_LIMIT - 1]?.position) : undefined
+    return { entries, ...page, next }
   }
 }

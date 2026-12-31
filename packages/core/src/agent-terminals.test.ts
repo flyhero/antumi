@@ -9,7 +9,8 @@ function setup(agent: AgentKind, answer: () => Promise<ChatDecision>, waitMs = 5
   const started: string[] = []
   const terminals = new AgentTerminals(
     () => ({ agent, cwd: '/project' }),
-    async (_id, cwd, command): Promise<Terminal> => {
+    async (_id, cwd, command, source): Promise<Terminal> => {
+      expect(source).toBe(agent)
       started.push(`${cwd} ${command}`)
       return { id: '00000000-0000-4000-8000-000000000001', sessionId: 's', cwd, title: command, createdAt: 0 }
     },

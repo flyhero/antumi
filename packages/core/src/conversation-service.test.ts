@@ -5008,7 +5008,7 @@ describe('ConversationService', () => {
       const missed = await handshake('pipe-2', 'session/resume', false)
       const next = await handshake('pipe-3', 'session/resume')
       expect(missed).not.toBe(next)
-      expect(wait).toHaveBeenCalledWith(missed, 5000, expect.any(AbortSignal))
+      expect(wait).toHaveBeenCalledWith(missed, 20_000, expect.any(AbortSignal))
       expect(await opening).toMatchObject({ id, sessionId: 'pipe-3', starting: false })
       expect(daemon.spawns).toHaveLength(3)
       expect(daemon.killed.map((entry) => entry.sessionId)).toContain('pipe-2')

@@ -19,7 +19,8 @@ import { antigravitySessionFolder, antigravityProviderCommand, prepareAntigravit
 import { readAntigravityTurnRequests } from './antigravity-turn-metrics'
 
 const CATALOG_TIMEOUT_MS = 60_000
-const MCP_WAIT_MS = 5_000
+// As long as OpenCode and Pi get: on a slow machine a late server is not a missing one.
+const MCP_WAIT_MS = 20_000
 const readyFile = (stage: AgentStage) => mcpReadyFile(stage, 'antigravity')
 const AGY_COLD_START_RETRY_DELAYS_MS = [500, 1000, 2000] as const
 

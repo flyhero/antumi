@@ -1921,6 +1921,12 @@ button.task-tag:hover {
   flex-shrink: 0;
 }
 
+/* A connector's own icon is an image, sized like the drawn marks. */
+img.agent-mark {
+  display: block;
+  object-fit: contain;
+}
+
 /* Claude's brand orange, the same in both themes. */
 .agent-mark-claude {
   color: #d97757;
@@ -5169,6 +5175,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
   gap: 12px;
   margin-top: 4px;
 }
+.modal-footer-spacer { margin-left: auto; }
+.connector-icon-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.connector-icon-preview { width: 20px; height: 20px; }
+.connector-icon-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
 
 .modal-created {
   min-width: 0;
@@ -10770,7 +10780,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   height: 2em;
   border-radius: var(--radius-sm);
 }
-.chat-turn-head-icon svg, .chat-turn-head-icon .agent-avatar { width: 1.4em; height: 1.4em; }
+.chat-turn-head-icon svg, .chat-turn-head-icon img.agent-mark, .chat-turn-head-icon .agent-avatar { width: 1.4em; height: 1.4em; }
 /* While its turn runs, a ring of light turns around the agent's icon; waiting on the user, it
    holds still in the request's colour. */
 @property --chat-halo { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
@@ -11454,7 +11464,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 12px;
   line-height: 18px;
 }
-.agent-list-refresh { margin-left: auto; }
+.agent-list-refresh, .agent-list-add { margin-left: auto; }
+.agent-list-add + .agent-list-refresh { margin-left: 0; }
 .agent-list-refresh svg { width: 14px; height: 14px; }
 .agent-group { margin-top: 12px; }
 .agent-group-head { display: flex; align-items: center; gap: 8px; padding-bottom: 2px; }
@@ -11499,6 +11510,9 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
   height: 32px;
 }
 .agent-row-icon > :is(svg, img) { width: 20px; height: 20px; }
+/* The agents the user connected, each with its own icon. */
+.agent-connector-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.agent-connector-row + .agent-connector-row { border-top: 1px solid var(--border); }
 .agent-row-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-row-pill {
   padding: 0 6px;

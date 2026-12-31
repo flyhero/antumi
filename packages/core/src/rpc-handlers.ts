@@ -11,11 +11,13 @@ import { agentWork } from './agent-work'
 import type { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryReviews } from './agent-memory-review'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
+import { createConnector, installConnectorFolder, removeConnector } from './agents/connector/connector-install'
 import { suggestForProject } from './project-config-suggest'
 import { hostName } from './host-identity'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
+import type { ConnectorInfo, Environment } from '@antumi/protocol'
 import { holdsPullRequests, browserHostOf, codexSpritesheetFile, mobileAccounts, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
@@ -31,6 +33,7 @@ import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
 import { MobilePreviews } from './mobile-previews'
+import { mobileReplyImage } from './mobile-reply-image'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { readNativeCheckinStatus } from './native-checkin'
@@ -801,6 +804,17 @@ export function createRpcHandlers(
   }
   sources.automatic?.setRepairStarter(startRepair)
 
+  // Added or removed, the machine is looked at again and what was read of the old ones let go.
+  const connectorsChanged = (): Promise<Environment> => {
+    conversations.invalidateCli('connector')
+    return environment.check(true)
+  }
+  const connectorAdded = async (id: string): Promise<ConnectorInfo> => {
+    const added = (await connectorsChanged()).connectors?.find((each) => each.id === id)
+    if (!added) throw new Rejection('connector-invalid', id)
+    return added
+  }
+
   return {
     'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
     'support.star': ({ identity }) => projectStar?.star(identity) ?? { ok: false, problem: 'unavailable' },
@@ -1139,6 +1153,14 @@ export function createRpcHandlers(
       const bytes = await previews.read(conversationId, path, resource)
       return bytes ? { data: bytes.toString('base64') } : null
     },
+    'mobile.replyImage': (ref) => {
+      const item = conversations.chatItem(ref.conversationId, ref.stageId, ref.itemId)
+      const extra = conversations.replyImageRoot(ref.conversationId, ref.stageId)
+      return mobileReplyImage(ref.path, item, [
+        ...previewProjects(ref.conversationId).map((path) => ({ path })),
+        conversations.previewRoot(ref.conversationId), ...(extra ? [extra] : [])
+      ], attachments.store)
+    },
     'mobile.openPreview': (ref, connection) => mobilePreviews.open(connection, ref),
     'mobile.readPreview': ({ id, offset, length }, connection) => ({ data: mobilePreviews.read(connection, id, offset, length).toString('base64') }),
     'files.readBytes': ({ conversationId, roots, path, offset, length, download }, connection) =>
@@ -1297,6 +1319,13 @@ export function createRpcHandlers(
     'system.upgradeAgentCli': ({ agent }) => maintenance().upgrade(agent),
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
     'system.environment': ({ refresh }) => refresh ? environment.recheck() : environment.check(),
+    'connectors.install': async ({ path }) => connectorAdded((await installConnectorFolder(path)).manifest.id),
+    'connectors.create': async (params) => connectorAdded((await createConnector(params)).manifest.id),
+    'connectors.remove': async ({ id }) => {
+      await removeConnector(id)
+      await connectorsChanged()
+      return { ok: true }
+    },
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
     'tasks.list': ({ status }, connection) => service.list(status).filter((task) => readsTask(connection, task)),
     'tasks.get': ({ id }, connection) => {

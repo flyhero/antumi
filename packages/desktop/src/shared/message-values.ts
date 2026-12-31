@@ -500,6 +500,9 @@ export interface MessageValues {
   "labels.channelWecomDuplicate": NoValues
   "labels.channelManaged": NoValues
   "labels.profileHasChannels": NoValues
+  "labels.connectorNotInstalled": NoValues
+  "labels.connectorExists": NoValues
+  "labels.connectorInvalid": NoValues
   "labels.agentReadOnlyUnsupported": NoValues
   "labels.agentNoLockdown": NoValues
   "labels.channelsUnavailable": NoValues
@@ -3225,6 +3228,28 @@ export interface MessageValues {
   "InstalledAgentsSettings.backendHint": NoValues
   "InstalledAgentsSettings.backendUpgradeHint": { preferred: unknown; place: string; host: unknown }
   "InstalledAgentsSettings.backendUpgradeHintRow": { preferred: unknown; place: string; host: unknown }
+  "InstalledAgentsSettings.connectedByYou": NoValues
+  "InstalledAgentsSettings.connectorProblem": NoValues
+  "InstalledAgentsSettings.connectorCommandMissing": { install: unknown }
+  "InstalledAgentsSettings.removeConnector": NoValues
+  "InstalledAgentsSettings.removeConnectorNamed": { label: unknown }
+  "InstalledAgentsSettings.removeConnectorConfirm": { label: unknown; folder: unknown }
+  "InstalledAgentsSettings.addConnector": NoValues
+  "InstalledAgentsSettings.addConnectorHint": NoValues
+  "InstalledAgentsSettings.addConnectorLabel": NoValues
+  "InstalledAgentsSettings.addConnectorLabelPlaceholder": NoValues
+  "InstalledAgentsSettings.addConnectorId": NoValues
+  "InstalledAgentsSettings.addConnectorIdInvalid": NoValues
+  "InstalledAgentsSettings.addConnectorCommand": NoValues
+  "InstalledAgentsSettings.addConnectorIcon": NoValues
+  "InstalledAgentsSettings.addConnectorIconPick": NoValues
+  "InstalledAgentsSettings.addConnectorIconChange": NoValues
+  "InstalledAgentsSettings.addConnectorIconClear": NoValues
+  "InstalledAgentsSettings.addConnectorIconHint": NoValues
+  "InstalledAgentsSettings.addConnectorIconInvalid": NoValues
+  "InstalledAgentsSettings.addConnectorAction": NoValues
+  "InstalledAgentsSettings.addConnectorFromFolder": NoValues
+  "InstalledAgentsSettings.addConnectorFolderTitle": NoValues
   "InstalledAgentsSettings.defaultModel": NoValues
   "InstalledAgentsSettings.defaultModelFollow": NoValues
   "InstalledAgentsSettings.defaultModelFollowHint": NoValues

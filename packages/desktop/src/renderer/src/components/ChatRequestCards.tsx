@@ -358,6 +358,8 @@ export function ChatQuestionCard({ conversationId, item, resultHeld, escapeToSki
   useEffect(() => {
     if (!autoFocus) return
     const active = document.activeElement
+    // An answer being typed takes them itself, as when the card opens again.
+    if (active instanceof HTMLInputElement && card.current?.contains(active)) return
     const editor = active instanceof HTMLElement && active.isContentEditable
     const writing = active instanceof HTMLTextAreaElement ? active.value !== '' : editor && !active.querySelector('.cm-placeholder') && active.textContent !== ''
     const within = active === document.body || (active !== null && card.current?.contains(active))

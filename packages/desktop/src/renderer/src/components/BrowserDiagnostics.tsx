@@ -2,7 +2,7 @@ import { SupportActions } from './ContactAuthor'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { BrowserConsole, BrowserNetworkDetail, BrowserTab } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { sendBrowserContextToComposer } from '../browser-context'
+import { fencedPageText, sendBrowserContextToComposer } from '../browser-context'
 import { useHostKey } from '../core-store'
 import { t } from '../i18n'
 import { CloseIcon, RefreshIcon } from './icons'
@@ -60,7 +60,7 @@ export function BrowserDiagnostics({ tab, onClose }: { tab: BrowserTab; onClose(
   const send = async () => {
     const text = view === 'console' ? consoleText.slice(-16000) : request && detail ? `${request.method} ${request.url}\nHTTP ${request.status ?? '—'} ${request.statusText}\n\n${JSON.stringify(detail, null, 2).slice(0, 24000)}` : ''
     if (!text) return
-    if (await sendBrowserContextToComposer(host, tab, `${t(view === 'console' ? 'BrowserActions.console' : 'BrowserActions.network')} · ${tab.title}\n${tab.url}\n\n${text}`)) {
+    if (await sendBrowserContextToComposer(host, tab, `${t(view === 'console' ? 'BrowserActions.console' : 'BrowserActions.network')}\n${fencedPageText(`${tab.title}\n${tab.url}\n\n${text}`)}`)) {
       dialog.current?.close()
       onClose()
     }

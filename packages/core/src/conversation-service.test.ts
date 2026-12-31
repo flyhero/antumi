@@ -12,7 +12,7 @@ import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
 import { z } from 'zod'
-import { AgentCall, BACKGROUND_ASSISTANT_PREFIX, providerEndpoint } from '@antumi/protocol'
+import { AgentCall, BACKGROUND_ASSISTANT_PREFIX, BROWSER_QUOTE, composeMessage, fencedPage, providerEndpoint } from '@antumi/protocol'
 import { ChatSettingsStore } from './chat-settings'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -3528,6 +3528,17 @@ describe('ConversationService', () => {
     expect(events.map((event) => event.type)).toEqual(['changed', 'changed', 'changed'])
     await service.backfillProjectGroups()
     expect(events).toHaveLength(3)
+  })
+
+  it('says when a message brings something of a page the user had open, and not of one that brings none', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
+    const { id } = await service.create('claude', [])
+    const told = () => events.filter((event) => event.type === 'pageTold')
+    await service.send(id, composeMessage([{ source: 'item:1', text: 'a reply', note: '' }], 'go on'))
+    expect(told()).toEqual([])
+    await service.send(id, composeMessage([{ source: BROWSER_QUOTE, text: fencedPage('From a page:', 'button'), note: 'Make it blue' }], ''))
+    expect(told()).toEqual([{ type: 'pageTold', conversationId: id }])
   })
 
   it('reads the cleaned worktrees of archived conversations only', async () => {

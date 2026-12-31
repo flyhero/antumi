@@ -3787,6 +3787,7 @@ export interface MessageValues {
   "BrowserActions.captureRegion": NoValues
   "BrowserActions.captureSelection": NoValues
   "BrowserActions.captureElement": NoValues
+  "BrowserActions.fromPage": NoValues
   "BrowserActions.includeStyles": NoValues
   "BrowserActions.pickElementHint": NoValues
   "BrowserActions.pickedElements": { count: number }

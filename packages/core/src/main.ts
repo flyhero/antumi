@@ -410,6 +410,8 @@ const conversations = new ConversationService(
       service.recordPlan(event.taskId, event.plan)
     } else if (event.type === 'usage') {
       usage.report(event.agent, event.account, event.report)
+    } else if (event.type === 'pageTold') {
+      memories.readOutside(event.conversationId)
     } else if (event.type === 'forked') {
       // Outside content that reached the source is in the chat the fork goes on from.
       memories.forked(event.sourceId, event.id)

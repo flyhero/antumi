@@ -1,14 +1,18 @@
+import { PAGE_FENCE } from './untrusted-source'
+
 // A passage of an agent's reply quoted in the user's next message, with what they say about it.
 // source is the entry it came from, to find it again; null when it is not known.
 export type QuotedPassage = { source: string | null; text: string; note: string }
 
-// The source of what was picked on a page in the built-in browser. Its first line names it; the rest
-// (address, selector, HTML) is for the agent.
+// The source of what was picked on a page in the built-in browser: all of it the page's words, so
+// inside a fence (fencedPage). Its first line there names it; the rest (address, selector, HTML) is for the agent.
 export const BROWSER_QUOTE = 'browser'
 
 // A quote as it reads in the chat.
 export function quoteShown({ source, text }: Pick<QuotedPassage, 'source' | 'text'>): string {
-  return source === BROWSER_QUOTE ? text.split('\n', 1)[0] ?? '' : text
+  if (source !== BROWSER_QUOTE) return text
+  const lines = text.split('\n')
+  return lines[lines.indexOf(PAGE_FENCE) + 1] ?? ''
 }
 
 // A quote opens with a marker the agent reads past and the chat finds the passage by, then the

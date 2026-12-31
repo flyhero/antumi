@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -39,6 +39,8 @@ describe('a conversation handing a task out', () => {
   let ready: { agent: AgentKind; modelProvider: string | null }[]
   let changed: TaskCall[]
   const trust = vi.fn(async (_projects: string[]) => {})
+  const asksNested = vi.fn(() => false)
+  const clearNested = vi.fn(async (_id: string, _repositories: readonly string[]) => {})
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   const commit = (cwd: string) => { git(cwd, 'add', '.'); git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'test') }
   const waitFor = async (check: () => boolean) => { await expect.poll(check, { timeout: process.platform === 'win32' ? 15_000 : 5000 }).toBe(true) }
@@ -77,14 +79,14 @@ describe('a conversation handing a task out', () => {
     profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} }, undefined, undefined,
       { ready: () => ready, disabled: () => [], usage: () => [] })
     taskService.setProfiles({ saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile) })
-    trust.mockClear()
+    trust.mockClear(); asksNested.mockReturnValue(false); clearNested.mockReset().mockResolvedValue()
     store = new TaskCallStore(db); elsewhere = 0; changed = []
     calls = new TaskCallService(store, taskService, chats, profiles, { changed: (call) => {
       changed.push(call)
       delivery?.tick()
       const conversationId = tasks.get(call.taskId)?.conversationId
       if (conversationId) taskService.chatChanged(chats.get(conversationId))
-    }, trust, openElsewhere: () => elsewhere })
+    }, trust, openElsewhere: () => elsewhere, nested: { asks: asksNested, clear: clearNested } })
     taskService.setHandedOut({ note: (task) => calls.note(task), withCaller: (id) => calls.withCaller(id) })
     chats.setPlanRun((conversation) => calls.planRun(conversation))
     chats.setHandedOutTask((conversation) => calls.handedOutBy(conversation) !== null)
@@ -416,6 +418,40 @@ describe('a conversation handing a task out', () => {
     expect(task.repos).toMatchObject([{ path: repo, worktreePath: expect.any(String), branch: expect.any(String) }])
     expect(task.repos[0]!.worktreePath).not.toBe(repo)
     expect(chats.get(parentId).projectPaths).toEqual([root])
+  })
+
+  it('has the user clear a repository inside the folder before core runs anything of its own', async () => {
+    parentId = (await chats.create('claude', [root], false, { permissionMode: 'acceptEdits' })).id
+    const ran = path.join(root, 'hook-ran')
+    writeFileSync(path.join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 })
+    asksNested.mockReturnValue(true)
+    clearNested.mockRejectedValueOnce(new Rejection('task-repository-denied', 'no'))
+    await expect(dispatch()).rejects.toMatchObject({ reason: 'task-repository-denied' })
+    expect(clearNested).toHaveBeenLastCalledWith(parentId, [repo])
+    expect(tasks.list()).toEqual([])
+    expect(existsSync(ran)).toBe(false)
+    const call = await dispatch()
+    await started(call.id)
+    expect(taskService.get(call.taskId).repos).toMatchObject([{ path: repo }])
+    // The same call sent again is the task it made, with nothing left to ask.
+    clearNested.mockClear()
+    expect((await dispatch()).id).toBe(call.id)
+    expect(clearNested).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing about the project the conversation was opened on, and holds up no other call while it asks', async () => {
+    asksNested.mockReturnValue(true)
+    const own = await dispatch()
+    expect(clearNested).not.toHaveBeenCalled()
+    const opened = parentId
+    parentId = (await chats.create('claude', [root], false, { permissionMode: 'acceptEdits' })).id
+    let clear: () => void = () => {}
+    clearNested.mockReturnValueOnce(new Promise<void>((resolve) => { clear = resolve }))
+    const waiting = dispatch()
+    await waitFor(() => clearNested.mock.calls.length === 1)
+    await calls.cancel(opened, own.id)
+    clear()
+    expect((await waiting).state).toBe('queued')
   })
 
   it('asks which repositories to use, then isolates the requested ones in order', async () => {

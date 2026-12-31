@@ -35,7 +35,7 @@ describe('what a version adds beyond its list', () => {
 
   it('names the environment variables apart from the rest, but no plain folders', () => {
     expect(accessView({ ...empty, env: ['USERPROFILE', 'APPDATA'] }).env).toEqual([])
-    expect(accessView({ ...empty, env: ['API_TOKEN'] })).toEqual({ antumi: [], declared: [], brings: [], env: [{ id: 'env:API_TOKEN', text: 'API_TOKEN' }] })
+    expect(accessView({ ...empty, env: ['API_TOKEN'] })).toEqual({ antumi: [], declared: [], brings: [], asks: [], env: [{ id: 'env:API_TOKEN', text: 'API_TOKEN' }] })
   })
 })
 
@@ -61,7 +61,7 @@ describe('accessView', () => {
   })
 
   it('has no lines for an empty list', () => {
-    expect(accessView(empty)).toEqual({ antumi: [], declared: [], brings: [], env: [] })
+    expect(accessView(empty)).toEqual({ antumi: [], declared: [], brings: [], asks: [], env: [] })
   })
 
   it('renders only what an update adds', () => {

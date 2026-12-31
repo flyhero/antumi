@@ -4505,6 +4505,9 @@
     "approvalNeededRespondBelow": "需要你确认：{what} · 在下方回答",
     "agentWantsToOpen": "Agent 想打开 {value1}",
     "agentWantsToUpload": "Agent 想把这些文件上传到 {value1}",
+    "allowRepositoriesForThisConversation": "本会话都允许用这些仓库",
+    "agentWantsTaskInRepositories": "Agent 想在这些仓库里派任务",
+    "repositoriesRunOutsideSandbox": "任务开始时会在沙箱外运行仓库自带的 Git 钩子和配置，而这些 Agent 都能改。",
     "agentWantsToRunInTheTerminal": "Agent 想在终端里运行 {value1}",
     "approvalNeeded": "需要你确认：{value1}",
     "whyAgentIsAsking": "Agent 停下来问的原因：{value1}",
@@ -8966,6 +8969,8 @@
     "addedMcpRemote": "MCP 服务 {name}：智能体会把工具调用发到 {url}",
     "addedMcpScript": "MCP 服务 {name}：智能体会运行插件里的脚本",
     "addedTools": "给智能体的工具（{name}）：智能体会把参数发给插件后台，并读它返回的内容",
+    "addedMembers": "团队成员和委派成员动手前也会先问它：它能看到要运行的命令，也能拦下",
+    "unlistedBody": "插件市场没有列出下面这些，确认后才会安装。",
     "kindMarkdownTheme": "Markdown 主题",
     "kindPalette": "界面配色"
   },

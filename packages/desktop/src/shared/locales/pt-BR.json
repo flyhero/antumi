@@ -4505,6 +4505,9 @@
     "approvalNeededRespondBelow": "Aprovação necessária: {what} · Responda abaixo",
     "agentWantsToOpen": "Agent quer abrir {value1}",
     "agentWantsToUpload": "Agent quer enviar estes arquivos para {value1}",
+    "allowRepositoriesForThisConversation": "Permitir estes repositórios nesta conversa",
+    "agentWantsTaskInRepositories": "Agent quer criar uma tarefa nestes repositórios",
+    "repositoriesRunOutsideSandbox": "Os hooks e as configurações do Git dos próprios repositórios são executados fora do sandbox quando a tarefa começa. O Agent pode alterá-los.",
     "agentWantsToRunInTheTerminal": "Agent quer executar {value1} no terminal",
     "approvalNeeded": "Aprovação necessária: {value1}",
     "whyAgentIsAsking": "Por que Agent está perguntando: {value1}",
@@ -8966,6 +8969,8 @@
     "addedMcpRemote": "MCP servidor {name}: agentes enviam chamadas de ferramenta para {url}",
     "addedMcpScript": "MCP servidor {name}: os agentes executam um script do plugin",
     "addedTools": "Ferramentas para agentes ({name}): os agentes enviam argumentos ao backend do plugin e leem o que ele retorna",
+    "addedMembers": "Membros da equipe e membros delegados também o consultam antes: ele vê os comandos e pode impedir",
+    "unlistedBody": "O mercado de plugins não listou estes itens. O plugin só será instalado se você confirmar.",
     "kindMarkdownTheme": "Markdown tema",
     "kindPalette": "Paleta"
   },

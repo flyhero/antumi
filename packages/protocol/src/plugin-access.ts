@@ -86,7 +86,7 @@ export const notableEnv = (names: readonly string[]): string[] => names.filter((
 // What a version adds over the installed one, as a client lists it: its access list's additions, and
 // what reaches as far without being on the list: code where there was none, MCP servers, which
 // agents run (main) or send their tool calls to (url) whether or not access.network names the site,
-// and environment variables, which often hold tokens; and a process that stays running.
+// environment variables, which often hold tokens, and what members of teams do; and a process that stays running.
 // tools: the record the plugin's own tools are listed under (contributes.tools). It is one of
 // mcpServers so a client from before them lists it and can approve it too.
 export const PluginAccessAdded = PluginAccess.extend({
@@ -94,11 +94,15 @@ export const PluginAccessAdded = PluginAccess.extend({
   mcpServers: z.array(z.object({ name: McpServerName, url: z.string().max(2048).optional(), tools: z.literal(true).optional() })).max(16).optional(),
   env: PluginEnvNames.optional(),
   // It starts keeping a process running (contributes.background).
-  background: z.literal(true).optional()
+  background: z.literal(true).optional(),
+  // It starts being asked about what team members and delegated members do too (beforeTool.members).
+  members: z.literal(true).optional()
 })
 export type PluginAccessAdded = z.infer<typeof PluginAccessAdded>
 export const readableAccessAdded = PluginAccessAdded.extend({ antumi: readableGrants })
-type Reaching = { id: string; access?: PluginAccess; entry?: unknown; env?: readonly string[]; contributes: { background?: unknown; tools?: readonly unknown[]; fileViewers?: readonly unknown[]; mcpServers?: ReadonlyArray<{ name: string; main: string } | { name: string; url: string }> } }
+type Reaching = { id: string; access?: PluginAccess; entry?: unknown; env?: readonly string[]; contributes: { background?: unknown; beforeTool?: { members?: boolean | undefined }; tools?: readonly unknown[]; fileViewers?: readonly unknown[]; mcpServers?: ReadonlyArray<{ name: string; main: string } | { name: string; url: string }> } }
+
+const asksMembers = (plugin: Pick<Reaching, 'contributes'>): boolean => plugin.contributes.beforeTool?.members === true
 
 // A server counts as added unless the old version had one of that name reaching the same way, and
 // tools only when it had none: more of them, as in a server's own script, are the same reach.
@@ -114,13 +118,15 @@ export function pluginAccessAdded(before: Reaching, after: Reaching): PluginAcce
     ...(tools ? [{ name: pluginToolsRecordName(after.id), tools: true as const }] : [])
   ]
   const background = after.contributes.background !== undefined && before.contributes.background === undefined
-  if (!access && !code && !background && added.length === 0 && env.length === 0) return null
+  const members = asksMembers(after) && !asksMembers(before)
+  if (!access && !code && !background && !members && added.length === 0 && env.length === 0) return null
   return {
     ...(access ?? { antumi: [], network: [], files: [], processes: [] }),
     ...(code ? { code: true } : {}),
     ...(added.length > 0 ? { mcpServers: added } : {}),
     ...(env.length > 0 ? { env } : {}),
-    ...(background ? { background: true } : {})
+    ...(background ? { background: true } : {}),
+    ...(members ? { members: true } : {})
   }
 }
 
@@ -129,6 +135,7 @@ export function accessCovered(added: PluginAccessAdded, seen: PluginAccessAdded 
   if (accessAdded(seen, added)) return false
   if (added.code && !seen?.code) return false
   if (added.background && !seen?.background) return false
+  if (added.members && !seen?.members) return false
   if (!(added.env ?? []).every((name) => seen?.env?.includes(name))) return false
   return (added.mcpServers ?? []).every((server) => seen?.mcpServers?.some((each) => each.name === server.name && each.url === server.url))
 }

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { AgentKind } from './agent'
 import { AgentCallWorktreeOutcome } from './agent-profile'
 import { answerToSend, CallerQuestion, MAX_CALLER_QUESTIONS, openQuestion } from './caller-question'
-import { ChatPermissionMode } from './chat'
+import { ChatPermissionMode, isAntumiRequest, type ChatItem } from './chat'
 import { ModelProviderId } from './model-provider'
 import { checkMove, type Task, type TaskStatus } from './task'
 
@@ -84,6 +84,10 @@ export function withSendBack(call: Pick<TaskCall, 'attempt' | 'sentBack'>, text:
 export const TASK_CALL_TOOLS = {
   dispatch: 'antumi_task_dispatch', status: 'antumi_task_status', message: 'antumi_task_message', cancel: 'antumi_task_cancel'
 } as const
+// Antumi's own request to send a task to repositories inside the conversation's folder: its detail is one path a line.
+export function isTaskRepositoriesApproval(item: ChatItem): boolean {
+  return item.kind === 'approval' && item.tool === TASK_CALL_TOOLS.dispatch && isAntumiRequest(item.requestId)
+}
 // What the caller has handed out, and what its saved agent has on its hands (feature agent-work-tools).
 export const WORK_LIST_TOOL = 'antumi_work_list'
 

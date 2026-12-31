@@ -31,5 +31,7 @@ describe('AntumiRequests', () => {
     expect(parseChatRecord(JSON.stringify(device))).toEqual(device)
     const upload = { dir: 'ask', at: 4, requestId: 'antumi:browser-upload:1', ask: { kind: 'browser-upload', site: 'example.com', files: ['/tmp/a.png'] } }
     expect(parseChatRecord(JSON.stringify(upload))).toEqual(upload)
+    const repositories = { dir: 'ask', at: 5, requestId: 'antumi:task-repositories:1', ask: { kind: 'task-repositories', repositories: ['/work/app'] } }
+    expect(parseChatRecord(JSON.stringify(repositories))).toEqual(repositories)
   })
 })

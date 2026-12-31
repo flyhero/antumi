@@ -13,6 +13,7 @@ export function inspectionApproval(inspection: PluginInspection): PluginApproval
     ...(inspection.env ? { env: inspection.env } : {}),
     ...(inspection.sha256 ? { sha256: inspection.sha256 } : {}),
     ...(inspection.background ? { background: true } : {}),
+    ...(inspection.members ? { members: true } : {}),
     ...(inspection.added ? { added: inspection.added } : {})
   }
 }
@@ -38,19 +39,26 @@ export async function withApproval(
   call: (approval: PluginApproval | undefined, acceptAccess: boolean) => Promise<PluginInfo>,
   ask: (refusal: PluginWidenedRefusal | null) => Promise<boolean>
 ): Promise<PluginInfo | null> {
+  return approving(id, approval, ask)(call)
+}
+
+// The same for several calls in a row, each going on from what the ones before it were agreed to.
+export function approving(id: string, approval: PluginApproval | undefined, ask: (refusal: PluginWidenedRefusal | null) => Promise<boolean>) {
   let shown = approval
   let accepted = Boolean(approval?.added)
-  // A package that changed again is asked about again, a few times at most.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await call(shown, accepted)
-    } catch (error) {
-      if (!(error instanceof RpcError) || error.reason !== WIDENED || attempt >= 2) throw error
-      const parsed = PluginWidenedRefusal.safeParse(error.payload)
-      const refusal = parsed.success ? parsed.data : null
-      if (!await ask(refusal)) return null
-      if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added }
-      accepted = true
+  return async (call: (approval: PluginApproval | undefined, acceptAccess: boolean) => Promise<PluginInfo>): Promise<PluginInfo | null> => {
+    // A package that changed again is asked about again, a few times at most.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await call(shown, accepted)
+      } catch (error) {
+        if (!(error instanceof RpcError) || error.reason !== WIDENED || attempt >= 2) throw error
+        const parsed = PluginWidenedRefusal.safeParse(error.payload)
+        const refusal = parsed.success ? parsed.data : null
+        if (!await ask(refusal)) return null
+        if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added }
+        accepted = true
+      }
     }
   }
 }

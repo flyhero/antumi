@@ -1,4 +1,4 @@
-import { ALLOW_SITE_ALWAYS, BROWSER_HOST_TOOL, BROWSER_UPLOAD_TOOL, PULL_REQUEST_TOOLS, RESERVED_MCP_SERVER_NAME, TERMINAL_RUN_TOOL, deviceToolName, type ApprovalChoice } from '@antumi/protocol'
+import { ALLOW_SITE_ALWAYS, BROWSER_HOST_TOOL, BROWSER_UPLOAD_TOOL, PULL_REQUEST_TOOLS, RESERVED_MCP_SERVER_NAME, TASK_CALL_TOOLS, TERMINAL_RUN_TOOL, deviceToolName, type ApprovalChoice } from '@antumi/protocol'
 import type { ChatRecord } from './chat-driver'
 import type { ChatItems } from './chat-items'
 
@@ -7,7 +7,7 @@ export type AntumiResolution = Extract<ChatRecord, { dir: 'answer' }>['resolutio
 
 // Questions Antumi itself puts to the user mid-chat (the site its browser may open, files an agent
 // would give a page, a command it wants run in a terminal of its own, an app it wants in an
-// emulator), shown as approvals beside the agent's own. Both drivers hold one, fed from the
+// emulator, repositories a task would go to), shown as approvals beside the agent's own. Both drivers hold one, fed from the
 // stage's records, so a replayed stage shows them answered as they were.
 export class AntumiRequests {
   private readonly open = new Set<string>()
@@ -52,6 +52,7 @@ function shown(ask: AntumiAsk): { tool: string; title: string; detail: string } 
     case 'browser-host': return { tool: BROWSER_HOST_TOOL, title: ask.host, detail: ask.url }
     case 'browser-upload': return { tool: BROWSER_UPLOAD_TOOL, title: ask.site, detail: ask.files.join('\n') }
     case 'terminal-run': return { tool: TERMINAL_RUN_TOOL, title: ask.command, detail: ask.cwd }
+    case 'task-repositories': return { tool: TASK_CALL_TOOLS.dispatch, title: ask.repositories[0] ?? '', detail: ask.repositories.join('\n') }
     case 'pull-request': return { tool: PULL_REQUEST_TOOLS.create, title: ask.title, detail: ask.detail }
     // By the name clients know its calls by.
     case 'device-app': return { tool: `${RESERVED_MCP_SERVER_NAME}.${deviceToolName('app')}`, title: ask.title, detail: ask.detail }

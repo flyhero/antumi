@@ -90,8 +90,9 @@ export function AgentPicker({ title, agents, agent, onPick, failed = false, onRe
 }
 
 // Recent projects in a sheet, several for one conversation or task: the first picked is the
-// primary, where the agent works; picking it away hands that to the next. The last one stays.
-export function ProjectsSheet({ projects, picked, onChange, onClose, browse = false }: { browse?: boolean; projects: readonly string[]; picked: readonly string[]; onChange: (picked: string[]) => void; onClose: () => void }) {
+// primary, where the agent works; picking it away hands that to the next. Conversations may also
+// explicitly choose no project.
+export function ProjectsSheet({ projects, picked, onChange, onClose, browse = false, allowNone = false }: { browse?: boolean; allowNone?: boolean; projects: readonly string[]; picked: readonly string[]; onChange: (picked: string[]) => void; onClose: () => void }) {
   const [trail, setTrail] = useState<string[] | null>(null)
   if (trail) return <Sheet title={t('otherFolder')} onClose={onClose}>
     <Button label={t('back')} onPress={() => setTrail(trail.length ? trail.slice(0, -1) : null)} />
@@ -107,6 +108,7 @@ export function ProjectsSheet({ projects, picked, onChange, onClose, browse = fa
   }
   return (
     <Sheet title={t('projects')} onClose={onClose}>
+      {allowNone && <Button label={t('noProject')} onPress={() => { onChange([]); onClose() }} />}
       {browse && <Button label={t('otherFolder')} onPress={() => setTrail([])} />}
       {projects.length > 0 && <Muted>{t('projectsHint')}</Muted>}
       <ChoiceList

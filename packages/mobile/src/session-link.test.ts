@@ -983,6 +983,27 @@ describe('stale phone conversation status', () => {
   })
 })
 
+it('starts a conversation without a project folder and sends the first message', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+  const phone = link()
+  phone.connection.welcome.access = 'operate'
+  const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+  phone.call.mockImplementation(async (method) => {
+    if (method === 'conversations.create') return { id, projectPaths: [], managedWorkspace: true, workspacePath: '/sessions/new/workspace' }
+    return []
+  })
+  transport.mockResolvedValue(phone.connection)
+  try {
+    await session.connect(computer.key)
+    expect(await session.startConversation({ agent: 'codex', projectPaths: [], text: 'First message', images: [], worktree: false, permissionMode: 'ask' })).toBe(id)
+    expect(phone.call).toHaveBeenCalledWith('conversations.create', expect.objectContaining({ projectPaths: [] }))
+    expect(phone.call).toHaveBeenCalledWith('conversations.send', expect.objectContaining({ id, text: 'First message' }))
+  } finally {
+    await session.disconnect()
+  }
+})
+
 describe('sending from a task chat', () => {
   it.each([true, false])('prepares a stopped task through its owner when feature supported=%s', async (supported) => {
     await session.boot()

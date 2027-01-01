@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as gitReads from './git-changes'
 import { Task, type PullRequestLink, type PullRequestStatus, type TaskStatus } from '@antumi/protocol'
 import { WorktreeService, type WorktreeConversations, type WorktreeTasks } from './worktree-service'
 import { deleteProvenWorktreeBranch } from './worktree-branch-clean'
@@ -68,6 +69,59 @@ describe('WorktreeService', () => {
     busy = new Set()
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('同一范围的全量刷新只扫描一次，定向查询与下一轮刷新独立执行', async () => {
+    const inUse = vi.fn(hooks.inUse)
+    const worktrees = new WorktreeService(root, { ...hooks, inUse }, () => {})
+    await Promise.all([worktrees.list(), worktrees.list(), worktrees.list(undefined, true), worktrees.list([])])
+    expect(inUse).toHaveBeenCalledTimes(3)
+    inUse.mockRejectedValueOnce(new Error('读取失败'))
+    await expect(worktrees.list()).rejects.toThrow('读取失败')
+    await expect(worktrees.list()).resolves.toEqual([])
+    expect(inUse).toHaveBeenCalledTimes(5)
+  })
+
+  it('清理后不复用清理前开始的扫描，晚到的旧结果也不再显示已删除的工作树', async () => {
+    const at = worktree('d')
+    task('d', 'done', at)
+    let release = () => {}
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const inUse = vi.fn(hooks.inUse).mockImplementationOnce(async () => { await pending; return busy })
+    const worktrees = new WorktreeService(root, { ...hooks, inUse }, () => {})
+    const before = worktrees.list()
+    const joined = worktrees.list()
+    try {
+      await vi.waitFor(() => expect(inUse).toHaveBeenCalledOnce())
+      expect(await worktrees.clean([at])).toMatchObject([{ removed: true }])
+      await expect(worktrees.list()).resolves.toEqual([])
+    } finally {
+      release()
+    }
+    expect(await Promise.all([before, joined])).toEqual([[], []])
+  })
+
+  it('大量工作树不会同时向共享队列提交全部 Git 检查', async () => {
+    for (let i = 0; i < 12; i++) {
+      const folder = path.join(root, i.toString(16).padStart(8, '0'))
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(path.join(folder, '.git'), '')
+    }
+    let active = 0
+    let peak = 0
+    const read = vi.spyOn(gitReads, 'gitOrNull').mockImplementation(async () => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return null
+    })
+    try {
+      const list = await service().list()
+      expect(list).toHaveLength(12)
+      expect(peak).toBeLessThanOrEqual(6)
+    } finally {
+      read.mockRestore()
+    }
+  })
 
   it('finds an external squash after main advances, until the branch changes', async () => {
     const at = worktree('d')

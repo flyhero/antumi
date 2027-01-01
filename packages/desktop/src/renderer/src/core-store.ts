@@ -670,6 +670,10 @@ export function useSessionImportSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('session-import') ?? false)
 }
 
+export function useMcpRegistrySupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('mcp-registry') ?? false)
+}
+
 export function useMcpServersSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('mcp-servers') ?? false)
 }

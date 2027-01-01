@@ -3038,6 +3038,7 @@ export class ConversationService {
       ...(skills ? { skills } : {}),
       ...nativeMemory,
       ...(this.squadLeader?.(current) ? { nativeSubagents: 'off' as const } : {}),
+      ...(current.channel ? { computerUse: 'off' as const } : {}),
       ...(provider ? { provider } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     }
@@ -3046,6 +3047,7 @@ export class ConversationService {
     // How far the launch got, for the report should it fail.
     const attempt: StartAttempt = { command, env: null, unsetEnv: [], spawnedAt: null, preferred: options.preferred, backend: stage.backend ?? null }
     let sessionId: string
+    let sessionConfig: Record<string, unknown> | undefined
     this.preparing.add(stage.id)
     try {
       if (!locked && this.mcp) await this.previewDirectory(id)
@@ -3060,6 +3062,7 @@ export class ConversationService {
           ? await recovery.prepare(agentStage, agentLaunch, recoveryFailure)
           : await launch.prepare(agentStage, options.mcp, agentLaunch)
         if (prepared.command) command.command = prepared.command
+        sessionConfig = prepared.sessionConfig
         command.args = [...prepared.leadingArgs ?? [], ...command.args, ...prepared.args ?? []]
         if (prepared.env) env = { ...env, ...prepared.env }
         if (prepared.unsetEnv?.length) unsetEnv = [...new Set([...unsetEnv, ...prepared.unsetEnv])]
@@ -3128,6 +3131,7 @@ export class ConversationService {
         }])
       }
       const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
+      if (sessionConfig) opened.options.sessionConfig = sessionConfig
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)

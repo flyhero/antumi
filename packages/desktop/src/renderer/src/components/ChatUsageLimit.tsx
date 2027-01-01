@@ -168,8 +168,9 @@ export function ChatUsageLimitCard({ conversation, item, spentAccount }: { conve
         : t('ChatUsageLimit.quotaResetTimeIsUnknown')
   return (
     <div className="chat-request chat-usage-limit" role="status">
-      <div className="chat-request-title">{t('ChatUsageLimit.conversationQuotaExhausted')}</div>
+      <div className="chat-request-title">{item.throttled ? t('ChatUsageLimit.usedTooOften') : t('ChatUsageLimit.conversationQuotaExhausted')}</div>
       <p className="chat-request-detail muted">{detail}</p>
+      {item.throttled && !switchedTo && !retrying && <p className="chat-request-detail muted">{t('ChatUsageLimit.otherModelsMayWork')}</p>}
       {item.error && !retrying && <p className="chat-request-detail chat-usage-limit-error">{tr('ChatUsageLimit.lastResumeFailed', { value1: item.error })}</p>}
       {item.autoContinueStopped && !item.autoContinue && !retrying && <p className="chat-request-detail chat-usage-limit-error">{t('ChatUsageLimit.autoResumeStopped')}</p>}
       <div className="chat-request-actions">
@@ -211,7 +212,7 @@ function UsageLimitNotice({ item, squadRunId }: { item: UsageLimitItem; squadRun
   }
   return (
     <div className="chat-request chat-usage-limit" role="status">
-      <div className="chat-request-title">{item.rateLimited ? t('ChatUsageLimit.workbuddyRateLimited') : t('ChatUsageLimit.conversationQuotaExhausted')}</div>
+      <div className="chat-request-title">{item.rateLimited ? t('ChatUsageLimit.workbuddyRateLimited') : item.throttled ? t('ChatUsageLimit.usedTooOften') : t('ChatUsageLimit.conversationQuotaExhausted')}</div>
       {resetsAt && <p className="chat-request-detail muted">{t('ChatUsageLimit.limitResetsAt', { time: resetsAt })}</p>}
       {item.message && <p className="chat-request-detail muted">{item.message}</p>}
       {taskId && <div className="chat-request-actions">

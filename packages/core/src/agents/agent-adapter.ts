@@ -77,6 +77,9 @@ export type AgentLaunch = {
   // run that only reads and that nobody watches, where one of them would run a program unasked. The
   // user's own configuration still loads. Set only for an adapter that has skipsProjectConfig.
   skipProjectConfig?: boolean
+  // Without the CLI's own control of the desktop's apps, for an agent whose CLI has it: someone on a
+  // chat platform is not to drive the user's computer.
+  computerUse?: 'off'
   isolatedHistory?: boolean
 }
 
@@ -131,6 +134,8 @@ export type AccountSupport = {
   }
   // Whether a failed turn's error says the service refused the account's sign-in, which core then renews or ends (accessRefused).
   loginRefused?(error: string): boolean
+  // Its usage readings do not show every limit a chat runs into: core remembers which accounts did, and until when.
+  limitsUnread?: true
   // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
   browserSignIn?: BrowserSignInFlow
   // Takes the place of browserSignIn for its editions.
@@ -215,7 +220,8 @@ export type SessionRewind = {
 // The stage an adapter's launch steps act for.
 export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean; backend?: string | null }
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
-type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+// sessionConfig goes to the driver, which gives it as it opens the session (ChatStageOptions).
+type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[]; sessionConfig?: Record<string, unknown> }
 
 export type AgentSessionContext = {
   sessionsRoot: string

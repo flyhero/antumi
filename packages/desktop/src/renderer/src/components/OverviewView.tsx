@@ -2,26 +2,26 @@ import { useLayoutEffect, useRef } from 'react'
 import { useAnsweredRows } from '../answered-rows'
 import { closeBringOutcome, useBringOver, useBringSources } from '../bring-over-controller'
 import { refreshAttentionSummaries, useCore, useHostKey, useOverview } from '../core-store'
-import { canOpenOverviewWindow, openOverviewWindow } from '../desktop-bridge'
 import { HostScope, useHostKeys, useHosts } from '../host-scope'
 import { useHostPlace } from '../host-place'
 import type { CoreState } from '../host-store'
 import { t, tr } from '../i18n'
-import { agoText, chatDayAndTime, dayWithWeekday } from '../labels'
+import { agoText, chatDayAndTime } from '../labels'
 import type { HostRow } from '../overview'
 import { leaveOverview } from '../overview-leave'
 import { rowChat, streamRows } from '../overview-stream'
 import { inOverviewWindow } from '../overview-window-kind'
 import { usePreferences } from '../preferences'
 import { useFirstThings } from '../use-first-things'
-import { setOverviewScroll, showError, useWindow } from '../window-store'
+import { setOverviewScroll, useWindow } from '../window-store'
 import { BringOverButton, BringOverList, BringOverOutcome, bringOutcomeTitle } from './BringOver'
 import { SupportActions } from './ContactAuthor'
 import { FirstThingsPanel } from './FirstThings'
 import { HostMark, RowHostMark } from './HostMark'
+import { OverviewHeader } from './OverviewHeader'
 import { OverviewAway } from './OverviewAway'
 import { EachHost, FrontScope, NewScope } from './HostScopes'
-import { CheckIcon, PopOutIcon } from './icons'
+import { CheckIcon } from './icons'
 import { OverviewChatDialog } from './OverviewChatDialog'
 import { Panel } from './OverviewPanel'
 import { OverviewQuickStart } from './OverviewQuickStart'
@@ -149,23 +149,9 @@ function OverviewPage() {
   // Nothing to lay out in lanes: not even a row still saying what was just done.
   const bare = empty && quiet
   const background = quiet && !bare
-  const summary = [
-    dayWithWeekday(new Date(now)),
-    counts.mine > 0 && t('OverviewStream.waiting', { count: counts.mine }),
-    counts.unread > 0 && t('RequestPopup.newReplies', { count: counts.unread }),
-    counts.running > 0 && t('OverviewStream.running', { count: counts.running }),
-    reached && background && t('OverviewStream.nothingWaiting')
-  ].filter(Boolean).join(' · ')
   return (
     <section ref={page} className="worktrees-page overview-page" data-background={background ? (counts.running ? 'running' : 'later') : undefined} aria-label={t('OverviewEntry.overview_1276')} onScroll={(event) => setOverviewScroll(event.currentTarget.scrollTop)}>
-      <header className="worktrees-header">
-        <div className="worktrees-heading">
-          <h2>{t('OverviewEntry.overview_1276')}</h2>
-          <p className="muted">{summary}</p>
-        </div>
-        {canOpenOverviewWindow() && !inOverviewWindow() && <button type="button" className="tool-button" aria-label={t('OverviewStream.ownWindow')} data-tooltip={t('OverviewStream.ownWindow')}
-          onClick={() => void openOverviewWindow().then((opened) => { if (!opened) showError(t('PanelWindow.openFailed')) })}><PopOutIcon /></button>}
-      </header>
+      {!inOverviewWindow() && <OverviewHeader now={now} counts={counts} quiet={reached && background} />}
       <EachHost><HostReading empty={empty} /></EachHost>
       {bare && reached && <FrontScope><BringOverPanel /></FrontScope>}
       {reached && <FrontScope><Quiet empty={bare} /></FrontScope>}

@@ -134,6 +134,7 @@ import { SkillsLibrary } from './skills-library'
 import { productHelpSkill } from './product-help-skill'
 import { PluginPets } from './plugin-pets'
 import { PluginSkills } from './plugin-skills'
+import { McpRegistry } from './mcp-registry'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore, modelProvidersFor } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
@@ -373,7 +374,7 @@ const conversations = new ConversationService(
       else if (!sourceInvestigations?.managed(event.conversationId)) { if (!sourceRunHalted(event.conversationId)) limits.observe(event.conversationId, event.items) }
       else {
         const limit = event.items.find((item) => item.kind === 'usageLimit')
-        if (limit) sourceInvestigations.waiting(event.conversationId, limit.rateLimited ? 'rate-limited' : 'quota-exhausted')
+        if (limit) sourceInvestigations.waiting(event.conversationId, limit.rateLimited || limit.throttled ? 'rate-limited' : 'quota-exhausted')
       }
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
@@ -853,7 +854,9 @@ const automation = new UsageAutomation(paths.database, {
   restored: (agent) => schedules.quotaRestored(agent)
 })
 // Speaks for the scheduler on the usage-limit cards; built after it, called only once runs change.
-const limits = new UsageLimitResumes(schedules, conversations, standingUsage, notifyChatItems, Date.now, (agent, spent) => accounts.switchFrom(agent, spent, usage.list(), Date.now()))
+const limits = new UsageLimitResumes(schedules, conversations, standingUsage, notifyChatItems, Date.now,
+  (agent, spent, resetsAt) => accounts.switchFrom(agent, spent, usage.list(), Date.now(), { resetsAt }),
+  (agent) => accounts.restsUntil(agent, Date.now()))
 const homeRunNotes = new HomeRunNotes(paths.database, (id, note) => conversations.placeRunNote(id, note),
   // What the run had read from outside may be in its result.
   (id, ranIn) => memories.readHistory(id, { conversations: [ranIn] }))
@@ -1819,7 +1822,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       if (service.find(taskId)) pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service, watcher) => { pullRequests.current = service; pullRequests.watcher = watcher }, followed: (id, taskId) => Boolean(sourceInvestigations?.managed(id)) || (taskId !== null && Boolean(sourceFixes?.followsPulls(taskId))) }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, { ...pluginRpc, tools: pluginTools }, webhooks, web, undefined, hostId, devices, milestones, avatarImages)
+    }, ready: (service, watcher) => { pullRequests.current = service; pullRequests.watcher = watcher }, followed: (id, taskId) => Boolean(sourceInvestigations?.managed(id)) || (taskId !== null && Boolean(sourceFixes?.followsPulls(taskId))) }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, { ...pluginRpc, tools: pluginTools }, webhooks, web, undefined, hostId, devices, milestones, avatarImages, new McpRegistry(paths.mcpRegistry))
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

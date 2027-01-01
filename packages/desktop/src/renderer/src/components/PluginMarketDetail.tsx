@@ -1,16 +1,13 @@
-import { useEffect, useId, useRef } from 'react'
 import { isPinnedPluginEntry, marketReach } from '@antumi/protocol'
-import { useOccludesBrowser } from '../browser-occlusion'
 import { getLanguage, t } from '../i18n'
 import { statusText, updatedText, type MarketRow } from '../plugin-market-view'
 import { accessView, type AccessLine } from '../plugin-access-view'
 import { useBackendLocationShown } from '../backend-location-state'
-import { NamedTitle } from './HostPicker'
-import { BranchIcon, ClockIcon, CloseIcon, CodeIcon, DownloadIcon, ExternalIcon, TagIcon, FileChangesIcon, GlobeIcon, ShieldCheckIcon, TerminalIcon } from './icons'
+import { BranchIcon, ClockIcon, CodeIcon, DownloadIcon, ExternalIcon, TagIcon, FileChangesIcon, GlobeIcon, ShieldCheckIcon, TerminalIcon } from './icons'
+import { MarketDetailDialog, MarketDetailHero } from './MarketDetailDialog'
 import { PluginAuthorAvatar } from './PluginAuthorAvatar'
 import { PluginIconMark } from './PluginIconMark'
 import { PluginRepositoryLink } from './PluginRepositoryLink'
-import './plugin-market.css'
 
 function lineIcon(id: string) {
   if (id.startsWith('network')) return <GlobeIcon />
@@ -56,43 +53,29 @@ function PluginMarketDetail({ row, busy, working, status, onInstall, onUpdate, o
   // The picture goes right before the name, wherever the language puts that.
   const [beforeAuthor, afterAuthor] = t('PluginMarket.by', { author: '\0' }).split('\0')
   const view = isPinnedPluginEntry(entry) ? accessView(marketReach(entry)) : null
-  return <div className="plugin-market-detail">
-    <div className="market-hero">
-      <svg className="market-branches" viewBox="0 0 330 150" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-        <path d="M0 123H92C146 123 124 34 188 34H340M45 88H340M96 88C150 88 138 129 194 129H340" />
-        <circle cx="72" cy="123" r="6" /><circle cx="181" cy="34" r="6" /><circle cx="96" cy="88" r="6" />
-        <circle cx="203" cy="88" r="6" /><circle cx="250" cy="129" r="6" /><circle cx="300" cy="34" r="6" />
-      </svg>
-      <div className="plugin-market-detail-head">
-        <div className="plugin-market-detail-who">
-          <span className="market-logo" data-image={row.icon && 'data' in row.icon ? '' : undefined}><PluginIconMark icon={row.icon} /></span>
-          <div>
-            <h3 className="plugin-market-detail-name">{row.name}</h3>
-            <p className="plugin-market-detail-meta">{beforeAuthor}<PluginAuthorAvatar author={row.author} />{row.author}{afterAuthor}{row.kinds.length > 0 && <> · {t('PluginMarket.contributes', { kinds: row.kinds.join(t('labels.listSeparator')) })}</>}</p>
-          </div>
-        </div>
-        <div className="plugin-market-detail-action">
-          {row.installed && onManage && <button type="button" className="button" onClick={onManage}>{t('PluginMarket.manage')}</button>}
-          {row.update !== null && onUpdate
-            ? <button type="button" className="button primary" disabled={busy} onClick={onUpdate}>{working ? t('PluginSettings.processing') : t('PluginSettings.updateTo', { version: row.update })}</button>
-            : <button type="button" className="button primary" disabled={busy || row.installed || row.unsupportedOn !== null} onClick={onInstall}>
-                {row.installed ? t('PluginSettings.installed') : row.unsupportedOn !== null ? t('PluginMarket.unsupported') : working ? t('PluginSettings.processing') : t('PluginSettings.installPlugin')}
-              </button>}
-        </div>
-      </div>
-      <p className="plugin-market-detail-description">{row.description}</p>
-      <div className="market-links">
+  return <>
+    <MarketDetailHero logo={<span className="market-logo" data-image={row.icon && 'data' in row.icon ? '' : undefined}><PluginIconMark icon={row.icon} /></span>} name={row.name}
+      meta={<>{beforeAuthor}<PluginAuthorAvatar author={row.author} />{row.author}{afterAuthor}{row.kinds.length > 0 && <> · {t('PluginMarket.contributes', { kinds: row.kinds.join(t('labels.listSeparator')) })}</>}</>}
+      action={<>
+        {row.installed && onManage && <button type="button" className="button" onClick={onManage}>{t('PluginMarket.manage')}</button>}
+        {row.update !== null && onUpdate
+          ? <button type="button" className="button primary" disabled={busy} onClick={onUpdate}>{working ? t('PluginSettings.processing') : t('PluginSettings.updateTo', { version: row.update })}</button>
+          : <button type="button" className="button primary" disabled={busy || row.installed || row.unsupportedOn !== null} onClick={onInstall}>
+              {row.installed ? t('PluginSettings.installed') : row.unsupportedOn !== null ? t('PluginMarket.unsupported') : working ? t('PluginSettings.processing') : t('PluginSettings.installPlugin')}
+            </button>}
+      </>}
+      description={row.description}
+      links={<>
         <span><BranchIcon /><span className="visually-hidden">{t('PluginMarket.repository')}</span><PluginRepositoryLink repository={entry.repository} /><ExternalIcon /></span>
         <a className="plugin-repository" href={`https://github.com/${entry.repository}/issues`} target="_blank" rel="noreferrer">{t('PluginMarket.feedback')}<ExternalIcon /></a>
-      </div>
-    </div>
+      </>} />
     {status && <p className="settings-status" role="status" data-ok>{status}</p>}
     {row.platforms !== null && row.unsupportedOn !== null && <p className="update-hint">{t('PluginMarket.unsupportedOn', { platforms: row.platforms, platform: row.unsupportedOn })}</p>}
     <dl className="market-stats">
       {row.downloads !== null && <div><dt><DownloadIcon />{t('PluginMarket.downloadLabel')}</dt><dd>{row.downloads.toLocaleString(getLanguage())}</dd></div>}
       {row.version !== null && <div><dt><TagIcon />{t('PluginMarket.versionLabel')}</dt><dd>v{row.version}</dd></div>}
       {row.updatedAt !== null && <div title={updatedText(row.updatedAt)}><dt><ClockIcon />{t('PluginMarket.updatedLabel')}</dt><dd>{new Date(row.updatedAt).toLocaleDateString(getLanguage())}</dd></div>}
-      <div data-scanned={row.status.kind === 'scanned' ? '' : undefined} title={statusText(row.status)}>
+      <div data-scanned={row.status.kind === 'scanned' ? '' : undefined} data-unscanned={row.status.kind === 'scanned' ? undefined : ''} title={statusText(row.status)}>
         <dt><ShieldCheckIcon />{t('PluginMarket.scanLabel')}</dt>
         <dd>{row.status.kind === 'scanned' ? t('PluginMarket.scanComplete') : t('PluginMarket.unscanned')}</dd>
       </div>
@@ -115,7 +98,7 @@ function PluginMarketDetail({ row, busy, working, status, onInstall, onUpdate, o
         {remote && (entry.access.files.length > 0 || entry.access.processes.length > 0) && <p className="plugin-access-empty">{t('PluginAccess.remoteNote')}</p>}
       </div> : <p className="plugin-access-empty">{t('PluginMarket.noAccessList')}</p>}
     </section>
-  </div>
+  </>
 }
 
 // The same over what opened it: the market's page, or a file that nothing installed can show.
@@ -124,18 +107,5 @@ export function PluginMarketDetailDialog({ refusal, onClose, ...detail }: Plugin
   refusal: string | null
   onClose: () => void
 }) {
-  useOccludesBrowser()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const titleId = useId()
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close() }, [])
-  return <dialog ref={dialog} className="modal plugin-market-dialog" data-detail="" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose() }}>
-    <header className="plugin-market-header">
-      <div className="plugin-market-title-row">
-        <NamedTitle id={titleId}>{t('PluginMarket.details')}</NamedTitle>
-        <button type="button" className="icon-button plugin-market-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
-      </div>
-      {refusal && <p className="modal-error" role="alert">{refusal}</p>}
-    </header>
-    <div className="plugin-market-body"><PluginMarketDetail {...detail} /></div>
-  </dialog>
+  return <MarketDetailDialog title={t('PluginMarket.details')} refusal={refusal} onClose={onClose}><PluginMarketDetail {...detail} /></MarketDetailDialog>
 }

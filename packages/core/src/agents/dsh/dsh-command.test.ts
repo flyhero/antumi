@@ -50,7 +50,7 @@ describe('DSH launch configuration', () => {
   })
 
   it('installs the default npm release on each supported host platform', () => {
-    expect(dshInstallation('win32')).toMatchObject({ agent: 'dsh', shell: 'powershell', command: 'npm install -g @deepseek-ai/dsh' })
+    expect(dshInstallation('win32')).toMatchObject({ agent: 'dsh', shell: 'powershell', command: 'npm install -g @deepseek-ai/dsh@latest' })
     expect(dshInstallation('linux')?.shell).toBe('bash')
     expect(dshInstallation('freebsd')).toBeNull()
   })

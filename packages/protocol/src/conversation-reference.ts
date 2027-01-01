@@ -23,6 +23,13 @@ export function conversationLink(id: string): string {
   return `https://antumi.top/open/?lk_jump_to_browser=true#${id}`
 }
 
+// The conversation such a link names. Antumi opens one of its own without going by way of the page.
+export function conversationLinkId(url: string): string | null {
+  const match = /^https:\/\/antumi\.top\/open\/?(?:\?[^#]*)?#(.*)$/.exec(url)
+  const id = Id.safeParse(match?.[1])
+  return id.success ? id.data.toLowerCase() : null
+}
+
 export function conversationReference(id: string, title: string): string {
   const label = (title.replace(/\s+/g, ' ').trim() || id).replace(/[\\[\]<>*_]/g, '\\$&')
   return `[${label}](${conversationReferenceUrl(id)})`

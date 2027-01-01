@@ -1,6 +1,8 @@
 import type { AgentDescriptor } from './agent-descriptor'
 
-const install = 'npm install -g @deepseek-ai/dsh'
+// @latest: every published version of the package is a prerelease, and a bare spec resolves as
+// `*`, which npm does not match against prereleases (ETARGET).
+const install = 'npm install -g @deepseek-ai/dsh@latest'
 
 export const dsh: AgentDescriptor = {
   label: 'DeepSeek Harness',

@@ -13,7 +13,7 @@ import { codebuddyPluginCli, WorkbuddyPlugins } from './workbuddy-plugins'
 const AGENT: AgentKind = 'workbuddy'
 const CHECKIN_AFTER_MS = 30_000
 
-type Accounts = Pick<AgentAccountStore, 'homes' | 'list' | 'creditsAuth' | 'renewCredits' | 'claimsCheckin' | 'accessRefused'>
+type Accounts = Pick<AgentAccountStore, 'homes' | 'list' | 'creditsAuth' | 'renewCredits' | 'claimsCheckin' | 'accessRefused' | 'loginEnded'>
 
 export function workbuddyServices(deps: {
   pluginStore: string
@@ -41,6 +41,8 @@ export function workbuddyServices(deps: {
     async usage(home?: string): Promise<UsageReading> {
       const account = accountAt(home)
       if (account) await deps.accounts().renewCredits(AGENT, account.id)
+      // Asked after the renewal, which takes over a login the CLI has made good again. An account may still have its key.
+      if (account && deps.accounts().loginEnded(AGENT, account.id)) return accountAt(home)?.signedIn ? { signedIn: true, windows: [], plan: null } : { signedIn: false }
       const token = account ? deps.accounts().creditsAuth(AGENT, account.id)?.token : undefined
       try {
         return await read(home)

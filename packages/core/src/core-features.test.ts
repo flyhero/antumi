@@ -19,6 +19,7 @@ const NONE: CoreFeatureGates = {
   taskCalls: false,
   skills: false,
   mcpServers: false,
+  mcpRegistry: false,
   smallModels: false,
   modelProviders: false,
   accounts: false,

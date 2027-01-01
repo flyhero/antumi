@@ -24,6 +24,7 @@ export type CoreFeatureGates = {
   pluginParts?: PluginRpcParts
   skills: boolean
   mcpServers: boolean
+  mcpRegistry: boolean
   smallModels: boolean
   modelProviders: boolean
   accounts: boolean
@@ -79,6 +80,7 @@ export function enabledCoreFeatures(gates: CoreFeatureGates): CoreFeature[] {
   requireAll(gates.taskCalls, ['task-calls'])
   requireAll(gates.skills, ['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder', 'skills-learned'])
   requireAll(gates.mcpServers, ['mcp-servers'])
+  requireAll(gates.mcpRegistry, ['mcp-registry'])
   requireAll(gates.smallModels, ['small-model-stats'])
   requireAll(gates.modelProviders, [
     'model-providers', 'model-provider-models', 'model-provider-gemini',

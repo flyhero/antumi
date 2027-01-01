@@ -113,9 +113,7 @@ function relay(input: Writable, output: Readable, filter: ReadOnlyToolFilter | n
       if (!('forward' in passed)) continue
       const { forward } = passed
       const asked = forward.params
-      // A quiet command may still be doing useful work. Leave it alone, and discard
-      // its late response. Explicit client cancellations still pass through.
-      if (!requests.agent(forward)) continue
+      if (!requests.agent(forward, undefined, line)) continue
       const added = forward.params !== asked && forward.params && typeof forward.params === 'object' && '_meta' in forward.params ? forward.params._meta : undefined
       // Behind a filter the line is always written anew: of a key said twice, the server might read the one the filter did not.
       input.write(`${filter || added !== undefined ? rewritten(line, added) : line}\n`)
@@ -169,7 +167,9 @@ async function bridge(server: ResolvedMcpServer, loadCredentials: () => Promise<
     inFlight.add(sent)
     void sent.finally(() => inFlight.delete(sent))
   }
+  requests.disconnect()
   await Promise.all(inFlight)
+  requests.close()
   await session.close()
 }
 

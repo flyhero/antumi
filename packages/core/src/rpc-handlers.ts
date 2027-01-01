@@ -108,6 +108,7 @@ import type { DanmakuCorpusStore } from './danmaku-corpus'
 import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
+import type { McpRegistry } from './mcp-registry'
 import { learnedSkillPrompt } from './learned-skill'
 import type { McpServerStore } from './mcp-servers'
 import { modelProvidersFor, type ModelProviderStore } from './model-providers'
@@ -206,7 +207,8 @@ export function createRpcHandlers(
   hostId?: string,
   devices?: DeviceService,
   milestones?: MilestoneStore,
-  avatarImages?: AvatarImageStore
+  avatarImages?: AvatarImageStore,
+  mcpRegistry?: McpRegistry
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -312,6 +314,7 @@ export function createRpcHandlers(
       pluginParts,
       skills: Boolean(skills),
       mcpServers: Boolean(mcpServers),
+      mcpRegistry: Boolean(mcpRegistry),
       smallModels: Boolean(smallModels),
       modelProviders: Boolean(modelProviders),
       accounts: Boolean(accounts),
@@ -696,6 +699,10 @@ export function createRpcHandlers(
   const mcpServerStore = () => {
     if (!mcpServers) throw new Rejection('mcp-unavailable')
     return mcpServers
+  }
+  const registry = () => {
+    if (!mcpRegistry) throw new Rejection('mcp-unavailable')
+    return mcpRegistry
   }
   // Drawing with a conversation's own WorkBuddy account (workbuddy-drawing.ts).
   const drawing = workbuddyDrawing({
@@ -1235,6 +1242,8 @@ export function createRpcHandlers(
     'mcpServers.signIn': ({ name }) => mcpServerStore().signIn(name),
     'mcpServers.signInState': ({ name }) => mcpServerStore().signInState(name),
     'mcpServers.signOut': async ({ name }) => { await mcpServerStore().signOut(name); return OK },
+    'mcpServers.discover': () => registry().discover(),
+    'mcpServers.search': ({ query, cursor }) => registry().search(query, cursor),
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
     'sessionImports.list': async ({ discoverOnly, range, cursor }) => {

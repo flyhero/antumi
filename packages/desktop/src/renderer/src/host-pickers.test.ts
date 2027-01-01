@@ -11,6 +11,7 @@ import { setLocale } from './i18n'
 import { tellHosts, told } from './test-hosts-told'
 import { renderToStaticMarkup } from './test-host'
 import { BOX, connected, fakeCore, HERE, outOfReach } from './test-two-hosts'
+import { useWorktrees } from './worktree-store'
 import { useWindow } from './window-store'
 
 vi.hoisted(() => {
@@ -78,6 +79,18 @@ it('keeps the choice on the agents page of one out of reach, and says how it sta
 
 it('has the choice on the worktrees page', () => {
   expect(on(BOX, createElement(WorktreeManager))).toContain('<h2>Worktree</h2><span class="configuration-host">')
+})
+
+it('keeps managed and external worktree sizes separate in one summary', () => {
+  const entry = {
+    path: '/antumi/worktrees/app', repo: '/code/app', branch: 'feature', taskId: null, planning: false,
+    changes: 0, unmerged: null, alone: false, inUse: false, locked: false, touchedAt: 0, size: 2048
+  }
+  useWorktrees.of(BOX).setState({ list: [entry], external: [{ ...entry, path: '/elsewhere/app', place: 'elsewhere', size: 4096 }] })
+  const page = on(BOX, createElement(WorktreeManager))
+  expect(page).toContain('Antumi · 1 total · 2 KB')
+  expect(page).toContain('External · 1 · 4 KB')
+  expect(page).toContain('data-tooltip="External worktrees are not selected by default')
 })
 
 it('counts and loads no worktrees of a computer that cannot be asked', () => {

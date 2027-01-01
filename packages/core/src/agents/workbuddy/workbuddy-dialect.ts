@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { UsageLimitHit } from '../../chat-items'
 import type { AcpDialect } from '../acp/acp-dialect'
 import { codebuddyDialect, codebuddyModelMeta } from '../codebuddy/codebuddy-dialect'
+import { limitReset, usedTooOften } from '../codebuddy/codebuddy-limits'
 
 const WorkbuddyModelMeta = z.looseObject({ credits: z.unknown().optional(), maxInputTokens: z.unknown().optional() })
 // A failed prompt's data carries the service's own code for the error (data.code, 14018 for an account out of credits).
@@ -26,12 +27,11 @@ const QUOTA_STOP = new RegExp([
 // which can be a model upstream's own quota rather than the account's credits. The code is matched as a whole value, as the CLI's
 // integer codes are: 140185 and "14018abc" are not it. It gives no reset time.
 const OUT_OF_CREDITS = /\bcredits? exhausted\b|额度已?用尽|错误码 14018(?![\w.])|["']code["']\s*:\s*(?:14018|"14018"|'14018')(?![\w.])/i
-export function workbuddyUsageLimit(message: string): Omit<UsageLimitHit, 'message'> | null {
-  // The CLI uses the same "Quota exceeded" heading for limits with a reset time and for spent credits.
-  if (/频率限制|rate[ -]limit/i.test(message) && QUOTA_STOP.test(message)) {
-    const reset = /(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s+UTC([+-])(\d{1,2})(?::([0-5]\d))?(?![\d:])/i.exec(message)
-    const timestamp = reset ? Date.parse(`${reset[1]}T${reset[2]}${reset[3]}${reset[4]!.padStart(2, '0')}:${reset[5] ?? '00'}`) : NaN
-    return { rateLimited: true, resetsAt: Number.isFinite(timestamp) ? timestamp : null }
+export function workbuddyUsageLimit(message: string, data?: unknown): Omit<UsageLimitHit, 'message'> | null {
+  // One that says when it lifts is waited out, or left for another account; one that does not is only told.
+  if (usedTooOften(message, data) || (/频率限制|rate[ -]limit/i.test(message) && QUOTA_STOP.test(message))) {
+    const resetsAt = limitReset(message, data)
+    return resetsAt === null ? { rateLimited: true, resetsAt } : { throttled: true, resetsAt }
   }
   return OUT_OF_CREDITS.test(message) ? { resetsAt: null } : null
 }

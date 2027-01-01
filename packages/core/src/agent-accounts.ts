@@ -159,6 +159,11 @@ export type AccountUsageHome = {
   identify?: (readToken?: object) => Promise<UsageIdentity>
 }
 
+// A limit that lifts within this is waited out on the account it hit.
+const SHORT_REST_MS = 30 * 60_000
+// How long an account is left alone after a limit that did not say when it lifts.
+const UNTOLD_REST_MS = 60 * 60_000
+
 // The agents' accounts (Settings → Agent → 账号): the list in one file, each account but the user's
 // own in a folder under `root`, named by its id and never moved, since Claude Code keys its sign-in
 // by the folder's exact path. Changes run one at a time.
@@ -197,6 +202,8 @@ export class AgentAccountStore {
   // (an agent that reports none, TRAE, ties them all), the one that ran out longest ago goes first,
   // so three accounts take turns instead of the first two passing the limit back and forth.
   private readonly spentAt = new Map<string, number>()
+  // Accounts a chat ran into a limit on that readings do not show, until it lifts (told: the service said when).
+  private readonly resting = new Map<string, { until: number; told: boolean }>()
   private chain: Promise<unknown> = Promise.resolve()
   private readonly browserSignIns = new Map<string, BrowserSignInState>()
   // Stops the sign-in the CLI is making for an account, for a newer one.
@@ -643,6 +650,11 @@ export class AgentAccountStore {
   // What is wrong with an account's browser sign-in, for its row: 'ended' when WorkBuddy said it is gone, else why the last renewal failed.
   private loginNote(agent: AgentKind, id: string): string | null {
     return this.ended.has(key(agent, id)) ? 'ended' : this.outgrown(agent, id) ? 'moved' : this.renewalErrors.get(key(agent, id)) ?? null
+  }
+
+  // Whether the service said an account's browser sign-in is gone: nothing is asked on it until the user signs in again.
+  loginEnded(agent: AgentKind, id: string): boolean {
+    return this.ended.has(key(agent, id))
   }
 
   // Why the last renewal of an account's browser sign-in failed, null when it did not (or none was tried).
@@ -1313,6 +1325,7 @@ export class AgentAccountStore {
   async activate(agent: AgentKind, id: string): Promise<AgentAccounts> {
     support(agent)
     this.require(agent, id)
+    this.resting.delete(key(agent, id))
     await this.setActive(agent, id)
     return this.list()
   }
@@ -1341,17 +1354,25 @@ export class AgentAccountStore {
   }
 
   // An account ran out: with auto-switch on, the agent moves to the next with quota, unless it has
-  // moved off that account already. The account it is on afterwards, or null where it stays.
-  switchFrom(agent: AgentKind, spent: string, usage: readonly AgentUsage[], now: number): string | null {
+  // moved off that account already. The account it is on afterwards, or null where it stays. hit: the
+  // limit a chat ran into, and when that lifts.
+  switchFrom(agent: AgentKind, spent: string, usage: readonly AgentUsage[], now: number, hit?: { resetsAt: number | null }): string | null {
     if (!this.autoSwitch || !accountsSupported(agent)) return null
     const current = this.activeOf(agent)
-    if (current !== spent && quotaVerdict(accountUsage(usage, agent, current), now).state !== 'exhausted') {
+    const unread = hit !== undefined && support(agent).limitsUnread === true
+    if (unread) this.resting.set(key(agent, spent), { until: hit.resetsAt ?? now + UNTOLD_REST_MS, told: hit.resetsAt !== null })
+    if (current !== spent && !this.rests(agent, current, now) && quotaVerdict(accountUsage(usage, agent, current), now).state !== 'exhausted') {
       const pending = this.pendingSwitchFrom.get(agent)
       if (pending && pending.spent !== current) this.pendingSwitchFrom.delete(agent)
       return current
     }
     this.spentAt.set(key(agent, spent), now)
-    const longestRested = this.list().accounts.slice().sort((a, b) => (this.spentAt.get(key(a.agent, a.id)) ?? 0) - (this.spentAt.get(key(b.agent, b.id)) ?? 0))
+    // Lifting soon: waiting costs less than every chat of the agent moving.
+    if (unread && hit.resetsAt !== null && hit.resetsAt - now <= SHORT_REST_MS) {
+      this.awaitFirstRested(agent, usage, now)
+      return null
+    }
+    const longestRested = this.list().accounts.filter((account) => !this.rests(account.agent, account.id, now)).sort((a, b) => (this.spentAt.get(key(a.agent, a.id)) ?? 0) - (this.spentAt.get(key(b.agent, b.id)) ?? 0))
     const next = pickAccount(longestRested, usage, agent, spent, now)
     if (!next) {
       // Remember the limit event if other slots are still verifying so observeUsage() can switch
@@ -1363,11 +1384,31 @@ export class AgentAccountStore {
         else if (this.pendingSwitchFrom.get(agent)?.spent !== current) this.pendingSwitchFrom.delete(agent)
       } else {
         this.pendingSwitchFrom.delete(agent)
+        if (unread) this.awaitFirstRested(agent, usage, now)
       }
       return null
     }
     this.setActive(agent, next.id).catch((error: unknown) => console.error('[antumi-core] cannot save the active account', error))
     return next.id
+  }
+
+  private rests(agent: AgentKind, id: string, now: number): boolean {
+    return (this.resting.get(key(agent, id))?.until ?? 0) > now
+  }
+
+  // No account can go on now: the agent waits on the one whose limit lifts first.
+  private awaitFirstRested(agent: AgentKind, usage: readonly AgentUsage[], now: number): void {
+    const first = this.list().accounts
+      .filter((account) => account.agent === agent && account.signedIn && quotaVerdict(accountUsage(usage, agent, account.id), now).state !== 'exhausted')
+      .flatMap((account) => { const rest = this.resting.get(key(agent, account.id)); return rest?.told && rest.until > now ? [{ id: account.id, until: rest.until }] : [] })
+      .sort((a, b) => a.until - b.until)[0]
+    if (first) this.setActive(agent, first.id).catch((error: unknown) => console.error('[antumi-core] cannot save the active account', error))
+  }
+
+  // When the limit a chat ran into on the agent's active account lifts, where the service said.
+  restsUntil(agent: AgentKind, now: number): number | null {
+    const rest = this.autoSwitch ? this.resting.get(key(agent, this.activeOf(agent))) : undefined
+    return rest?.told && rest.until > now ? rest.until : null
   }
 
   // A reading came in: an active account found spent moves its agent on, as a limit hit would.

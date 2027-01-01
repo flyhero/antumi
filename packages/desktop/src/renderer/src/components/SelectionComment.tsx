@@ -8,7 +8,7 @@ import { placeCommentBox } from '../plan-comment-place'
 import { pressedScrollbar } from '../scrollbar-press'
 import { selectedTextIn, type SelectedText } from '../text-selection'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
-import { ChatIcon } from './icons'
+import { ChatIcon, QuoteIcon } from './icons'
 import { useOccludesBrowser } from '../browser-occlusion'
 
 // Where each comment's passage lies, by conversation and quote id, for its highlight. A range lasts
@@ -229,17 +229,14 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
               }
             }}
           />
-          {reply ? <button type="button" className="selection-quote-action"
+          {reply && !comment ? <button type="button" className="selection-quote-action"
             aria-label={t('SelectionComment.quote')}
             aria-keyshortcuts={mac ? 'Meta+L' : 'Control+L'}
-            data-tooltip={t('SelectionComment.quote')}
+            data-tooltip={`${t('SelectionComment.quote')} · ${mac ? '⌘L' : 'Ctrl+L'}`}
             data-tooltip-side="top-end"
             onMouseDown={(event) => event.preventDefault()} onClick={() => add(draft)}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M3 5h8v8q0 6-8 7v-3q5-1 5-5H3zm11 0h8v8q0 6-8 7v-3q5-1 5-5h-5z" />
-            </svg>
-            <kbd>{mac ? '⌘L' : 'Ctrl+L'}</kbd>
-          </button> : <button type="button" className="selection-comment-save" aria-label={t('SelectionComment.addQuote')} data-tooltip={t('SelectionComment.addQuoteEnter')} data-tooltip-side="top-end" onMouseDown={(event) => event.preventDefault()} onClick={() => add(draft)}>
+            <QuoteIcon />
+          </button> : <button type="button" className="selection-comment-save" data-ready={comment ? '' : undefined} aria-label={t('SelectionComment.addQuote')} data-tooltip={t('SelectionComment.addQuoteEnter')} data-tooltip-side="top-end" onMouseDown={(event) => event.preventDefault()} onClick={() => add(draft)}>
             ↵
           </button>}
         </div>,

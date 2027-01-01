@@ -9,6 +9,7 @@ import { CODEX_MODES, CodexAppServer, isInvalidEncryptedContent } from './codex-
 import { codexAccounts, codexDefaultHome } from './codex-account'
 import { codexCommand, withUntrustedProject } from './codex-command'
 import { codexExecutable, detectCodex, findCodexCli } from './codex-cli'
+import { prepareCodexComputerUse } from './codex-computer-use'
 import { prepareCodexLockdown } from './codex-lockdown'
 import { prepareCodexHistory } from './codex-history'
 import { prepareCodexProviderCatalog } from './codex-model-catalog'
@@ -55,8 +56,9 @@ export const codex: AgentAdapter = {
       const catalog = launch.provider ? await prepareCodexProviderCatalog(stage, launch.provider, { command: cli?.path ?? await codexExecutable() }) : {}
       // The locked command has them off already.
       const subagents = launch.nativeSubagents === 'off' && !launch.lockdown ? await prepareCodexSubagents(cli?.path ?? await codexExecutable()) : []
+      const sessionConfig = await prepareCodexComputerUse(cli?.path ?? await codexExecutable(), launch, { ...launch.account?.env, ...prepared.env })
       const args = [...(prepared.args ?? []), ...(catalog.args ?? []), ...subagents]
-      const complete = args.length ? { ...prepared, args } : prepared
+      const complete = { ...prepared, ...(args.length ? { args } : {}), ...(sessionConfig ? { sessionConfig } : {}) }
       return cli && (cli.desktop || launch.lockdown) ? { ...complete, command: cli.path } : complete
     },
     ready: async () => {}

@@ -311,6 +311,7 @@ const McpToolApproval = z.looseObject({
     persist: z.array(z.string()).catch([]),
     // Newer Codex names the tool here; the message, which a connector may word itself, need not.
     tool_name: z.string().optional().catch(undefined),
+    connector_id: z.string().nullish().catch(null),
     tool_params: z.unknown().optional(),
     tool_params_display: z.array(z.looseObject({ name: z.string().nullish(), display_name: z.string().nullish(), value: z.unknown() })).catch([])
   })
@@ -1326,7 +1327,7 @@ export class CodexAppServer implements ChatDriver {
     const { cwd, resume, fork } = this.options
     const { approvalPolicy, sandbox } = this.mode()
     const serviceTier = this.options.preferred?.serviceTier
-    const common = { cwd, approvalPolicy, sandbox, ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(serviceTier ? { serviceTier } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}) }
+    const common = { cwd, approvalPolicy, sandbox, ...(this.options.sessionConfig ? { config: this.options.sessionConfig } : {}), ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(serviceTier ? { serviceTier } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}) }
     if (resume && fork) return { id: 'antumi-thread', method: 'thread/fork', params: { threadId: resume, lastTurnId: fork, ...common, excludeTurns: true } }
     return resume
       ? { id: 'antumi-thread', method: 'thread/resume', params: { threadId: resume, ...common, excludeTurns: true } }
@@ -2012,7 +2013,10 @@ export class CodexAppServer implements ChatDriver {
     const said = request._meta.tool_name ?? /run tool "([^"]+)"/.exec(request.message)?.[1] ?? null
     const call = this.childThread(method, params) ? null : this.mcpCallAsked(request, said)
     const tool = said ?? call?.tool ?? null
-    const name = tool ? `${request.serverName}.${tool}` : request.serverName
+    // Codex's Computer Use asks for an app, whichever of its calls came first: a yes for the run
+    // covers every click and key in that app, so the card names it rather than the call.
+    const app = request._meta.connector_id === 'computer-use' ? request._meta.tool_params_display.find((param) => param.name === 'app')?.value : null
+    const name = typeof app === 'string' ? `Computer Use (${app})` : tool ? `${request.serverName}.${tool}` : request.serverName
     // The call's card already shows its arguments; listed again they made the headline the whole input.
     const shown = call?.itemId ? [] : [
       ...(tool ? [] : [request.message]),

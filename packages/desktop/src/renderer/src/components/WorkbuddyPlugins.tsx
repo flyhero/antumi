@@ -1,3 +1,5 @@
+import { MarketCardHead } from './MarketCardHead'
+import { BlocksIcon } from './icons'
 import { t } from '../i18n'
 import { useState } from 'react'
 import { agentDescriptor, isAgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
@@ -63,16 +65,13 @@ export function WorkbuddyPlugins() {
             <input className="input" type="search" aria-label={t('WorkbuddyPlugins.search')} placeholder={t('WorkbuddyPlugins.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
             <label className="settings-inline-check"><input type="checkbox" checked={installedOnly} onChange={(event) => setInstalledOnly(event.target.checked)} />{t('WorkbuddyPlugins.installedOnly')}</label>
           </div>
-          {shown.length === 0 ? <p className="settings-quota-note">{t('WorkbuddyPlugins.none')}</p> : <ul className="workbuddy-plugin-list">
-            {shown.map((plugin) => <li key={plugin.id}>
-              <div className="settings-row">
-                <div className="settings-row-text">
-                  <span className="settings-row-label">{plugin.name}{plugin.version ? <span className="agent-row-pill">{plugin.version}</span> : null}{plugin.installed ? <span className="environment-pill" data-level="ok">{t('InstalledAgentsSettings.installed')}</span> : null}</span>
-                  <p className="settings-row-description">{plugin.description}</p>
-                  <p className="settings-quota-note">{plugin.author ? t('WorkbuddyPlugins.by', { value1: plugin.author }) : t('WorkbuddyPlugins.unknownAuthor')} · {plugin.marketplace}</p>
-                </div>
-                <button type="button" className={plugin.installed ? 'button ghost' : 'button'} disabled={busy !== null} onClick={() => plugin.installed ? void change(plugin) : setConfirming(plugin.id)}>{plugin.installed ? t('WorkbuddyPlugins.uninstall') : t('WorkbuddyPlugins.install')}</button>
-              </div>
+          {shown.length === 0 ? <p className="settings-quota-note">{t('WorkbuddyPlugins.none')}</p> : <ul className="market-grid">
+            {shown.map((plugin) => <li className="market-card" key={plugin.id}>
+              <MarketCardHead icon={<BlocksIcon />} identity={plugin.id} name={plugin.name}
+                meta={<>{plugin.version}{plugin.installed && <span>{t('InstalledAgentsSettings.installed')}</span>}</>}
+                action={<button type="button" className="market-get" disabled={busy !== null || confirming === plugin.id} onClick={() => plugin.installed ? void change(plugin) : setConfirming(plugin.id)}>{plugin.installed ? t('WorkbuddyPlugins.uninstall') : t('WorkbuddyPlugins.install')}</button>} />
+              <p className="market-card-description" title={plugin.description}>{plugin.description}</p>
+              <div className="market-card-foot">{plugin.author ? t('WorkbuddyPlugins.by', { value1: plugin.author }) : t('WorkbuddyPlugins.unknownAuthor')} · {plugin.marketplace}</div>
               {confirming === plugin.id && !plugin.installed && <div className="account-remove-confirm">
                 <p>{plugin.author ? t('WorkbuddyPlugins.confirm', { value1: plugin.name, value2: plugin.author }) : t('WorkbuddyPlugins.confirmUnknownAuthor', { value1: plugin.name })}</p>
                 <button type="button" className="button" disabled={busy !== null} onClick={() => void change(plugin)}>{t('WorkbuddyPlugins.install')}</button>

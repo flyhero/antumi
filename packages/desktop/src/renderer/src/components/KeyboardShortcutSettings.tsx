@@ -27,7 +27,8 @@ export function matchingShortcuts(settings: ShortcutSettings, rpc: Parameters<ty
     ['KeyboardShortcuts.copy', `${primary}C`], ['KeyboardShortcuts.cut', `${primary}X`], ['KeyboardShortcuts.paste', `${primary}V`],
     ['KeyboardShortcuts.undo', `${primary}Z`], ['KeyboardShortcuts.redo', SHORTCUT_PLATFORM === 'darwin' ? '⇧⌘Z' : 'Ctrl+Y'],
     ['KeyboardShortcuts.newline', 'Shift+Enter'], ['KeyboardShortcuts.dismiss', 'Esc'], ['KeyboardShortcuts.menuNavigation', '↑ / ↓ / Enter'],
-    ['KeyboardShortcuts.terminalInterrupt', 'Ctrl+C']
+    ['KeyboardShortcuts.terminalInterrupt', 'Ctrl+C'],
+    ['KeyboardShortcuts.quoteSelection', `${primary}L`]
   ] as const
   const visibleReferences = references.filter(([key, keys]) => `${messageSearchText(t(key))} ${keys}`.toLowerCase().includes(needle))
   return { actions, visibleReferences }
@@ -114,6 +115,7 @@ export function KeyboardShortcutSettings() {
     {visibleReferences.length > 0 && <SettingsGroup title={t('KeyboardShortcuts.groupEditing')} icon={<PencilIcon />}>
       <p className="settings-note">{t('KeyboardShortcuts.nativeEditing')}</p>
       {visibleReferences.map(([key, keys]) => <SettingsRow key={key} label={t(key)}
+        description={key === 'KeyboardShortcuts.quoteSelection' ? t('KeyboardShortcuts.quoteSelectionHint') : undefined}
         control={() => <kbd className="keyboard-shortcut-reference">{keys}</kbd>} />)}
     </SettingsGroup>}
     {actions.length === 0 && visibleReferences.length === 0 && <p className="muted" role="status">{t('KeyboardShortcuts.noResults')}</p>}

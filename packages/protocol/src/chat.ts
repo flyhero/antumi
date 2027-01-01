@@ -567,6 +567,9 @@ export const ChatItem = z.discriminatedUnion('kind', [
     kind: z.literal('usageLimit'),
     message: z.string().nullable(),
     rateLimited: z.boolean().optional(),
+    // The account was used too often rather than used up: it goes on as any limit does, and the agent's other
+    // models may still work. Older cores leave it out.
+    throttled: z.boolean().optional(),
     // When the limit lifts, as the agent said or core's usage reading tells; null when neither can.
     resetsAt: z.number().nullable(),
     // Whether core sends the continue message itself once the limit lifts.

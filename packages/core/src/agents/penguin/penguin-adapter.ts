@@ -16,6 +16,9 @@ const sessionsFile = (stage: AgentStage): string => path.join(stage.sessionsRoot
 // its first stream named, remembered across stages so a resumed conversation resumes there.
 export const penguin: AgentAdapter = {
   kind: 'penguin',
+  // The model and its reasoning level are the Agent API's settings: there is no catalog to list.
+  // Left out, the generic probe would fail (its cwd is the sessions root, not the API Workspace).
+  catalog: async () => null,
   // The bridge takes no per-session MCP servers and offers none of Antumi's own MCP tools.
   createDriver: (stageId, { mcp, userMcp, ...options }) => new AcpDriver(penguinDialect, stageId, options),
   command: () => {

@@ -58,8 +58,6 @@ export function PluginMarketPage() {
         </button>
       </header>
       {active.id === 'plugins' ? <PluginCatalog /> : <div className="settings market-library">
-        <h2>{active.label}</h2>
-        <p>{active.id === 'skills' ? t('PluginMarket.skillsIntro') : t('PluginMarket.serversIntro')}</p>
         {active.id === 'skills' ? <SkillsSettingsSection key={requested} discover={requested !== 'installed-skills'} /> : <McpSettingsSection />}
       </div>}
     </div>

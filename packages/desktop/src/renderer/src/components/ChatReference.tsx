@@ -1,5 +1,6 @@
 import { SquadMark } from './TeamBadge'
-import type { ChatReferenceTarget } from '@antumi/protocol'
+import { conversationLinkId, type ChatReferenceTarget } from '@antumi/protocol'
+import { openLinkedConversation } from '../linked-conversation'
 import { useContext, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { isHeldPaste, mentionLabel } from '../chat-mentions'
@@ -95,6 +96,13 @@ export function useOpenReference(): (target: ChatReferenceTarget) => void {
   }
 }
 
+// A web link to a conversation is for other apps: one clicked inside Antumi opens here.
+export function useOpenConversationLink(): (id: string) => void {
+  const host = useHostKey()
+  const surface = useContext(ChatSurfaceContext)?.openConversation
+  return (id) => surface && coreOf(host).getState().conversations[id] ? surface(id) : openLinkedConversation(id)
+}
+
 export function ChatReferenceLink({ target, children }: { target: ChatReferenceTarget; children?: ReactNode }) {
   const open = useOpenReference()
   const available = useCore((state) => target.kind === 'conversation' ? Boolean(state.conversations[target.id]) : target.kind === 'agent' ? Boolean(state.agentProfiles[target.id]) : target.kind === 'squad' ? Boolean(state.squads[target.id]) : true)
@@ -102,10 +110,12 @@ export function ChatReferenceLink({ target, children }: { target: ChatReferenceT
 }
 
 // A web address the user wrote, drawn as a reference is: the text stays the address, which is what
-// the agent reads. It opens as any link in the chat does, outside the app.
+// the agent reads. It opens as any link in the chat does: outside the app, unless it names a conversation.
 export function LinkMark({ href, onMouseDown, tabIndex }: { href: string; onMouseDown?: MouseEventHandler<HTMLButtonElement>; tabIndex?: number }) {
+  const openConversation = useOpenConversationLink()
+  const conversationId = conversationLinkId(href)
   return <button type="button" className="chat-reference" data-reference-kind="link" title={href} tabIndex={tabIndex} onMouseDown={onMouseDown}
-    onClick={() => window.open(href, '_blank', 'noreferrer')}>
+    onClick={() => conversationId ? openConversation(conversationId) : window.open(href, '_blank', 'noreferrer')}>
     <span className="chat-reference-icon" aria-hidden="true"><GlobeIcon /></span><span className="chat-reference-name">{shortLink(href)}</span>
   </button>
 }

@@ -49,7 +49,7 @@
 | `packages/harmony` | 鸿蒙原生版手机端（ArkTS）：功能同 Android 版；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) 的「鸿蒙原生版」 |
 | `packages/harmony-pc` | 鸿蒙 PC 版（ArkTS）：ArkWeb 页面层承载桌面渲染层与应用内浏览器；宿主与 core 跑在应用外，见 [packages/harmony-pc/README.md](../packages/harmony-pc/README.md) |
 
-运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`host-id`（这台机器的随机标识，core 第一次启动时生成；复制的机器镜像要删掉它再重启后端）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端主进程或鸿蒙宿主里的浏览器桥写入的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
+运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`host-id`（这台机器的随机标识，core 第一次启动时生成；复制的机器镜像要删掉它再重启后端）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端主进程或鸿蒙宿主里的浏览器桥写入的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`mcp-registry.json`（「发现」里精选服务器的当天缓存，可随时删）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
 
 ### 进程边界
 
@@ -655,6 +655,8 @@ Agent 的命令从不经过 shell，Windows 上也一样，而 npm、pnpm 装的
 
 打包的 App 启动 Antumi 自己的 MCP 服务时，`ELECTRON_RUN_AS_NODE=1` 写在服务器配置的 env 里（Claude 的 `--mcp-config`、Codex 的 `mcp_servers.*.env`、ACP 的 `mcpServers[].env`），不再借 `/usr/bin/env`。Claude 的只读围栏和读取授权在 Windows 上按 Claude 的写法转换路径：`C:\Users\me` 写成 `//c/Users/me`。
 
+**Codex 的 Computer Use**：ChatGPT 桌面版的插件给每个 Codex 一个 `cua_repl` MCP 服务器，既管浏览器也管桌面应用。它的浏览器会抢在 Antumi 的前面，又被桌面版的策略拒绝，所以命令行上仍用一个停用的条目盖掉它；启动前再问一次 `codex mcp get cua_repl --json`，把只留桌面应用（`CUA_REPL_ENABLED_SURFACES=computer`）、换了工具说明的条目随 `thread/start`、`thread/resume`、`thread/fork` 的 `config` 交回去（`codex-computer-use.ts`，条目太长，不放 Windows 的命令行）。插件没装、被用户关掉或格式变了就保持停用。只读、只规划、无人值守和聊天平台来的会话不给。Codex 按应用请求批准，「这次运行内不再问」放行的是那个应用的全部操作，卡片因此写应用名。
+
 ### Agent 并发
 
 
@@ -1186,10 +1188,14 @@ Antumi 的 MCP 工具定义（名称、说明和参数 schema）每一轮都占 
 
 ### 用户的 MCP 服务器
 
-设置 → 任务 → MCP 维护一份全局的 MCP 服务器列表（`mcp-servers.ts`）：本地命令（stdio）或远程地址（streamable HTTP，远程只接受 https），每个选好交给哪些 Agent，可以单独停用。设置存在 `mcp-servers.json`；环境变量和请求头的值都当密钥，存进 `credentials.json`（`mcp/<名字>`），客户端只看得到键名。名字 `antumi` 留给 Antumi 自己的服务器（工具名靠它识别）。
+市场 → MCP 服务器 维护一份全局的 MCP 服务器列表（`mcp-servers.ts`）：本地命令（stdio）或远程地址（streamable HTTP；也接受 http，供没有 TLS 的内网服务器用，表单会提醒请求头明文发送），每个选好交给哪些 Agent，可以单独停用。设置存在 `mcp-servers.json`；环境变量和请求头的值都当密钥，存进 `credentials.json`（`mcp/<名字>`），客户端只看得到键名。名字 `antumi` 留给 Antumi 自己的服务器（工具名靠它识别）。
 
-和技能库一样，**每次启动时注入，不改 Agent 自己的配置**：descriptor 的 `capabilities.userMcp` 说明能不能接，adapter 用交 Antumi MCP 的同一条路交出去（`AgentLaunch.userMcp`）——Claude Code 合进 `--mcp-config`（仍不加 `--strict-mcp-config`，用户自己配的照常加载），Codex 是整条 `-c mcp_servers.<名字>={...}`（同名时盖过 config.toml 里的那条），Cursor 和 OpenCode 进 ACP `session/new` 的 `mcpServers`，Pi 由 Antumi 的扩展 `registerMcpServer`（用户自己 `~/.pi/agent/mcp.json` 里的照常加载）。有密钥的服务器交出去的是 Antumi 的启动器（`mcp-main --run <名字>`，`user-mcp-launch.ts`）：它启动时才从 Antumi 的文件读出密钥，命令带上环境变量启动、stdio 由它逐行转发（没改动的行原样送出），远程地址则由它在 stdio 和 HTTP 之间转发（`mcp-http.ts`）；单个请求连续 30 分钟没有结果也没有新进度时，由它答一个「结果未知」的错误，不重发，也不停掉服务器（`mcp-request-watch.ts`），所以密钥不进 Agent 的命令行、配置和 Antumi 的日志；没有密钥的远程地址直接交给 Agent。改动从下次启动 Agent 起生效。
+和技能库一样，**每次启动时注入，不改 Agent 自己的配置**：descriptor 的 `capabilities.userMcp` 说明能不能接，adapter 用交 Antumi MCP 的同一条路交出去（`AgentLaunch.userMcp`）——Claude Code 合进 `--mcp-config`（仍不加 `--strict-mcp-config`，用户自己配的照常加载），Codex 是整条 `-c mcp_servers.<名字>={...}`（同名时盖过 config.toml 里的那条），Cursor 和 OpenCode 进 ACP `session/new` 的 `mcpServers`，Pi 由 Antumi 的扩展 `registerMcpServer`（用户自己 `~/.pi/agent/mcp.json` 里的照常加载）。有密钥的服务器交出去的是 Antumi 的启动器（`mcp-main --run <名字>`，`user-mcp-launch.ts`）：它启动时才从 Antumi 的文件读出密钥，命令带上环境变量启动、stdio 由它逐行转发（没改动的行原样送出），远程地址则由它在 stdio 和 HTTP 之间转发（`mcp-http.ts`）；单个请求连续 30 分钟没有结果也没有新进度时，工具调用先返回回执，保留原调用，既不重发也不停掉服务器（`mcp-request-watch.ts`），所以密钥不进 Agent 的命令行、配置和 Antumi 的日志；没有密钥的远程地址直接交给 Agent。改动从下次启动 Agent 起生效。
 
+`antumi_pending_result` 只在原 MCP 连接中按回执取结果。静默只触发前台让出等待，不证明远端失败。Antumi 自己的工具、频道和插件工具不给回执：它们很快返回或自带时限，不值得每条会话多列一个工具。回执以 `isError` 返回，否则声明了 `outputSchema` 的工具会因缺少 `structuredContent` 被客户端拒收，回执也就丢了。尚未取回结果时，同名同参数的工具调用只返回回执。每条连接最多保留 16 张，已完成结果最多 2 MiB，完成一小时后或进程结束时清除，已读记录可提前让位。容量耗尽或连接断开时可能无法取回，须核实远端结果。原进程退出后无法凭回执恢复远端工作。直接由 Agent 连接的 MCP 不经过这个机制。
+
+- **发现**（core 声明 `mcp-registry`，`mcpServers.discover` / `mcpServers.search`）：服务器来自官方 MCP Registry，Antumi 不自建目录。精选名单（`mcp-registry-listings.ts`）只写 Registry 的名字、分类、中文说明和 Registry 没说清的地方，怎么运行仍从 Registry 读；打开页面时读，缓存一天，不轮询，读不到的用上次的并提示。搜索每页 50 条，Registry 只按名称匹配，所以名单里的另按说明和中文关键词匹配，排在前面。两个方法都只读：点「添加」只是预填表单，用户保存后才会运行。名单按想做的事分类，谁都用得上的在前（任务与文档、产品与数据、设计与创作、营销与销售、搜索与资料），开发用的在后；只收厂商或项目自己发布、并且连得上的。图标随应用打包（`assets/mcp/`，对应关系在 `mcp-marks.ts`），按服务器的地址或包名认，手动添加的也能认出；名单之外的搜索结果只显示首字母，不让别人的条目带上知名品牌的图标，也不加载远程图片。
+- **条目转换**（`mcp-registry-entry.ts`）：远程 streamable HTTP 优先，其次是 npx、uvx、Docker 能跑的包；只有 SSE、mcpb 包、要在命令行里填值的不收，搜索结果里报个数。谁都能往 Registry 发布，所以只运行条目写明的那个包：npx 的 `--package`、`-c` 等选项，uvx 里指向别的包的 `--from`，Docker 的挂载、特权和网络选项都整条拒收，包自己的参数一律放在包名后面。发布者显示 Registry 核实过的命名空间（GitHub 账号或域名），不显示条目自称的仓库；名单之外的标明未经审核。
 - **测试连接**（`mcpServers.probe`，`mcp-probe.ts`）：像 Agent 一样连上去 `initialize` → `tools/list`，命令在独立进程组里跑、结束即杀，60 秒超时，失败时带上 stderr。
 - **登录**（`mcp-oauth.ts`，`mcpServers.signIn` / `signInState` / `signOut`）：远程地址的服务器回 401 时，测试结果带上「需要登录」。登录按 MCP 的授权规范走：先不带令牌请求一次，从 401 的 `WWW-Authenticate` 找到资源元数据（没有就读 well-known 地址），再找到授权服务器；授权服务器支持登记客户端（RFC 7591）时 Antumi 登记为不带密钥的公开客户端，不支持时要在「编辑」里填它给的客户端 ID（`clientId`，可选）。之后用授权码加 PKCE（S256），core 在 127.0.0.1 的临时端口上等浏览器回来（最多 5 分钟，核对 `state`），换到令牌。令牌存在 `credentials.json` 的 `mcp-sign-in/<名字>`，设置文件里只有 `signedIn`。令牌被拒时用刷新令牌续期一次：探测由 core 做，启动器（`mcp-main --run`）自己续期时会先重读凭据文件再写，别的进程已经续过就直接用。登录后的服务器一律经启动器交给 Agent，各 Agent 表现一致，令牌不出 Antumi。改地址或改成命令会丢掉登录，改名会带着走；core 和浏览器不在同一台机器上时（WSL、远程），浏览器回不到 core 的本机端口。
 - **登录地址的范围**（`mcp-oauth-address.ts`、`network-zone.ts`）：登录用到的地址由服务器给出，不能比服务器自己离这台电脑更近：公网的服务器不能指到内网或本机，内网的不能指到本机（回环和链路本地，含云主机的元数据地址）。公网服务器的登录地址要用 https（服务器自己就是 http 且主机名相同时除外），内网和本机的服务器可以用 http。跳转照常跟随，每一跳按同样的规则检查。本机查不到的域名留给代理决定，代理 fake-IP 模式给出的 198.18.0.0/15 按公网算。已登录的服务器续期时只检查跳转，不会因为这条规则退出登录。

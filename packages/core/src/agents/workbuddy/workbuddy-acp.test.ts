@@ -147,8 +147,19 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     expect(items(chinese, 'usageLimit')).toHaveLength(1)
     const frequency = 'Quota exceeded: 429\n您的使用量已超出频率限制，将在 2026-12-12 23:21:25 UTC+8 重置，您也可以切换其他模型继续使用。'
     expect(items(stop(frequency), 'usageLimit')).toMatchObject([{
-      rateLimited: true, resetsAt: Date.parse('2026-12-12T15:21:25Z'), message: expect.stringContaining(frequency)
+      throttled: true, resetsAt: Date.parse('2026-12-12T15:21:25Z'), message: expect.stringContaining(frequency)
     }])
+    expect(items(stop(frequency), 'usageLimit')[0]?.rateLimited).toBeFalsy()
+    // As reported in #985, the time in the error's data first (Unix seconds), else in its words; with the CLI's heading or not.
+    const english = "429 usage exceeds frequency limit, but don't worry, your usage will reset at 2026-12-18 20:47:03 UTC+8, alternatively, you can switch to the other models to continue using it. (id/id)"
+    const words = '429 您的使用量已超出频率限制，将在 2026-10-14 15:36:11 UTC+8 重置，您也可以切换其他模型继续使用。 (id/id)'
+    for (const heading of ['', 'Quota exceeded: ']) {
+      expect(items(stop(heading + english, { details: english, statusCode: 429, code: 6004, extra: { resetAt: 1797598000 } }), 'usageLimit')).toMatchObject([{ throttled: true, resetsAt: 1797598000_000 }])
+      expect(items(stop(heading + english), 'usageLimit')).toMatchObject([{ throttled: true, resetsAt: Date.parse('2026-12-18T12:47:03Z') }])
+      expect(items(stop(heading + words, { details: words, code: 6004 }), 'usageLimit')).toMatchObject([{ throttled: true, resetsAt: Date.parse('2026-10-14T07:36:11Z') }])
+    }
+    expect(items(stop('Quota exceeded: busy', { code: 6004 }), 'usageLimit')).toMatchObject([{ rateLimited: true, resetsAt: null }])
+    expect(items(stop('busy', { code: 60040 }), 'usageLimit')).toHaveLength(0)
     expect(workbuddyUsageLimit('Quota exceeded: 429. Rate limit reached.')).toEqual({ rateLimited: true, resetsAt: null })
     // The CLI's error as it sends it (-32003, its data the service's code): 14018 is the account out of credits, whatever the words.
     const coded = stop('Quota exceeded: 您的积分已用完', { details: '您的积分已用完', code: 14018, category: 'quota' })

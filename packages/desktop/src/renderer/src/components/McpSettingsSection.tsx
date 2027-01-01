@@ -1,13 +1,16 @@
+import { MarketCardHead } from './MarketCardHead'
 import { SupportActions } from './ContactAuthor'
 import { localized, t, tr, translation } from '../i18n'
 import { mcpProbeErrorText } from '../mcp-probe-text'
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { AGENT_KINDS, agentDescriptor, isPluginToolsServer, McpServerName, type AgentKind, type McpImportCandidate, type McpProbe, type McpServer, type McpServerInput } from '@antumi/protocol'
-import { beginMcpSignIn, mcpSignInState, signOutMcpServer, useCore, usePerform, useHostKey } from '../core-store'
+import { AGENT_KINDS, agentDescriptor, isPluginToolsServer, McpServerName, type AgentKind, type McpImportCandidate, type McpProbe, type McpRegistryEntry, type McpServer, type McpServerInput } from '@antumi/protocol'
+import { beginMcpSignIn, mcpSignInState, signOutMcpServer, useCore, useMcpRegistrySupported, usePerform, useHostKey } from '../core-store'
 import { showError } from '../window-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
+import { McpDiscover } from './McpDiscover'
+import { mcpInitial, mcpMark } from '../mcp-marks'
 import { PluginOriginPill } from './PluginOriginPill'
 import { DownloadIcon, PlugIcon } from './icons'
 import { coreOf } from '../hosts'
@@ -16,7 +19,9 @@ import { useHostPlace } from '../host-place'
 // The agents a server can be handed to, as their descriptors say.
 const TAKERS = AGENT_KINDS.filter((kind) => agentDescriptor(kind).capabilities.userMcp)
 
-type Secret = { key: string; value: string; stored: boolean }
+// What the MCP Registry says of a key it asks for (McpRegistryInput): optional may stay empty, tucked
+// waits behind a button, and prefix goes before what the user types.
+type Secret = { key: string; value: string; stored: boolean; hint?: string; placeholder?: string; optional?: boolean; tucked?: boolean; plain?: boolean; prefix?: string }
 type Draft = {
   previousName: string | null
   name: string
@@ -29,6 +34,7 @@ type Draft = {
   url: string
   clientId: string
   secrets: Secret[]
+  from?: McpRegistryEntry
 }
 
 const NEW_DRAFT: Draft = { previousName: null, name: '', enabled: true, agents: [...TAKERS], type: 'stdio', command: '', args: '', cwd: '', url: '', clientId: '', secrets: [] }
@@ -51,9 +57,33 @@ function draftOf(server: McpServer): Draft {
   }
 }
 
-// A stored value left blank is kept; a new key needs one.
-function inputOf(draft: Draft): McpServerInput {
-  const secrets = draft.secrets.filter((secret) => secret.key.trim()).map((secret) => ({ key: secret.key.trim(), value: secret.stored && !secret.value ? null : secret.value }))
+// A registry's server as the form starts with it, under a name no server has.
+export function draftOfEntry(entry: McpRegistryEntry, servers: readonly McpServer[]): Draft {
+  const { transport } = entry
+  const taken = (name: string) => servers.some((server) => server.name === name)
+  let name = entry.suggestedName
+  for (let n = 2; taken(name); n += 1) name = `${entry.suggestedName.slice(0, 28)}-${n}`
+  return {
+    ...NEW_DRAFT,
+    name,
+    type: transport.type,
+    command: transport.type === 'stdio' ? transport.command : '',
+    args: transport.type === 'stdio' ? transport.args.join('\n') : '',
+    url: transport.type === 'http' ? transport.url : '',
+    secrets: entry.inputs.map((input) => ({
+      key: input.key, value: input.value ?? '', stored: false, optional: !input.required, plain: !input.secret,
+      tucked: !input.required && !input.secret && input.value === null,
+      ...(input.description ? { hint: input.description } : {}), ...(input.placeholder ? { placeholder: input.placeholder } : {}), ...(input.prefix ? { prefix: input.prefix } : {})
+    })),
+    from: entry
+  }
+}
+
+const prefixed = ({ value, prefix }: Secret) => (prefix && value && !value.toLowerCase().startsWith(prefix.toLowerCase()) ? prefix + value : value)
+
+// A stored value left blank is kept; a new key needs one, unless it is optional: blank, it is left out.
+export function inputOf(draft: Draft): McpServerInput {
+  const secrets = draft.secrets.filter((secret) => secret.key.trim() && (secret.stored || secret.value || !secret.optional)).map((secret) => ({ key: secret.key.trim(), value: secret.stored && !secret.value ? null : prefixed(secret) }))
   const base = { name: draft.name.trim(), previousName: draft.previousName, enabled: draft.enabled, agents: draft.agents }
   return draft.type === 'stdio'
     ? { ...base, transport: { type: 'stdio', command: draft.command.trim(), args: draft.args.split('\n').map((arg) => arg.trim()).filter(Boolean), cwd: draft.cwd.trim() || null, env: secrets } }
@@ -111,10 +141,12 @@ function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: strin
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const typeId = useId()
+  const [untucked, setUntucked] = useState(false)
+  const tucked = untucked ? 0 : draft.secrets.filter((secret) => secret.tucked).length
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
   const setSecret = (index: number, patch: Partial<Secret>) => set({ secrets: draft.secrets.map((secret, at) => (at === index ? { ...secret, ...patch } : secret)) })
   const badName = draft.name.trim().length > 0 && !McpServerName.safeParse(draft.name.trim()).success
-  const ready = McpServerName.safeParse(draft.name.trim()).success && (draft.type === 'stdio' ? draft.command.trim() : draft.url.trim()) && draft.secrets.every((secret) => !secret.key.trim() || secret.stored || secret.value)
+  const ready = McpServerName.safeParse(draft.name.trim()).success && (draft.type === 'stdio' ? draft.command.trim() : draft.url.trim()) && draft.secrets.every((secret) => !secret.key.trim() || secret.stored || secret.value || secret.optional)
 
   const save = async (event?: FormEvent) => {
     event?.preventDefault()
@@ -136,7 +168,11 @@ function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: strin
   return (
     <SettingsGroup title={initial.previousName ? t('McpSettingsSection.editServer', { name: initial.previousName }) : t('McpSettingsSection.addServer')} icon={<PlugIcon />}>
       <form className="chat-command-form" onSubmit={(event) => void save(event)}>
-      {json === null ? (
+      {draft.from && <div className="mcp-from">
+        <p className="settings-note">{t('McpDiscover.from', { title: draft.from.title, publisher: draft.from.publisher })}{draft.from.link && <> <a href={draft.from.link} target="_blank" rel="noreferrer">{t('McpDiscover.docs')}</a></>}</p>
+        {!draft.from.official && <p className="settings-note warning">{draft.type === 'stdio' ? t('McpDiscover.unreviewedCommand') : t('McpDiscover.unreviewedRemote')}</p>}
+      </div>}
+      {draft.from ? null : json === null ? (
         <button type="button" className="button ghost mcp-json-toggle" onClick={() => setJson('')}>{t('McpSettingsSection.pasteJsonToFillFields')}</button>
       ) : (
         <label className="chat-command-field">
@@ -191,13 +227,15 @@ function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: strin
       )}
       <div className="chat-command-field">
         <span>{what}</span>
-        {draft.secrets.map((secret, index) => (
+        {draft.secrets.map((secret, index) => secret.tucked && !untucked ? null : (
           <span key={index} className="mcp-secret">
             <input className="input mono" value={secret.key} disabled={secret.stored} onChange={(event) => setSecret(index, { key: event.target.value })} placeholder={draft.type === 'stdio' ? 'GITHUB_TOKEN' : 'Authorization'} spellCheck={false} aria-label={t('McpSettingsSection.name', { kind: draft.type === 'stdio' ? 'env' : 'headers' })} />
-            <input className="input mono" type="password" autoComplete="new-password" value={secret.value} onChange={(event) => setSecret(index, { value: event.target.value })} placeholder={secret.stored ? t('McpSettingsSection.alreadySetLeaveEmptyToKeep') : t('McpSettingsSection.value')} aria-label={t('McpSettingsSection.valueFor', { value1: secret.key || what })} />
+            <input className="input mono" type={secret.plain ? 'text' : 'password'} autoComplete="new-password" value={secret.value} onChange={(event) => setSecret(index, { value: event.target.value })} placeholder={secret.stored ? t('McpSettingsSection.alreadySetLeaveEmptyToKeep') : secret.placeholder ?? (secret.optional ? t('McpDiscover.optionalValue') : t('McpSettingsSection.value'))} aria-label={t('McpSettingsSection.valueFor', { value1: secret.key || what })} />
             <button type="button" className="button ghost" onClick={() => set({ secrets: draft.secrets.filter((_, at) => at !== index) })}>{t('ChatQuoteCards.remove')}</button>
+            {(secret.hint || secret.prefix) && <span className="chat-command-hint mcp-secret-hint">{secret.hint}{secret.hint && secret.prefix && ' '}{secret.prefix && t('McpDiscover.prefixAdded', { prefix: secret.prefix.trim() })}</span>}
           </span>
         ))}
+        {tucked > 0 && <span><button type="button" className="button ghost" onClick={() => setUntucked(true)}>{t('McpDiscover.moreInputs', { count: tucked })}</button></span>}
         <span><button type="button" className="button ghost" onClick={() => set({ secrets: [...draft.secrets, { key: '', value: '', stored: false }] })}>{t('McpSettingsSection.add', { kind: draft.type === 'stdio' ? 'env' : 'headers' })}</button></span>
         <span className="chat-command-hint">{t('McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal', at)}</span>
       </div>
@@ -304,22 +342,21 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
     try { await action() } finally { setBusy(false) }
   }
   return (
-    <article className="mcp-server-entry">
-      <div className="settings-row">
-        <div className="settings-row-text">
-          <div className="settings-entry-title"><span id={labelId} className="settings-row-label mono">{server.name}</span>
-            <span className="settings-state-pill">{pluginTools ? t('McpSettingsSection.pluginTools') : server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
-            <span className="settings-state-pill">{server.enabled ? t('McpSettingsSection.enabled') : t('McpSettingsSection.disabled')}</span>
-            {server.signedIn && <span className="settings-state-pill">{t('McpSettingsSection.signedIn')}</span>}
-            {server.pluginId && <PluginOriginPill pluginId={server.pluginId} />}
-          </div>
-          {pluginTools ? toolNames && <p className="settings-row-description">{toolNames}</p> : <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>}
-          <p className="settings-row-description">
-            {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent')}
-            {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join(t('labels.listSeparator'))}`}
-          </p>
-        </div>
-        <Toggle labelId={labelId} checked={server.enabled} disabled={busy} onChange={(enabled) => void run(() => perform((rpc) => rpc.call('mcpServers.setEnabled', { name: server.name, enabled })))} />
+    <article className="market-card mcp-server-entry">
+      <MarketCardHead image={mcpMark(server.transport)} icon={mcpInitial(server.name)} identity={server.name} name={server.name} labelId={labelId}
+        meta={<>
+          <span>{pluginTools ? t('McpSettingsSection.pluginTools') : server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
+          <span>{server.enabled ? t('McpSettingsSection.enabled') : t('McpSettingsSection.disabled')}</span>
+          {server.signedIn && <span>{t('McpSettingsSection.signedIn')}</span>}
+        </>}
+        action={<Toggle labelId={labelId} checked={server.enabled} disabled={busy} onChange={(enabled) => void run(() => perform((rpc) => rpc.call('mcpServers.setEnabled', { name: server.name, enabled })))} />} />
+      <div className="market-card-summary">
+        {server.pluginId && <PluginOriginPill pluginId={server.pluginId} />}
+        {pluginTools ? toolNames && <p className="settings-row-description">{toolNames}</p> : <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>}
+        <p className="settings-row-description">
+          {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent')}
+          {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join(t('labels.listSeparator'))}`}
+        </p>
       </div>
       <div className="mcp-server-feedback">
       {probe ? <ProbeResult probe={probe} /> : <p className="settings-note">{t('McpSettingsSection.notTested')}</p>}
@@ -439,6 +476,11 @@ export function McpSettingsSection() {
   const servers = useCore((s) => s.mcpServers)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [importing, setImporting] = useState(false)
+  const registry = useMcpRegistrySupported()
+  const tabsId = useId()
+  // Until the user picks: what they have, or where to find a first one.
+  const [tab, setTab] = useState<'installed' | 'discover' | null>(null)
+  const shown = tab ?? (servers.length > 0 ? 'installed' : 'discover')
   const [probes, setProbes] = useState<Record<string, { updatedAt: number; result: McpProbe | 'running' | 'unavailable' }>>({})
 
   const probe = async (name: string) => {
@@ -451,9 +493,7 @@ export function McpSettingsSection() {
   }
 
   if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToAntumiCoreToView')}</p>
-  if (draft) return <ServerForm key={draft.previousName ?? 'new'} initial={draft} onDone={(saved) => { setDraft(null); if (saved) void probe(saved) }} />
-  if (importing) return <ImportPanel onDone={(imported) => { setImporting(false); imported.forEach((name) => void probe(name)) }} />
-  return (
+  const installed = (
     <>
       {servers.length === 0 ? <SettingsEmptyState icon={<PlugIcon />} title={t('McpSettingsSection.emptyTitle')} actions={<>
         <button type="button" className="button primary" onClick={() => setDraft(NEW_DRAFT)}>{t('McpSettingsSection.addServer')}</button>
@@ -463,9 +503,29 @@ export function McpSettingsSection() {
         <button type="button" className="button" onClick={() => setImporting(true)}>{t('McpSettingsSection.importFromClaudeCodexCursor')}</button>
         <button type="button" className="button primary" onClick={() => setDraft(NEW_DRAFT)}>{t('McpSettingsSection.addServer')}</button>
       </div></div>
-      <SettingsGroup>{servers.map((server) => <ServerRow key={server.name} server={server} probe={probes[server.name]?.updatedAt === server.updatedAt ? probes[server.name]?.result : undefined} onProbe={() => void probe(server.name)} onEdit={() => setDraft(draftOf(server))} />)}</SettingsGroup>
+      <div className="market-grid">{servers.map((server) => <ServerRow key={server.name} server={server} probe={probes[server.name]?.updatedAt === server.updatedAt ? probes[server.name]?.result : undefined} onProbe={() => void probe(server.name)} onEdit={() => setDraft(draftOf(server))} />)}</div>
       </>}
       <details className="settings-disclosure" open={servers.length === 0}><summary>{t('McpSettingsSection.sharingHelp')}</summary><p className="settings-note">{t('McpSettingsSection.agentConfigurationsStayUntouchedAndTheirExistingServers')}</p></details>
+    </>
+  )
+  const page = !registry ? installed : (
+    <>
+      <div className="mcp-library">
+        <div className="settings-skill-tabs">
+          <span id={tabsId} hidden>{t('PluginMarket.servers')}</span>
+          <Segmented<'installed' | 'discover'> labelId={tabsId} value={shown} options={[{ value: 'discover', label: t('McpDiscover.discover') }, { value: 'installed', label: t('McpDiscover.added', { count: servers.length }) }]} onChange={setTab} />
+        </div>
+        <div className="mcp-discover" hidden={shown !== 'discover'}><McpDiscover key={host} servers={servers} onAdd={(entry) => setDraft(draftOfEntry(entry, servers))} onShowAdded={() => setTab('installed')} /></div>
+      </div>
+      {shown === 'installed' && installed}
+    </>
+  )
+  // The page stays mounted under the form, so cancelling comes back to the same search.
+  return (
+    <>
+      {draft && <ServerForm key={draft.previousName ?? 'new'} initial={draft} onDone={(saved) => { setDraft(null); if (saved) { setTab('installed'); void probe(saved) } }} />}
+      {importing && <ImportPanel onDone={(imported) => { setImporting(false); imported.forEach((name) => void probe(name)) }} />}
+      <div hidden={Boolean(draft) || importing}>{page}</div>
     </>
   )
 }

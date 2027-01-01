@@ -1614,6 +1614,14 @@ export function IssueIcon() {
   )
 }
 
+// Filled, so it reads as a badge at text size.
+export function OfficialBadgeIcon() {
+  return <svg viewBox="0 0 20 20" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path fill="currentColor" d="M7.21 3.26A3.1 3.1 0 0 1 12.79 3.26A3.1 3.1 0 0 1 16.74 7.21A3.1 3.1 0 0 1 16.74 12.79A3.1 3.1 0 0 1 12.79 16.74A3.1 3.1 0 0 1 7.21 16.74A3.1 3.1 0 0 1 3.26 12.79A3.1 3.1 0 0 1 3.26 7.21A3.1 3.1 0 0 1 7.21 3.26Z" />
+    <path stroke="var(--accent-text)" strokeWidth="1.9" d="m6.9 10.2 2.1 2.1 4.1-4.4" />
+  </svg>
+}
+
 export function ShieldCheckIcon() {
   return (
     <svg {...solarStroked}>
@@ -1725,10 +1733,23 @@ export function PowerIcon() {
   )
 }
 
+export function StorefrontIcon() {
+  return (
+    <svg {...stroked}>
+      <path className="nav-solid" d="M3.5 9.3v6.4a1.8 1.8 0 0 0 1.8 1.8h9.4a1.8 1.8 0 0 0 1.8-1.8V9.3" />
+      <path className="nav-hole" strokeLinecap="butt" d="M8 18.3v-4.1a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v4.1" />
+      <g className="nav-motion-lead">
+        <path className="nav-gap" d="M3.33 9.61A2.67 2.67 0 0 0 7.33 7.3a2.67 2.67 0 0 0 5.34 0 2.67 2.67 0 0 0 4 2.31" />
+        <path className="nav-solid" d="M2 7.3 3.5 3.6a1.7 1.7 0 0 1 1.6-1.1h9.8a1.7 1.7 0 0 1 1.6 1.1L18 7.3a2.67 2.67 0 0 1-5.33 0 2.67 2.67 0 0 1-5.34 0A2.67 2.67 0 0 1 2 7.3z" />
+      </g>
+    </svg>
+  )
+}
+
 // Lucide's (ISC), on its own 24 grid with the stroke scaled as the puzzle piece's is.
 const lucideStroked = { ...stroked, viewBox: '0 0 24 24', strokeWidth: 1.9 } as const
 
-// Blocks: the plugin market.
+// Blocks: plugins.
 export function BlocksIcon() {
   return (
     <svg {...lucideStroked}>

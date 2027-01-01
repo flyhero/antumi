@@ -1,6 +1,7 @@
 import { closeOverviewWindow, openOverviewWindow } from '../desktop-bridge'
 import { t } from '../i18n'
 import { showError } from '../window-store'
+import { OverviewHeader } from './OverviewHeader'
 import { PopOutIcon } from './icons'
 
 // The main window's overview page while the overview has a window of its own, which may be on
@@ -8,9 +9,7 @@ import { PopOutIcon } from './icons'
 export function OverviewAway() {
   return (
     <section className="worktrees-page overview-page" aria-label={t('OverviewEntry.overview_1276')}>
-      <header className="worktrees-header">
-        <div className="worktrees-heading"><h2>{t('OverviewEntry.overview_1276')}</h2></div>
-      </header>
+      <OverviewHeader now={Date.now()} />
       <div className="overview-quiet" role="status">
         <span className="overview-quiet-mark overview-away-mark" aria-hidden="true"><PopOutIcon /></span>
         <h3>{t('OverviewStream.away')}</h3>

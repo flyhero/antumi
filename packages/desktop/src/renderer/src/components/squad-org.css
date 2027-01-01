@@ -92,7 +92,7 @@ button.squad-chart-seat:hover:not(:disabled), .squad-chart-add:hover:not(:disabl
 .squad-org-seat[data-lead] .squad-org-face > .agent-mark { width: 36px; height: 36px; }
 
 /* The bar stays in view, so saving or finishing is never below the fold. */
-.squad-editor-footer { position: sticky; bottom: 0; align-items: center; padding: 12px 0; background: var(--bg); }
+.squad-editor-footer { position: sticky; bottom: 0; align-items: center; padding: 12px 0; background: var(--page-sticky, var(--bg)); }
 .squad-save-status { margin: 0; color: var(--text-3); font-size: 12px; text-align: right; }
 .squad-save-status[data-error] { color: var(--danger); }
 

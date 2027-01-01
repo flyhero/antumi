@@ -569,6 +569,7 @@ export interface MessageValues {
   "labels.followUpQuota": NoValues
   "labels.followUpFull": NoValues
   "labels.avatarImageInvalid": NoValues
+  "labels.mcpRegistryFailed": NoValues
   "AgentCoordinator.coordinatesHint": NoValues
   "AgentCoordinator.unattendedHint": NoValues
   "AgentCoordinator.confirm": { name: unknown }
@@ -2033,6 +2034,8 @@ export interface MessageValues {
   "KeyboardShortcuts.dismiss": NoValues
   "KeyboardShortcuts.menuNavigation": NoValues
   "KeyboardShortcuts.terminalInterrupt": NoValues
+  "KeyboardShortcuts.quoteSelection": NoValues
+  "KeyboardShortcuts.quoteSelectionHint": NoValues
   "KeyboardShortcuts.nativeEditing": NoValues
   "KeyboardShortcuts.files": NoValues
   "KeyboardShortcuts.terminal": NoValues
@@ -2195,6 +2198,10 @@ export interface MessageValues {
   "ChatPinnedCommands.fillsTheInput": NoValues
   "ChatPinnedCommands.sendsAtOnce": NoValues
   "ChatPinnedCommands.more": NoValues
+  "SkillsSettingsSection.details": NoValues
+  "SkillsSettingsSection.installsLabel": NoValues
+  "SkillsSettingsSection.license": NoValues
+  "SkillsSettingsSection.installsWholeRepository": NoValues
   "SkillsSettingsSection.emptyTitle": NoValues
   "SkillsSettingsSection.importFolder": NoValues
   "SkillsSettingsSection.chooseSkillFolder": NoValues
@@ -2202,10 +2209,13 @@ export interface MessageValues {
   "SkillsSettingsSection.folderUnreadable": NoValues
   "SkillsSettingsSection.invalidFolder": NoValues
   "SkillsSettingsSection.localTab": { place: string; host: unknown }
+  "SkillsSettingsSection.readOnly": NoValues
   "SkillsSettingsSection.localIntro": NoValues
   "SkillsSettingsSection.localRefresh": NoValues
   "SkillsSettingsSection.localLoading": { place: string; host: unknown }
   "SkillsSettingsSection.localEmpty": NoValues
+  "SkillsSettingsSection.includedCount": { count: number }
+  "SkillsSettingsSection.matchingCount": { count: number }
   "SkillsSettingsSection.localCount": { count: unknown }
   "SkillsSettingsSection.localLoadedBy": { value1: unknown }
   "SkillsSettingsSection.localSameName": { value1: unknown; value2: unknown }
@@ -2269,6 +2279,50 @@ export interface MessageValues {
   "SkillsSettingsSection.edit": NoValues
   "SkillsSettingsSection.save": NoValues
   "SkillsSettingsSection.cancel": NoValues
+  "McpDiscover.details": NoValues
+  "McpDiscover.runsLabel": NoValues
+  "McpDiscover.connectsTo": NoValues
+  "McpDiscover.runsCommand": NoValues
+  "McpDiscover.needs": NoValues
+  "McpDiscover.needsOnlyOptional": NoValues
+  "McpDiscover.needsNothing": NoValues
+  "McpDiscover.needsNothingRemote": NoValues
+  "McpDiscover.optionalInputs": { count: number }
+  "McpDiscover.discover": NoValues
+  "McpDiscover.added": { count: unknown }
+  "McpDiscover.add": NoValues
+  "McpDiscover.addedView": NoValues
+  "McpDiscover.official": NoValues
+  "McpDiscover.docs": NoValues
+  "McpDiscover.runtime.remote": NoValues
+  "McpDiscover.runtime.npx": NoValues
+  "McpDiscover.runtime.uvx": NoValues
+  "McpDiscover.runtime.docker": NoValues
+  "McpDiscover.category.all": NoValues
+  "McpDiscover.category.work": NoValues
+  "McpDiscover.category.product": NoValues
+  "McpDiscover.category.create": NoValues
+  "McpDiscover.category.growth": NoValues
+  "McpDiscover.category.research": NoValues
+  "McpDiscover.category.code": NoValues
+  "McpDiscover.category.test": NoValues
+  "McpDiscover.category.infra": NoValues
+  "McpDiscover.searchPlaceholder": NoValues
+  "McpDiscover.searchLabel": NoValues
+  "McpDiscover.loading": NoValues
+  "McpDiscover.failed": NoValues
+  "McpDiscover.incomplete": NoValues
+  "McpDiscover.catalogNote": NoValues
+  "McpDiscover.searchNote": NoValues
+  "McpDiscover.noneFound": { query: unknown }
+  "McpDiscover.unsupported": { count: number }
+  "McpDiscover.more": NoValues
+  "McpDiscover.from": { title: unknown; publisher: unknown }
+  "McpDiscover.unreviewedCommand": NoValues
+  "McpDiscover.unreviewedRemote": NoValues
+  "McpDiscover.optionalValue": NoValues
+  "McpDiscover.prefixAdded": { prefix: unknown }
+  "McpDiscover.moreInputs": { count: number }
   "McpSettingsSection.emptyTitle": NoValues
   "McpSettingsSection.emptyHint": NoValues
   "McpSettingsSection.enabled": NoValues
@@ -4321,6 +4375,8 @@ export interface MessageValues {
   "ChatUsageLimit.quotaResetTimeIsUnknown": NoValues
   "ChatUsageLimit.conversationQuotaExhausted": NoValues
   "ChatUsageLimit.workbuddyRateLimited": NoValues
+  "ChatUsageLimit.usedTooOften": NoValues
+  "ChatUsageLimit.otherModelsMayWork": NoValues
   "ChatUsageLimit.limitResetsAt": { time: unknown }
   "ChatUsageLimit.autoResumeStopped": NoValues
   "ChatUsageLimit.lastResumeFailed": { value1: unknown }
@@ -8279,8 +8335,6 @@ export interface MessageValues {
   "PluginAccess.kindPalette": NoValues
   "PluginMarket.market": NoValues
   "PluginMarket.servers": NoValues
-  "PluginMarket.skillsIntro": NoValues
-  "PluginMarket.serversIntro": NoValues
   "PluginMarket.downloadLabel": NoValues
   "PluginMarket.versionLabel": NoValues
   "PluginMarket.updatedLabel": NoValues

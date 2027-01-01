@@ -12,7 +12,7 @@ export type ChatChanges = { items: ChatItem[]; deltas: Array<{ itemId: string; a
 
 // A turn that failed because the account's usage limit was reached, as either agent says so:
 // its words, and when the limit lifts if it said.
-export type UsageLimitHit = Pick<Extract<ChatItem, { kind: 'usageLimit' }>, 'message' | 'resetsAt' | 'rateLimited'>
+export type UsageLimitHit = Pick<Extract<ChatItem, { kind: 'usageLimit' }>, 'message' | 'resetsAt' | 'rateLimited' | 'throttled'>
 
 const MAX_TEXT = 20_000
 

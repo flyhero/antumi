@@ -31,7 +31,10 @@ export class UsageLimitResumes {
     private readonly emit: (conversationId: string, items: ChatItem[]) => void,
     private readonly now: () => number = Date.now,
     // Moves an agent off an account that ran out, to one with quota: the account, or null.
-    private readonly switchAccount: (agent: AgentKind, spent: string) => string | null = () => null
+    private readonly switchAccount: (agent: AgentKind, spent: string, resetsAt: number | null) => string | null = () => null,
+    // When the account an agent waits on can go on, where core knows better than the limit itself:
+    // another account's limit may lift first.
+    private readonly restsUntil: (agent: AgentKind) => number | null = () => null
   ) {}
 
   // Limits each conversation ran into since a turn last finished or the user last acted. Kept in
@@ -48,20 +51,22 @@ export class UsageLimitResumes {
       if (!conversation || conversation.squadRunId) continue
       const streak = (this.streaks.get(conversationId) ?? 0) + 1
       this.streaks.set(conversationId, streak)
-      const switchedTo = this.switchedTo(conversationId, item)
-      this.schedules.createResume(conversationId, refOf(item), item.resetsAt ?? this.resetFromUsage(conversation), {
+      const spent = this.movableAccount(conversationId, item)
+      const switchedTo = spent && this.switchAccount(spent.agent, spent.account, item.resetsAt)
+      const rested = spent && !switchedTo ? this.restsUntil(spent.agent) : null
+      this.schedules.createResume(conversationId, refOf(item), rested ?? item.resetsAt ?? this.resetFromUsage(conversation), {
         ...(switchedTo ? { switchedTo } : {}), ...(streak > AUTO_CONTINUE_LIMIT ? { stopped: AUTO_CONTINUE_STOPPED } : {})
       })
     }
   }
 
-  // Where the stage that ran out was on one of its agent's accounts, the account it goes on on.
-  private switchedTo(conversationId: string, item: LimitItem): string | null {
+  // The account the stage that ran out was on, where its conversation follows its agent's.
+  private movableAccount(conversationId: string, item: LimitItem): { agent: AgentKind; account: string } | null {
     const stage = this.conversations.stages(conversationId).find((each) => each.id === item.stageId)
     if (!stage?.account || stage.route) return null
     // One the user chose its account for stays on it, and waits for its reset.
     if (this.conversation(conversationId)?.chatOptions?.account) return null
-    return this.switchAccount(stage.agent, stage.account)
+    return { agent: stage.agent, account: stage.account }
   }
 
   // Limit items with core's plan for them; one core never planned for is shown as settled.

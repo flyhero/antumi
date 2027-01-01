@@ -3,6 +3,7 @@ import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { openTerminal, selectConversation, selectTask, useCore, useHostKey } from '../core-store'
 import { HostAway, useHostAway } from './HostAway'
+import { InfoTip } from './InfoTip'
 import { HostedTitle } from './HostPicker'
 import { setWorktreesOpen, showError } from '../window-store'
 import { timeAgo } from '../conversation-state'
@@ -198,10 +199,16 @@ export function WorktreeManager() {
     <section className="worktrees-page" aria-label="Worktree">
       <header className="worktrees-header">
         <div className="worktrees-heading">
-          <HostedTitle>Worktree</HostedTitle>
-          {!untold && <p className="muted">{tr('WorktreeManager.totalUsedCleanable', { value1: summary.count, value2: formatBytes(summary.bytes), counting: summary.counting ? 'yes' : 'no', value4: summary.cleanable })}</p>}
-          {others.count > 0 && <p className="muted">{t('WorktreeManager.othersTotal', { count: others.count, size: formatBytes(others.bytes), counting: others.counting ? 'yes' : 'no' })}</p>}
-          <p className="muted">{tr('WorktreeManager.cleanupDeletesOnlyWorktreeDirectories', { CLEAN_NOTE: CLEAN_NOTE() })}</p>
+          <div className="worktree-manager-title">
+            <HostedTitle>Worktree</HostedTitle>
+            <InfoTip text={t('WorktreeManager.cleanupDeletesOnlyWorktreeDirectories', { CLEAN_NOTE: CLEAN_NOTE() })} />
+          </div>
+          {list !== null && (
+            <p className="worktree-summary muted">
+              <span>{tr('WorktreeManager.totalUsedCleanable', { value1: summary.count, value2: formatBytes(summary.bytes), counting: summary.counting ? 'yes' : 'no', value4: summary.cleanable })}</span>
+              {others.count > 0 && <span>{t('WorktreeManager.othersTotal', { count: others.count, size: formatBytes(others.bytes), counting: others.counting ? 'yes' : 'no' })}</span>}
+            </p>
+          )}
         </div>
         {freed !== null && <span className="worktrees-freed" role="status"><CheckIcon />{t('WorktreeManager.freed', { size: formatBytes(freed) })}</span>}
         <button type="button" className="button primary worktrees-clean" data-cleaning={progress ? '' : undefined} disabled={busy || picked.length === 0} onClick={() => void clean()}>

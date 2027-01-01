@@ -101,6 +101,8 @@ export type ChatStageOptions = {
   instructions?: string
   cwd: string
   mcp?: McpServer
+  // The CLI's own config for this session alone, as the launch prepared it (PreparedLaunch).
+  sessionConfig?: Record<string, unknown>
   // The user's MCP servers, for a driver that gives MCP servers over its protocol.
   userMcp?: readonly AgentMcpServer[]
   // The conversation's other projects, which the agent may also write to.

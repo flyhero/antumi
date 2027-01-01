@@ -27,8 +27,9 @@ import { useChatFiles } from './ChatContextMenu'
 import { ImageViewer, type ViewerImage } from './ImageViewer'
 import { ExternalIcon } from './icons'
 import type { HostKey } from '../../../shared/backend-location'
-import { codexVisualizations, conversationReferenceId } from '@antumi/protocol'
+import { codexVisualizations, conversationLinkId, conversationReferenceId } from '@antumi/protocol'
 import { ConversationReferenceLink } from './ConversationReferenceLink'
+import { useOpenConversationLink } from './ChatReference'
 import { usePreferences } from '../preferences'
 import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { MarkdownSurface } from './MarkdownSurface'
@@ -146,12 +147,18 @@ function ImageLink({ image, children }: { image: LocalImage; children: ReactNode
 function ChatLink({ href, title, className, children }: { href?: string; title?: string; className?: string; children: ReactNode }) {
   const host = useHostKey()
   const roots = useContext(ChatRoots)
+  const openConversation = useOpenConversationLink()
   const conversationId = href ? conversationReferenceId(href) : null
   if (conversationId) return <ConversationReferenceLink id={conversationId}>{children}</ConversationReferenceLink>
   const settings = href ? chatSettingsSection(href) : null
   if (settings) return <a href={href} onClick={(event) => {
     event.preventDefault()
     openHostSettings(host, settings)
+  }}>{children}</a>
+  const linked = href ? conversationLinkId(href) : null
+  if (linked) return <a href={href} title={title ?? href} className={className} onClick={(event) => {
+    event.preventDefault()
+    openConversation(linked)
   }}>{children}</a>
   const target = href ? linkTarget(href) : null
   const image = localImage(host, target, roots)

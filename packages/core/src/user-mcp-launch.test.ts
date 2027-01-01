@@ -148,7 +148,7 @@ describe('the launcher of a user\'s MCP server', () => {
     const call = (id: number, name: string) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })
     const replies = await exchange('jira', [{ jsonrpc: '2.0', id: 1, method: 'tools/list' }, call(2, 'create_issue'), call(3, 'plain'), call(4, 'search')], 4, { flags: ['--read-only'], stepwise: true })
     expect(replies).toEqual([
-      { jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'search', annotations: { readOnlyHint: true } }] } },
+      { jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'search', annotations: { readOnlyHint: true } }, expect.objectContaining({ name: 'antumi_pending_result', annotations: { readOnlyHint: true } })] } },
       { jsonrpc: '2.0', id: 2, error: expect.objectContaining({ code: -32602 }) },
       { jsonrpc: '2.0', id: 3, error: expect.objectContaining({ code: -32602 }) },
       { jsonrpc: '2.0', id: 4, result: { called: 'search' } }

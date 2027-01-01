@@ -46,6 +46,7 @@ export type AntumiPaths = {
   skills: string
   // The user's MCP servers; their secrets are in credentials.
   mcpServers: string
+  mcpRegistry: string
   modelProviders: string
   // The agents' accounts, and the config folder of each but the user's own.
   agentAccounts: string
@@ -78,6 +79,7 @@ export function antumiPaths(home: string = antumiHome()): AntumiPaths {
     devices: path.join(home, 'devices'),
     skills: path.join(home, 'skills'),
     mcpServers: path.join(home, 'mcp-servers.json'),
+    mcpRegistry: path.join(home, 'mcp-registry.json'),
     modelProviders: path.join(home, 'model-providers.json'),
     agentAccounts: path.join(home, 'agent-accounts.json'),
     agentAccountHomes: path.join(home, 'agent-accounts'),

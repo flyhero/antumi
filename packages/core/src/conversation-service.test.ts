@@ -362,6 +362,14 @@ describe('ConversationService', () => {
     expect(probe).not.toHaveBeenCalled()
   })
 
+  it('never starts the PenguinHarness bridge to discover models, and reports no problem for it', async () => {
+    const probe = vi.spyOn(chatCatalog, 'probeChatCatalog').mockRejectedValue(new Rejection('chat-catalog-exited', 'exit code 1'))
+    expect(await service.chatCatalog('penguin')).toBeNull()
+    expect(await service.chatCatalog('penguin', undefined, true)).toBeNull()
+    expect(probe).not.toHaveBeenCalled()
+    expect(service.chatCatalogProblem('penguin')).toBeNull()
+  })
+
   it('keeps file mentions but omits delegations from an OpenClaw phone draft', async () => {
     const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
     try {

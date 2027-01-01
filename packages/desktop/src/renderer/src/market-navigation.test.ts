@@ -2,6 +2,8 @@ import './test-dom'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
+import { BlocksIcon, StorefrontIcon } from './components/icons'
+import { MarketEntry } from './components/MarketEntry'
 import { PluginMarketPage } from './components/PluginMarketPage'
 import { openHostSettings } from './front-host'
 import { fakeCore } from './test-two-hosts'
@@ -44,6 +46,14 @@ describe('market sections', () => {
     closeMarket()
     openMarket()
     expect(now().marketSection).toBe('plugins')
+  })
+
+  it('shows registry search alongside the server tabs when supported', () => {
+    testCore.setState({ connection: 'connected', rpc: fakeCore({}, ['mcp-servers', 'mcp-registry']).rpc })
+    openMarket()
+    const html = render()
+    expect(html).toContain(t('McpDiscover.discover'))
+    expect(html).toContain(t('McpDiscover.searchLabel'))
   })
 
   it('offers servers even on a host without a plugin catalog or skills', () => {
@@ -148,6 +158,18 @@ describe('the market over the window', () => {
     closeMarket()
     openMarket()
     expect(now().marketMenuWide).toBe(false)
+  })
+
+  it('uses the storefront and the market label in both sidebar layouts, keeping blocks for plugins', () => {
+    const label = t('PluginMarket.market')
+    const entry = renderToStaticMarkup(createElement(MarketEntry))
+    expect(entry).toContain(`data-tooltip="${label}" data-tooltip-side="top"`)
+    expect(entry).not.toContain(' title=')
+    expect(entry).toContain(renderToStaticMarkup(createElement(StorefrontIcon)))
+    expect(entry).not.toContain(renderToStaticMarkup(createElement(BlocksIcon)))
+    openMarket()
+    expect(renderToStaticMarkup(createElement(SidebarNavigation))).toContain(`data-tooltip="${label}" data-tooltip-side="right"`)
+    expect(renderToStaticMarkup(createElement(PluginMarketPage))).toContain(renderToStaticMarkup(createElement(BlocksIcon)))
   })
 
   it('has its entry last in the menu, over the status bar, and marks only it as open', () => {

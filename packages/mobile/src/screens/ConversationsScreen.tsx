@@ -189,7 +189,7 @@ export function ConversationsScreen() {
       {manageable && selected && canManageConversation(selected) ? (
         <Sheet title={selected.title || t('untitled')} onClose={() => { if (!busy) setSelectedId(null) }}>
           {pinSupported ? <Button icon={Pin} label={t(selected.pinnedAt != null ? 'unpin' : 'pin')} disabled={busy} onPress={() => void togglePin()} /> : null}
-          <Button icon={Archive} label={t('archiveConversation')} disabled={!canArchiveConversation(selected)} busy={busy} onPress={() => void archiveSelected()} />
+          <Button icon={Archive} label={t('archive')} disabled={!canArchiveConversation(selected)} busy={busy} onPress={() => void archiveSelected()} />
           {!canArchiveConversation(selected) ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('archiveWhenIdle')}</Text> : null}
           <Button icon={Trash2} label={t('delete')} kind="danger" disabled={busy} onPress={() => remove(selected)} />
         </Sheet>

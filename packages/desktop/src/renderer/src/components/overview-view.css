@@ -1,25 +1,67 @@
 /* Overview lanes and the quick start composer. */
-.overview-page .worktrees-heading p { margin: 0; color: var(--text-3); font-variant-numeric: tabular-nums; }
-/* The title and the day's counts share a line. */
-.overview-page .worktrees-heading { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
-.overview-page .worktrees-heading h2 { margin: 0; }
-.overview-page .worktrees-header { margin-bottom: 12px; }
-/* In a window of its own the title bar names the page, and each lane's head counts what is in it. */
+.worktrees-page.overview-page { display: flex; flex-direction: column; padding-top: 0; --page-wide: 1560px; }
 .overview-window .overview-page { padding-top: 12px; }
-.overview-window .overview-page > .worktrees-header { display: none; }
+.overview-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-height: 66px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  container: overview-header / inline-size;
+}
+.overview-header h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
+.overview-emblem { display: grid; place-items: center; width: 32px; height: 32px; background: var(--accent-bg); color: var(--accent); border-radius: 10px; }
+.overview-emblem svg { width: 21px; height: 21px; fill: currentColor; stroke: none; }
+.overview-emblem rect:nth-child(even) { opacity: .64; }
+.overview-date, .overview-clear { font-size: 14px; color: var(--text-muted); }
+.overview-date { display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
+.overview-date:has(+ button) { padding-right: 16px; border-right: 1px solid var(--border-2); }
+.overview-clear { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-links {
+  flex: 0 1 510px;
+  min-width: 0;
+  max-width: 56%;
+  height: 65px;
+  margin-left: auto;
+  color: var(--accent);
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse closest-side, color-mix(in srgb, currentColor 7%, transparent), transparent),
+    radial-gradient(circle, color-mix(in srgb, currentColor 15%, transparent) .7px, transparent 1px) center / 11px 11px;
+  mask-image: linear-gradient(to right, transparent, currentColor 22% 78%, transparent), linear-gradient(transparent, currentColor 25% 75%, transparent);
+  mask-composite: intersect;
+}
+@container overview-header (max-width: 792px) {
+  .overview-links { max-width: 48%; }
+  .overview-header h2 { gap: 6px; font-size: 18px; }
+  .overview-date, .overview-clear { font-size: 12px; }
+}
+@container overview-header (max-width: 592px) {
+  .overview-links { display: none; }
+}
+@container overview-header (max-width: 400px) {
+  .overview-clear { display: none; }
+  .overview-date:has(+ button) { padding-right: 8px; }
+}
+@container overview-header (max-width: 280px) {
+  .overview-emblem, .overview-date svg { display: none; }
+  .overview-date { white-space: normal; }
+}
+
 /* Lanes side by side, each with its own colour at its head: what waits, what came back, and what goes on
    without the user. The last two share a column until there is room for four. */
-.overview-page { --page-wide: 1560px; }
 .overview-lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
 .overview-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .overview-lanes .overview-group { --lane: var(--text-3); min-width: 0; margin-top: 0; container: lane / inline-size; }
 .overview-group[data-lane='mine'] { --lane: var(--warning); }
 .overview-group[data-lane='unread'] { --lane: var(--accent); }
 .overview-group[data-lane='running'] { --lane: var(--status-running); }
-.overview-lanes .overview-group > h3 { position: sticky; z-index: 2; top: 0; align-items: center; margin-bottom: 8px; padding: 6px 2px; background: var(--bg); }
+.overview-lanes .overview-group > h3 { position: sticky; z-index: 2; top: 0; align-items: center; margin-bottom: 6px; padding: 7px 1px; background: var(--page-sticky, var(--bg)); }
 .overview-lanes .overview-group > h3::before { content: ''; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--lane); }
-.overview-lanes .overview-group > h3 > .overview-count { color: var(--text-muted); }
-.overview-lane-empty { margin: 0; padding: 20px 12px; border: 1px dashed var(--border-2); border-radius: var(--radius-lg); color: var(--text-3); font-size: 12px; text-align: center; }
+.overview-lanes .overview-group > h3 > .overview-count { min-width: 19px; padding: 0 5px; border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--text-muted); font-weight: 550; line-height: 19px; text-align: center; }
+.overview-lane-empty { margin: 0; padding: 20px 12px; background: var(--fill); border-radius: var(--radius-lg); color: var(--text-3); font-size: 12px; text-align: center; }
 .overview-group[data-lane='later'] > * + * { margin-top: 8px; }
 .overview-lanes .overview-timeline { margin-bottom: 0; }
 .overview-timeline + .overview-day, .overview-timeline + .overview-disclosure, .overview-disclosure ~ div:has(> .overview-day) { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -29,12 +71,16 @@
 .overview-lanes .overview-timeline-item:has(> time:empty) { grid-template-columns: 8px minmax(0, 1fr); }
 .overview-lanes .overview-timeline-item > time:empty { display: none; }
 /* Each column scrolls by itself under its head, so a long one does not carry the others off the page. */
-.overview-page:has(> .overview-lanes) { display: flex; flex-direction: column; padding-bottom: 12px; }
+.overview-page:has(> .overview-lanes) { padding-bottom: 12px; }
 .overview-page:has(> .overview-lanes) > * { flex-shrink: 0; }
 /* In line with the cards, which leave room for their lane's scrollbar. */
-.overview-page:has(> .overview-lanes) > :is(.worktrees-header, .overview-dock, .attention-notice) { padding-inline: 2px 12px; }
+.overview-page:has(> .overview-lanes) > :is(.overview-header, .overview-dock, .attention-notice) { padding-inline: 2px 12px; }
 .overview-page > .overview-lanes { flex: 1 0 320px; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .overview-lanes > .overview-group, .overview-side { min-height: 0; padding: 0 2px 4px; overflow-y: auto; scrollbar-gutter: stable; }
+/* Keep the gutter stable when a scrollbar becomes visible. */
+@media (hover: hover) and (forced-colors: none) {
+  .overview-lanes :is(.overview-group, .overview-side):not(:hover, :focus-visible, :has(:focus-visible))::-webkit-scrollbar-thumb { background-color: transparent; }
+}
 @container worktrees (min-width: 1200px) {
   .overview-lanes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .overview-side { display: contents; }
@@ -61,9 +107,9 @@
 }
 /* Actionable items are individual cards. Running sessions share one list. */
 .overview-lanes .overview-slots { display: flex; flex-direction: column; gap: 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.overview-lanes .overview-slot, .overview-runs { border: 1px solid var(--border-2); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
+.overview-lanes .overview-slot, .overview-runs { border: 1px solid var(--page-card-border, var(--border-2)); border-radius: var(--radius-lg); background: var(--surface); }
 .overview-lanes .overview-slot { transition: grid-template-rows 200ms ease, opacity 200ms ease, border-color 120ms; }
-.overview-lanes .overview-slot + .overview-slot { border-top: 1px solid var(--border-2); }
+.overview-lanes .overview-slot + .overview-slot { border-top: 1px solid var(--page-card-border, var(--border-2)); }
 .overview-lanes .overview-slot:is(:hover, :focus-within, :has([data-current])) { border-color: color-mix(in srgb, var(--lane) 60%, var(--border-2)); }
 .overview-lanes .overview-slot[data-phase='leaving'] { border-width: 0; box-shadow: none; }
 .overview-lanes .overview-open:hover, .overview-lanes .overview-item[data-current] { background: transparent; }
@@ -73,7 +119,6 @@
 /* The lane's head already says these are new replies. */
 .overview-lanes .overview-badge[data-reason='unread'] { display: none; }
 
-.overview-page { display: flex; flex-direction: column; }
 .overview-dock { flex-shrink: 0; margin-top: auto; }
 /* As wide as a message is comfortable to write in, not as the lanes under it. One line until it is being
    written in; the agent and send stay where they are as it opens, so a press on either still lands. */
@@ -105,7 +150,7 @@
 .overview-count { flex-shrink: 0; font-size: 12px; font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* One panel a group, its rows parted by hairlines. */
-.overview-slots { margin: 0; padding: 0; border: 1px solid var(--border-2); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); list-style: none; }
+.overview-slots { margin: 0; padding: 0; border: 1px solid var(--page-card-border, var(--border-2)); border-radius: var(--radius-lg); background: var(--surface); list-style: none; }
 .overview-slot { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms ease, opacity 200ms ease; }
 .overview-slot + .overview-slot { border-top: 1px solid var(--border); }
 .overview-slot-body { min-width: 0; min-height: 0; }
@@ -194,7 +239,7 @@
 .overview-away-mark { background: var(--surface-muted); color: var(--text-muted); }
 .overview-away-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 
-.overview-panel { min-width: 0; padding: 12px; border: 1px solid var(--border-2); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
+.overview-panel { min-width: 0; padding: 12px; border: 1px solid var(--page-card-border, var(--border-2)); border-radius: var(--radius-lg); background: var(--surface); }
 .overview-panel > header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .overview-panel h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .overview-stream > .overview-panel { padding: 16px; }

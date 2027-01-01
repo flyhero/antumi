@@ -1141,7 +1141,7 @@ export class AcpDriver implements ChatDriver {
           }
           const detail = errorDetail(frame.error.data)
           const said = this.dialect.promptError ? this.dialect.promptError(detail, frame.error) : detail && detail !== frame.error.message ? `${frame.error.message}：${detail}` : frame.error.message
-          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', said, at, this.turnMetering(null))
+          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', said, at, this.turnMetering(null), undefined, frame.error.data)
         }
       }
       else if (!this.setup || String(frame.id).startsWith(this.id('initial-')) || OPENING.has(request.method)) {
@@ -2126,7 +2126,7 @@ export class AcpDriver implements ChatDriver {
     }
   }
 
-  private finish(state: ChatTurnState, error: string | null, at: number, used: Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> = {}, rawResult?: unknown): void {
+  private finish(state: ChatTurnState, error: string | null, at: number, used: Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> = {}, rawResult?: unknown, errorData?: unknown): void {
     const turn = this.turn
     if (!turn) return
     if (rawResult !== undefined) this.attributeSegmentTokens(rawResult)
@@ -2147,7 +2147,7 @@ export class AcpDriver implements ChatDriver {
     const id = `turn:${turn.ref}`
     this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
     if (requests) this.turnRequests.push({ turn: id, requests })
-    const limit = state === 'failed' && error ? this.dialect.usageLimit?.(error) ?? null : null
+    const limit = state === 'failed' && error ? this.dialect.usageLimit?.(error, errorData) ?? null : null
     if (limit) this.items.usageLimit(`turn:${turn.ref}`, { ...limit, message: error }, at)
     if (turn.text) this.messages.push({ role: 'assistant', text: turn.text, eventKey: `chat:${turn.ref}:assistant`, complete: state === 'completed' })
     if (state === 'completed' && turn.plan && turn.text.trim()) this.offerPlan(turn.ref, turn.text.trim(), at)

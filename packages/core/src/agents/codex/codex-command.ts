@@ -8,11 +8,9 @@ import { LEFT_COMMANDS_NOTE } from './codex-left-commands'
 import { lockedCodexCommand } from './codex-lockdown'
 import { NO_CODEX_SUBAGENT_FEATURES } from './codex-subagents'
 
-// The ChatGPT app's own browser, which its unified-computer-use plugin gives every Codex as the
-// cua_repl MCP server: beside Antumi's browser tools Codex reached for it first, and its policy,
-// kept in that app, refuses a Codex that Antumi runs. A whole entry, disabled, overrides the
-// plugin's; enabled=false alone is an incomplete server that Codex refuses to start with, and a
-// whole one is harmless where the plugin is not installed.
+// The ChatGPT app's own browser off (codex-computer-use.ts, which gives the desktop's apps back). A
+// whole entry, disabled, overrides the plugin's; enabled=false alone is an incomplete server that
+// Codex refuses to start with, and a whole one is harmless where the plugin is not installed.
 const HIDDEN_CODEX_BROWSERS: readonly string[] = ['-c', 'mcp_servers.cua_repl={command="/usr/bin/true",enabled=false}']
 
 // Codex's memories off (AgentLaunch.nativeMemory): neither read into the thread nor written from

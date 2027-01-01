@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient } from '@antumi/protocol'
 import { McpRequestWatch, watchedRpc } from './mcp-request-watch'
+import { resultTool } from './mcp-deferred'
 import { McpHttpSession } from './mcp-http'
 import { processGate } from './mcp-process-gate'
 import { sendHttp } from './user-mcp-launch'
@@ -10,6 +11,13 @@ const advance = (minutes: number) => vi.advanceTimersByTimeAsync(minutes * minut
 const call = (id: string | number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'write', arguments: {}, _meta: { progressToken: id } } })
 const reply = (id: string | number) => ({ jsonrpc: '2.0', id, result: {} })
 const progress = (progressToken: string | number, progress: number) => ({ method: 'notifications/progress', params: { progressToken, progress } })
+const receiptOf = (value: unknown) => {
+  const found = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i.exec(JSON.stringify(value))
+  expect(found?.[0]).toBeTruthy()
+  return found?.[0]
+}
+const check = (id: number, receipt: unknown) => ({ id, method: 'tools/call', params: { name: resultTool.name, arguments: { receipt } } })
+const deferred = (id: number | string, isError = true) => expect.objectContaining({ id, result: expect.objectContaining({ isError }) })
 const timedOut = (id: string | number) => expect.objectContaining({ id, error: expect.objectContaining({ code: -32001, message: expect.stringContaining('执行结果未知') }) })
 
 describe('independent MCP requests', () => {
@@ -25,13 +33,14 @@ describe('independent MCP requests', () => {
     await advance(20)
     watch.server(progress(1, 1))
     await advance(11)
-    expect(write).toHaveBeenLastCalledWith(timedOut('1'))
-    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenLastCalledWith(deferred('1'))
+    expect(cancel).not.toHaveBeenCalled()
     watch.server(reply('1'))
     expect(write).toHaveBeenCalledTimes(2)
     watch.server(progress(1, 1))
     await advance(19)
-    expect(write).toHaveBeenLastCalledWith(timedOut(1))
+    expect(write).toHaveBeenLastCalledWith(deferred(1))
+    watch.close()
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -68,11 +77,11 @@ describe('independent MCP requests', () => {
     watch.agent(call(2), abort)
     watch.server({ id: 4, method: 'elicitation/create' }, 1)
     await advance(65)
-    expect(write).toHaveBeenLastCalledWith(timedOut(2))
+    expect(write).toHaveBeenLastCalledWith(deferred(2))
     watch.agent(reply(4), abort)
     await advance(29)
     watch.agent({ method: 'notifications/cancelled', params: { requestId: 1 } }, abort)
-    expect(abort).toHaveBeenCalledTimes(2)
+    expect(abort).toHaveBeenCalledTimes(1)
     watch.server(reply(1))
     await advance(60)
     expect(write).toHaveBeenCalledTimes(2)
@@ -89,7 +98,7 @@ describe('independent MCP requests', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('aborts just the stalled HTTP exchange, ignores late replies and reuses the session', async () => {
+  it('retains a quiet HTTP exchange, returns its exact result once queried and reuses the session', async () => {
     const write = vi.fn()
     const watch = new McpRequestWatch((message) => write(message))
     const posted: unknown[] = []
@@ -110,13 +119,19 @@ describe('independent MCP requests', () => {
     const stuck = sendHttp(session, watch, call(1))
     await sendHttp(session, watch, call(2))
     await advance(30)
+    expect(first?.aborted).toBe(false)
+    const receipt = receiptOf(write.mock.lastCall)
+    await sendHttp(session, watch, check(4, receipt))
+    await sendHttp(session, watch, call(5))
+    const other = { ...call(3), params: { name: 'other' } }
+    await sendHttp(session, watch, other)
+    const result = { content: [{ type: 'text', text: 'complete' }] }
+    late(Response.json({ id: 1, result }))
     await stuck
-    expect(first?.aborted).toBe(true)
-    late(Response.json(reply(1), { headers: { 'mcp-session-id': 'stale' } }))
-    await advance(1)
-    await sendHttp(session, watch, call(3))
+    await sendHttp(session, watch, check(6, receipt))
     expect(posted).toEqual([0, 1, 2, 3])
-    expect(write.mock.calls.flat()).toEqual([reply(0), reply(2), timedOut(1), reply(3)])
+    expect(write.mock.calls.flat()).toEqual([reply(0), reply(2), deferred(1), deferred(4, false), deferred(5), reply(3), { jsonrpc: '2.0', id: 6, result }])
+    watch.close()
   })
 
   it('releases an open SSE stream and reports missing or broken results once', async () => {
@@ -133,10 +148,86 @@ describe('independent MCP requests', () => {
     })
     const stuck = sendHttp(session, watch, call(1))
     await advance(31)
+    await sendHttp(session, watch, { ...call(2), params: { name: 'empty' } })
+    await expect(sendHttp(session, watch, { ...call(3), params: { name: 'broken' } })).rejects.toThrow()
+    watch.disconnect()
     await stuck
-    await sendHttp(session, watch, call(2))
-    await expect(sendHttp(session, watch, call(3))).rejects.toThrow()
-    expect(write.mock.calls.flat()).toEqual([progress(1, 1), timedOut(1), timedOut(2), timedOut(3)])
+    expect(write.mock.calls.flat()).toEqual([progress(1, 1), deferred(1), timedOut(2), timedOut(3)])
+    watch.close()
+  })
+
+  it('keeps a silent stdio result even hours later and never submits the receipt or a duplicate', async () => {
+    const write = vi.fn()
+    const watch = new McpRequestWatch((message) => write(message))
+    const args = { a: 1, b: 2 }
+    const action = (id: number, values: object) => ({ id, method: 'tools/call', params: { name: 'mutate', arguments: values } })
+    expect(watch.agent(action(1, args))).toBe(true)
+    await advance(300)
+    expect(write).toHaveBeenCalledTimes(1)
+    const receipt = receiptOf(write.mock.lastCall)
+    expect(watch.agent(action(2, { b: 2, a: 1 }))).toBe(false)
+    expect(receiptOf(write.mock.lastCall)).toBe(receipt)
+    const line = '{"id":1,"result":{"big":9007199254740993}}'
+    watch.server(JSON.parse(line), undefined, line)
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(watch.agent(action(3, args))).toBe(false)
+    expect(watch.agent(check(4, receipt))).toBe(false)
+    expect(JSON.stringify(write.mock.lastCall)).toContain('9007199254740993')
+    expect(watch.agent(check(5, receipt))).toBe(false)
+    expect(JSON.stringify(write.mock.lastCall)).toContain('9007199254740993')
+    const other = new McpRequestWatch((message) => write(message))
+    expect(other.agent(check(6, receipt))).toBe(false)
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    await advance(61)
+    expect(watch.agent(check(7, receipt))).toBe(false)
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('answers with a receipt a client takes from a tool with an outputSchema', async () => {
+    const write = vi.fn()
+    const watch = new McpRequestWatch((message) => write(message))
+    watch.agent(call(1))
+    await advance(30)
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    const receipt = receiptOf(write.mock.lastCall)
+    watch.agent(call(2))
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    watch.agent(check(3, receipt))
+    expect(write.mock.lastCall?.[0].result.isError).toBe(false)
+    const result = { content: [], structuredContent: { written: 1 } }
+    watch.server({ id: 1, result })
+    watch.agent(check(4, receipt))
+    expect(write.mock.lastCall?.[0].result).toEqual(result)
+    watch.close()
+  })
+
+  it('leaves a name collision intact and never forwards the local query', async () => {
+    const write = vi.fn()
+    const watch = new McpRequestWatch((message) => write(message))
+    const remote = { name: resultTool.name }
+    watch.agent({ id: 0, method: 'tools/list' })
+    watch.server({ id: 0, result: { tools: [remote] } })
+    const name = resultTool.name + '_'
+    expect(write.mock.lastCall?.[0].result.tools).toEqual([remote, { ...resultTool, name }])
+    expect(watch.agent({ id: 1, method: 'tools/call', params: { name } })).toBe(false)
+    expect(watch.agent({ id: 2, method: 'tools/call', params: remote })).toBe(true)
+    watch.close()
+  })
+
+  it('keeps a lost response unknown and does not keep an unbounded backlog', async () => {
+    const write = vi.fn()
+    const watch = new McpRequestWatch((message) => write(message))
+    for (let i = 0; i < 17; i++) watch.agent({ ...call(i), params: { name: 'job' + i } })
+    await advance(30)
+    expect(write.mock.calls[16]?.[0]).toEqual(timedOut(16))
+    const receipt = receiptOf(write.mock.calls[0])
+    watch.ended(0)
+    expect(write).toHaveBeenCalledTimes(17)
+    expect(watch.agent(check(18, receipt))).toBe(false)
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    watch.close()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('does not let a timed out ownership check authorize the tool', async () => {

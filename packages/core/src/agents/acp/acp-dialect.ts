@@ -60,8 +60,9 @@ export interface AcpDialect {
   isSessionLostError?(message: string): boolean
   // A failed turn's error that says the account's usage limit stopped it, as the agent words it:
   // the turn then ends as a usage limit (core can wait for the reset or move to another account),
-  // not as a plain failure. resetsAt: epoch ms, or null where the agent does not say.
-  usageLimit?(message: string): Omit<UsageLimitHit, 'message'> | null
+  // not as a plain failure. resetsAt: epoch ms, or null where the agent does not say. data: the failed
+  // prompt's own, where it had one.
+  usageLimit?(message: string, data?: unknown): Omit<UsageLimitHit, 'message'> | null
   // The session mode the agent offers for each of Antumi's permission modes it has.
   readonly modes: Partial<Record<ChatPermissionMode, string>>
   readonly legacyModes?: Partial<Record<ChatPermissionMode, string>>

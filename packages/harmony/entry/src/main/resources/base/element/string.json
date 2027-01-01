@@ -1061,11 +1061,23 @@
       "value": "默认"
     },
     {
+      "name": "mode_uniwork_ask",
+      "value": "默认"
+    },
+    {
       "name": "mode_hermes_acceptedits",
       "value": "自动接受编辑"
     },
     {
+      "name": "mode_uniwork_acceptedits",
+      "value": "自动接受编辑"
+    },
+    {
       "name": "mode_hermes_auto",
+      "value": "不询问"
+    },
+    {
+      "name": "mode_uniwork_auto",
       "value": "不询问"
     },
     {
@@ -2849,11 +2861,23 @@
       "value": "编辑前与危险命令前询问"
     },
     {
+      "name": "mode_desc_uniwork_ask",
+      "value": "编辑前与危险命令前询问"
+    },
+    {
       "name": "mode_desc_hermes_acceptedits",
       "value": "工作区与临时目录的编辑自动放行，敏感路径仍询问"
     },
     {
+      "name": "mode_desc_uniwork_acceptedits",
+      "value": "工作区与临时目录的编辑自动放行，敏感路径仍询问"
+    },
+    {
       "name": "mode_desc_hermes_auto",
+      "value": "本会话文件编辑自动放行，敏感路径与危险命令仍询问"
+    },
+    {
+      "name": "mode_desc_uniwork_auto",
       "value": "本会话文件编辑自动放行，敏感路径与危险命令仍询问"
     },
     {

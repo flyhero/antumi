@@ -1010,6 +1010,8 @@ OpenClaw 使用官方 `openclaw acp` 桥接用户已配置的 Gateway。默认�
 
 PenguinHarness（`penguin`）不说 ACP，但本机服务提供 Agent API（AMSP，SSE）：Antumi 带一个桥（`penguin-bridge-main.ts`，打包为 `penguin-bridge.mjs`），一侧说 ACP，一侧调 `POST /agents/:project/:agent/runs` 的记录流，把 session_meta、文本、思维链、工具调用与输出、token 用量转成 ACP update；`always-ask` 下挂起的工具调用经 `GET /sessions/:id/approvals` 长轮询转成 `session/request_permission`，答案 POST 回同一个资源。连接来自 `penguin agent ls --json` 和 `penguin agent api status --json`，key 取自环境变量 `PENGUIN_AGENT_KEY`，也可用 `PENGUIN_AGENT_API_ID`、`PENGUIN_AGENT_API_URL` 覆盖。审批模式、模型和工作目录都是该 Agent 的 API 配置，Antumi 只提供 `ask` 一种模式，启动时核对 Agent API 的工作区与当前工作目录一致，首轮的 `session_meta` 也会再比一次；ACP 会话 id → AMSP 会话 id 记在会话目录（`penguin/sessions.json`），`session/load` 继续原会话。细节见 [PenguinHarness](PENGUIN.md)。
 
+联通元景数字员工（`uniwork`）是 UniWork 安装目录里自带的 Hermes Agent 运行时（`…\resources\agent-payload\bin\hermes.exe`）：复用 Hermes 的 ACP dialect 与 `AcpDriver`，只换启动路径和显示名，不提供模型服务商路由；检测从 `%APPDATA%\uniwork\bin\skills-cli.ps1` 的 `$cliElectron` 推出 UniWork 的安装目录，不走 PATH 上的 `hermes`（那是 UniWork 的桌面技能 CLI）。细节见 [UNIWORK.md](UNIWORK.md)。
+
 ### 项目 Star
 
 设置 → 支持与反馈集中提供项目地址、GitHub Star 和 GitHub Issues 反馈入口，交流尚未开放时显示文字占位；关于页保留版本、更新、连接状态、Git 与快捷键。支持页可查询并为 `flyhero/antumi` 点 Star。desktop 仅调用 `support.starStatus` / `support.star`，通过 `project-star` 能力判断 core 是否支持；旧 core 只提供 GitHub 网页入口。状态不写入本机偏好，进入支持页或返回窗口时自动检查，以 GitHub 的响应为准，不提供手动检测按钮。

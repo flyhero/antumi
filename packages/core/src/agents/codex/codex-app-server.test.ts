@@ -1248,6 +1248,42 @@ describe('CodexAppServer commands', () => {
     expect(ofKind(old.items.list(), 'notice')[0]?.level).toBe('error')
   })
 
+  it.each([
+    { resume: null, fork: undefined, code: -32600, thread: 'saved' },
+    { resume: 'saved', fork: 'turn', code: -32600, thread: 'saved' },
+    { resume: 'saved', fork: undefined, code: -32603, thread: 'saved' },
+    { resume: 'saved', fork: undefined, code: -32600, thread: 'other' }
+  ])('does not retry a writer error outside the matching resume: %o', ({ resume, fork, code, thread }) => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, resume, fork })
+    driver.apply({ dir: 'out', at, frame: driver.due()[0] })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })
+    driver.due().forEach((frame) => driver.apply({ dir: 'out', at, frame }))
+    const message = `thread ${thread} already has an active writer`
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-thread', error: { code, message } } })
+    expect(driver.startRetry()).toBeNull()
+    expect(driver.failure()).toBe(message)
+  })
+
+  it('replays only an outstanding refusal and stops if the original thread becomes unavailable', () => {
+    const records: ChatRecord[] = [
+      { dir: 'out', at, frame: { id: 'antumi-thread', method: 'thread/resume', params: { threadId: 'saved' } } },
+      { dir: 'in', at, frame: { id: 'antumi-thread', error: { code: -32600, message: 'thread saved already has an active writer' } } }
+    ]
+    const options = { ...OPTIONS, resume: 'saved' }
+    const retry = replay(records, options).startRetry()
+    expect(retry?.frame).toMatchObject({ method: 'thread/resume', params: { threadId: 'saved' } })
+    const driver = replay([...records, { dir: 'out', at, frame: retry?.frame }], options)
+    expect(driver.startRetry()).toBeNull()
+    driver.apply({ dir: 'in', at, frame: { method: 'thread/started', params: { thread: { id: 'other' } } } })
+    expect(driver.ready()).toBe(false)
+    const message = 'no rollout found for thread id saved'
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-resume-1', error: { code: -32600, message } } })
+    expect(driver.failure()).toBe(message)
+    expect(driver.explainFailure('thread saved already has an active writer')).toBeNull()
+    expect(driver.sessionLost()).toBe(false)
+    expect(driver.startRetry()).toBeNull()
+  })
+
   it('says what to do when the Codex app has the thread open', () => {
     const resumed = new CodexAppServer('stage-1', OPTIONS)
     resumed.due().forEach((frame) => resumed.apply({ dir: 'out', at, frame }))

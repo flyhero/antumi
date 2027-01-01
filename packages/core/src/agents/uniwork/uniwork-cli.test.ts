@@ -20,7 +20,8 @@ describe('UniWork runtime location', () => {
     return { appData, install }
   }
 
-  it('reads UniWork\'s install folder from its desktop skills CLI script and finds its Hermes runtime there', () => {
+  // UniWork is a Windows app: these paths are win32 paths, so they only mean something there.
+  it.skipIf(process.platform !== 'win32')('reads UniWork\'s install folder from its desktop skills CLI script and finds its Hermes runtime there', () => {
     const temp = machine()
     const env = { APPDATA: temp.appData }
     expect(uniworkRoot(env)).toBe(temp.install)
@@ -29,7 +30,7 @@ describe('UniWork runtime location', () => {
     expect(uniworkExe(env, 'linux')).toBeNull()
   })
 
-  it('is missing when the script is absent, names no install, or the runtime is not there', () => {
+  it.skipIf(process.platform !== 'win32')('is missing when the script is absent, names no install, or the runtime is not there', () => {
     expect(uniworkRoot({ APPDATA: path.join(os.tmpdir(), 'antumi-uniwork-none') })).toBeNull()
     expect(uniworkRoot({})).toBeNull()
     expect(uniworkExe({ APPDATA: machine(false).appData }, 'win32')).toBeNull()

@@ -587,6 +587,14 @@ exports[`draws conversation as before 1`] = `
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 </button>
 </span>
+<span class="quick-model">
+<svg class="agent-mark" viewBox="0 0 24 24" aria-hidden="true">
+<span class="quick-model-agent">China Unicom Yuanjing Digital Employee</span>
+<button type="button" class="chat-picker" data-kind="route" aria-haspopup="menu" aria-expanded="false" aria-label="Provider, model, reasoning effort and speed: Automatic (…)">
+<span class="chat-picker-value">Automatic (…)</span>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</button>
+</span>
 </span>
 </div>
 </div>

@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { exactJson } from './json-lines'
 
@@ -13,12 +12,12 @@ export const resultTool = {
 
 export const unknownResult = 'MCP 请求未收到完整响应，执行结果未知。请先核实结果，不要自动重试。'
 const text = (value: string, isError = false) => ({ content: [{ type: 'text', text: value }], isError })
-const notice = (tool: string, receipt: string, ready = false) => {
+// An error where it answers the tool itself: a client refuses a successful result without the
+// structuredContent the tool's outputSchema promises, and the receipt would be lost with it.
+const notice = (tool: string, receipt: string, ready = false, isError = true) => {
   const state = ready ? '原调用已返回，结果等待读取。' : '尚未收到最终结果，已保留原调用，执行结果未知。'
-  return text(`${state}不要重新执行或连续轮询。请在本连接调用 ${tool}，参数 ${JSON.stringify({ receipt })}。`)
+  return text(`${state}不要重新执行或连续轮询。请在本连接调用 ${tool}，参数 ${JSON.stringify({ receipt })}。`, isError)
 }
-const current = new AsyncLocalStorage<() => boolean>()
-export const currentTool = () => current.getStore()
 
 // Do not retain the arguments of a side-effecting tool. Ignore object key order
 // and transport metadata, including the per-attempt progress token.
@@ -40,15 +39,13 @@ export class DeferredResults {
     return { ...resultTool, name: this.tool }
   }
 
-  handles(name: string): boolean { return this.tool === name }
-
   // A repeated call while the first result is outstanding must not run again.
   lookup(name: string, args: unknown, key: string): unknown {
     if (name === this.tool) {
       const id = args && typeof args === 'object' && 'receipt' in args ? args.receipt : undefined
       const entry = typeof id === 'string' ? this.entries.get(id) : undefined
       if (typeof id !== 'string' || !entry) return text('当前连接没有这张回执，可能已过期。请核实原操作，不要自动重试。', true)
-      if (entry.value === undefined) return notice(this.tool, id)
+      if (entry.value === undefined) return notice(this.tool, id, false, false)
       entry.key = undefined
       return exactJson(entry.value)
     }
@@ -80,27 +77,6 @@ export class DeferredResults {
         entry.timer = setTimeout(() => this.entries.delete(id), 60 * 60_000).unref()
       }
     }
-  }
-
-  // Only the foreground promise settles on silence. The underlying handler
-  // keeps its original RPC and sends its final result to this receipt.
-  async run(name: string, args: unknown, start: () => Promise<unknown>): Promise<unknown> {
-    const key = operationKey(name, args)
-    const known = this.lookup(name, args, key)
-    if (known !== undefined) return known
-    return new Promise((resolve, reject) => {
-      let saved: ReturnType<DeferredResults['retain']>
-      const detach = () => {
-        if (saved) return true
-        saved = this.retain(key)
-        if (saved) resolve(saved.notice)
-        return !!saved
-      }
-      current.run(detach, start).then(
-        (value) => saved ? saved.finish(value) : resolve(value),
-        (error: unknown) => saved ? saved.finish(undefined) : reject(error)
-      )
-    })
   }
 
   close(): void {

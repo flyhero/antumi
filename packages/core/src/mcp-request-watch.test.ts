@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient } from '@antumi/protocol'
 import { McpRequestWatch, watchedRpc } from './mcp-request-watch'
-import { DeferredResults, resultTool } from './mcp-deferred'
+import { resultTool } from './mcp-deferred'
 import { McpHttpSession } from './mcp-http'
 import { processGate } from './mcp-process-gate'
 import { sendHttp } from './user-mcp-launch'
@@ -17,7 +17,7 @@ const receiptOf = (value: unknown) => {
   return found?.[0]
 }
 const check = (id: number, receipt: unknown) => ({ id, method: 'tools/call', params: { name: resultTool.name, arguments: { receipt } } })
-const deferred = (id: number | string) => expect.objectContaining({ id, result: expect.objectContaining({ isError: false }) })
+const deferred = (id: number | string, isError = true) => expect.objectContaining({ id, result: expect.objectContaining({ isError }) })
 const timedOut = (id: string | number) => expect.objectContaining({ id, error: expect.objectContaining({ code: -32001, message: expect.stringContaining('执行结果未知') }) })
 
 describe('independent MCP requests', () => {
@@ -130,7 +130,7 @@ describe('independent MCP requests', () => {
     await stuck
     await sendHttp(session, watch, check(6, receipt))
     expect(posted).toEqual([0, 1, 2, 3])
-    expect(write.mock.calls.flat()).toEqual([reply(0), reply(2), deferred(1), deferred(4), deferred(5), reply(3), { jsonrpc: '2.0', id: 6, result }])
+    expect(write.mock.calls.flat()).toEqual([reply(0), reply(2), deferred(1), deferred(4, false), deferred(5), reply(3), { jsonrpc: '2.0', id: 6, result }])
     watch.close()
   })
 
@@ -184,23 +184,22 @@ describe('independent MCP requests', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('retains the original core connection past the foreground wait', async () => {
-    const send = vi.fn()
-    const rpc = watchedRpc({ ...createRpcClient(send), close: vi.fn(), closed: Promise.resolve(), features: [] })
-    const results = new DeferredResults()
-    const start = vi.fn(async () => ({ output: await rpc.call('conversations.list', {}) }))
-    const job = results.run('list', {}, start)
-    await advance(31)
-    const receipt = receiptOf(await job)
-    expect(receiptOf(await results.run('list', {}, start))).toBe(receipt)
-    expect(start).toHaveBeenCalledTimes(1)
-    await advance(300)
-    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: 1, result: [] }))
-    await advance(1)
-    expect(await results.run(resultTool.name, { receipt }, start)).toEqual({ output: [] })
-    expect(start).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledTimes(1)
-    results.close()
+  it('answers with a receipt a client takes from a tool with an outputSchema', async () => {
+    const write = vi.fn()
+    const watch = new McpRequestWatch((message) => write(message))
+    watch.agent(call(1))
+    await advance(30)
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    const receipt = receiptOf(write.mock.lastCall)
+    watch.agent(call(2))
+    expect(write.mock.lastCall?.[0].result.isError).toBe(true)
+    watch.agent(check(3, receipt))
+    expect(write.mock.lastCall?.[0].result.isError).toBe(false)
+    const result = { content: [], structuredContent: { written: 1 } }
+    watch.server({ id: 1, result })
+    watch.agent(check(4, receipt))
+    expect(write.mock.lastCall?.[0].result).toEqual(result)
+    watch.close()
   })
 
   it('leaves a name collision intact and never forwards the local query', async () => {

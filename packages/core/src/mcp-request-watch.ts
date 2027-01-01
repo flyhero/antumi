@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { RpcConnection } from '@antumi/protocol'
-import { DeferredResults, currentTool, operationKey, unknownResult as UNKNOWN } from './mcp-deferred'
+import { DeferredResults, operationKey, unknownResult as UNKNOWN } from './mcp-deferred'
 import { exactJson } from './json-lines'
 
 // The same silence window as a foreground tool in ChatHost. A suspended computer
@@ -28,18 +28,10 @@ function silence(expire: () => void) {
 
 export class McpRequestTimeout extends Error {}
 
-function bounded<T>(operation: Promise<T>, close: () => void): Promise<T> {
+function bounded<T>(operation: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const detach = currentTool()
-    const onEnd = () => close()
-    const timer = silence(() => {
-      if (process.stdin.readableEnded || !detach?.()) reject(new McpRequestTimeout(UNKNOWN))
-      else process.stdin.once('end', onEnd)
-    })
-    operation.then(resolve, reject).finally(() => {
-      timer.stop()
-      process.stdin.off('end', onEnd)
-    })
+    const timer = silence(() => reject(new McpRequestTimeout(UNKNOWN)))
+    operation.then(resolve, reject).finally(timer.stop)
   })
 }
 
@@ -51,7 +43,7 @@ export function watchedRpc(rpc: RpcConnection): RpcConnection {
     call(method, params) {
       if (method === 'conversations.askUser' || method === 'conversations.askCaller' || method === 'conversations.propose'
         || method === 'sources.proposeTask' || method.startsWith('browser.')) return rpc.call(method, params)
-      return bounded(rpc.call(method, params), () => rpc.close())
+      return bounded(rpc.call(method, params))
     }
   }
 }

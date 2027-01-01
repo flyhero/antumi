@@ -278,7 +278,8 @@ describe('environment check', () => {
         { tool: 'doubao', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'raccoon', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'openclaw', status: 'missing', version: null, path: null, signedIn: null },
-        { tool: 'penguin', status: 'missing', version: null, path: null, signedIn: null }
+        { tool: 'penguin', status: 'missing', version: null, path: null, signedIn: null },
+        { tool: 'uniwork', status: 'missing', version: null, path: null, signedIn: null }
       ],
       detectedAgents: [{ id: 'claude', name: 'Claude Code', locations: [{ source: 'cli', path: path.join(bin, 'claude') }] }],
       // Antumi downloads Antigravity's server itself, so offers it with no application found.

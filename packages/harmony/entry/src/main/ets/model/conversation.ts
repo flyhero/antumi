@@ -261,6 +261,7 @@ const AGENT_NAMES: Record<string, string> = {
   trae: 'TRAE CLI',
   omp: 'omp',
   hermes: 'Hermes Agent',
+  uniwork: '联通元景数字员工',
   workbuddy: 'WorkBuddy',
   mcode: 'MiniMax Code',
   qoder: 'Qoder（国际版）',

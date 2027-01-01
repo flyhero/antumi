@@ -9,6 +9,7 @@ import workbuddyMark from '../assets/workbuddy.svg?inline'
 import codeartsMark from '../assets/codearts.svg?inline'
 import doubaoMark from '../assets/doubao.png?inline'
 import raccoonMark from '../assets/raccoon.png?inline'
+import uniworkMark from '../assets/uniwork.png?inline'
 
 // Line icons on a 20px grid; they take the button's text color.
 const stroked = {
@@ -383,7 +384,16 @@ function ConnectorMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark, penguin: PenguinMark, connector: ConnectorMark } satisfies Record<AgentKind, () => ReactElement>
+// 联通元景数字员工 (UniWork)'s app icon (a red heart), downscaled to 64px, as Doubao's is.
+function UniworkMark() {
+  return (
+    <svg className="agent-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <image href={uniworkMark} width="24" height="24" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark, penguin: PenguinMark, connector: ConnectorMark, uniwork: UniworkMark } satisfies Record<AgentKind, () => ReactElement>
 
 // `icon`: a connector manifest's own icon (a data URL), shown instead of the kind's generic mark.
 export function AgentIcon({ agent, icon }: { agent: AgentKind | null; icon?: string | null }) {

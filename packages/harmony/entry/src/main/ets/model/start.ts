@@ -43,6 +43,7 @@ const AGENTS: Record<string, AgentStart> = {
   trae: { startModes: ['acceptEdits', 'plan', 'auto'], defaultStartMode: 'acceptEdits', bypass: true, autoMode: true, setup: 'account' },
   omp: { startModes: ['ask', 'acceptEdits', 'plan', 'readOnly'], defaultStartMode: 'ask', bypass: true, autoMode: false, setup: 'provider' },
   hermes: { startModes: ['ask', 'acceptEdits', 'auto'], defaultStartMode: 'ask', bypass: false, autoMode: true, setup: 'account' },
+  uniwork: { startModes: ['ask', 'acceptEdits', 'auto'], defaultStartMode: 'ask', bypass: false, autoMode: true, setup: 'account' },
   mcode: { startModes: ['ask', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   workbuddy: { startModes: ['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'fullAccess'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   qoder: { startModes: ['ask', 'acceptEdits', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
@@ -53,7 +54,7 @@ const AGENTS: Record<string, AgentStart> = {
   connector: { startModes: ['ask'], defaultStartMode: 'ask', bypass: false, autoMode: false, setup: 'first-use' }
 }
 
-export const AGENT_ORDER = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts', 'trae', 'omp', 'hermes', 'workbuddy', 'mcode', 'qoder', 'qodercn', 'kiro', 'openclaw', 'penguin', 'connector']
+export const AGENT_ORDER = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts', 'trae', 'omp', 'hermes', 'workbuddy', 'mcode', 'qoder', 'qodercn', 'kiro', 'openclaw', 'penguin', 'connector', 'uniwork']
 
 // The modes an agent starts in with this model: its own, auto where the model takes it, then
 // bypass where the agent has one (protocol's startModes).

@@ -22,6 +22,8 @@ import type { UsageReport } from './usage-source'
 import type { WireLog } from './wire-log'
 
 const START_TIMEOUT_MS = 30_000
+// How long a start the user waits on goes on being refused before it is given up.
+const START_RETRY_LIMIT_MS = 10 * 60_000
 const STDERR_TAIL_CHARS = 8 * 1024
 // What a failed start's report keeps from the start too: a traceback fills the tail on its own.
 const STDERR_HEAD_CHARS = 4 * 1024
@@ -1638,11 +1640,17 @@ export class ChatHost {
     const override = this.startTimeoutOverride(live.agent)
     const timeoutMs = override ?? adapterOf(live.agent).startTimeoutMs ?? START_TIMEOUT_MS
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(this.withSnapshot(live, new Rejection('chat-start-timeout', live.driver.startWaitsFor?.() ?? 'the agent did not start in time'))), timeoutMs)
+      const timer = setTimeout(() => {
+        const waitsFor = live.driver.startWaitsFor?.()
+        // Refused to the end rather than silent: the reason is what the user can act on.
+        if (waitsFor && live.driver.startRetry?.()) return reject(this.startFailure(live, waitsFor, false))
+        reject(this.withSnapshot(live, new Rejection('chat-start-timeout', waitsFor ?? 'the agent did not start in time')))
+      }, timeoutMs)
       timer.unref()
-      // Only a fresh refusal extends an interactive wait. Keep explicit deadlines and
-      // unattended launches bounded, and still time out a retry that gets no answer.
-      if (live.started && byUser && override === undefined) live.started.refresh = () => timer.refresh()
+      // Only a fresh refusal extends an interactive wait, and not for ever: it holds an agent's slot.
+      // Explicit deadlines and unattended launches stay bounded, as does a retry that gets no answer.
+      const since = this.now()
+      if (live.started && byUser && override === undefined) live.started.refresh = () => { if (this.now() - since < START_RETRY_LIMIT_MS) timer.refresh() }
       started.then(resolve, reject).finally(() => clearTimeout(timer))
     })
   }

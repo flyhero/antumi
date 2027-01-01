@@ -2199,6 +2199,20 @@ describe('ConversationService', () => {
       return { id, started, history }
     }
 
+    // Codex refuses at once, so each attempt is answered as it goes out.
+    async function refuseFor(ms: number) {
+      for (let elapsed = 0; elapsed < ms; elapsed += 500) {
+        const last = resumes().at(-1)
+        if (last && Reflect.get(last, 'id') !== refused) {
+          refused = Reflect.get(last, 'id')
+          daemon.emit(session, { id: refused, error: busy })
+        }
+        await vi.advanceTimersByTimeAsync(500)
+      }
+    }
+    let refused: unknown
+
+    beforeEach(() => { refused = 'antumi-thread' })
     afterEach(() => vi.useRealTimers())
 
     it('waits past the default deadline on the same pipe, then delivers the pending message once', async () => {
@@ -2244,20 +2258,31 @@ describe('ConversationService', () => {
       expect(service.messages(id)).toEqual(history)
     })
 
+    it('gives up on a writer that never lets go, saying who has the thread', async () => {
+      const { started } = await opening()
+      let settled = false
+      const failed = expect(started.finally(() => { settled = true })).rejects.toMatchObject({ reason: 'chat-start-failed', message: expect.stringContaining('正被别处占用') })
+      await refuseFor(40_000)
+      expect(settled).toBe(false)
+      // The host holds on to Date.now itself, so its clock is set there.
+      Reflect.set(Reflect.get(service, 'chats'), 'now', () => Date.now() + 10 * 60_000)
+      await refuseFor(36_000)
+      await failed
+    })
+
     it.each(['explicit', 'unattended', 'silent'])('respects the %s startup deadline', async (kind) => {
       if (kind === 'explicit') service.setAgentStartTimeoutSeconds({ codex: 10 })
       const { started } = await opening(kind !== 'unattended')
-      const failed = expect(started).rejects.toMatchObject({ reason: 'chat-start-timeout' })
+      const failed = expect(started).rejects.toMatchObject(kind === 'silent'
+        ? { reason: 'chat-start-timeout' }
+        : { reason: 'chat-start-failed', message: expect.stringContaining('正被别处占用') })
       await vi.advanceTimersByTimeAsync(500)
       if (kind === 'silent') {
         await vi.advanceTimersByTimeAsync(30_000)
         expect(resumes()).toHaveLength(2)
       } else {
         const deadline = kind === 'explicit' ? 10_000 : 30_000
-        for (let elapsed = 500, i = 1; elapsed < deadline; elapsed += 5000, i++) {
-          daemon.emit(session, { id: `antumi-resume-${i}`, error: busy })
-          await vi.advanceTimersByTimeAsync(5000)
-        }
+        await refuseFor(deadline)
       }
       await failed
     })

@@ -1,7 +1,7 @@
 import { SourceFixStore } from './source-fix-store'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -70,7 +70,7 @@ describe('TaskService', () => {
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-test-'))
     const database = path.join(dir, 'antumi.db')
-    store = new TaskStore(database)
+    store = new TaskStore(database, () => Date.now())
     conversationsStore = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     runs = new AgentRunStore(database)
@@ -1013,6 +1013,7 @@ describe('TaskService', () => {
     while (!asked('thread/start')) await settle()
     daemon.emit(codexSession, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
     const handed = await handing
+    if (status === 'review') expect(store.checkouts.get(running.repos[0]!.worktreePath!)?.cleanup).toBe(false)
     expect(handed).toMatchObject({ agent: 'codex', status: status === 'pending' ? 'pending' : 'running' })
     expect(conversations.get(handed.conversationId ?? '').agent).toBe('codex')
     const file = /移交文件 (\S+?)，/.exec(JSON.stringify(daemon.written(codexSession)))?.[1] ?? ''
@@ -1026,13 +1027,53 @@ describe('TaskService', () => {
   })
 
   it('resumes a legacy task without authorizing automatic cleanup of its checkout', async () => {
-    const running = await service.start(readyTask('Legacy', [initRepo('app')]).id)
+    const running = await service.start(readyTask('Legacy', [initRepo('app'), initRepo('extra')]).id)
     await handIn(running.id)
     const dir = running.repos[0]!.worktreePath!
-    store.checkouts.forget(dir)
+    for (const repo of running.repos) store.checkouts.forget(repo.worktreePath!)
     await service.resumeChat(running.id)
-    expect(store.checkouts.get(dir)).toMatchObject({ owner: running.id, cleanup: false })
+    for (const repo of running.repos) expect(store.checkouts.get(repo.worktreePath!)).toMatchObject({ owner: running.id, cleanup: false })
     expect(daemon.spawns.at(-1)?.cwd).toBe(realpathSync(dir))
+  })
+
+  it('refuses redo after acceptance of a legacy task whose checkout was re-registered', async () => {
+    const source = initRepo('app')
+    const running = await service.start(readyTask('Legacy', [source]).id)
+    const review = await handIn(running.id)
+    const checkout = running.repos[0]!.worktreePath!
+    const branch = running.repos[0]!.branch!
+    store.checkouts.forget(checkout)
+    git(source, 'worktree', 'remove', checkout)
+    git(source, 'worktree', 'add', '-q', checkout, branch)
+    const registration = git(checkout, 'rev-parse', '--absolute-git-dir')
+    const link = statSync(path.join(registration, 'commondir'))
+    const registered = Math.max(link.birthtimeMs, link.mtimeMs)
+    expect(registered).toBeGreaterThan(conversations.stages(running.conversationId!)[0]!.startedAt)
+    const file = path.join(checkout, 'mine')
+    writeFileSync(file, 'staged')
+    git(checkout, 'add', 'mine')
+    writeFileSync(file, 'private')
+    writeFileSync(path.join(checkout, 'untracked'), 'keep')
+    const snapshot = () => ({
+      head: git(checkout, 'rev-parse', 'HEAD'), branch: git(checkout, 'branch', '--show-current'),
+      refs: git(source, 'show-ref', '--heads'), index: git(checkout, 'ls-files', '--stage'),
+      mine: existsSync(file) && readFileSync(file, 'utf8'),
+      untracked: existsSync(path.join(checkout, 'untracked')) && readFileSync(path.join(checkout, 'untracked'), 'utf8')
+    })
+    const before = snapshot()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.ceil(registered) + 60_000)
+    try {
+      service.update({ id: running.id, title: 'Edited' })
+      const accepted = service.move(running.id, 'done')
+      expect(accepted.updatedAt).toBeGreaterThan(Math.max(registered, review.updatedAt))
+    } finally { clock.mockRestore() }
+    await expect(service.redo(running.id, undefined)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+    expect(snapshot()).toEqual(before)
+    expect(store.checkouts.get(checkout)).toBeUndefined()
+    expect(store.checkouts.redo(running.id)).toBeUndefined()
+    expect(service.get(running.id)).toMatchObject({ status: 'done', attempts: [] })
+    const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts })
+    expect(await new WorktreeService(roots, service, () => {}).idle(registered + 120_000)).toEqual([])
   })
 
   it('lets its chat drop an additional project, leaving that worktree on disk', async () => {

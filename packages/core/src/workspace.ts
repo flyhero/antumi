@@ -227,30 +227,44 @@ async function reuseCheckout(checkouts: CheckoutStore, dir: string, creator: Cre
   if (current.identity !== saved.identity || current.gitIdentity !== saved.gitIdentity ||
       current.gitDir !== saved.gitDir || current.common !== saved.common ||
       (creator.branch === null && current.head !== saved.head)) throw new Rejection('worktree-unsafe')
+  if (saved.cleanup === false) await verifyLegacyRegistration(checkouts, dir, saved)
   return saved
 }
 
+// Older cores could save a recovery receipt on the strength of a task edit.
+// Check those receipts too, including while a redo is on its temporary branch.
+async function verifyLegacyRegistration(checkouts: CheckoutStore, dir: string, receipt: Receipt): Promise<void> {
+  const use = checkouts.firstTaskUse(receipt.owner, dir)
+  if (!use) throw new Rejection('worktree-recovery-failed')
+  const folder = await lstat(dir, { bigint: true })
+  const registration = await lstat(receipt.gitDir, { bigint: true })
+  if (folder.birthtimeNs < use.created || registration.birthtimeNs < use.created) throw new Rejection('worktree-recovery-failed')
+  // A copied pointer or a newly registered worktree can still round-trip. File
+  // creation times alone can also survive replacement on Windows.
+  for (const file of [path.join(dir, '.git'), path.join(receipt.gitDir, 'gitdir'), path.join(receipt.gitDir, 'commondir')]) {
+    const link = await lstat(file, { bigint: true })
+    if (!link.isFile() || link.birthtimeNs < use.created || link.birthtimeNs >= use.started || link.mtimeNs >= use.started ||
+        folder.birthtimeNs > link.mtimeNs || registration.birthtimeNs > link.mtimeNs) throw new Rejection('worktree-recovery-failed')
+  }
+}
+
 // A pre-receipt task can resume only its persisted checkout. This never proves who created it.
-async function taskCheckout(checkouts: CheckoutStore, repo: TaskRepo, dir: string, creator: Creator): Promise<Receipt> {
+async function taskCheckout(checkouts: CheckoutStore, repo: TaskRepo, dir: string, creator: Creator, retryBranch?: string): Promise<Receipt> {
   const saved = checkouts.get(dir)
-  if (saved && saved.cleanup !== false) return reuseCheckout(checkouts, dir, creator)
+  if (saved && saved.cleanup !== false) return reuseCheckout(checkouts, dir, creator, retryBranch)
   if (!repo.worktreePath) throw new Rejection('worktree-failed', dir)
   if (repo.worktreePath !== dir || !repo.start || repo.branch !== creator.branch || !checkouts.matchesTask(creator.owner, repo)) {
     throw new Rejection('worktree-recovery-failed')
   }
   try {
-    if (saved) return await reuseCheckout(checkouts, dir, creator)
+    if (saved) return await reuseCheckout(checkouts, dir, creator, retryBranch)
+    if (retryBranch !== undefined) throw new Rejection('worktree-recovery-failed')
     const receipt = await inspectCheckout(dir, creator, repo.start)
-    // A copied .git pointer can still round-trip to the original registration. Reject a
-    // directory created after Git wrote the checkout's links, even on first recovery.
-    const folder = await lstat(dir, { bigint: true })
-    const backlink = await lstat(path.join(receipt.gitDir, 'gitdir'), { bigint: true })
-    const common = await lstat(path.join(receipt.gitDir, 'commondir'), { bigint: true })
-    if (folder.birthtimeNs > backlink.mtimeNs && folder.birthtimeNs > common.mtimeNs) throw new Rejection('worktree-unsafe')
+    await verifyLegacyRegistration(checkouts, dir, receipt)
     await worktreeGit(dir, ['merge-base', '--is-ancestor', repo.start.commit, receipt.head])
     if (receipt.head !== await worktreeOutput(dir, ['rev-parse', `refs/heads/${repo.branch}`]) ||
-        await directoryIdentity(dir) !== receipt.identity || checkouts.get(dir) ||
-        !checkouts.matchesTask(creator.owner, repo, common.birthtimeNs)) throw new Rejection('worktree-unsafe')
+        await directoryIdentity(dir) !== receipt.identity || await directoryIdentity(receipt.gitDir) !== receipt.gitIdentity ||
+        checkouts.get(dir) || !checkouts.matchesTask(creator.owner, repo)) throw new Rejection('worktree-unsafe')
     const recovered = { ...receipt, cleanup: false }
     checkouts.save(dir, recovered)
     return recovered
@@ -348,7 +362,10 @@ export async function prepareWorkspace(
       let start = repo.start
       const created = !(await isDirectory(worktreePath))
       const creator: Creator = { owner: task.id, kind: 'task', branch: repoBranch, source: topLevel }
-      if (created && repo.worktreePath && !checkouts.get(worktreePath)) throw new Rejection('worktree-recovery-failed')
+      if (created && repo.worktreePath) {
+        const saved = checkouts.get(worktreePath)
+        if (!saved || saved.cleanup === false) throw new Rejection('worktree-recovery-failed')
+      }
       if (!created) {
         const receipt = await taskCheckout(checkouts, repo, worktreePath, creator)
         start = receipt.start
@@ -453,7 +470,7 @@ export async function prepareConversationWorktrees(conversationId: string, proje
 
 async function worktreeOutput(dir: string, args: readonly string[]): Promise<string> {
   try {
-    return (await execFileAsync('git', ['-C', dir, ...args])).stdout.trim()
+    return (await execFileAsync('git', ['--no-optional-locks', '-C', dir, ...args])).stdout.trim()
   } catch (error) {
     const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
     throw new Rejection('worktree-failed', stderr || `git ${args.join(' ')} failed`)
@@ -463,11 +480,13 @@ async function worktreeOutput(dir: string, args: readonly string[]): Promise<str
 // What a redo keeps of an attempt in one repo: everything it left, uncommitted work committed on
 // top, on a branch of its own, so the task's branch can start again with nothing lost. Hooks are
 // skipped and a missing identity filled in, as this commit is Antumi's keeping, not the user's.
-async function saveAttemptWork(dir: string, attempt: number): Promise<void> {
+async function saveAttemptWork(dir: string, attempt: number, verify: () => Promise<Receipt>): Promise<void> {
   if (await worktreeOutput(dir, ['status', '--porcelain'])) {
     const named = (await gitConfig(dir, 'user.name')) && (await gitConfig(dir, 'user.email'))
     const identity = named ? [] : ['-c', 'user.name=Antumi', '-c', 'user.email=antumi@localhost']
+    await verify()
     await worktreeGit(dir, ['add', '-A'])
+    await verify()
     await worktreeGit(dir, [...identity, 'commit', '--no-verify', '-q', '-m', `Antumi：第 ${attempt} 次尝试里没提交的改动`])
   }
 }
@@ -493,25 +512,41 @@ export async function restartBranches(
 ): Promise<{ repos: TaskRepo[]; kept: { path: string; branch: string }[] }> {
   const editable = task.repos.filter((repo) => !repo.reference && repo.branch)
   let plan = checkouts.redo(task.id)
-  if (!plan) {
-    const stackable = await dependencyBranches(dependencies)
+  if (plan) {
+    if (plan.attempt !== attempt || plan.repos.length !== editable.length) throw new Rejection('worktree-unsafe')
+    // A retry may find a checkout on the kept branch. Never adopt a missing
+    // receipt here, even when the path and branch still match the plan.
+    for (const [index, { path, source, dir, branch, kept, start }] of plan.repos.entries()) {
+      const repo = editable[index]
+      if (!repo || repo.path !== path || repo.branch !== branch || repo.worktreePath !== dir ||
+          !!dir !== !!start || await gitTopLevel(path) !== source) throw new Rejection('worktree-unsafe')
+      if (!dir) continue
+      const current = await worktreeOutput(dir, ['branch', '--show-current'])
+      if (current !== branch && current !== kept) throw new Rejection('worktree-unsafe')
+      await taskCheckout(checkouts, repo, dir, { owner: task.id, kind: 'task', source, branch }, current)
+    }
+  } else {
     const repos: Redo['repos'] = []
-    // Resolve every start and verify every checkout before touching any branch.
+    // Resolving a remote start may fetch, so verify all checkouts first.
     for (const repo of editable) {
       const source = await gitTopLevel(repo.path)
       const branch = repo.branch
       if (!source || !branch) throw new Rejection('worktree-unsafe')
       const dir = repo.worktreePath
       if (dir) await taskCheckout(checkouts, repo, dir, { owner: task.id, kind: 'task', source, branch })
-      const base = repo.startRef === null ? onlyBranch(stackable, source) : null
-      const start = dir ? (await resolveStart(source, repo.startRef, base, at)).start : null
-      repos.push({ path: repo.path, source, dir, branch, head: null, kept: null, start, done: false })
+      repos.push({ path: repo.path, source, dir, branch, head: null, kept: null, start: null, done: false })
+    }
+    const stackable = await dependencyBranches(dependencies)
+    for (const [index, entry] of repos.entries()) {
+      if (!entry.dir) continue
+      const { startRef } = editable[index]!
+      const base = startRef === null ? onlyBranch(stackable, entry.source) : null
+      entry.start = (await resolveStart(entry.source, startRef, base, at)).start
     }
     for (const [index, entry] of repos.entries()) {
       const { source, dir, branch, start } = entry
       if (dir) {
-        await reuseCheckout(checkouts, dir, { owner: task.id, kind: 'task', source, branch })
-        await saveAttemptWork(dir, attempt)
+        await saveAttemptWork(dir, attempt, () => reuseCheckout(checkouts, dir, { owner: task.id, kind: 'task', source, branch }))
       }
       if (!dir && !await branchExists(source, branch)) { entry.done = true; continue }
       entry.head = await worktreeOutput(source, ['rev-parse', `refs/heads/${branch}`])
@@ -523,12 +558,8 @@ export async function restartBranches(
     plan = { attempt, repos }
     checkouts.saveRedo(task.id, plan)
   }
-  if (plan.attempt !== attempt || plan.repos.length !== editable.length) throw new Rejection('worktree-unsafe')
-  for (const [index, entry] of plan.repos.entries()) {
-    const { path: project, source, dir, branch, head, kept, start } = entry
-    const repo = editable[index]
-    if (!repo || repo.path !== project || repo.branch !== branch || repo.worktreePath !== dir ||
-        await gitTopLevel(project) !== source) throw new Rejection('worktree-unsafe')
+  for (const entry of plan.repos) {
+    const { source, dir, branch, head, kept, start } = entry
     const tip = (name: string) => worktreeOutput(source, ['rev-parse', '--verify', `refs/heads/${name}`])
     const renamed = kept && await branchExists(source, kept)
     if (renamed && await tip(kept) !== head) throw new Rejection('worktree-unsafe')
@@ -543,8 +574,12 @@ export async function restartBranches(
       if (!finished) {
         if (entry.done || !kept || await worktreeOutput(dir, ['status', '--porcelain'])) throw new Rejection('worktree-unsafe')
         if (renamed && await branchExists(source, branch)) throw new Rejection('worktree-unsafe')
-        if (!renamed) await worktreeGit(dir, ['branch', '-m', branch, kept])
+        if (!renamed) {
+          await reuseCheckout(checkouts, dir, creator)
+          await worktreeGit(dir, ['branch', '-m', branch, kept])
+        }
         // Neither a newly created branch nor ignored files may be overwritten on retry.
+        await reuseCheckout(checkouts, dir, creator, kept)
         await worktreeGit(dir, ['checkout', '-q', '--no-overwrite-ignore', '--no-track', '-b', branch, start.commit])
         await reuseCheckout(checkouts, dir, creator)
         if (await tip(branch) !== start.commit) throw new Rejection('worktree-unsafe')

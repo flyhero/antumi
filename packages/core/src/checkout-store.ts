@@ -36,14 +36,26 @@ export type Receipt = z.infer<typeof Receipt>
 export class CheckoutStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  matchesTask(owner: string, repo: TaskRepo, createdAt?: bigint): boolean {
+  matchesTask(owner: string, repo: TaskRepo): boolean {
     if (!repo.start || repo.reference || !repo.worktreePath || !repo.branch ||
         !this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_repos'").get()) return false
-    const row = this.db.prepare(`SELECT start, updated_at FROM task_repos JOIN tasks ON tasks.id=task_id
+    const row = this.db.prepare(`SELECT start FROM task_repos
       WHERE task_id=? AND path=? AND worktree_path=? AND branch=? AND is_reference=0`).get(owner, repo.path, repo.worktreePath, repo.branch)
-    // A registration newer than the task's last write cannot be the checkout it recorded.
-    if (createdAt && row && createdAt / 1_000_000n > BigInt(String(row.updated_at))) return false
     return !!row?.start && JSON.stringify(TaskStart.parse(JSON.parse(String(row.start)))) === JSON.stringify(TaskStart.parse(repo.start))
+  }
+
+  // Only the first execution with an attached process counts. A later handoff must
+  // never move the cutoff forward, even if the conversation's projects changed.
+  firstTaskUse(owner: string, dir: string): { created: bigint; started: bigint } | null {
+    const row = this.db.prepare(`SELECT t.created_at, s.started_at, coalesce(s.workspace_path, c.workspace_path) AS cwd,
+      c.workspace_path, c.project_paths FROM tasks t JOIN conversations c ON c.task_id=t.id
+      JOIN conversation_stages s ON s.conversation_id=c.id
+      WHERE t.id=? AND s.plan_only=0 AND s.session_id IS NOT NULL AND s.started_at>=t.created_at
+      ORDER BY s.started_at, s.rowid LIMIT 1`).get(owner)
+    if (!row || typeof row.created_at !== 'number' || typeof row.started_at !== 'number') return null
+    if (row.cwd !== dir && (row.cwd !== row.workspace_path ||
+        !z.array(z.string()).parse(JSON.parse(String(row.project_paths))).slice(1).includes(dir))) return null
+    return { created: BigInt(row.created_at) * 1_000_000n, started: BigInt(row.started_at) * 1_000_000n }
   }
 
   redo(owner: string): Redo | undefined {

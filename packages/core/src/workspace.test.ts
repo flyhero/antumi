@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, renameSync, symlinkSync, mkdirSync, mkdtempSy
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ConversationStore } from './conversation-store'
 import { TaskStore } from './task-store'
 import { WorktreeRoots } from './worktree-roots'
 import { WorktreeService } from './worktree-service'
@@ -142,11 +143,21 @@ describe('prepareWorkspace', () => {
     expect(again.entries[0]?.created).toBe(false)
   })
 
-  it('recovers a legacy task checkout from its persisted path and branch without granting cleanup', async () => {
+  function recordExecution(file: string, task: { id: string; title: string }, cwd: string, at = Date.now()) {
+    const chats = new ConversationStore(file, () => at)
+    try {
+      const chat = chats.byTask(task.id) ?? chats.create('claude', cwd, [cwd], undefined, {}, task)
+      const stage = chats.startStage(chat.id, 'claude', null, 0)
+      chats.attachStage(stage.id, 'legacy-session')
+    } finally { chats.close() }
+  }
+
+  it('requires a task execution in the legacy checkout and never grants cleanup on recovery or redo', async () => {
     const source = repo()
     const root = tempDir()
     const file = path.join(tempDir(), 'core.db')
     const store = new TaskStore(file)
+    const legacy = store.create('Legacy')
     const worktreePath = path.join(root, '76b8c0de', 'app')
     const branch = 'antumi/legacy'
     git(source, 'worktree', 'add', '-q', '--no-track', '-b', branch, worktreePath, 'HEAD')
@@ -154,7 +165,10 @@ describe('prepareWorkspace', () => {
     const location = { root, checkouts: store.checkouts }
     try {
       await expect(prepareWorkspace({ ...task(source), repos: [row] }, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
-      const input = store.update(store.create('Legacy').id, { repos: [row] })
+      const input = store.update(legacy.id, { repos: [row] })
+      await expect(prepareWorkspace(input, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect(store.checkouts.get(worktreePath)).toBeUndefined()
+      recordExecution(file, input, worktreePath)
       const workspace = await prepareWorkspace(input, [], location)
       expect(workspace.entries[0]).toMatchObject({ dir: worktreePath, created: false, branch })
       expect(store.checkouts.get(worktreePath)).toMatchObject({ owner: input.id, branch, cleanup: false })
@@ -163,23 +177,31 @@ describe('prepareWorkspace', () => {
       const result = await restartBranches(input, [], 1, store.checkouts)
       expect(result.kept).toEqual([{ path: source, branch: branch + '-try1' }])
       expect(store.checkouts.get(worktreePath)?.cleanup).toBe(false)
-      store.update(input.id, { repos: result.repos, attempts: [{ reason: null, at: 1, branches: result.kept }] })
+      const redone = store.update(input.id, { repos: result.repos, attempts: [{ reason: null, at: 1, branches: result.kept }] })
       expect(store.checkouts.redo(input.id)).toBeUndefined()
-      git(source, 'worktree', 'move', worktreePath, path.join(root, 'moved'))
-      mkdirSync(worktreePath)
-      await expect(prepareWorkspace(input, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect((await prepareWorkspace(redone, [], location)).cwd).toBe(worktreePath)
+      git(source, 'worktree', 'remove', worktreePath)
+      await expect(prepareWorkspace(redone, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect(existsSync(worktreePath)).toBe(false)
+      git(source, 'worktree', 'add', '-q', worktreePath, branch)
+      writeFileSync(path.join(worktreePath, 'mine'), 'keep')
+      await expect(prepareWorkspace(redone, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      await expect(restartBranches(redone, [], 2, store.checkouts)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect(existsSync(path.join(worktreePath, 'mine'))).toBe(true)
     } finally { store.close() }
   })
 
   it('refuses a replacement directory with a copied Git pointer before first legacy recovery', async () => {
     const source = repo()
     const root = tempDir()
-    const store = new TaskStore(path.join(tempDir(), 'core.db'))
+    const file = path.join(tempDir(), 'core.db')
+    const store = new TaskStore(file)
     try {
       const input = store.create('Legacy')
       const location = { root, checkouts: store.checkouts }
       const first = await prepareWorkspace({ ...task(source), id: input.id }, [], location)
       const saved = store.update(input.id, { repos: first.repos })
+      recordExecution(file, saved, first.cwd)
       store.checkouts.forget(first.cwd)
       const original = first.cwd + '-old'
       renameSync(first.cwd, original)
@@ -192,18 +214,21 @@ describe('prepareWorkspace', () => {
     } finally { store.close() }
   })
 
-  it('refuses a legacy path re-registered on the same branch after the task was saved', async () => {
+  it('never lets a later session vouch for a re-registered legacy checkout', async () => {
     const source = repo()
     const root = tempDir()
-    const store = new TaskStore(path.join(tempDir(), 'core.db'))
+    const file = path.join(tempDir(), 'core.db')
+    const store = new TaskStore(file)
     try {
       const input = store.create('Legacy')
       const location = { root, checkouts: store.checkouts }
       const first = await prepareWorkspace({ ...task(source), id: input.id }, [], location)
       const saved = store.update(input.id, { repos: first.repos })
+      recordExecution(file, saved, first.cwd)
       store.checkouts.forget(first.cwd)
       git(source, 'worktree', 'remove', first.cwd)
       git(source, 'worktree', 'add', '-q', first.cwd, first.repos[0]!.branch!)
+      recordExecution(file, saved, first.cwd, Date.now() + 60_000)
       writeFileSync(path.join(first.cwd, 'mine'), 'keep')
       await expect(prepareWorkspace(saved, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
       expect(store.checkouts.get(first.cwd)).toBeUndefined()
@@ -249,6 +274,63 @@ describe('prepareWorkspace', () => {
       await expect(restartBranches({ ...input, repos: first.repos }, [], 1, store.checkouts)).rejects.toMatchObject({ reason: 'start-not-found' })
       expect(git(first.cwd, 'branch', '--show-current')).toBe(first.repos[0]!.branch)
       expect(store.checkouts.redo(input.id)).toBeUndefined()
+    } finally { store.close() }
+  })
+
+  it('rechecks every checkout before a persisted redo can rename even the first branch', async () => {
+    const source = repo()
+    const other = repo()
+    const file = path.join(tempDir(), 'core.db')
+    let store = new TaskStore(file)
+    try {
+      const taskId = store.create('Interrupted').id
+      const input = { ...task(source), id: taskId, repos: [...task(source).repos, ...task(other).repos] }
+      const first = await prepareWorkspace(input, [], { root: tempDir(), checkouts: store.checkouts })
+      const running = store.update(taskId, { repos: first.repos })
+      const second = first.entries[1]!.dir
+      git(first.cwd, 'commit', '-qm', 'attempt', '--allow-empty')
+      const save = store.checkouts.saveRedo.bind(store.checkouts)
+      vi.spyOn(store.checkouts, 'saveRedo').mockImplementationOnce((owner, plan) => {
+        save(owner, plan)
+        throw new Error('interrupted')
+      })
+      await expect(restartBranches(running, [], 1, store.checkouts)).rejects.toThrow('interrupted')
+      store.close()
+      store = new TaskStore(file)
+      git(other, 'worktree', 'remove', second)
+      git(other, 'worktree', 'add', '-q', second, first.repos[1]!.branch!)
+      writeFileSync(path.join(second, 'mine'), 'keep')
+      const refs = git(source, 'show-ref', '--heads')
+      const plan = store.checkouts.redo(taskId)
+      await expect(restartBranches(running, [], 1, store.checkouts)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+      expect(git(source, 'show-ref', '--heads')).toBe(refs)
+      expect(store.checkouts.redo(taskId)).toEqual(plan)
+      expect(git(second, 'status', '--porcelain')).toBe('?? mine')
+    } finally { store.close() }
+  })
+
+  it('refuses an old recovery receipt made without execution history even on redo retry', async () => {
+    const source = repo()
+    const file = path.join(tempDir(), 'core.db')
+    const store = new TaskStore(file)
+    try {
+      const input = store.create('Legacy')
+      const first = await prepareWorkspace({ ...task(source), id: input.id }, [], { root: tempDir(), checkouts: store.checkouts })
+      const running = store.update(input.id, { repos: first.repos })
+      const dir = first.cwd
+      const saved = store.checkouts.get(dir)!
+      const branch = saved.branch!
+      const kept = branch + '-try1'
+      git(dir, 'branch', '-m', branch, kept)
+      store.checkouts.save(dir, { ...saved, cleanup: false })
+      store.checkouts.saveRedo(input.id, { attempt: 1, repos: [{
+        path: source, source: saved.source, dir, branch, head: saved.head, kept, start: saved.start, done: false
+      }] })
+      const refs = git(source, 'show-ref', '--heads')
+      await expect(restartBranches(running, [], 1, store.checkouts)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect(git(dir, 'branch', '--show-current')).toBe(kept)
+      expect(git(source, 'show-ref', '--heads')).toBe(refs)
+      expect(store.checkouts.redo(input.id)?.repos[0]?.done).toBe(false)
     } finally { store.close() }
   })
 

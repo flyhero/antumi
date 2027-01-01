@@ -3,7 +3,7 @@
 Antumi 会尝试运行能正常报告版本的官方 DSH。安装命令使用 npm 的 `latest` 标签；已安装的预发布版也可以直接尝试。设置 → 外部智能体 显示检测到的 CLI 版本，能否开启会话由实际启动和 ACP 握手决定。
 
 ```sh
-npm install -g @deepseek-ai/dsh
+npm install -g @deepseek-ai/dsh@latest
 ```
 
 DSH 可沿用自己的模型服务商配置，也能选择 Antumi 设置里的模型服务商。后者支持 Chat Completions、Responses 和 Anthropic 接口；模型和推理强度以实际目录为准，空闲时可切换。图片支持由 DSH 握手和所选模型决定。回复和思考使用官方 ACP 的已提交语义事件，不伪造逐 token 增量。仅记录实际报告的 token，没有可靠价格时不显示估算费用。

@@ -6705,7 +6705,7 @@ describe('ConversationService', () => {
     })
     const lastSpawn = () => daemon.spawns.at(-1)!
 
-    it('原生目录不可用或缺少同名模型时拒绝未知档位，读取失败后仍可重试', async () => {
+    it('refuses an unknown effort when Codex\'s own catalog fails or lacks the model, and asks again after a failure', async () => {
       const provider = await providers.save(gateway({
         agents: ['codex'], anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null }
       }))
@@ -6725,7 +6725,7 @@ describe('ConversationService', () => {
       }
     })
 
-    it('重启后仅为未声明推理档位的同名 Codex 模型读取原生目录', async () => {
+    it('reads Codex\'s own catalog after a restart only for a provider model that lists no efforts', async () => {
       const provider = await providers.save(gateway({
         agents: ['codex'], anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
         models: gateway().models.map((model) => ({ ...model, efforts: model.id === 'gw-small' ? ['low'] : [] }))
@@ -6748,7 +6748,7 @@ describe('ConversationService', () => {
         })
         const started = await codexOpens(service.continue(chat.id))
         expect(service.get(chat.id).chatOptions).toMatchObject({ model: 'gw-big', effort: 'high' })
-        await service.send(chat.id, '你好')
+        await service.send(chat.id, 'Hello')
         expect(daemon.written(started.sessionId!).at(-1)).toMatchObject({
           method: 'turn/start', params: { model: 'gw-big', effort: 'high' }
         })

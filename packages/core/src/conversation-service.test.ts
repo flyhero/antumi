@@ -5101,6 +5101,27 @@ describe('ConversationService', () => {
       expect(JSON.stringify(prompts()[1]?.frame)).not.toContain('dispatch once')
     })
 
+    it('reconnects once for two messages sent while the process is being checked', async () => {
+      const { id, file } = await established()
+      const probe = vi.spyOn(mcpLiveness, 'probeMcp').mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return 'timeout'
+      })
+      writeFileSync(file, JSON.stringify({ ready: true, pid: process.pid, probe: 'a'.repeat(24) }))
+      const first = service.send(id, 'first request')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const second = service.send(id, 'second request', [], true)
+      // Refused out loud while the session reopens, so the sender still has it.
+      const refused = expect(second).rejects.toMatchObject({ reason: 'chat-busy' })
+      await handshake('pipe-2', 'session/resume')
+      await first
+      await refused
+      probe.mockRestore()
+      expect(daemon.spawns).toHaveLength(2)
+      expect(prompts()).toHaveLength(1)
+      expect(JSON.stringify(prompts()[0]?.frame)).toContain('first request')
+    })
+
     it.each(['healthy', 'exited', 'unresponsive'])('delivers the next message exactly once with a %s MCP process', async (state) => {
       const { id, first, history, file } = await established()
       const restart = state !== 'healthy'

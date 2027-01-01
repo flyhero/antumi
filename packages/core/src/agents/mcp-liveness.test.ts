@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { writePrivateJson } from '@antumi/protocol/node'
@@ -29,22 +29,39 @@ describe('MCP event loop', () => {
       expect(marker.probe).toMatch(/^[a-f0-9]{24}$/)
       expect(await Promise.all([health.probeMcp(file, marker.probe), health.probeMcp(file, marker.probe)])).toEqual(['responsive', 'responsive'])
       expect(await mcpUnavailable(file)).toBe(false)
-      expect(await readdir(dir)).toEqual(['stage.json'])
-    } finally { server.close() }
+    } finally { await server.close() }
+    expect(await readdir(dir)).toEqual(['stage.json'])
   })
 
-  it('ignores a live server from an earlier launch and cleans up a cancelled probe', async () => {
+  // A watched directory is reported seconds late on a busy Mac, and a watched file misses what
+  // is written while its watch is set anew.
+  it('answers every one of many challenges well within the wait', async () => {
+    const server = health.watchMcpProbes(file)
+    try {
+      await server.ready()
+      const { probe } = JSON.parse(await readFile(file, 'utf8'))
+      for (let round = 0; round < 20; round++) {
+        const results = await Promise.all(Array.from({ length: 5 }, () => health.probeMcp(file, probe, undefined, 1_000)))
+        expect(results).toEqual(Array(5).fill('responsive'))
+      }
+    } finally { await server.close() }
+  })
+
+  it('ignores a live server from an earlier launch and stops waiting when cancelled', async () => {
     const old = health.watchMcpProbes(file)
     const controller = new AbortController()
+    const challenges = `${file}.${report.probe}.ping`
     try {
+      // The newer server's files are there, and nobody answers on them.
+      await writeFile(challenges, '')
+      await writeFile(`${file}.${report.probe}.pong`, '')
       await writePrivateJson(file, report)
       expect(await health.probeMcp(file, report.probe, undefined, 80)).toBe('timeout')
       const checking = health.probeMcp(file, report.probe, controller.signal)
-      await vi.waitFor(async () => expect((await readdir(dir)).some((name) => name.endsWith('.ping'))).toBe(true))
+      await vi.waitFor(async () => expect((await readFile(challenges, 'utf8')).trim().split('\n')).toHaveLength(2))
       controller.abort()
       expect(await checking).toBe('unknown')
-      expect(await readdir(dir)).toEqual(['stage.json'])
-    } finally { old.close() }
+    } finally { await old.close() }
   })
 
   it('treats missing storage and old, malformed or unreadable markers as inconclusive', async () => {

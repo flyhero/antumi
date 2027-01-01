@@ -15,6 +15,10 @@
 .sidebar-navigation .inbox-entry[aria-current='true'] .nav-solid { fill: currentColor; }
 .sidebar-navigation .inbox-entry[aria-current='true'] .nav-cut { stroke: var(--surface); }
 .sidebar-navigation .inbox-entry[aria-current='true'] circle.nav-cut { fill: var(--surface); }
+.sidebar-navigation .inbox-entry[aria-current='true'] .nav-hole { fill: var(--surface); stroke: var(--surface); stroke-width: 0.8; }
+/* Room between two solid parts, where a line cut along their edge would leave crumbs. */
+.nav-gap { stroke: none; }
+.sidebar-navigation .inbox-entry[aria-current='true'] .nav-gap { stroke: var(--surface); stroke-width: 3.8; stroke-linecap: butt; }
 .sidebar-navigation .sidebar-navigation-label { display: none; }
 .sidebar-navigation :is(.inbox-entry-count, .inbox-entry-alert) { position: absolute; top: -2px; right: -4px; min-width: 16px; padding: 0 4px; line-height: 16px; font-size: 12px; }
 /* Both would sit on the icon's one corner: the error shows, the name still says the count. */

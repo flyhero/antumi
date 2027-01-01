@@ -62,7 +62,8 @@ export class McpRequestWatch {
   private readonly pending = new Map<unknown, Pending>()
   private readonly expired = new Set<unknown>()
 
-  constructor(private readonly write: (message: Message) => void) {}
+  // line: the message as it arrived, where the caller gave it.
+  constructor(private readonly write: (message: Message, line?: string) => void) {}
 
   agent(message: Message, abort: () => void = () => {}): boolean {
     const { method, id } = message
@@ -76,8 +77,12 @@ export class McpRequestWatch {
       }
     }
     if (typeof method !== 'string' || id === undefined) return true
-    // A timed-out stdio reply may still arrive with this id.
-    if (this.pending.has(id) || this.expired.has(id)) return false
+    if (this.pending.has(id)) return false
+    // A reply to the request given up on may still arrive with this id, and would pass for this one's.
+    if (this.expired.has(id)) {
+      this.write({ jsonrpc: '2.0', id, error: { code: -32600, message: '请求 id 与一个已结束等待的请求重复，未执行操作。' } })
+      return false
+    }
     const params = object(message.params)
     const meta = object(params?._meta)
     const privateToken = method === 'tools/call' && params !== undefined && meta?.progressToken === undefined
@@ -91,14 +96,12 @@ export class McpRequestWatch {
 
   // HTTP identifies the originating request even for server-initiated questions.
   // On stdio an unscoped question may be for any outstanding call.
-  server(message: Message, origin?: unknown): void {
+  server(message: Message, origin?: unknown, line?: string): void {
     const { method, id } = message
     if (method === undefined && id !== undefined) {
-      if (origin !== undefined && id !== origin) return
       if (this.expired.delete(id)) return
-      const request = this.pending.get(id)
-      if (!request || !('result' in message || 'error' in message)) return
-      request.timer.stop()
+      // One that matches no request is the agent's to judge: some servers answer 1 with '1', which clients accept.
+      this.pending.get(id)?.timer.stop()
       this.pending.delete(id)
     } else if (method === 'notifications/progress') {
       const params = object(message.params)
@@ -121,7 +124,7 @@ export class McpRequestWatch {
         request.timer.stop()
       }
     }
-    this.write(message)
+    this.write(message, line)
   }
 
   // Forget a completed HTTP exchange, including a stream that ended without its result.

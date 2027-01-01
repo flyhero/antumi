@@ -97,6 +97,34 @@ describe('the launcher of a user\'s MCP server', () => {
     expect(await exchange('echo', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1)).toEqual([{ jsonrpc: '2.0', id: 1, result: { token: 'secret-token', bundled: null } }])
   })
 
+  it('hands a command\'s messages on as they are, large numbers and line separators included', async () => {
+    // Answers with the very line it was sent, and one reply under an id written another way.
+    const script = `let all = ""; process.stdin.on("data", (chunk) => {
+      all += chunk
+      if (all.split("\\n").length < 3) return
+      const [first, second] = all.split("\\n")
+      process.stdout.write('{"jsonrpc":"2.0", "id":1, "result":{"big":12345678901234567890,"text":"a\u2028b","got":' + JSON.stringify(first) + '}}\\n')
+      process.stdout.write('{"jsonrpc":"2.0","id":"2","result":{"got":' + JSON.stringify(second) + '}}\\n')
+      process.exit(0)
+    })`
+    await save({ name: 'exact', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: process.execPath, args: ['-e', script], cwd: null, env: [] } })
+    const { command, args } = mcpCommand('--home', home, '--run', 'exact')
+    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+    let out = ''
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { out += chunk })
+    const ended = new Promise((resolve) => child.on('close', resolve))
+    const call = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"id":9007199254740993,"rate":1.0,"text":"a\u2028b"}}}'
+    const list = '{"jsonrpc":"2.0", "id":2, "method":"tools/list"}'
+    child.stdin.write(`${call}\n${list}\n`)
+    await ended
+    const [first = '', second = ''] = out.split('\n')
+    expect(first).toContain('{"jsonrpc":"2.0", "id":1, "result":{"big":12345678901234567890,"text":"a\u2028b"')
+    const sent: string = JSON.parse(first).result.got
+    expect(sent).toContain('"arguments":{"id":9007199254740993,"rate":1.0,"text":"a\u2028b"}')
+    expect(JSON.parse(sent).params._meta).toEqual({ progressToken: expect.any(String) })
+    expect(JSON.parse(second)).toEqual({ jsonrpc: '2.0', id: '2', result: { got: list } })
+  })
+
   it('gives a plugin\'s script none of the environment it is started in but the PATH', async () => {
     vi.stubEnv('ACME_SECRET', 'user-secret')
     const script = path.join(home, 'server.mjs')

@@ -19,7 +19,7 @@ describe('independent MCP requests', () => {
   it('only extends an advancing progress token, even for ids with the same spelling', async () => {
     const write = vi.fn()
     const cancel = vi.fn()
-    const watch = new McpRequestWatch(write)
+    const watch = new McpRequestWatch((message) => write(message))
     watch.agent(call(1), cancel)
     watch.agent(call('1'), cancel)
     await advance(20)
@@ -35,9 +35,18 @@ describe('independent MCP requests', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('answers a request that reuses an id given up on, rather than leaving it unanswered', async () => {
+    const write = vi.fn()
+    const watch = new McpRequestWatch((message) => write(message))
+    watch.agent(call(1))
+    await advance(30)
+    expect(watch.agent(call(1))).toBe(false)
+    expect(write).toHaveBeenLastCalledWith({ jsonrpc: '2.0', id: 1, error: expect.objectContaining({ code: -32600 }) })
+  })
+
   it('can request progress on behalf of an agent and finish a long call exactly once', async () => {
     const write = vi.fn()
-    const watch = new McpRequestWatch(write)
+    const watch = new McpRequestWatch((message) => write(message))
     const request = { ...call(3), params: { name: 'render', _meta: { other: 1 } } }
     watch.agent(request, vi.fn())
     const meta = Object.fromEntries(Object.entries(request.params._meta))
@@ -54,7 +63,7 @@ describe('independent MCP requests', () => {
   it('suspends a request waiting for user input and respects explicit cancellation', async () => {
     const write = vi.fn()
     const abort = vi.fn()
-    const watch = new McpRequestWatch(write)
+    const watch = new McpRequestWatch((message) => write(message))
     watch.agent(call(1), abort)
     watch.agent(call(2), abort)
     watch.server({ id: 4, method: 'elicitation/create' }, 1)
@@ -71,7 +80,7 @@ describe('independent MCP requests', () => {
 
   it('gives a suspended computer a fresh window', async () => {
     const write = vi.fn()
-    const watch = new McpRequestWatch(write)
+    const watch = new McpRequestWatch((message) => write(message))
     watch.agent(call(7), vi.fn())
     vi.setSystemTime(Date.now() + 60 * minute)
     await advance(31)
@@ -82,7 +91,7 @@ describe('independent MCP requests', () => {
 
   it('aborts just the stalled HTTP exchange, ignores late replies and reuses the session', async () => {
     const write = vi.fn()
-    const watch = new McpRequestWatch(write)
+    const watch = new McpRequestWatch((message) => write(message))
     const posted: unknown[] = []
     let first: AbortSignal | null | undefined
     let late!: (response: Response) => void
@@ -112,7 +121,7 @@ describe('independent MCP requests', () => {
 
   it('releases an open SSE stream and reports missing or broken results once', async () => {
     const write = vi.fn()
-    const watch = new McpRequestWatch(write)
+    const watch = new McpRequestWatch((message) => write(message))
     const session = new McpHttpSession('http://test', {}, async (_, init) => {
       const { id } = JSON.parse(String(init?.body))
       if (id === 2) return new Response('', { status: 200 })

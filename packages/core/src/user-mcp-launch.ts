@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
-import readline from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { antumiPaths, planLaunch } from '@antumi/protocol/node'
 import { CredentialStore } from './credential-store'
+import { jsonLines, rewritten } from './json-lines'
 import { McpRequestWatch } from './mcp-request-watch'
 import { McpHttpSession } from './mcp-http'
 import { renewSignIn } from './mcp-oauth'
@@ -32,16 +32,20 @@ export async function runUserMcp(home: string, name: string, readOnly = false): 
 
 const writeLine = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`)
 
-// One line from the agent as a message, or null for one that is not a JSON-RPC message.
-function agentMessage(line: string): Record<string, unknown> | null {
-  let message: unknown
+function jsonObject(line: string): Record<string, unknown> | null {
   try {
-    message = JSON.parse(line)
+    const message: unknown = JSON.parse(line)
+    return message && typeof message === 'object' && !Array.isArray(message) ? Object.fromEntries(Object.entries(message)) : null
   } catch {
-    console.error('antumi mcp: 收到的不是 JSON-RPC 消息，已忽略')
     return null
   }
-  return message && typeof message === 'object' && !Array.isArray(message) ? Object.fromEntries(Object.entries(message)) : null
+}
+
+// One line from the agent as a message, or null for one that is not a JSON-RPC message.
+function agentMessage(line: string): Record<string, unknown> | null {
+  const message = jsonObject(line)
+  if (!message) console.error('antumi mcp: 收到的不是 JSON-RPC 消息，已忽略')
+  return message
 }
 
 // What the user's server starts with of this launcher's environment. ELECTRON_RUN_AS_NODE is set
@@ -85,38 +89,44 @@ function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: '
   })
 }
 
-// Carries a command's messages line by line through the filter. Anything that is not one message (a
-// batch, a stray line) does not reach the server, so nothing gets past the filter that way.
+// Carries a command's messages line by line. A line nothing here changes goes on exactly as it came:
+// parsed and written again, a number JavaScript cannot hold would come out as another one. With a
+// filter, anything that is not one message (a batch, a stray line) does not reach the server, so
+// nothing gets past the filter that way.
 function relay(input: Writable, output: Readable, filter: ReadOnlyToolFilter | null): void {
-  const requests = new McpRequestWatch((message) => writeLine(filter ? filter.fromServer(message) : message))
-  const send = (message: unknown) => input.write(`${JSON.stringify(message)}\n`)
+  const requests = new McpRequestWatch((message, line) => {
+    const passed = filter ? filter.fromServer(message) : message
+    if (line !== undefined && passed === message) process.stdout.write(`${line}\n`)
+    else writeLine(passed)
+  })
   output.on('error', () => {})
   input.on('error', () => {})
   void (async () => {
-    for await (const line of readline.createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-      if (!line.trim()) continue
-      const message = agentMessage(line)
-      if (!message) continue
+    for await (const line of jsonLines(process.stdin)) {
+      const message = filter ? agentMessage(line) : jsonObject(line)
+      if (!message) {
+        if (!filter) input.write(`${line}\n`)
+        continue
+      }
       const passed = filter ? filter.fromAgent(message) : { forward: message }
       if ('reply' in passed) writeLine(passed.reply)
+      if (!('forward' in passed)) continue
+      const { forward } = passed
+      const asked = forward.params
       // A quiet command may still be doing useful work. Leave it alone, and discard
       // its late response. Explicit client cancellations still pass through.
-      else if ('forward' in passed && requests.agent(passed.forward)) send(passed.forward)
+      if (!requests.agent(forward)) continue
+      const added = forward.params !== asked && forward.params && typeof forward.params === 'object' && '_meta' in forward.params ? forward.params._meta : undefined
+      // Behind a filter the line is always written anew: of a key said twice, the server might read the one the filter did not.
+      input.write(`${filter || added !== undefined ? rewritten(line, added) : line}\n`)
     }
     input.end()
   })()
   void (async () => {
-    for await (const line of readline.createInterface({ input: output, crlfDelay: Infinity })) {
-      if (!line.trim()) continue
-      let message: unknown
-      try {
-        message = JSON.parse(line)
-      } catch {
-        process.stdout.write(`${line}\n`)
-        continue
-      }
-      if (message && typeof message === 'object' && !Array.isArray(message)) requests.server(Object.fromEntries(Object.entries(message)))
-      else writeLine(message)
+    for await (const line of jsonLines(output)) {
+      const message = jsonObject(line)
+      if (message) requests.server(message, undefined, line)
+      else process.stdout.write(`${line}\n`)
     }
     requests.close()
   })()
@@ -144,8 +154,7 @@ async function bridge(server: ResolvedMcpServer, loadCredentials: () => Promise<
   const write = (message: Record<string, unknown>) => writeLine(filter ? filter.fromServer(message) : message)
   const requests = new McpRequestWatch(write)
   const inFlight = new Set<Promise<void>>()
-  for await (const line of readline.createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    if (!line.trim()) continue
+  for await (const line of jsonLines(process.stdin)) {
     const message = agentMessage(line)
     if (!message) continue
     const passed = filter ? filter.fromAgent(message) : { forward: message }

@@ -55,7 +55,7 @@ const ask = (id: number, method: string, params?: object) => { send(id, method, 
 
 it('lists the conversation\'s tools and carries each call to core, side by side', async () => {
   expect(await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).toMatchObject({ result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } } })
-  expect(await ask(2, 'tools/list')).toMatchObject({ result: { tools: [{ name: 'acme_tracker-find', description: 'Finds an issue', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, { name: 'acme_tracker-add', annotations: { readOnlyHint: false } }] } })
+  expect(await ask(2, 'tools/list')).toMatchObject({ result: { tools: [{ name: 'acme_tracker-find', description: 'Finds an issue', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, { name: 'acme_tracker-add', annotations: { readOnlyHint: false } }, { name: 'antumi_pending_result' }] } })
   send(3, 'tools/call', { name: 'acme_tracker-find', arguments: { slow: true } })
   send(4, 'tools/call', { name: 'acme_tracker-find', arguments: { key: 'A-1' } })
   expect(await next()).toMatchObject({ id: 4, result: { content: [{ type: 'text', text: 'found {"key":"A-1"}' }], isError: false } })
@@ -70,9 +70,9 @@ it('lists the conversation\'s tools and carries each call to core, side by side'
 
 it('calls nothing from outside its conversation\'s agent, and says so when core is gone', async () => {
   owns = false
-  expect(await ask(1, 'tools/list')).toMatchObject({ result: { tools: [{ name: 'acme_tracker-find' }, {}] } })
+  expect(await ask(1, 'tools/list')).toMatchObject({ result: { tools: [{ name: 'acme_tracker-find' }, {}, { name: 'antumi_pending_result' }] } })
   expect(await ask(2, 'tools/call', { name: 'acme_tracker-find' })).toMatchObject({ result: { isError: true, content: [{ text: OUTSIDE_AGENT_REFUSAL }] } })
   expect(called).toEqual([])
   await removeCoreEndpoint(process.pid, home)
-  expect(await ask(3, 'tools/list')).toMatchObject({ result: { tools: [{ name: 'acme_tracker-find' }, {}] } })
+  expect(await ask(3, 'tools/list')).toMatchObject({ result: { tools: [{ name: 'acme_tracker-find' }, {}, { name: 'antumi_pending_result' }] } })
 }, 30_000)

@@ -120,8 +120,11 @@ describe('the MCP server of a locked-down conversation', () => {
   it('refuses every call when it is not under its conversation\'s agent, and still lists the tools', async () => {
     const calls: string[] = []
     const handle = channelMcpHandler(async (tool) => { calls.push(tool); return { text: 'ok', isError: false } }, undefined, undefined, processGate(async () => false))
-    expect((await ask(handle, 'tools/list') as { tools: unknown[] }).tools).toHaveLength(4)
-    expect(await ask(handle, 'tools/call', { name: 'project_list' })).toEqual({ content: [{ type: 'text', text: OUTSIDE_AGENT_REFUSAL }], isError: true })
+    const listed = await ask(handle, 'tools/list')
+    expect(listed).toMatchObject({ tools: [{ name: 'project_list' }, { name: 'project_search' }, { name: 'project_read' }, { name: 'task_create' }, { name: 'antumi_pending_result', annotations: { readOnlyHint: true } }] })
+    for (const name of ['project_list', 'antumi_pending_result']) {
+      expect(await ask(handle, 'tools/call', { name })).toEqual({ content: [{ type: 'text', text: OUTSIDE_AGENT_REFUSAL }], isError: true })
+    }
     expect(calls).toEqual([])
   })
 

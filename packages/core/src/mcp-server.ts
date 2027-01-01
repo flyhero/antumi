@@ -1,4 +1,5 @@
 import { watchedRpc } from './mcp-request-watch'
+import { DeferredResults, resultTool } from './mcp-deferred'
 import { teamToolsOverCore } from './mcp-team-tools'
 import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
 import { askUserToolOverCore } from './mcp-ask-user-tool'
@@ -297,6 +298,7 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
 const advertised = (spec: ToolEntry['spec']) => ('inputSchema' in spec ? { ...spec, inputSchema: compactSchema(spec.inputSchema) } : spec)
 
 export function createMcpHandler(tools: McpTools) {
+  const results = tools.gate ? new DeferredResults() : undefined
   const table = toolTable(tools)
   const specs = table.map((entry) => advertised(entry.spec))
   return async (line: string): Promise<McpResponse | null> => {
@@ -329,19 +331,20 @@ export function createMcpHandler(tools: McpTools) {
       case 'ping':
         return reply({})
       case 'tools/list': {
-        const listed = reply({ tools: specs })
+        const listed = reply({ tools: results ? [...specs, resultTool] : specs })
         void tools.listed?.()
         return listed
       }
       case 'tools/call': {
         const call = CallParams.safeParse(params)
         const entry = call.success ? table.find((candidate) => candidate.spec.name === call.data.name) : undefined
-        if (!call.success || !entry) {
+        if (!call.success || (!entry && !(results && call.data.name === resultTool.name))) {
           return { jsonrpc: '2.0', id, error: { code: -32602, message: `unknown tool` } }
         }
         const refused = await tools.gate?.()
         if (refused) return reply(textResult(refused, true))
-        return reply(await entry.run(call.data.arguments ?? {}))
+        const run = async () => entry?.run(call.data.arguments ?? {})
+        return reply(await (results ? results.run(call.data.name, call.data.arguments, run) : run()))
       }
       default:
         return { jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } }

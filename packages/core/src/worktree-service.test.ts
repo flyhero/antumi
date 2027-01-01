@@ -70,15 +70,15 @@ describe('WorktreeService', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('同一范围的全量刷新只扫描一次，定向查询与下一轮刷新独立执行', async () => {
+  it('同一范围的多次刷新最多再补扫一轮，定向查询与下一轮刷新独立执行', async () => {
     const inUse = vi.fn(hooks.inUse)
     const worktrees = new WorktreeService(root, { ...hooks, inUse }, () => {})
-    await Promise.all([worktrees.list(), worktrees.list(), worktrees.list(undefined, true), worktrees.list([])])
-    expect(inUse).toHaveBeenCalledTimes(3)
+    await Promise.all([worktrees.list(), worktrees.list(), worktrees.list(), worktrees.list(), worktrees.list(undefined, true), worktrees.list([])])
+    expect(inUse).toHaveBeenCalledTimes(4)
     inUse.mockRejectedValueOnce(new Error('读取失败'))
     await expect(worktrees.list()).rejects.toThrow('读取失败')
     await expect(worktrees.list()).resolves.toEqual([])
-    expect(inUse).toHaveBeenCalledTimes(5)
+    expect(inUse).toHaveBeenCalledTimes(6)
   })
 
   it('清理后不复用清理前开始的扫描，晚到的旧结果也不再显示已删除的工作树', async () => {
@@ -98,6 +98,24 @@ describe('WorktreeService', () => {
       release()
     }
     expect(await Promise.all([before, joined])).toEqual([[], []])
+  })
+
+  it('扫描期间状态有变时，之后的刷新拿到新状态，且多次刷新只补扫一轮', async () => {
+    const at = worktree('d')
+    task('d', 'running', at)
+    busy = new Set([id('d')])
+    let release = () => {}
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const inUse = vi.fn(hooks.inUse).mockImplementationOnce(async () => { const then = busy; await pending; return then })
+    const worktrees = new WorktreeService(root, { ...hooks, inUse }, () => {})
+    const before = worktrees.list()
+    await vi.waitFor(() => expect(inUse).toHaveBeenCalledOnce())
+    busy = new Set()
+    const after = [worktrees.list(), worktrees.list(), worktrees.list()]
+    release()
+    expect(await before).toMatchObject([{ path: at, inUse: true }])
+    for (const list of await Promise.all(after)) expect(list).toMatchObject([{ path: at, inUse: false }])
+    expect(inUse).toHaveBeenCalledTimes(2)
   })
 
   it('大量工作树不会同时向共享队列提交全部 Git 检查', async () => {

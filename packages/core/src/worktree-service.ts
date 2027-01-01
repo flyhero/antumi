@@ -62,7 +62,8 @@ export type WorktreeProjects = { recent(): readonly string[]; tempDirs?: readonl
 
 type Folder = { dir: string; shortId: string; planning: boolean; external?: ExternalWorktree }
 
-// 每个工作树先并行读三次 Git。每轮只检查两个，避免在会话的 Git 查询前排入整批工作树。
+// Two at a time: each asks git three things at once, and every read shares one queue, where a new
+// conversation would otherwise wait behind all the worktrees there are.
 async function mapWorktrees<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
   const pending = items.entries()
   const results: R[] = []
@@ -214,7 +215,8 @@ async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<bo
 }
 
 export class WorktreeService {
-  private readonly listing = new Map<boolean, Promise<ManagedWorktree[]>>()
+  // The full list being read, by `external`, and the one read after it for those who asked meanwhile.
+  private readonly listing = new Map<boolean, { rows: Promise<ManagedWorktree[]>; next: Promise<ManagedWorktree[]> | null }>()
   private readonly sizes = new Map<string, { bytes: number; at: number }>()
   private counting = false
   private gitRemoval: (<T>(dirs: readonly string[], run: () => Promise<T>) => Promise<T>) | null = null
@@ -249,16 +251,21 @@ export class WorktreeService {
       const ids = new Set(conversationIds)
       return this.inspectAll((each) => each.conversationId !== null && ids.has(each.conversationId))
     }
-    const pending = this.listing.get(external)
-    if (pending) return pending
-    // 清理可能先于扫描结束，等待旧扫描的窗口也要拿到清理后的列表。
-    const reading: Promise<ManagedWorktree[]> = this.listAll(external)
-      .then((rows) => this.listing.get(external) === reading ? rows : this.list(undefined, external))
+    const current = this.listing.get(external)
+    // What is being read may predate the change that made this caller ask, so it gets the next one.
+    if (current) return current.next ??= current.rows.then(() => {}, () => {}).then(() => this.list(undefined, external))
+    return this.startListing(external).rows
+  }
+
+  private startListing(external: boolean) {
+    const listing: { rows: Promise<ManagedWorktree[]>; next: Promise<ManagedWorktree[]> | null } = { next: null, rows: this.listAll(external)
+      // A clean since this began drops it: its callers get a list read after the clean.
+      .then((rows) => this.listing.get(external) === listing ? rows : (this.listing.get(external) ?? this.startListing(external)).rows)
       .finally(() => {
-        if (this.listing.get(external) === reading) this.listing.delete(external)
-      })
-    this.listing.set(external, reading)
-    return reading
+        if (this.listing.get(external) === listing) this.listing.delete(external)
+      }) }
+    this.listing.set(external, listing)
+    return listing
   }
 
   private async listAll(external: boolean): Promise<ManagedWorktree[]> {

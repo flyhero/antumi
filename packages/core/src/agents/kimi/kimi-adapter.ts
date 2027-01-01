@@ -6,6 +6,7 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { kimiDialect } from './kimi-dialect'
 import { detectKimi, kimiCatalog, kimiInstallation, prepareKimiHistory, requireKimi } from './kimi-cli'
+import { kimiSignedIn, readKimiUsage } from './kimi-usage'
 
 export const kimi: AgentAdapter = {
   kind: 'kimi',
@@ -33,6 +34,8 @@ export const kimi: AgentAdapter = {
   mcpApproval: 'antumi',
   catalog: kimiCatalog,
   detect: detectKimi,
+  signedIn: kimiSignedIn,
+  usage: readKimiUsage,
   installation: kimiInstallation,
   installWithoutApplication: true,
   launch: {

@@ -50,7 +50,8 @@ export class AgentTemps {
     readonly roots: WorktreeRoots,
     private readonly changed: () => void,
     private readonly active: () => readonly string[] = () => [],
-    private readonly readBoot: () => Promise<string | null> = bootSession
+    private readonly readBoot: () => Promise<string | null> = bootSession,
+    private readonly pageSize = HISTORY_LIMIT
   ) {
     this.db = new DatabaseSync(file)
   }
@@ -218,7 +219,7 @@ export class AgentTemps {
       }
       let remaining = MAX_HISTORY - Number(this.db.prepare('SELECT count(*) AS n FROM agent_temp WHERE agent IS NULL').get()?.n)
       const insert = this.db.prepare('INSERT OR IGNORE INTO agent_temp (id,path,root,identity,createdAt) VALUES (?,?,?,?,?)')
-      for (let i = 0; i < HISTORY_LIMIT; i++) {
+      for (let i = 0; i < this.pageSize; i++) {
         if (remaining <= 0) return { truncated: true, full: true }
         const entry = await this.cursor.dir.read()
         if (!entry) {
@@ -241,8 +242,8 @@ export class AgentTemps {
     const page = scope ? await this.discover(scope, resume) : { truncated: false }
     const entries: AgentTemp[] = []
     const active = await this.activeDirs()
-    const rows = this.db.prepare('SELECT rowid AS position,* FROM agent_temp WHERE rowid<? ORDER BY rowid DESC LIMIT ?').all(before, HISTORY_LIMIT + 1)
-    for (const data of rows.slice(0, HISTORY_LIMIT)) {
+    const rows = this.db.prepare('SELECT rowid AS position,* FROM agent_temp WHERE rowid<? ORDER BY rowid DESC LIMIT ?').all(before, this.pageSize + 1)
+    for (const data of rows.slice(0, this.pageSize)) {
       const row = Stored.parse(data)
       if (await this.alreadyRemoved(row)) {
         try { this.forgetRemoved(row); continue } catch { /* Retry next time. */ }
@@ -250,7 +251,7 @@ export class AgentTemps {
       const blocker = await this.blocker(row, active)
       entries.push(AgentTemp.parse({ ...row, blocker, size: blocker === null ? 0 : null }))
     }
-    const next = rows.length > HISTORY_LIMIT ? Number(rows[HISTORY_LIMIT - 1]?.position) : undefined
+    const next = rows.length > this.pageSize ? Number(rows[this.pageSize - 1]?.position) : undefined
     return { entries, ...page, next }
   }
 }

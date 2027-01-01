@@ -20,7 +20,7 @@ export function holderLabel(folder: string, holder: BranchHolder | undefined): s
 
 export function heldBranchText(host: HostKey, branch: string, folder: string, holder: BranchHolder | undefined): string {
   if (holder?.kind === 'conversation') {
-    const archived = holder.archived ? (archivedWorktreesSupported(host) ? 'BranchHolder.heldByArchivedConversationCleanable' : 'BranchHolder.heldByArchivedConversation') : 'BranchHolder.heldByConversation'
+    const archived = holder.archived ? (holder.managed && archivedWorktreesSupported(host) ? 'BranchHolder.heldByArchivedConversationCleanable' : 'BranchHolder.heldByArchivedConversation') : 'BranchHolder.heldByConversation'
     return t(archived, { branch, title: holder.title ?? folderName(folder) })
   }
   return holder?.kind === 'main' ? t('BranchHolder.heldByMainFolder', { branch }) : t('BranchHolder.heldElsewhere', { branch, folder })

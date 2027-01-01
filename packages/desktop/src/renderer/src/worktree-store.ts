@@ -20,7 +20,7 @@ type Inventory = {
 }
 const empty = (): Inventory => ({ list: null, external: [], temps: [], scanning: false, stale: false, truncated: false, project: undefined, scope: undefined, next: undefined, full: false })
 export const useWorktrees = createPerHostStore(empty)
-type Measurement = { size: number | null; unsafe?: boolean }
+type Measurement = { size: number | null; unsafe?: boolean; deferred?: boolean }
 type Reads = { legacyRefresh: boolean; cleaning: number; sizes: Map<string, Measurement>; pending: ReturnType<typeof setTimeout> | null }
 const readsOf = perHost((): Reads => ({
   legacyRefresh: false, cleaning: 0, sizes: new Map<string, Measurement>(), pending: null
@@ -31,14 +31,17 @@ function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: Reado
     const update = sizes.get(inventoryPath(row.path))
     if (!update) return row
     const result = { ...row, size: update.size, counting: false }
-    if ('repo' in result) result.measurementUnsafe = update.unsafe === true
+    if ('repo' in result) {
+      result.measurementUnsafe = update.unsafe === true
+      result.measurementDeferred = update.deferred === true
+    }
     return result
   })
 }
 
 // A snapshot stays available in the status bar. Only opening the manager,
 // explicit discovery and a completed clean ask Git about other projects.
-export async function scanWorktrees(host: HostKey, options: { project?: string | null; scope?: string; resume?: boolean; before?: number; refresh?: boolean } = {}): Promise<void> {
+export async function scanWorktrees(host: HostKey, options: { project?: string | null; scope?: string; recheck?: ManagedWorktree; resume?: boolean; before?: number; refresh?: boolean } = {}): Promise<void> {
   const { rpc } = coreOf(host).getState()
   const store = useWorktrees.of(host)
   const current = store.getState()
@@ -53,6 +56,14 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
   store.setState({ scanning: true, stale: false })
   try {
     const result = await perform(host, async (connection) => {
+      if (options.recheck && safe && current.list) {
+        const row = options.recheck
+        const checked = await connection.call('worktrees.list', {
+          paths: [row.path], refresh: true, ...(row.place && row.repo ? { external: true, project: row.repo } : {})
+        })
+        const other = [...current.list, ...current.external].filter((item) => item.path !== row.path)
+        return { list: [...other, ...checked.filter((item) => item.path === row.path)], temps: null }
+      }
       const list = (options.before || options.scope) && current.list ? [...current.list, ...current.external]
         : await connection.call('worktrees.list', { ...(external ? { external } : {}), ...(supported && project ? { project } : {}), ...refresh })
       const temps = supported ? await connection.call('worktrees.temps', {
@@ -63,8 +74,10 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
     })
     if (coreOf(host).getState().rpc !== rpc) return
     if (!result) return store.setState({ stale: true })
+    // The single-path RPC waited for its own count, superseding earlier notices.
+    if (options.recheck) reads.sizes.delete(inventoryPath(options.recheck.path))
     // Append only explicitly requested pages. A fresh scan resets the snapshot.
-    const entries = new Map((options.before || options.resume ? current.temps : []).map((row) => [row.id, row]))
+    const entries = new Map((options.before || options.resume || options.recheck ? current.temps : []).map((row) => [row.id, row]))
     for (const row of result.temps?.entries ?? []) entries.set(row.id, row)
     const temps = measured([...entries.values()], reads.sizes)
     const byPath = new Map<string, ManagedWorktree>()
@@ -92,8 +105,10 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
     const list = [...byPath.values()]
     store.setState({
       list: list.filter((each) => !each.place), external: list.filter((each) => each.place), temps,
-      truncated: result.temps?.truncated ?? false, project, scope: options.scope,
-      next: result.temps?.next, full: result.temps?.full
+      project,
+      // Registry pagination and discovery have independent cursors.
+      ...(options.scope && result.temps ? { scope: options.scope, truncated: result.temps.truncated, full: result.temps.full } : {}),
+      ...(result.temps ? { next: result.temps.next } : {})
     })
   } finally {
     if (coreOf(host).getState().rpc === rpc) {
@@ -156,6 +171,13 @@ export async function whileCleaning<T>(host: HostKey, run: () => Promise<T>): Pr
     if (useWindow.getState().worktreesOpen) await scanWorktrees(host)
     else useWorktrees.of(host).setState({ stale: true })
   }
+}
+
+export async function forgetHistory(host: HostKey, id: string): Promise<void> {
+  const { rpc } = coreOf(host).getState()
+  if (!rpc?.features.includes('worktree-safe-clean')) return
+  const removed = await whileCleaning(host, () => perform(host, (connection) => connection.call('worktrees.forgetHistory', { id })))
+  if (removed && rpc === coreOf(host).getState().rpc) useWorktrees.of(host).setState({ full: false })
 }
 
 export async function cleanWorktrees(host: HostKey | null, paths: readonly string[], deleteBranch = false, externalId?: string, cleanIds?: string[]): Promise<WorktreeCleanResult[] | null> {

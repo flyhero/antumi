@@ -15,6 +15,7 @@ import type { AgentCallWorktree } from '@antumi/protocol'
 import type { TrustedSetup } from './project-config'
 import type { DelegationWorkspaces, GitLock } from './agent-profile-service'
 import { worktreeRoots } from './worktree-roots'
+import { verifyDelegationCheckout } from './workspace'
 import { squadChangedFiles, squadOutOfScope } from './squad-changed-files'
 import { SquadStore } from './squad-store'
 import { deliveredResult } from './delivered-result'
@@ -1057,6 +1058,8 @@ export class SquadService {
         if (this.store.run(id).works.find((each) => each.id === work.id)?.state !== 'starting') continue
         const repo = this.tasks.get(run.taskId).repos.find((each) => !each.reference)
         try {
+          if (!this.workspaces) throw new Rejection('worktree-unsafe')
+          await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, conversation.id, work.worktree)
           const setups = repo && this.workspaces?.setup ? await this.workspaces.setup.requireTrusted([repo.path]) : []
           this.setupMember(id, work.id, conversation.id, work.worktree, setups)
         } catch (error) {
@@ -1191,7 +1194,7 @@ export class SquadService {
           if (work.workspace === 'worktree') {
             const source = projects[0]
             if (!source || projects.length !== 1 || !this.workspaces) throw new Rejection('invalid-params', '独立 worktree 需要单个可写 Git 项目，请改用 scope')
-            const root = await worktreeRoots(this.workspaces.root).forId(conversationId, [], repo?.path)
+            const root = await worktreeRoots(this.workspaces.root).forCheckout(conversationId, [], repo?.path)
             const layout = await this.gitLock([source], () => layOutDelegationWorktree(conversationId, source, root))
             const worktree: AgentCallWorktree = { source, dir: layout.dir, branch: layout.branch, base: layout.base, stage: setups.length ? 'setup' : 'ready', setupFailures: [], outcome: null, removed: false }
             prepared = { ...work, conversationId, worktree }
@@ -1205,6 +1208,9 @@ export class SquadService {
             this.setupMember(id, work.id, conversationId, prepared.worktree, setups)
             continue
           }
+        } else if (work.worktree) {
+          if (!this.workspaces) throw new Rejection('worktree-unsafe')
+          await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, conversationId, work.worktree)
         }
         const asked = this.recalled(conversationId, work)
         const context = await this.tasks.squadContext(task.id, prepared.worktree)

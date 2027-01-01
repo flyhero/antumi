@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { testCore, TEST_HOST } from './test-host'
-import { cleanWorktrees, scanWorktrees, startWorktreeUpdates, useWorktrees } from './worktree-store'
+import { cleanWorktrees, forgetHistory, scanWorktrees, startWorktreeUpdates, useWorktrees } from './worktree-store'
 
 const outside = {
   externalId: '6dc5c83e-4e08-47b8-a75c-6b8b6aac76e0', path: 'C:\\tmp\\external', repo: 'C:\\project', branch: null, taskId: null, planning: false,
@@ -12,12 +12,13 @@ const legacy = {
   blocker: 'history', size: null, counting: false
 }
 
-function setup(features: string[]) {
+function setup(features: string[], capped = false) {
   const requests: { method: string; params: unknown }[] = []
   const client = createRpcClient((frame) => {
     const request = JSON.parse(frame)
     requests.push({ method: request.method, params: request.params })
-    const result = request.method === 'worktrees.list' ? [outside] : {
+    const result = request.method === 'worktrees.list' ? [outside] : request.method === 'worktrees.forgetHistory' ? true : {
+      full: capped && !!request.params.scope && !request.params.resume,
       entries: [legacy, { ...legacy, id: 'duplicate', path: 'c:/tmp/external' }], truncated: true
     }
     client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
@@ -52,6 +53,38 @@ describe('worktree inventory', () => {
       expect(requests[2]?.params).toMatchObject({ project: 'C:\\project', refresh: true })
       await scanWorktrees(TEST_HOST, { before: 9 })
       expect(requests[4]).toEqual({ method: 'worktrees.temps', params: { before: 9 } })
+    } finally { stop() }
+  })
+
+  it('retains discovery independently of the registry after forgetting an entry at capacity', async () => {
+    const { requests, stop, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean'], true)
+    try {
+      const scope = 'C:\\tmp'
+      await scanWorktrees(TEST_HOST, { scope })
+      expect(read()).toMatchObject({ scope, truncated: true, full: true })
+      await scanWorktrees(TEST_HOST, { before: 9 })
+      expect(read().full).toBe(true)
+      await forgetHistory(TEST_HOST, outside.externalId)
+      await scanWorktrees(TEST_HOST)
+      expect(read()).toMatchObject({ scope, truncated: true, full: false })
+      await scanWorktrees(TEST_HOST, { scope: read().scope, resume: true })
+      expect(requests.at(-1)).toEqual({ method: 'worktrees.temps', params: { scope, resume: true } })
+    } finally { stop() }
+  })
+
+  it('rechecks just the skipped path without dropping registry or duplicate protection', async () => {
+    const { requests, stop, rpc, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean'])
+    try {
+      await scanWorktrees(TEST_HOST)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, size: null, deferred: true }] } }))
+      expect(read().external[0]).toMatchObject({ measurementDeferred: true, measurementUnsafe: false })
+      const checking = scanWorktrees(TEST_HOST, { recheck: read().external[0] })
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, size: null, deferred: true }] } }))
+      await checking
+      expect(requests.slice(2)).toEqual([{ method: 'worktrees.list', params: { paths: [outside.path], project: outside.repo, external: true, refresh: true } }])
+      expect(read().temps).toHaveLength(2)
+      expect(read().external[0]?.measurementDeferred).not.toBe(true)
+      expect(read().external[0]?.protected).toBe('worktree-unsafe')
     } finally { stop() }
   })
 

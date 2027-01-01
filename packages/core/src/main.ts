@@ -173,8 +173,6 @@ console.log(`[antumi-core] pid ${process.pid} initializing`)
 const hostId = await keepHostId(paths.hostId)
 await useSystemProxy()
 await mkdir(paths.worktrees, { recursive: true })
-// Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
-const worktreeRoots = new WorktreeRoots(paths.worktrees, { picked: () => chatSettings.current().worktreeRoot, projectRoots: () => chatSettings.current().projectWorktreeRoots, file: paths.worktreeRoots, home: paths.home })
 await mkdir(paths.attachments, { recursive: true, mode: 0o700 })
 await mkdir(paths.sessions, { recursive: true, mode: 0o700 })
 await mkdir(paths.browser, { recursive: true, mode: 0o700 })
@@ -185,6 +183,8 @@ const databaseBefore = await stat(paths.database).catch(() => null)
 const freshInstall = databaseBefore === null
 // TaskStore first: its migrations create every table the other stores read.
 const store = new TaskStore(paths.database)
+// Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
+const worktreeRoots = new WorktreeRoots(paths.worktrees, { checkouts: store.checkouts, picked: () => chatSettings.current().worktreeRoot, projectRoots: () => chatSettings.current().projectWorktreeRoots, file: paths.worktreeRoots, home: paths.home })
 const milestones = new MilestoneStore(paths.database, databaseBefore?.birthtimeMs ?? null)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)

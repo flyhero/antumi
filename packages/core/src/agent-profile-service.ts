@@ -12,7 +12,7 @@ import type { TrustedSetup } from './project-config'
 import { withAsked, type InstructionMemory } from './message-additions'
 import type { PromptAddition } from './plugin-prompt-context'
 import { Rejection } from './rejection'
-import { gitTopLevel } from './workspace'
+import { gitTopLevel, verifyDelegationCheckout } from './workspace'
 import type { CallWorktree } from './worktree-service'
 import type { WorktreeSetup } from './worktree-setup'
 import { worktreeRoots, type WorktreeRootsInput } from './worktree-roots'
@@ -1002,9 +1002,17 @@ export class AgentProfileService {
       }
       if (call.workspace === 'worktree') {
         if (!call.worktree) { await this.layOut(call, current); continue }
+        if (this.settingUp.has(call.id)) continue
+        try {
+          if (!this.workspaces) throw new Rejection('worktree-unsafe')
+          await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, call.conversationId, call.worktree)
+        } catch (error) {
+          await this.end(call.id, { state: 'failed', error: failure(error) })
+          continue
+        }
         if (call.worktree.stage !== 'ready') {
           // A setup this process is not running was cut short by a restart: it runs again.
-          if (!this.settingUp.has(call.id)) await this.resumeSetup(call)
+          await this.resumeSetup(call)
           continue
         }
         this.patch(call.id, { state: 'starting' })
@@ -1063,7 +1071,7 @@ export class AgentProfileService {
     let setups: TrustedSetup[]
     try {
       setups = workspaces.setup ? await workspaces.setup.requireTrusted([source]) : []
-      layout = await this.gitLock([source], async () => layOutDelegationWorktree(call.conversationId, source, await worktreeRoots(workspaces.root).forId(call.conversationId, [], source, current.projectGroupPath)))
+      layout = await this.gitLock([source], async () => layOutDelegationWorktree(call.conversationId, source, await worktreeRoots(workspaces.root).forCheckout(call.conversationId, [], source, current.projectGroupPath)))
     } catch (error) {
       if (error instanceof Rejection && error.reason === 'git-busy') { this.waitOn([call], 'writer'); return }
       await this.end(call.id, { state: 'failed', error: failure(error) })

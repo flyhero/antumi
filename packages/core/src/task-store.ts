@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { CHECKOUT_SCHEMA, CheckoutStore } from './checkout-store'
 import { databaseSchemaChecks } from './database-schema'
 import { Rejection } from './rejection'
 import { FIRST_PATROL_PROMPT, PATROL_PROMPT, SECOND_PATROL_PROMPT, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
@@ -809,7 +810,8 @@ export const MIGRATIONS = [
   );`,
   `ALTER TABLE agent_temp ADD COLUMN idle INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE agent_temp ADD COLUMN boot TEXT;
-   CREATE INDEX agent_temp_history ON agent_temp(root) WHERE agent IS NULL;`
+   CREATE INDEX agent_temp_history ON agent_temp(root) WHERE agent IS NULL;`,
+  CHECKOUT_SCHEMA
 ]
 
 
@@ -962,6 +964,7 @@ export function joinLinks(...links: readonly (TaskWriteLink | null)[]): TaskWrit
 }
 
 export class TaskStore {
+  readonly checkouts: CheckoutStore
   private readonly db: DatabaseSync
 
   constructor(
@@ -973,6 +976,7 @@ export class TaskStore {
       this.db.exec('PRAGMA journal_mode = WAL')
       this.db.exec('PRAGMA foreign_keys = ON')
       this.migrate()
+      this.checkouts = new CheckoutStore(this.db)
     } catch (error) {
       this.db.close()
       throw error

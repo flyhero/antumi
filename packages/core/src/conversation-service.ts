@@ -52,7 +52,8 @@ import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { isolatedHistoryHome } from './agents/isolated-history'
 import type { UsageReport } from './usage-source'
-import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
+import { directoryIdentity } from './directory-identity'
+import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree, verifyConversationCheckout } from './workspace'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { WireLog } from './wire-log'
@@ -1163,12 +1164,18 @@ export class ConversationService {
   private async projectBranchesFor(project: string, id: string | null): Promise<ProjectBranches> {
     const { main, ...branches } = await projectBranches(project)
     const all = this.store.list()
-    const roots = (await Promise.all((this.worktreesRoot?.all() ?? []).map(async (root) => [root, await realpath(root).catch(() => root)]))).flat()
+    const creators = new Map<string, string>()
+    for (const [ref, dir] of Object.entries(branches.elsewhere)) {
+      const saved = this.worktreesRoot?.checkouts.get(dir)
+      if (saved?.kind === 'conversation' && ref === `refs/heads/${saved.branch}` && saved.identity === await directoryIdentity(dir)) {
+        creators.set(dir, saved.owner)
+      }
+    }
     const live = all.filter((other) => other.id !== id && other.sessionId !== null)
     return {
       path: project,
       ...branches,
-      holders: branchHolders(branches.elsewhere, main, all, roots),
+      holders: branchHolders(branches.elsewhere, main, all, creators),
       sharedWith: live.filter((other) => other.projectPaths.includes(project)).map((other) => other.title)
     }
   }
@@ -1352,7 +1359,7 @@ export class ConversationService {
       const primaryStart = branch && primary && worktreesRoot ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
       if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id, [], resolved.projects[0]), primaryStart)
+      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forCheckout(id, [], resolved.projects[0]), primaryStart)
       made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
@@ -1812,8 +1819,16 @@ export class ConversationService {
     const failed: typeof cleaned = []
     const restore = async () => {
       for (const worktree of cleaned) {
-        if (await stat(worktree.dir).then((info) => info.isDirectory(), () => false)) continue
-        if (await restoreWorktree(worktree.repo, worktree.dir, worktree.branch, worktree.head)) made.push({ topLevel: worktree.repo, dir: worktree.dir })
+        if (!this.worktreesRoot) throw new Rejection('worktree-unsafe')
+        const { checkouts } = this.worktreesRoot
+        if (await stat(worktree.dir).then((info) => info.isDirectory(), () => false)) {
+          // Another archived user of this same checkout may already have restored it.
+          const saved = checkouts.get(worktree.dir)
+          if (!saved || (saved.branch !== worktree.branch && (saved.branch || saved.head !== worktree.head))) throw new Rejection('worktree-unsafe')
+          await verifyConversationCheckout(checkouts, saved.owner, worktree.dir, worktree.repo)
+          continue
+        }
+        if (await restoreWorktree(worktree.repo, worktree.dir, worktree.branch, worktree.head, id, checkouts)) made.push({ topLevel: worktree.repo, dir: worktree.dir })
         else failed.push(worktree)
       }
     }
@@ -2449,8 +2464,19 @@ export class ConversationService {
   // Kept in the store so a restart or a declined trust prompt can retry the same workspace.
   private async prepareWorkspace(id: string, agent: AgentKind, skipSetup: boolean): Promise<void> {
     let plan = this.store.workspacePreparation(id)
-    if (!plan) return
     const current = this.get(id)
+    if (!plan) {
+      const checkouts = this.worktreesRoot?.checkouts
+      if (checkouts) {
+        for (const dir of current.projectPaths) {
+          const receipt = checkouts.get(dir)
+          if (receipt?.kind === 'conversation' && receipt.owner === id) {
+            await verifyConversationCheckout(checkouts, id, dir, receipt.source)
+          }
+        }
+      }
+      return
+    }
     const options = this.store.chatOptions(id)
     const decision = this.routeFor(current, agent)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
@@ -2465,11 +2491,14 @@ export class ConversationService {
           const primary = projects[0]
           const commit = branch && primary ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
-          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id, [], projects[0]), commit)
+          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forCheckout(id, [], projects[0]), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: false }) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
         this.store.setWorkspacePreparation(id, plan)
+      } else {
+        if (!this.worktreesRoot) throw new Rejection('worktree-unsafe')
+        for (const { dir, topLevel } of plan.worktrees) await verifyConversationCheckout(this.worktreesRoot.checkouts, id, dir, topLevel)
       }
       paths = await Promise.all((plan.worktrees ?? []).map(({ dir }) => realpath(dir)))
       if (!paths.length) throw new Rejection('missing-repo')

@@ -8,6 +8,7 @@ import { linkedWorktree } from './delegation-scope'
 import { execFileAsync } from './hidden-exec'
 import { directoryIdentity } from './directory-identity'
 import { Rejection } from './rejection'
+import { checkoutRoot, type CheckoutRoot, type CheckoutStore } from './checkout-store'
 import { gitTopLevel } from './workspace'
 
 const Saved = z.object({ roots: z.array(z.string()).catch([]) }).catch({ roots: [] })
@@ -49,6 +50,7 @@ export class WorktreeRoots {
       file?: string
       home?: string
       temporary?: boolean
+      checkouts?: CheckoutStore
     } = {}
   ) {
     this.known = [defaultRoot]
@@ -63,6 +65,14 @@ export class WorktreeRoots {
     }))
     for (const root of saved.roots) if (path.isAbsolute(root) && !this.known.includes(root)) this.known.push(root)
     await this.remember(this.current())
+  }
+
+  get checkouts(): CheckoutStore {
+    return this.options.checkouts ?? checkoutRoot(this.defaultRoot).checkouts
+  }
+
+  async forCheckout(...args: Parameters<WorktreeRoots['forId']>): Promise<CheckoutRoot> {
+    return { root: await this.forId(...args), checkouts: this.checkouts }
   }
 
   current(): string {

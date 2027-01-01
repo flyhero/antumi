@@ -124,6 +124,7 @@ export function worktreeState({ worktree, blocker }: Pick<WorktreeRow, 'worktree
   if (worktree.nested) return state(t('worktreeGroups.holdsOtherWorktrees', { count: worktree.nested }), 'worktree-nested')
   if (worktree.protected) return state(reasonText(worktree.protected, worktree.protected), worktree.protected)
   if (worktree.counting) return { text: t('Storage.checking'), warn: false }
+  if (worktree.measurementDeferred) return state(t('Storage.deferred'), 'worktree-unmeasured')
   if (worktree.measurementUnsafe) return state(t('Storage.unsafe'), 'worktree-unsafe')
   if (worktree.planning) return state(t('worktreeGroups.readOnlyPlanningCheckout'))
   // Merged on the host, by squash or rebase, its commits still read as unmerged below.

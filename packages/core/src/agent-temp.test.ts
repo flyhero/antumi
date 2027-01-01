@@ -195,18 +195,20 @@ describe('agent temp ownership', () => {
     } finally { db.close() }
   })
 
-  it('continues at item 129, pages the registry and forgets history without touching disk', async () => {
+  it('continues from the discovery cursor, pages the registry and forgets history without touching disk', async () => {
+    temps.close()
+    temps = new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {}, () => [], async () => boot, 2)
     const scope = path.join(home, 'scope')
     mkdirSync(scope)
-    for (let i = 0; i < 129; i++) mkdirSync(path.join(scope, String(i)))
+    for (let i = 0; i < 3; i++) mkdirSync(path.join(scope, String(i)))
     const first = await temps.list(scope)
-    expect(first.entries).toHaveLength(128)
+    expect(first.entries).toHaveLength(2)
     expect(first.truncated).toBe(true)
     const second = await temps.list(scope, true)
     expect(second.truncated).toBe(false)
     expect(second.next).toBeTruthy()
     const tail = await temps.list(undefined, false, second.next)
-    expect(new Set([...second.entries, ...tail.entries].map((row) => row.id)).size).toBe(129)
+    expect(new Set([...second.entries, ...tail.entries].map((row) => row.id)).size).toBe(3)
     const row = tail.entries[0]!
     expect(temps.forgetHistory(row.id)).toBe(true)
     expect(existsSync(row.path)).toBe(true)
@@ -216,15 +218,25 @@ describe('agent temp ownership', () => {
   it('caps cumulative history and takes one active-folder snapshot per page', async () => {
     const db = new DatabaseSync(file)
     try {
-      db.exec("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<512) INSERT INTO agent_temp(id,path,root,identity,createdAt) SELECT n, 'missing-'||n, '.', 'unknown', n FROM seq")
+      db.exec("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<511) INSERT INTO agent_temp(id,path,root,identity,createdAt) SELECT n, 'missing-'||n, '.', 'unknown', n FROM seq")
     } finally { db.close() }
     temps.close()
     let reads = 0
     temps = new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {}, () => { reads++; return [] }, async () => boot)
-    const result = await temps.list(home)
+    const scope = path.join(home, 'scope')
+    mkdirSync(scope)
+    for (const name of ['one', 'two']) mkdirSync(path.join(scope, name))
+    const result = await temps.list(scope)
     expect(result.entries.length).toBe(128)
     expect(result.full).toBe(true)
     expect(reads).toBe(1)
+    const first = result.entries[0]!
+    expect(temps.forgetHistory(first.id)).toBe(true)
+    await temps.list()
+    const next = await temps.list(scope, true)
+    expect(next.entries[0]?.path).not.toBe(first.path)
+    expect(path.dirname(next.entries[0]!.path)).toBe(scope)
+    expect(existsSync(first.path)).toBe(true)
   })
 
   it('caches unknown measurements across legacy list notifications and retries on refresh', async () => {

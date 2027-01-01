@@ -2152,7 +2152,7 @@ export const rpcNotifications = {
   'browser.tabsChanged': z.object({ conversationId: z.string().nullable(), tabs: z.array(BrowserTab) }),
   'browser.downloadsChanged': z.object({ downloads: z.array(BrowserDownload) }),
   // Worktrees were cleaned, or their sizes counted: list them again.
-  'worktrees.changed': z.object({ sizes: z.array(z.object({ path: z.string(), size: z.number().nullable(), unsafe: z.boolean().optional() })).optional() }),
+  'worktrees.changed': z.object({ sizes: z.array(z.object({ path: z.string(), size: z.number().nullable(), unsafe: z.boolean().optional(), deferred: z.boolean().optional() })).optional() }),
   // state: absent from a core before plugin-state.
   'plugins.changed': z.object({ plugins: z.array(PluginInfo), state: PluginsState.optional() }),
   // A plugin's notify (plugin-host-records.ts): only to clients reading PLUGIN_NOTIFICATIONS_READ.

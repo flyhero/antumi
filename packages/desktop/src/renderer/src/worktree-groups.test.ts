@@ -48,6 +48,19 @@ describe('worktree groups', () => {
     expect(summarySize(worktreeSummary([]))).toBe('0 KB')
   })
 
+  it('separates a deferred check from a known unsafe folder', () => {
+    const rows = worktreeRows([
+      worktree('skipped', { measurementDeferred: true, counting: false }),
+      worktree('unsafe', { measurementUnsafe: true, counting: false })
+    ], {})
+    expect(rows.map((row) => row.blocker)).toEqual(['worktree-unmeasured', 'worktree-unsafe'])
+    expect(rows.map(pickedAtFirst)).toEqual([false, false])
+    expect(worktreeState(rows[0]!).text).toBe('已达本次检查上限')
+    const unknown = worktreeRows([worktree('unknown', { size: null, counting: false })], {})
+    expect(summarySize(worktreeSummary(unknown))).toBe('未知')
+    expect(unknown[0]?.blocker).toBeNull()
+  })
+
   it('puts the actual cleanup blocker before other warnings', () => {
     const blocked = worktreeRows([worktree('review', { taskId: 'review', changes: 3 })], tasks)
     expect(blocked.map(worktreeState)).toEqual([{ text: '任务还没完成或取消 · 3 个文件没提交', warn: true }])

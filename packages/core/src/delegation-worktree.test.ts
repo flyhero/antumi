@@ -3,6 +3,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { TaskStore } from './task-store'
+import { verifyDelegationCheckout } from './workspace'
 import { committedHead, countStatusEntries, describeWorktreeOutcome, inWorktreesRoot, layOutDelegationWorktree, readWorktreeOutcome } from './delegation-worktree'
 
 describe('a delegated member\'s worktree', () => {
@@ -43,6 +45,27 @@ describe('a delegated member\'s worktree', () => {
     writeFileSync(path.join(source, 'b.txt'), 'b'); git(source, 'add', 'b.txt'); git(source, 'commit', '-q', '-m', 'b')
     const again = await layOutDelegationWorktree(id, source, root)
     expect(again).toMatchObject({ dir: laid.dir, base: head, created: false })
+  })
+
+  it('keeps the recorded base even after both tips advance and core restarts', async () => {
+    const { source, root, dir } = repo()
+    const id = '0000000a-0000-4000-8000-000000000000'
+    const file = path.join(dir, 'core.db')
+    const first = new TaskStore(file)
+    const laid = await layOutDelegationWorktree(id, source, { root, checkouts: first.checkouts }).finally(() => first.close())
+    git(source, 'commit', '-q', '--allow-empty', '-m', 'later')
+    git(laid.dir, 'merge', '-q', '--ff-only', 'main')
+    const core = new TaskStore(file)
+    try {
+      const location = { root, checkouts: core.checkouts }
+      await verifyDelegationCheckout(core.checkouts, id, laid)
+      expect(await layOutDelegationWorktree(id, source, location)).toMatchObject({ base: laid.base, created: false })
+      git(source, 'worktree', 'remove', laid.dir)
+      git(source, 'worktree', 'add', '-q', laid.dir, laid.branch)
+      await expect(verifyDelegationCheckout(core.checkouts, id, laid)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+      await expect(layOutDelegationWorktree(id, source, location)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+      expect(git(laid.dir, 'branch', '--show-current')).toBe(laid.branch)
+    } finally { core.close() }
   })
 
   it('reads what the member left from git, null where git could not say', async () => {

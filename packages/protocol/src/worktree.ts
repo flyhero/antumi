@@ -32,6 +32,7 @@ export const ManagedWorktree = z.object({
   externalId: z.string().uuid().optional(),
   cleanId: z.string().uuid().optional(),
   measurementUnsafe: z.boolean().optional(),
+  measurementDeferred: z.boolean().optional(),
   // The project it belongs to: the repo's main working tree; null when git cannot say.
   repo: z.string().nullable(),
   // Null when it has no branch checked out, as a planning checkout has not.
@@ -91,14 +92,14 @@ export const WorktreeCleanResult = z.object({
 })
 export type WorktreeCleanResult = z.infer<typeof WorktreeCleanResult>
 
-export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delegation-open' | 'worktree-in-use' | 'worktree-locked' | 'worktree-unreadable' | 'worktree-dirty' | 'worktree-alone' | 'worktree-nested' | 'worktree-ignored' | 'worktree-unsafe'
+export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delegation-open' | 'worktree-in-use' | 'worktree-locked' | 'worktree-unreadable' | 'worktree-dirty' | 'worktree-alone' | 'worktree-nested' | 'worktree-ignored' | 'worktree-unsafe' | 'worktree-unmeasured'
 
 // Cleaning a worktree loses nothing when it holds nothing uncommitted: its commits stay on its
 // branch, from which continuing the task, or taking an archived conversation out, lays it out
 // again. A task still under way keeps its own, and so does a conversation not archived. A
 // delegation's goes once the call ends: its branch is what the caller merges, not the folder.
 export function checkCleanWorktree(
-  worktree: Pick<ManagedWorktree, 'counting' | 'measurementUnsafe' | 'protected' | 'changes' | 'locked' | 'alone' | 'nested' | 'inUse' | 'conversationId' | 'conversationArchived' | 'agentCall'>,
+  worktree: Pick<ManagedWorktree, 'counting' | 'measurementDeferred' | 'measurementUnsafe' | 'protected' | 'changes' | 'locked' | 'alone' | 'nested' | 'inUse' | 'conversationId' | 'conversationArchived' | 'agentCall'>,
   task: Pick<Task, 'status'> | null
 ): WorktreeCleanBlocker | null {
   if (task && task.status !== 'done' && task.status !== 'abandoned') return 'task-active'
@@ -111,7 +112,9 @@ export function checkCleanWorktree(
   // Git ignores a worktree in an ignored folder, and would delete it with the rest.
   if (worktree.nested) return 'worktree-nested'
   if (worktree.alone) return 'worktree-alone'
-  return worktree.protected ?? (worktree.counting || worktree.measurementUnsafe ? 'worktree-unsafe' : null)
+  if (worktree.protected) return worktree.protected
+  if (worktree.measurementDeferred) return 'worktree-unmeasured'
+  return worktree.counting || worktree.measurementUnsafe ? 'worktree-unsafe' : null
 }
 
 // The worktrees a conversation goes by that could go once it is archived or deleted: no task's or

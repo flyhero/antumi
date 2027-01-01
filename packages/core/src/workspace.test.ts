@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TaskStore } from './task-store'
+import { WorktreeRoots } from './worktree-roots'
 import { WorktreeService } from './worktree-service'
 import { prepareConversationWorktrees, restoreWorktree, branchKey, branchSlug, normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, projectHeadDetails, removePlanningCheckouts, withKnownWorktrees } from './workspace'
 
@@ -117,6 +119,20 @@ describe('prepareWorkspace', () => {
   const task = (repoPath: string) => ({ id: '76b8c0de-0000-4000-8000-000000000000', title: 'Fix login', repos: [{ path: repoPath, worktreePath: null, branch: null, startRef: null, start: null }], source: null })
   const registered = (dir: string) => git(dir, 'worktree', 'list', '--porcelain')
 
+  it('keeps an in-place project separate from an unverified linked checkout', async () => {
+    const source = repo()
+    const root = tempDir()
+    const inPlace = (dir: string) => ({ ...task(dir), repos: [{ ...task(dir).repos[0]!, worktreePath: dir }] })
+    const main = await prepareWorkspace(inPlace(source), [], root)
+    expect(main.entries[0]).toMatchObject({ dir: source, created: false, branch: null })
+    expect(main.repos[0]?.worktreePath).toBe(source)
+    expect(new WorktreeRoots(root).checkouts.get(source)).toBeUndefined()
+    const other = path.join(root, 'mine')
+    git(source, 'worktree', 'add', '-q', '-b', 'mine', other)
+    await expect(prepareWorkspace(inPlace(other), [], root)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+    expect(git(other, 'branch', '--show-current')).toBe('mine')
+  })
+
   it('says which start laid a worktree out, for setup to run there once', async () => {
     const source = repo()
     const root = tempDir()
@@ -184,10 +200,62 @@ describe('prepareWorkspace', () => {
     const collision = path.join(root, id.slice(0, 8), path.basename(second) === name ? name + '-2' : path.basename(second))
     git(second, 'worktree', 'add', '-q', '-b', 'mine', collision)
     await expect(prepareConversationWorktrees(id, [first, second], root)).rejects.toMatchObject({ reason: 'worktree-failed' })
-    expect(await restoreWorktree(second, collision, null, 'HEAD')).toBe(false)
+    expect(await restoreWorktree(second, collision, null, 'HEAD', id, new WorktreeRoots(root).checkouts)).toBe(false)
     expect(git(collision, 'branch', '--show-current')).toBe('mine')
     expect(git(first, 'branch', '--list', 'antumi/76b8c0de')).toContain('antumi/76b8c0de')
     expect(existsSync(path.join(root, id.slice(0, 8), name))).toBe(true)
+    const draft = path.join(root, id.slice(0, 8), name, 'notes')
+    writeFileSync(draft, 'keep')
+    git(second, 'worktree', 'move', collision, path.join(root, 'mine'))
+    const retry = await prepareConversationWorktrees(id, [first, second], root)
+    expect(retry.map((entry) => entry.created)).toEqual([false, true])
+    expect(existsSync(draft)).toBe(true)
+    expect(git(path.join(root, 'mine'), 'branch', '--show-current')).toBe('mine')
+  })
+
+  it('recovers partial multi-repo starts with the original baseline and uncommitted work', async () => {
+    const first = repo()
+    const second = repo()
+    const root = tempDir()
+    const input = { ...task(first), repos: [...task(first).repos, ...task(second).repos] }
+    const folder = path.join(root, input.id.slice(0, 8))
+    const firstDir = path.join(folder, path.basename(first))
+    const collision = path.join(folder, path.basename(second))
+    mkdirSync(collision, { recursive: true })
+    const file = path.join(tempDir(), 'core.db')
+    const original = new TaskStore(file)
+    const base = git(first, 'rev-parse', 'HEAD')
+    try {
+      await expect(prepareWorkspace(input, [], { root, checkouts: original.checkouts }, 7)).rejects.toMatchObject({ reason: 'worktree-failed' })
+      expect(original.checkouts.get(firstDir)?.start).toMatchObject({ commit: base, at: 7 })
+    } finally { original.close() }
+    writeFileSync(path.join(firstDir, 'mine.txt'), 'mine')
+    git(first, 'commit', '-q', '--allow-empty', '-m', 'later')
+    rmSync(collision, { recursive: true })
+    const reopened = new TaskStore(file)
+    try {
+      const next = await prepareWorkspace(input, [], { root, checkouts: reopened.checkouts })
+      expect(next.entries.map((row) => row.created)).toEqual([false, true])
+      expect(next.repos[0]?.start).toMatchObject({ commit: base, at: 7 })
+      expect(existsSync(path.join(firstDir, 'mine.txt'))).toBe(true)
+      expect(git(firstDir, 'rev-parse', 'HEAD')).toBe(base)
+      git(firstDir, 'switch', '-q', '-c', 'different')
+      await expect(prepareWorkspace({ ...input, repos: next.repos }, [], { root, checkouts: reopened.checkouts })).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+      expect(git(firstDir, 'branch', '--show-current')).toBe('different')
+    } finally { reopened.close() }
+  })
+
+  it('checks the full conversation id and Git registration before reusing a checkout', async () => {
+    const source = repo()
+    const root = tempDir()
+    const { id } = task(source)
+    const [first] = await prepareConversationWorktrees(id, [source], root)
+    expect((await prepareConversationWorktrees(id, [source], root))[0]).toMatchObject({ dir: first!.dir, created: false })
+    await expect(prepareConversationWorktrees(id.slice(0, -1) + '1', [source], root)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+    const gitDir = git(first!.dir, 'rev-parse', '--absolute-git-dir')
+    writeFileSync(path.join(gitDir, 'gitdir'), path.join(root, 'other', '.git'))
+    await expect(prepareConversationWorktrees(id, [source], root)).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+    expect(existsSync(first!.dir)).toBe(true)
   })
 
   it('starts a new branch from origin\'s default branch, not what the project has checked out', async () => {
@@ -252,6 +320,53 @@ describe('prepareWorkspace', () => {
     const again = await prepareRefineWorkspace(task(source), [], root)
     expect(again.cwd).toBe(first.cwd)
     expect(git(again.cwd, 'rev-parse', 'HEAD')).toBe(latest)
+  })
+
+  it('resumes and refreshes planning after reopening core, refusing a replacement even on the same commit', async () => {
+    const origin = repo()
+    const source = clone(origin, 'app')
+    const root = tempDir()
+    const file = path.join(tempDir(), 'core.db')
+    const first = new TaskStore(file)
+    const input = task(source)
+    const before = await prepareRefineWorkspace(input, [], { root, checkouts: first.checkouts }).finally(() => first.close())
+    git(origin, 'commit', '-q', '--allow-empty', '-m', 'later')
+    const core = new TaskStore(file)
+    try {
+      const location = { root, checkouts: core.checkouts }
+      const resumed = await prepareRefineWorkspace(input, [], location, { refresh: false })
+      expect(resumed.starts.get(resumed.cwd)).toEqual(before.starts.get(before.cwd))
+      expect(resumed.cwd).toBe(before.cwd)
+      const refreshed = await prepareRefineWorkspace(input, [], location)
+      const head = git(origin, 'rev-parse', 'HEAD')
+      expect(git(refreshed.cwd, 'rev-parse', 'HEAD')).toBe(head)
+      git(source, 'worktree', 'remove', refreshed.cwd)
+      git(source, 'worktree', 'add', '-q', '--detach', refreshed.cwd, head)
+      const draft = path.join(refreshed.cwd, 'mine')
+      writeFileSync(draft, 'keep')
+      await expect(prepareRefineWorkspace(input, [], location, { refresh: false })).rejects.toMatchObject({ reason: 'worktree-unsafe' })
+      const remove = vi.fn(async () => true)
+      await removePlanningCheckouts(input.id, location, remove)
+      expect(remove).not.toHaveBeenCalled()
+      expect(existsSync(refreshed.cwd)).toBe(true)
+      const restarted = await prepareRefineWorkspace(input, [], location)
+      expect(restarted.cwd).not.toBe(refreshed.cwd)
+      expect((await prepareRefineWorkspace(input, [], location, { refresh: false })).cwd).toBe(restarted.cwd)
+      expect(existsSync(draft)).toBe(true)
+    } finally { core.close() }
+  })
+
+  it('leaves a legacy planning directory in place and resumes a separate fresh checkout', async () => {
+    const source = clone(repo(), 'app')
+    const root = tempDir()
+    const input = task(source)
+    const old = path.join(root, input.id.slice(0, 8), '.planning', 'app')
+    git(source, 'worktree', 'add', '-q', '--detach', old)
+    writeFileSync(path.join(old, 'notes'), 'mine')
+    const fresh = await prepareRefineWorkspace(input, [], root)
+    expect(fresh.cwd).not.toBe(old)
+    expect((await prepareRefineWorkspace(input, [], root, { refresh: false })).cwd).toBe(fresh.cwd)
+    expect(existsSync(path.join(old, 'notes'))).toBe(true)
   })
 
   it('plans where the repo is when the start is what it has checked out', async () => {

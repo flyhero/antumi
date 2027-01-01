@@ -6190,6 +6190,8 @@ export interface MessageValues {
   "Storage.legacy": NoValues
   "Storage.confirm": { path: unknown }
   "Storage.ignored": NoValues
+  "Storage.deferred": NoValues
+  "Storage.recheck": NoValues
   "Storage.unsafe": NoValues
   "Storage.rootUnavailable": NoValues
   "Storage.unavailable": NoValues
@@ -6256,7 +6258,7 @@ export interface MessageValues {
   "WorktreeManager.temp": NoValues
   "WorktreeManager.tempNote": NoValues
   "WorktreeManager.othersTotal": { count: unknown; size: unknown; counting: string }
-  "WorktreeManager.externalCaution": { count: number | string; recent: number }
+  "WorktreeManager.externalCaution": { count: number; recent: number }
   "WorktreeManager.settings": NoValues
   "chatSurface.uncommittedProjectChangesMayIncludeYourOwnClick": NoValues
   "markdownLivePreview.clickToOpen": { PRIMARY_KEY_LABEL: unknown }

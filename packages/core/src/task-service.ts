@@ -348,8 +348,8 @@ export class TaskService {
   }
 
   // The root a task's worktrees and planning checkouts go under: where it has any already.
-  private taskRoot(task: Pick<Task, 'id' | 'repos'>): Promise<string> {
-    return this.roots.forId(task.id, task.repos.map((repo) => repo.worktreePath), task.repos[0]?.path)
+  private taskRoot(task: Pick<Task, 'id' | 'repos'>) {
+    return this.roots.forCheckout(task.id, task.repos.map((repo) => repo.worktreePath), task.repos[0]?.path)
   }
 
   // A task's planning checkouts, under whichever root they went.
@@ -357,7 +357,7 @@ export class TaskService {
 
   private async removePlanning(taskId: string): Promise<void> {
     if (!this.planningCleanup) return
-    for (const root of this.roots.all()) await removePlanningCheckouts(taskId, root, this.planningCleanup)
+    for (const root of this.roots.all()) await removePlanningCheckouts(taskId, { root, checkouts: this.roots.checkouts }, this.planningCleanup)
   }
 
   list(status?: TaskStatus): Task[] {
@@ -752,7 +752,7 @@ export class TaskService {
       await this.squads?.cancel(task.id)
       await this.chats?.stopForTask(task.id)
       const attempt = task.attempts.length + 1
-      const { repos, kept } = await restartBranches(task, this.dependenciesOf(task), attempt)
+      const { repos, kept } = await restartBranches(task, this.dependenciesOf(task), attempt, this.roots.checkouts)
       const attempts = [...task.attempts, { reason: reason || null, branches: kept, at: Date.now() }]
       return this.changed(this.save(task.id, { status: 'pending', repos, attempts, plan: null, awaitingInput: false }))
     })

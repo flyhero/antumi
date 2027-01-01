@@ -9,7 +9,7 @@ import { timeAgo } from '../conversation-state'
 import { canPickFolder, pickFolder, canRevealFile, revealFile } from '../desktop-bridge'
 import { reasonText, STATUS_LABEL } from '../labels'
 import { externalPicked, formatBytes, sizeText, summarySize, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary, type WorktreeGroupId, type WorktreeRow } from '../worktree-groups'
-import { cleanWorktrees, scanWorktrees, refreshWorktrees, useWorktrees, whileCleaning } from '../worktree-store'
+import { cleanWorktrees, forgetHistory, scanWorktrees, refreshWorktrees, useWorktrees, whileCleaning } from '../worktree-store'
 import { cleanOneByOne, cleaningOf, type CleanProgress, type RowCleaning } from '../worktree-cleaning'
 import { CheckIcon, CloseIcon, FolderIcon, GearIcon, TerminalIcon } from './icons'
 import { openHostSettings } from '../front-host'
@@ -132,6 +132,9 @@ function Row({ row, now, checked, onToggle, cleaning, failure, locked, cleanExte
       <RowState row={row} cleaning={cleaning} failure={failure} />
       <span className="worktree-size">{sizeText(worktree)}</span>
       <span className="worktree-actions">
+        {worktree.measurementDeferred && !worktree.counting && (
+          <button type="button" className="button ghost worktree-open" disabled={locked} onClick={() => void scanWorktrees(host, { recheck: worktree })}>{t('Storage.recheck')}</button>
+        )}
         {worktree.place && !row.blocker && (
           <button type="button" className="button ghost worktree-open" disabled={locked} onClick={cleanExternal}>{t('SettingsPage.cleanup')}</button>
         )}
@@ -264,10 +267,6 @@ export function WorktreeManager() {
       if (result?.reason) showError(reasonText(result.reason, result.reason))
     } finally { setBusy(false) }
   }
-  const forget = async (id: string) => {
-    if (!safe) return
-    await whileCleaning(host, () => perform(host, (rpc) => rpc.call('worktrees.forgetHistory', { id })))
-  }
   const discover = async (kind: 'project' | 'scope') => {
     const dir = await pickFolder(host, undefined, kind === 'project' ? t('Storage.project') : t('Storage.scope'))
     if (dir) await scanWorktrees(host, kind === 'project' ? { project: dir } : { scope: dir })
@@ -310,7 +309,7 @@ export function WorktreeManager() {
         {truncated && !full && safe && scope && <button type="button" className="button" disabled={locked} onClick={() => void scanWorktrees(host, { scope, resume: true })}>{t('Storage.truncated')}</button>}
         {next && safe && <button type="button" className="button" disabled={locked} onClick={() => void scanWorktrees(host, { before: next })}>{t('Storage.next')}</button>}
       </div>
-      <TempGroup entries={temps} locked={locked || !safe} forget={(id) => void forget(id)} clean={(entry) => void cleanTemp(entry)} />
+      <TempGroup entries={temps} locked={locked || !safe} forget={(id) => void forgetHistory(host, id)} clean={(entry) => void cleanTemp(entry)} />
       {branchResults && (
         <section className="worktree-group" aria-live="polite" aria-label={t('WorktreeManager.branchResults')}>
           <h3 className="worktree-group-title">{t('WorktreeManager.branchResults')}</h3>

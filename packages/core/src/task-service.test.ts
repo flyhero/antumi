@@ -26,6 +26,7 @@ import { TaskStore } from './task-store'
 import { ScheduleService } from './schedule-service'
 import { ProjectConfigStore } from './project-config'
 import { WorktreeSetup } from './worktree-setup'
+import { WorktreeService } from './worktree-service'
 import { WorktreeRoots } from './worktree-roots'
 
 // A message to a Claude chat agent: its text, after any images as blocks of their own.
@@ -58,6 +59,14 @@ describe('TaskService', () => {
   let schedules: ScheduleService | null
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+  function wireCleanup(roots: WorktreeRoots) {
+    const worktrees = new WorktreeService(roots, service, () => {}, {
+      list: () => conversations.list(false, false, true),
+      all: () => conversations.listAll()
+    })
+    service.planningCleanup = (dir, identity, repo) => worktrees.cleanPlanning(dir, identity, repo)
+  }
+
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-test-'))
     const database = path.join(dir, 'antumi.db')
@@ -82,11 +91,13 @@ describe('TaskService', () => {
       else if (event.event === 'exit') target.handleExit(event.sessionId, event.exitCode)
       else target.handleStderr(event.sessionId, event.data)
     }
-    service = new TaskService(store, projects, path.join(dir, 'worktrees'), (event) => {
+    const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts })
+    service = new TaskService(store, projects, roots, (event) => {
       events.push(event)
       if (event.type === 'changed') { if (!event.sourceOnly) schedules?.taskChanged(event.task) }
       else schedules?.taskDeleted(event.id)
     }, attachments, conversations, runs)
+    wireCleanup(roots)
   })
 
   it('starts two source-linked repair tasks in separate managed worktrees', async () => {
@@ -1180,8 +1191,9 @@ describe('TaskService', () => {
       picked = null
       elsewhere = path.join(dir, 'elsewhere')
       mkdirSync(elsewhere)
-      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { picked: () => picked })
+      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts, picked: () => picked })
       service = new TaskService(store, projects, roots, (event) => events.push(event), attachments, conversations, runs)
+      wireCleanup(roots)
     })
 
     it('lays new tasks out there, while one that has worktrees keeps adding them where it started', async () => {
@@ -1201,8 +1213,9 @@ describe('TaskService', () => {
       const repo = initRepo('web')
       const own = path.join(dir, 'project-picked')
       mkdirSync(own)
-      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { picked: () => picked, projectRoots: () => ({ [repo]: own }) })
+      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts, picked: () => picked, projectRoots: () => ({ [repo]: own }) })
       service = new TaskService(store, projects, roots, (event) => events.push(event), attachments, conversations, runs)
+      wireCleanup(roots)
       const task = readyTask('Per project', [repo])
       const started = await service.start(task.id)
       expect(started.repos[0]?.worktreePath).toBe(path.join(own, task.id.slice(0, 8), 'web'))
@@ -1234,6 +1247,7 @@ describe('TaskService', () => {
       picked = elsewhere
 
       await service.cancel(plans[1]!.id, undefined)
+      expect(existsSync(checkouts[1]!)).toBe(false)
       expect(existsSync(path.dirname(path.dirname(checkouts[1]!)))).toBe(false)
       store.update(dependency.id, { status: 'done' })
       const running = await service.start(plans[0]!.id)

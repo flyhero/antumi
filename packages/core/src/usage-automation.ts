@@ -85,7 +85,8 @@ export class UsageAutomation {
     const scope = `${policy.agent}/${policy.account}`
     // Older clients omit the threshold when saving unrelated settings.
     const expiringResetHours = policy.expiringResetHours ?? this.savedPolicy(policy.agent, policy.account)?.expiringResetHours
-    if (this.readEvery(policy.agent) !== HOUR) this.nextRead.delete(scope)
+    // The new lead time may open the window before the read already planned.
+    this.nextRead.delete(scope)
     this.db.prepare('INSERT OR REPLACE INTO usage_automation_policies(scope,data) VALUES (?,?)').run(scope,
       JSON.stringify({ ...policy, expiringResetHours, identity: this.account(policy.agent, policy.account)?.email ?? null }))
     return this.state()
@@ -253,9 +254,9 @@ export class UsageAutomation {
             const checkedAt = this.now()
             const credit = reading.resetCredits.credits.find((entry) => entry.id && entry.expiresAt !== null && entry.expiresAt > checkedAt)
             const lead = Math.round((policy.expiringResetHours ?? DEFAULT_EXPIRING_RESET_HOURS) * HOUR)
-            // Bring the next refresh forward to the first tick inside the window.
+            // The window opening is worth a read of its own, on hourly too: a short one would pass between reads and the card be lost.
             if (credit?.expiresAt && credit.expiresAt - lead > checkedAt) {
-              if (every !== HOUR) this.nextRead.set(scope, Math.min(now + every, credit.expiresAt - lead))
+              this.nextRead.set(scope, Math.min(now + every, credit.expiresAt - lead))
             } else if (reading.resetCredits.usable && credit?.id && credit.expiresAt && reading.windows.some((window) => window.usedPercent > 0 && credit.clears.includes(window.kind) && (window.resetsAt === null || window.resetsAt > checkedAt))) {
               const action = this.action(policy.agent, policy.account, 'expiring', `expiring/${policy.agent}/${policy.account}/${credit.id}`, credit.expiresAt)
               action.credit = credit.id

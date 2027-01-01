@@ -74,15 +74,34 @@ describe('quota automation', () => {
     await ctx.automation.ensureQuota('codex')
     expect(ctx.deps.refresh).toHaveBeenCalledTimes(2)
   })
-  it('respects hourly reads even when a short expiry window opens', async () => {
+  it('reads once more on hourly when a short expiry window opens', async () => {
     const ctx = setup()
     ctx.deps.reads = () => 'hourly'
     ctx.automation.configure({ ...ctx.policy, expiringReset: true, expiringResetHours: 0.1 })
     await ctx.automation.tick()
-    now += 54 * 60_000
+    now += 53 * 60_000
     await ctx.automation.tick()
     expect(ctx.deps.refresh).toHaveBeenCalledTimes(1)
+    now += 60_000
+    ctx.setReading({ ...ctx.reading, updatedAt: now })
+    await ctx.automation.tick(); await ctx.automation.tick()
+    expect(ctx.deps.refresh).toHaveBeenCalledTimes(2)
+    expect(ctx.deps.consume).toHaveBeenCalledTimes(1)
+  })
+  it('reads again after a shorter lead time is saved on hourly', async () => {
+    const ctx = setup()
+    ctx.deps.reads = () => 'hourly'
+    ctx.setReading({ ...ctx.reading, windows: ctx.reading.windows.map((window) => ({ ...window, usedPercent: 0 })) })
+    ctx.automation.configure({ ...ctx.policy, expiringReset: true })
+    await ctx.automation.tick()
+    ctx.automation.configure({ ...ctx.policy, expiringReset: true, expiringResetHours: 0.5 })
+    ctx.setReading({ ...ctx.reading, windows: ctx.reading.windows.map((window) => ({ ...window, usedPercent: 50 })) })
+    now += 60_000
+    await ctx.automation.tick()
     expect(ctx.deps.consume).not.toHaveBeenCalled()
+    now += 29 * 60_000
+    await ctx.automation.tick()
+    expect(ctx.deps.consume).toHaveBeenCalledTimes(1)
   })
   it.each([0.1, 0.5])('checks %s hours before expiry even when the next regular refresh is later', async (hours) => {
     const ctx = setup()
@@ -115,7 +134,7 @@ describe('quota automation', () => {
   })
   it('accepts tenths of an hour and rejects zero, negative and finer increments', () => {
     const { policy } = setup()
-    for (const expiringResetHours of [0.1, 0.3, 1.5, 24]) expect(UsageAutomationPolicy.safeParse({ ...policy, expiringResetHours }).success).toBe(true)
+    for (const expiringResetHours of Array.from({ length: 720 }, (_, index) => Number(((index + 1) / 10).toFixed(1)))) expect(UsageAutomationPolicy.safeParse({ ...policy, expiringResetHours }).success).toBe(true)
     for (const expiringResetHours of [0, -1, 0.15]) expect(UsageAutomationPolicy.safeParse({ ...policy, expiringResetHours }).success).toBe(false)
   })
   it('uses an expiring card only with eligible consumed quota and preserves explicit zero usage', async () => {

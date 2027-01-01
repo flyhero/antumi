@@ -3971,6 +3971,7 @@
   },
   "chatNotices": {
     "mcpUnreachable": "Couldn’t connect to MCP server {server}. Its tools aren’t available in this chat. Test the connection in Market → MCP to find out why.",
+    "antumiMcpUnreachable": "Couldn’t connect to Antumi’s own tool server. Its tools aren’t available in this chat. Stop the conversation from its menu, then restart it.",
     "claudeSUsageLimitWasReachedResets": "Claude's usage limit was reached. Resets {value1}{time}",
     "resetDate": "{value1}/{value2} "
   },

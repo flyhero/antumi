@@ -3971,6 +3971,7 @@
   },
   "chatNotices": {
     "mcpUnreachable": "MCP 服务器 {server} 没连上，这个会话用不了它的工具。可以在 市场 → MCP 里测试连接看原因。",
+    "antumiMcpUnreachable": "Antumi 的工具服务没连上，这个会话用不了 Antumi 自带的工具。可以在会话菜单里停止会话，再重新启动。",
     "claudeSUsageLimitWasReachedResets": "Claude 的用量到了上限，{value1}{time} 恢复",
     "resetDate": "{value1}月{value2}日 "
   },

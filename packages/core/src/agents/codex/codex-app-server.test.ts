@@ -1230,6 +1230,19 @@ describe('CodexAppServer commands', () => {
     expect(ofKind(replay(logged.map((frame) => ({ dir: 'in' as const, at, frame }))).items.list(), 'notice')).toMatchObject([{ id: 'mcp:github' }])
   })
 
+  it('says when Antumi\'s own tool server did not start, and still does when rebuilt from its log', () => {
+    const mcp = { command: 'node', args: ['mcp.mjs'] }
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, mcp })
+    handshake(driver)
+    const status = (name: string, state: string) => ({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1', name, status: state, error: null, failureReason: null } })
+    const frames = [status('antumi', 'starting'), status('antumi', 'failed')]
+    frames.forEach((frame) => driver.apply({ dir: 'in', at, frame }))
+    expect(ofKind(driver.items.list(), 'notice')).toMatchObject([{ id: 'mcp:antumi', text: expect.stringContaining('Antumi 的工具服务没连上') }])
+    const logged = frames.map((frame) => driver.logged(frame)).filter((frame) => frame !== null)
+    expect(logged).toEqual([{ method: 'mcpServer/startupStatus/updated', params: { name: 'antumi', status: 'failed', antumiMcp: true } }])
+    expect(ofKind(replay(logged.map((frame) => ({ dir: 'in' as const, at, frame })), { ...OPTIONS, mcp }).items.list(), 'notice')).toMatchObject([{ id: 'mcp:antumi' }])
+  })
+
   it('answers a request it does not handle with an error, once', () => {
     const driver = new CodexAppServer('stage-1', OPTIONS)
     handshake(driver)
@@ -1284,6 +1297,19 @@ describe('CodexAppServer commands', () => {
     expect(driver.startRetry()).toBeNull()
   })
 
+  it('says a team lead lacks its tools where that ends a wait for the writer', () => {
+    const options = { ...OPTIONS, resume: 'saved' }
+    const busy = 'thread saved already has an active writer'
+    const driver = replay([
+      { dir: 'out', at, frame: { id: 'antumi-thread', method: 'thread/resume', params: { threadId: 'saved' } } },
+      { dir: 'in', at, frame: { id: 'antumi-thread', error: { code: -32600, message: busy } } }
+    ], options)
+    driver.apply({ dir: 'out', at, frame: driver.startRetry()?.frame })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-resume-1', error: { code: -32603, message: 'required MCP servers failed to initialize: antumi: timed out' } } })
+    expect(driver.startRetry()).toBeNull()
+    expect(driver.explainFailure(busy)).toContain('Antumi 的工具服务没能启动')
+  })
+
   it('says what to do when the Codex app has the thread open', () => {
     const resumed = new CodexAppServer('stage-1', OPTIONS)
     resumed.due().forEach((frame) => resumed.apply({ dir: 'out', at, frame }))
@@ -1294,6 +1320,16 @@ describe('CodexAppServer commands', () => {
     expect(notice?.text).toContain('退出它，再回来重新发送')
     expect(notice?.text).not.toContain('\u001b')
     expect(resumed.explainFailure('error: something else')).toBeNull()
+  })
+
+  it('says why a team lead did not start when the Antumi server it requires failed', () => {
+    const lead = new CodexAppServer('stage-1', OPTIONS)
+    lead.due().forEach((frame) => lead.apply({ dir: 'out', at, frame }))
+    lead.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })
+    lead.due().forEach((frame) => lead.apply({ dir: 'out', at, frame }))
+    lead.apply({ dir: 'in', at, frame: { id: 'antumi-thread', error: { code: -32603, message: 'error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: antumi: timed out handshaking with MCP server' } } })
+    expect(lead.failure()).toContain('required MCP servers')
+    expect(lead.explainFailure('')).toMatch(/^Antumi 的工具服务没能启动[^]*\nantumi: timed out handshaking with MCP server$/)
   })
 
   it('reads the command inside the shell wrapper Codex adds', () => {

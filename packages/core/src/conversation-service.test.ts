@@ -2222,25 +2222,27 @@ describe('ConversationService', () => {
       const send = () => service.send(id, 'once', [], false, false, ref)
       const sending = started.then(send)
       const turns = () => daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"turn/start"'))
-      for (const [i, delay] of [500, 1000, 2000, 4000, 5000, 5000, 5000, 5000, 5000].entries()) {
+      // 77.5 s in all: past Codex's own startTimeoutMs.
+      const attempts = 18
+      for (const [i, delay] of [500, 1000, 2000, 4000, ...Array<number>(attempts - 4).fill(5000)].entries()) {
         daemon.emit(session, { id: 'antumi-thread', error: busy })
         await vi.advanceTimersByTimeAsync(delay - 1)
         expect(resumes()).toHaveLength(i + 1)
         await vi.advanceTimersByTimeAsync(1)
         expect(resumes().at(-1)).toMatchObject({ id: `antumi-resume-${i + 1}`, params: { threadId: 'thread-1' } })
-        if (i < 8) daemon.emit(session, { id: `antumi-resume-${i + 1}`, error: busy })
+        if (i < attempts - 1) daemon.emit(session, { id: `antumi-resume-${i + 1}`, error: busy })
       }
       expect(turns()).toEqual([])
       expect(service.messages(id)).toEqual(history)
       expect(service.get(id).starting).toBe(true)
-      const answer = { id: 'antumi-resume-9', result: { thread: { id: 'thread-1' } } }
+      const answer = { id: `antumi-resume-${attempts}`, result: { thread: { id: 'thread-1' } } }
       daemon.emit(session, answer)
       daemon.emit(session, answer)
       await sending
       await send()
       await vi.advanceTimersByTimeAsync(6000)
       expect(turns()).toHaveLength(1)
-      expect(resumes()).toHaveLength(10)
+      expect(resumes()).toHaveLength(attempts + 1)
       expect(daemon.spawns).toHaveLength(2)
       expect(service.stages(id).map((stage) => stage.providerSessionId)).toEqual(['thread-1', 'thread-1'])
       expect(service.messages(id).slice(0, history.length)).toEqual(history)
@@ -2262,11 +2264,11 @@ describe('ConversationService', () => {
       const { started } = await opening()
       let settled = false
       const failed = expect(started.finally(() => { settled = true })).rejects.toMatchObject({ reason: 'chat-start-failed', message: expect.stringContaining('正被别处占用') })
-      await refuseFor(40_000)
+      await refuseFor(80_000)
       expect(settled).toBe(false)
       // The host holds on to Date.now itself, so its clock is set there.
       Reflect.set(Reflect.get(service, 'chats'), 'now', () => Date.now() + 10 * 60_000)
-      await refuseFor(36_000)
+      await refuseFor(81_000)
       await failed
     })
 
@@ -2278,10 +2280,10 @@ describe('ConversationService', () => {
         : { reason: 'chat-start-failed', message: expect.stringContaining('正被别处占用') })
       await vi.advanceTimersByTimeAsync(500)
       if (kind === 'silent') {
-        await vi.advanceTimersByTimeAsync(30_000)
+        await vi.advanceTimersByTimeAsync(75_000)
         expect(resumes()).toHaveLength(2)
       } else {
-        const deadline = kind === 'explicit' ? 10_000 : 30_000
+        const deadline = kind === 'explicit' ? 10_000 : 75_000
         await refuseFor(deadline)
       }
       await failed

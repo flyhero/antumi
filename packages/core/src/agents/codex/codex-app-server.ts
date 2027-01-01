@@ -3,7 +3,7 @@ import { stripAnsi } from '../../ansi-text'
 import type { ChatModelRequest, ModelTokens, WorkFailureReason } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { z } from 'zod'
-import { browserToolKind, MAX_WAKE_RELAYS, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, imageMarker, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { browserToolKind, MAX_WAKE_RELAYS, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, imageMarker, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
 import { wrappedShellScript } from '../../command-rules'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
@@ -346,8 +346,9 @@ function mcpApprovalOutcome(
   })
   return { resolution, chosen: choice?.id ?? null }
 }
-// userMcp: Antumi's mark, in the log, that the server was one of the user's it handed Codex.
-const McpStartup = z.looseObject({ name: z.string(), status: z.string(), userMcp: z.boolean().optional() })
+// userMcp: Antumi's mark, in the log, that the server was one of the user's it handed Codex;
+// antumiMcp: the same for Antumi's own tool server.
+const McpStartup = z.looseObject({ name: z.string(), status: z.string(), userMcp: z.boolean().optional(), antumiMcp: z.boolean().optional() })
 const Answers = z.looseObject({ answers: z.array(z.string()).catch([]) })
 
 type Pending = {
@@ -574,6 +575,8 @@ function replyText(questions: readonly ChatQuestion[], answers: Readonly<Record<
 // Codex's refusal to open a thread another process is writing.
 const WRITER_CONFLICT = /already has an active writer/i
 const WRITER_CONFLICT_TEXT = '这条会话的 Codex 线程正被别处占用：Codex 应用（ChatGPT 桌面版）或另一个 codex 进程正开着它，Codex 同一时间只允许一处写入。在 Codex 应用里切到别的对话或退出它，再回来重新发送。'
+// How thread/start and thread/resume fail when a team lead's required server does (REQUIRED_CODEX_MCP).
+const REQUIRED_MCP_FAILED = new RegExp(`required MCP servers failed to initialize: (${RESERVED_MCP_SERVER_NAME}: .+)`, 's')
 
 export class CodexAppServer implements ChatDriver {
   readonly items: ChatItems
@@ -1130,16 +1133,27 @@ export class CodexAppServer implements ChatDriver {
     }
     if (method === 'mcpServer/startupStatus/updated') {
       const startup = McpStartup.safeParse(parsed.data.params)
-      return startup.success && this.unreachableUserMcp(startup.data) ? { method, params: { name: startup.data.name, status: startup.data.status, userMcp: true } } : null
+      if (!startup.success || !this.unreachableMcp(startup.data)) return null
+      return {
+        method,
+        params: {
+          name: startup.data.name, status: startup.data.status,
+          ...(startup.data.name === RESERVED_MCP_SERVER_NAME ? { antumiMcp: true } : { userMcp: true })
+        }
+      }
     }
     const kept = ['thread/started', 'turn/started', 'turn/completed', 'turn/plan/updated', 'item/started', 'item/completed', 'serverRequest/resolved', 'error']
     return kept.includes(method) ? stripImageBytes(this.loggedTool(withoutDrawnBytes(parsed.data))) : null
   }
 
   // Codex reports every server it starts, its own config's too; only the user's that Antumi handed
-  // it are Antumi's to point out, which a stage rebuilt from its log knows by the mark.
-  private unreachableUserMcp(startup: z.infer<typeof McpStartup>): boolean {
-    return startup.status === 'failed' && (startup.userMcp === true || (this.options.userMcp ?? []).some((server) => server.name === startup.name))
+  // it, and Antumi's own server, are Antumi's to point out. A stage rebuilt from its log knows both
+  // by the mark; a live one by the manifest options.
+  private unreachableMcp(startup: z.infer<typeof McpStartup>): boolean {
+    if (startup.status !== 'failed') return false
+    if (startup.userMcp || startup.antumiMcp) return true
+    if (startup.name === RESERVED_MCP_SERVER_NAME) return this.options.mcp !== undefined
+    return (this.options.userMcp ?? []).some((server) => server.name === startup.name)
   }
 
   // Stores the pictures an MCP result carries in its bytes (a screenshot), for the card to show.
@@ -1548,7 +1562,7 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'mcpServer/startupStatus/updated': {
         const startup = McpStartup.safeParse(params)
-        if (startup.success && this.unreachableUserMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
+        if (startup.success && this.unreachableMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
         return
       }
       case 'turn/started': {
@@ -2339,8 +2353,11 @@ export class CodexAppServer implements ChatDriver {
   // Codex lets one process write a thread at a time: one the Codex app (or another codex) has open
   // cannot be resumed here until it lets go.
   explainFailure(stderr: string): string | null {
-    if (this.writerConflicts && this.startError) return null
-    return WRITER_CONFLICT.test(stderr) || WRITER_CONFLICT.test(this.startError ?? '') ? WRITER_CONFLICT_TEXT : null
+    // Once a refused resume has gone on to fail for another reason, stderr still tells of the writer.
+    const logged = !(this.writerConflicts && this.startError) && WRITER_CONFLICT.test(stderr)
+    if (logged || WRITER_CONFLICT.test(this.startError ?? '')) return WRITER_CONFLICT_TEXT
+    const required = REQUIRED_MCP_FAILED.exec(this.startError ?? '')
+    return required ? `Antumi 的工具服务没能启动，团队队长没有它就不能派活，所以没有开始。请重新启动这个会话再试。\n${required[1]}` : null
   }
 
   private ended(stderr: string, at: number): void {

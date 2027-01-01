@@ -3971,6 +3971,7 @@
   },
   "chatNotices": {
     "mcpUnreachable": "Não foi possível conectar ao servidor MCP {server}. As ferramentas dele estão indisponíveis nesta conversa. Teste a conexão em Mercado → MCP.",
+    "antumiMcpUnreachable": "Não foi possível conectar ao servidor de ferramentas do Antumi. As ferramentas dele estão indisponíveis nesta conversa. Pare a conversa no menu dela e reinicie.",
     "claudeSUsageLimitWasReachedResets": "O limite de uso de Claude foi atingido. Reinicializações {value1}{time}",
     "resetDate": "{value1}/{value2} "
   },

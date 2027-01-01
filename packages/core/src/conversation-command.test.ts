@@ -197,6 +197,9 @@ describe('chatCommand', () => {
       'app-server', '-c', 'features.multi_agent=false', '-c', 'features.multi_agent_v2=false'
     ])
     expect(chatCommand('codex', null, false, null, []).args).toEqual(['app-server'])
+    const mcp = { command: 'node', args: ['mcp.mjs'] }
+    expect(chatCommand('codex', null, false, null, [], { mcp, nativeSubagents: 'off' }).args).toEqual(expect.arrayContaining(['-c', 'mcp_servers.antumi.required=true']))
+    expect(chatCommand('codex', null, false, null, [], { mcp }).args).not.toContain('mcp_servers.antumi.required=true')
     expect(chatCommand('codex', null, false, null, [], { nativeSubagents: 'off', nativeMemory: 'off' }).args).toEqual(expect.arrayContaining([
       'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.memories=false'
     ]))

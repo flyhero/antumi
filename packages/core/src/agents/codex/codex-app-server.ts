@@ -212,11 +212,23 @@ const PREDICT_FORK = `${PREDICT_PREFIX}fork:`
 const PREDICT_TURN = `${PREDICT_PREFIX}turn:`
 const PREDICTION_PROMPT = 'Predict the message the user is most likely to send next, judging from this conversation. Reply with only that message as the user would type it, in the language they have been using, in at most 12 words. Do not call any tool. If nothing is clearly likely, reply with NONE.'
 // A prediction as a suggestion: one short line, or nothing when the model declined to guess.
-function predictedMessage(text: string): string | null {
+function predictedMessage(text: string, reply: string | null): string | null {
   // The model may end its guess with the footer it ends its replies with, below a rule. The rule is
   // looked for within a line too, as the guess is asked for on one.
   const message = text.trim().split(/(?:^|\s)-{3,}(?:\s|$)/, 1)[0] ?? ''
-  const line = message.trim().replace(/\s*\n\s*/g, ' ').replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
+  // A source count may lose the rule. Inline it could be part of a question, so
+  // require a copy of the reply's last line unless the model declined to guess.
+  const unquote = (value: string) => value.replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
+  const guess = unquote(message.trim())
+  const footer = /(?<!\S)[\w.-]+ · \d+ sources?(?: · \d+ (?:preferences?|past events?|work memor(?:y|ies)))*$/i.exec(guess)
+  let body = guess
+  if (footer) {
+    const prefix = guess.slice(0, footer.index)
+    if (!prefix || /\n[ \t]*$/.test(prefix) || /^none\.?$/i.test(prefix.trim()) || reply?.trimEnd().endsWith('\n' + footer[0])) {
+      body = unquote(prefix.trimEnd())
+    }
+  }
+  const line = body.replace(/\s*\n\s*/g, ' ')
   return line === '' || /^none\.?$/i.test(line) ? null : line.slice(0, 200)
 }
 // The text of a turn/start or turn/steer's input, its text parts joined.
@@ -621,7 +633,7 @@ export class CodexAppServer implements ChatDriver {
   private suggested: string | null = null
   private suggestionsOff: boolean
   // The last turn that completed, and the one a prediction was last asked for: none is asked twice.
-  private completedTurn: string | null = null
+  private completedTurn: { id: string; reply: string | null } | null = null
   private predictedTurn: string | null = null
   // The prediction under way: the turn it is for, its fork once opened, and what the fork has said.
   private prediction: { turn: string; fork: string | null; asked: boolean; text: string | null } | null = null
@@ -819,7 +831,7 @@ export class CodexAppServer implements ChatDriver {
   // turn has completed the thread is forked in prediction mode, which shares the parent's history
   // and prompt cache, and the fork is asked. It may only read: it answers, and is left to unload.
   private predictionFrames(): unknown[] {
-    const turn = this.completedTurn
+    const turn = this.completedTurn?.id
     if (this.suggestionsOff || this.options.lockdown || this.turn || !this.threadId || !turn || this.pending.size > 0) return []
     if (!this.prediction) {
       if (this.predictedTurn === turn) return []
@@ -1475,7 +1487,9 @@ export class CodexAppServer implements ChatDriver {
     } else if (method === 'turn/completed') {
       const turn = TurnEvent.safeParse(params).data?.turn
       this.prediction = null
-      if (turn?.status === 'completed' && !this.turn && this.completedTurn === prediction.turn && prediction.text) this.suggested = predictedMessage(prediction.text)
+      if (turn?.status === 'completed' && !this.turn && this.completedTurn?.id === prediction.turn && prediction.text) {
+        this.suggested = predictedMessage(prediction.text, this.completedTurn.reply)
+      }
     }
   }
 
@@ -1535,7 +1549,7 @@ export class CodexAppServer implements ChatDriver {
         // A late completion must not settle the next locally recorded prompt, even before its id arrives.
         this.endedTurns.add(turn.data.turn.id)
         const { status, error, durationMs } = turn.data.turn
-        if (status === 'completed') this.completedTurn = turn.data.turn.id
+        if (status === 'completed') this.completedTurn = { id: turn.data.turn.id, reply: this.turn?.assistant ?? null }
         const state: ChatTurnState = status === 'interrupted' ? 'interrupted' : status === 'failed' ? 'failed' : 'completed'
         const message = state === 'failed' ? (error?.message ?? null) : null
         // Codex says nothing of when the limit lifts; core's usage reading does.

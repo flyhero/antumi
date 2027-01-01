@@ -1,3 +1,4 @@
+import { watchedRpc } from './mcp-request-watch'
 import { teamToolsOverCore } from './mcp-team-tools'
 import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
 import { askUserToolOverCore } from './mcp-ask-user-tool'
@@ -426,7 +427,7 @@ const reconnectDelays = [100, 250, 500, 1000]
 
 // Core may still be publishing its new endpoint when an agent starts or calls a tool. Retry
 // only the handshake. Once work starts, a lost reply may already have changed the conversation.
-export function mcpCore(home: string | undefined, read = readCoreEndpoint, connect = connectRpc): WithCore {
+export function mcpCore(home: string | undefined, read = readCoreEndpoint, connect = async (url: string) => watchedRpc(await connectRpc(url))): WithCore {
   const open = async (): Promise<RpcConnection> => {
     for (let attempt = 0; ; attempt++) {
       const delay = reconnectDelays[attempt]

@@ -46,9 +46,11 @@ export class McpHttpSession {
     })
     try {
       response = await post()
+      signal?.throwIfAborted()
       if (response.status === 401 && this.renew) {
         // A renewal that fails is the refusal's to say.
         const renewed = await this.renew().catch(() => false)
+        signal?.throwIfAborted()
         if (renewed) { await response.body?.cancel().catch(() => {}); response = await post() }
       }
     } catch (error) {
@@ -56,6 +58,7 @@ export class McpHttpSession {
       onFailure?.(unreachableFailure(this.url, error))
       throw error
     }
+    signal?.throwIfAborted()
     const session = response.headers.get(SESSION_HEADER)
     if (session) this.session = session
     this.lastStatus = response.ok ? null : response.status
@@ -67,6 +70,7 @@ export class McpHttpSession {
       throw error
     }
     const take = (reply: Message) => {
+      if (signal?.aborted) return
       // Later requests state the revision the server agreed to.
       const result = reply.result
       if (message.method === 'initialize' && result && typeof result === 'object' && 'protocolVersion' in result && typeof result.protocolVersion === 'string') {
@@ -94,7 +98,7 @@ export class McpHttpSession {
   // Ends the session on the server, where it keeps one; a server that does not answers 405.
   async close(): Promise<void> {
     if (!this.session) return
-    await this.fetchImpl(this.url, { method: 'DELETE', headers: this.requestHeaders({}) }).catch(() => {})
+    await this.fetchImpl(this.url, { method: 'DELETE', headers: this.requestHeaders({}), signal: AbortSignal.timeout(10_000) }).catch(() => {})
   }
 
   private requestHeaders(base: Record<string, string>): Record<string, string> {

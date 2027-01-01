@@ -1,3 +1,4 @@
+import { McpRequestTimeout } from './mcp-request-watch'
 import type { RpcConnection } from '@antumi/protocol'
 
 // What every call answers when the server is not under its conversation's agent: an agent's own
@@ -19,6 +20,8 @@ export function processGate(ask: () => Promise<boolean | null>): () => Promise<s
       if (answer) console.error('antumi mcp: not under its conversation\'s agent process; refusing its tools')
       return answer
     } catch (error) {
+      // Timing out the ownership check must not authorize a business call.
+      if (error instanceof McpRequestTimeout) return '确认工具所属会话超时，未执行操作。'
       console.error(`antumi mcp: could not check its agent process: ${error instanceof Error ? error.message : String(error)}`)
       return null
     }

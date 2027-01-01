@@ -2,6 +2,81 @@
 
 English release notes start with the version after 2026.12.1. Earlier versions, and changes not released yet, are in the [Chinese changelog](CHANGELOG.md).
 
+## 2027.1.0 — 2027-01-01
+
+### New features
+
+- “Market → MCP servers” has a new “Discover” tab: pick common servers such as Yuque, Canva and GitHub by what you want to do, or search the official MCP Registry. The command, address and the keys it needs are filled in for you.
+- You can connect your own agent: click “Add connector…” in “Settings → External agents” and enter a name and its ACP start command, or import a folder with a bridge program. Routines and read-only roles are not supported yet. (Thanks @Eleven-Elevens)
+- Agents can join Discord: mention the bot in a channel or thread and it answers in a thread, or message it directly. Its notices follow the asker's language, English or Chinese. Add it under “Chat platforms” in the agent's settings.
+- A chat platform connection can let everyone in the groups you list mention the bot and ask, without entering member IDs one by one. Direct messages still need each ID. (Thanks @Tong-bit-art)
+- Agents and teams can use a picture you upload as their avatar: in “Choose avatar” and the team's badge menu, drag and zoom to crop it. Agents' pictures also show on phones (the phone app needs updating).
+- When a conversation is open on a folder above several Git repositories, the agent can choose one or more of them for a board task. A single repository is used automatically; Codex and some others ask you first. (Thanks @Alisonispig, @lenville)
+- A delegated conversation can be archived on its own once it is done: right-click it in the list and choose “Archive”. The main conversation and other delegations stay, and it can be restored from “Archived”.
+- The sidebar's “Group and sort” has a new “Active first”: conversations and projects with an agent at work come first, then those waiting for you or with to-dos left. Off by default; your manual order is kept. (Thanks @sxgou)
+- Kimi Code's 5-hour, weekly and monthly quotas show in the status bar and “Settings → Quota”. Doubao's balance now shows on Linux too. (Thanks @cckai70)
+- From Lunar New Year's Eve to the Lantern Festival, the new conversation page has a red envelope to open, with a New Year letter inside. Chinese interface only.
+- The Android app can hide the system's Back and Home buttons at the bottom of the screen: turn on “Auto-hide system navigation buttons” in “Me → Appearance”, and swipe up from the bottom edge to show them briefly. Off by default.
+- On Android, “Me → About → Update download mirror” takes a prefix for faster downloads. The package is verified after downloading, and you can download straight from GitHub if the mirror fails. (Thanks @ifwlzs)
+- Plugins can keep a process running in the background, to listen on a local port or watch a folder. You are told before installing, and its state and memory show in “Settings → Plugins”. At most 3 at a time; the plugin has to support this.
+- Plugin pages can sit right after “Inbox” and show a count or an error on their sidebar entry, and a plugin's checks before an action can also cover team and delegated members. The plugin has to support this. (Thanks @Tong-bit-art)
+- Task sources can renew an expired sign-in by themselves. When a status write-back lacks a number such as hours spent, you can fill it in from the task's write-back record and retry. The plugin has to support this.
+
+### Improvements
+
+- The sidebar's plugin market is now “Market”, with a storefront icon: browse plugins, install and manage skills, and add and test MCP servers in one place.
+- The market's cards share one compact layout, and clicking one shows its details: a plugin's version and access, the command an MCP server runs and the keys it needs, or the skills included.
+- When WorkBuddy or CodeBuddy runs out of quota or hits a rate limit with a reset time, the conversation moves to another account and goes on. With no other account, it waits for the reset and then continues.
+- The main window remembers its position, size, and maximized or full-screen state for the next time you open it.
+- The overview folds away its waiting and new-reply lanes when they are empty. To-dos list only what needs you from the last 3 days, with earlier ones folded at the bottom.
+- The overview and worktree pages have clearer headers: each overview lane's count sits beside its name, and worktrees show the number and size of Antumi's and outside folders side by side.
+- The routines list shows the next run time on its own, and expanding a routine shows its run timeline. Templates moved beside “New routine”; editing and marking all as read are in the more menu.
+- When you pick page elements in the built-in browser you can write a comment on each and pick several in a row. They become cards above the message box instead of filling it.
+- The agent menu in the message box shows the permission mode at the bottom, and you can switch it there.
+- A task's “Team” panel shows the model, reasoning effort and speed each member will use next, and “Change model” now includes speed. After you edit the team's settings, one click applies them to the current task.
+- The team and worktree pages, the browser panel and the conversation list menu link straight to their settings. The team page tells you when “Hand work to teams” is off.
+- The quota card in the status bar can switch between “Used” and “Remaining”, groups quotas of the same model, and its bars follow your theme's colours.
+- Agents note only what needs you as a to-do, such as using your account or device, making a decision or asking someone. What they can do themselves, and optional suggestions, stay in the reply.
+- The letters on day 7, 30 and 100 each have their own stationery, and the year-end letter has a new one with sunrise over distant mountains.
+- The background processes that give agents Antumi's tools use less memory, about 8 MB less each.
+- Plugins can hand a conversation they opened to another agent, and send a message to a task's conversation so that the task goes on. The plugin has to support this.
+- The desktop app starts faster and takes less memory and disk space. The chat, sidebar and message box stay smoother while an agent replies. (Thanks @QH4Ze)
+- With many or very long changes, viewing them, switching files and writing comments under a line are smoother. (Thanks @QH4Ze)
+- The card of a question waiting for your answer can be collapsed to one line, and what you filled in is still there when you expand it. (Thanks @ifwlzs)
+- In the phone app (Android, iOS), a new conversation can use “Project → No project” to start in a folder of its own, also when the computer has no recent projects. (Thanks @ifwlzs)
+- In the phone app (Android and HarmonyOS), links to local images in an agent's reply show a thumbnail below. Open it to zoom in or save it to your album. (Thanks @xuanxuanfeng)
+- Knowledge base: before working on a task, agents look there for experience they can use and prefer what fits, instead of starting the discussion from scratch. (Thanks @sxgou)
+
+### Fixes
+
+- WorkBuddy accounts of the China site no longer drop out soon after a conversation starts. Existing China site accounts need to sign in once more in “Settings → Accounts”. Image and video generation now use the official command line's own features.
+- A WorkBuddy account whose sign-in has ended no longer has its balance requested over and over. It resumes once you sign in again.
+- Codex conversations can find and use Codex's own Computer Use to operate desktop apps, and the approval card names the app.
+- Clicking a conversation link inside Antumi opens that conversation directly, without going through the browser first.
+- A conversation with an account of its own goes on at that account's reset time when its quota runs out, no longer at the current account's.
+- A comment you are writing on a file, chat or plan is no longer lost when you scroll, and its box no longer vanishes.
+- Clicking a bare file name in a reply no longer says it cannot be found when the file is in another folder the reply mentions. Folder paths ending in `/` can be clicked too.
+- The number on the “Browser” button no longer counts other conversations' tabs.
+- Antigravity conversations now get a title automatically too.
+- After Codex fails to verify its context, an ordinary conversation keeps its history and can go on. The last request is not sent again automatically. (Thanks @luffify)
+- When Antumi's tools disconnect or stop responding in an Antigravity CLI conversation, they reconnect with your next message, keeping the conversation and its history. (Thanks @luffify)
+- When an MCP tool gives no result or progress for 30 minutes, the conversation can go on, and the agent can collect the late result with a receipt instead of running it again. (Thanks @luffify)
+- Installing DeepSeek Harness with the command in “Settings → External agents” no longer says the version cannot be found, and choosing PenguinHarness for a new conversation no longer says its models could not be read. (Thanks @shanghao1)
+- With many worktrees, switching back to Antumi again and again no longer leaves a new conversation on “Starting”. After a restart, Codex no longer fails to send the first message on a custom provider without reasoning levels. (Thanks @woaijiaohaer)
+- After the system clock is set back, a conversation's plan-only state and context usage no longer show those of an earlier stretch. (Thanks @aloasut)
+- Continuing an old Pi conversation no longer fails to start when its session file is no longer valid. It goes on from a handoff of the chat history. (Thanks @daymanondev)
+- Long questions from a delegated member no longer push the main conversation out of view. They scroll above the message box. (Thanks @xuanxuanfeng)
+- Leaving a new conversation before sending and coming back no longer clears the project you chose. (Thanks @ifwlzs)
+- With the owner's conversations opened up, agents on DingTalk and other platforms no longer take the owner's direct chat for a group chat. (Thanks @fenceo)
+- The desktop pet and the request popup at the top of the screen can still be clicked and closed after an interface error. (Thanks @qinsx2002)
+- A self-hosted Antumi relay no longer piles up timed checks on slow connections, and stopping it is no longer held up by unfinished requests. (Thanks @FuJ1aHu1)
+- Commands started through `timeout`, `uv run`, `tmux`, `direnv` and the like, `find` and `awk`, and commands built from variables or wildcards can no longer be given “Allow and remember”. (Thanks @FuJ1aHu1, @lenville)
+- Claude Code, Cursor and ZCode no longer skip your confirmation when uploading local files in the built-in browser. After you quote a web page, memories the agent writes wait for your confirmation. (Thanks @lenville)
+- Installing or updating a plugin no longer leaves out the environment variables it reads or its checks on team members' actions. (Thanks @lenville)
+- On Windows, other accounts can no longer see your terminal output through a read-only connection, and skill repositories an agent has used can be removed right away. (Thanks @QH4Ze)
+- Pulling or deleting a remote branch on the Git page is no longer affected by a tag of the same name, and a crafted remote branch name can no longer make a pull run another program. (Thanks @QH4Ze)
+- Searching plugin content with @ in the message box no longer hangs waiting for the plugin to exit after 5 seconds without an answer. (Thanks @QH4Ze)
+
 ## 2026.12.2 — 2026-12-30
 
 ### New features

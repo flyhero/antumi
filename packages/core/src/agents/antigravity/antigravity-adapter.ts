@@ -5,7 +5,7 @@ import { antigravityTranscripts } from './antigravity-transcripts'
 import type { ChatCatalog } from '@antumi/protocol'
 import { probeChatCatalog } from '../../chat-catalog'
 import type { AgentAdapter, AgentLaunch, AgentStage } from '../agent-adapter'
-import { clearMcpReadyFile, mcpProcessGone, mcpReadyFile, mcpReadyWithin, mcpServerReporting } from '../mcp-ready-file'
+import { clearMcpReadyFile, mcpUnavailable, mcpReadyFile, mcpReadyWithin, mcpServerReporting } from '../mcp-ready-file'
 import { antigravityAccounts, antigravityAccountSignedIn } from './antigravity-account'
 import { AcpDriver } from '../acp/acp-driver'
 import { antigravityAgyCliDialect, antigravityDialect, antigravityProviderDialect, dialectForBackend } from './antigravity-dialect'
@@ -130,7 +130,7 @@ export const antigravity: AgentAdapter = {
   launch: {
     // agy can finish session/resume before it has loaded the server. Its ACP handshake
     // alone cannot tell us whether the first prompt will have the Antumi tools.
-    mcp: (server, stage) => stage.backend === 'agy-cli' ? mcpServerReporting(server, readyFile(stage), stage.planOnly, true) : server,
+    mcp: (server, stage) => stage.backend === 'agy-cli' ? mcpServerReporting({ ...server, args: [...server.args, '--watch-probes'] }, readyFile(stage), stage.planOnly, true) : server,
     // Catalog probes are passive and must not opt in to the Windows browser.
     prepare: async (stage, mcp, launch) => {
       if (mcp && stage.backend === 'agy-cli') await clearMcpReadyFile(readyFile(stage))
@@ -152,7 +152,7 @@ export const antigravity: AgentAdapter = {
     ready: async (stage, signal, mcp) => {
       if (!mcp || stage.backend !== 'agy-cli') return
       const file = readyFile(stage)
-      if (!await mcpReadyWithin(file, MCP_WAIT_MS, signal) || await mcpProcessGone(file)) {
+      if (!await mcpReadyWithin(file, MCP_WAIT_MS, signal) || await mcpUnavailable(file, signal)) {
         throw new Rejection('antigravity-mcp-unavailable', 'Antigravity 未能加载 Antumi MCP 工具，消息尚未发送。请稍后重试。')
       }
     },
@@ -160,7 +160,7 @@ export const antigravity: AgentAdapter = {
       reason: 'antigravity-mcp-unavailable',
       notice: 'Antigravity 已重新连接 Antumi MCP，原会话和历史记录已保留。'
     },
-    mcpDisconnected: async (stage) => stage.backend === 'agy-cli' && mcpProcessGone(readyFile(stage)),
+    mcpDisconnected: async (stage) => stage.backend === 'agy-cli' && mcpUnavailable(readyFile(stage)),
     startRetry: {
       delaysMs: (launch, error) => {
         if (launch.backend !== 'agy-cli' && !launch.provider) return undefined

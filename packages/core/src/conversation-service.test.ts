@@ -20,6 +20,7 @@ import { zcode } from './agents/zcode/zcode-adapter'
 import { dsh } from './agents/dsh/dsh-adapter'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
 import * as mcpReady from './agents/mcp-ready-file'
+import * as mcpLiveness from './agents/mcp-liveness'
 import type { McpServer } from './agent-command'
 import { opencode } from './agents/opencode/opencode-adapter'
 import { hermes } from './agents/hermes/hermes-adapter'
@@ -5003,7 +5004,7 @@ describe('ConversationService', () => {
       }) }).parse(daemon.written(pipe).find((frame) => typeof frame === 'object' && frame !== null && 'method' in frame && frame.method === method))
       expect(params.sessionId).toBe(method === 'session/resume' ? native : undefined)
       const args = params.mcpServers.find((server) => server.name === 'antumi')!.args
-      expect(args).toEqual(expect.arrayContaining(['--ready-file', '--ready-on-list']))
+      expect(args).toEqual(expect.arrayContaining(['--ready-file', '--ready-on-list', '--watch-probes']))
       const file = args[args.indexOf('--ready-file') + 1]!
       expect(file.startsWith(path.join(root, 'sessions') + path.sep)).toBe(true)
       if (ready) {
@@ -5069,7 +5070,7 @@ describe('ConversationService', () => {
       expect(prompts()).toEqual([])
     })
 
-    it('lets a task finish its running turn, then reconnects its idle leader before the next delivery', async () => {
+    it.each(['exited', 'unresponsive'])('leaves a running leader alone and recovers its %s MCP at the next wake', async (state) => {
       const leader = { id: randomUUID(), title: 'Team leader', agent: 'antigravity' as const }
       const launch = { cwd: root, extraDirs: [], planOnly: false, permissionMode: 'ask' as const }
       const starting = service.startForTask(leader, { ...launch, session: 'new' })
@@ -5078,8 +5079,10 @@ describe('ConversationService', () => {
       const resume = () => service.startForTask(leader, { ...launch, session: 'resume' })
       const first = service.stages(id)[0]!
       await service.send(id, 'dispatch once')
-      writeFileSync(file, JSON.stringify({ ready: true, pid: 2147483647 }))
+      const probe = vi.spyOn(mcpLiveness, 'probeMcp').mockResolvedValue('timeout')
+      writeFileSync(file, JSON.stringify(state === 'exited' ? { ready: true, pid: 2147483647 } : { ready: true, pid: process.pid, probe: 'a'.repeat(24) }))
       expect(await resume()).toMatchObject({ id, sessionId: 'pipe-1' })
+      expect(probe).not.toHaveBeenCalled()
       expect(daemon.killed).toEqual([])
       daemon.emit('pipe-1', { id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
       await vi.waitFor(() => expect(service.get(id).chat?.turn).toBe('idle'))
@@ -5087,6 +5090,8 @@ describe('ConversationService', () => {
       const waking = resume()
       await handshake('pipe-2', 'session/resume')
       expect(await waking).toMatchObject({ id, taskId: leader.id, sessionId: 'pipe-2' })
+      expect(probe).toHaveBeenCalledTimes(state === 'unresponsive' ? 2 : 0)
+      probe.mockRestore()
       expect(service.stages(id)).toMatchObject([{ id: first.id, providerSessionId: native }, { conversationId: id, providerSessionId: native }])
       expect(service.messages(id)).toEqual(history)
       expect(prompts()).toHaveLength(1)
@@ -5096,16 +5101,21 @@ describe('ConversationService', () => {
       expect(JSON.stringify(prompts()[1]?.frame)).not.toContain('dispatch once')
     })
 
-    it.each([false, true])('delivers the next message exactly once after checking the MCP process, dead=%s', async (dead) => {
+    it.each(['healthy', 'exited', 'unresponsive'])('delivers the next message exactly once with a %s MCP process', async (state) => {
       const { id, first, history, file } = await established()
-      if (dead) writeFileSync(file, JSON.stringify({ ready: true, pid: 2147483647 }))
+      const restart = state !== 'healthy'
+      if (state === 'exited') writeFileSync(file, JSON.stringify({ ready: true, pid: 2147483647 }))
+      const probe = vi.spyOn(mcpLiveness, 'probeMcp').mockResolvedValue('timeout')
+      if (state === 'unresponsive') writeFileSync(file, JSON.stringify({ ready: true, pid: process.pid, probe: 'a'.repeat(24) }))
       const sending = service.send(id, 'only the new request')
-      if (dead) await handshake('pipe-2', 'session/resume')
+      if (restart) await handshake('pipe-2', 'session/resume')
       await sending
-      expect(daemon.spawns).toHaveLength(dead ? 2 : 1)
+      expect(probe).toHaveBeenCalledTimes(state === 'unresponsive' ? 2 : 0)
+      probe.mockRestore()
+      expect(daemon.spawns).toHaveLength(restart ? 2 : 1)
       expect(service.stages(id)[0]).toMatchObject({ id: first.id, providerSessionId: native })
       expect(service.stages(id).at(-1)).toMatchObject({ conversationId: id, providerSessionId: native })
-      expect(prompts()).toMatchObject([{ sessionId: dead ? 'pipe-2' : 'pipe-1', frame: { method: 'session/prompt', params: { sessionId: native } } }])
+      expect(prompts()).toMatchObject([{ sessionId: restart ? 'pipe-2' : 'pipe-1', frame: { method: 'session/prompt', params: { sessionId: native } } }])
       expect(JSON.stringify(prompts()[0]?.frame)).toContain('only the new request')
       expect(service.messages(id).slice(0, history.length)).toEqual(history)
     })

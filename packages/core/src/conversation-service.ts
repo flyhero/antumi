@@ -1574,7 +1574,14 @@ export class ConversationService {
       const unverifiedDefault = Boolean(configuredDefault && !models.some((each) => each.id === configuredDefault) && !isAuthoritativeCatalog(catalog))
       const picked = this.catalogModel(agent, catalog, model, onProvider, adapter)
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
-      if (effort && !unverifiedDefault && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
+      if (effort && !unverifiedDefault) {
+        let levels = picked?.efforts
+        if (onProvider && adapter.nativeProviderEfforts && picked?.efforts.length === 0) {
+          const native = await this.chatCatalog(agent, undefined, false, account)
+          levels = native?.models.find((each) => each.id === picked.id)?.efforts
+        }
+        if (!levels?.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
+      }
       // With no list to go by, or when an unverified configured default is kept, the start's own check still holds.
       if (serviceTier && (onProvider || models.length) && !unverifiedDefault && !offersServiceTier(picked, serviceTier)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${serviceTier}`)
       if (checkAuto && !startModes(agent, picked, backend, onProvider).includes('auto')) {

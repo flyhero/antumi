@@ -320,6 +320,8 @@ export interface AgentAdapter {
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
   providerModels?(provider: ProviderModelsLaunch): ChatModel[]
+  // 服务商未声明档位、也没有历史记录时，可用原生目录核对同名模型的已选档位。
+  readonly nativeProviderEfforts?: boolean
   // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
   // per-model levels), not as the provider lists them: the levels it reports for a provider's model
   // are the ones offered, and this reads them without a chat. Anything it writes goes in the

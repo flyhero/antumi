@@ -6705,6 +6705,64 @@ describe('ConversationService', () => {
     })
     const lastSpawn = () => daemon.spawns.at(-1)!
 
+    it('原生目录不可用或缺少同名模型时拒绝未知档位，读取失败后仍可重试', async () => {
+      const provider = await providers.save(gateway({
+        agents: ['codex'], anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null }
+      }))
+      const prior = codex.catalog
+      const catalog = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ models: [
+        { id: 'other', label: 'Other', description: null, efforts: ['high'], isDefault: true }
+      ] })
+      codex.catalog = catalog
+      try {
+        const check = () => service.validateStartOptions('codex', { model: 'gw-big', effort: 'high' }, provider.id)
+        await expect(check()).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        await expect(check()).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        expect(catalog).toHaveBeenCalledTimes(2)
+      } finally {
+        if (prior) codex.catalog = prior
+        else delete codex.catalog
+      }
+    })
+
+    it('重启后仅为未声明推理档位的同名 Codex 模型读取原生目录', async () => {
+      const provider = await providers.save(gateway({
+        agents: ['codex'], anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
+        models: gateway().models.map((model) => ({ ...model, efforts: model.id === 'gw-small' ? ['low'] : [] }))
+      }))
+      const prior = codex.catalog
+      const catalog = vi.fn().mockResolvedValue({ models: [
+        { id: 'gw-big', label: 'Big', description: null, efforts: ['high'], isDefault: true },
+        { id: 'gw-small', label: 'Small', description: null, efforts: ['high'], isDefault: false },
+        { id: 'native-only', label: 'Other', description: null, efforts: ['high'], isDefault: false }
+      ] })
+      codex.catalog = catalog
+      try {
+        const check = (model: string, effort?: string) => service.validateStartOptions('codex', { model, effort }, provider.id)
+        await check('gw-big')
+        await expect(check('gw-small', 'high')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        await expect(check('native-only', 'high')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        expect(catalog).not.toHaveBeenCalled()
+        const chat = await service.create('codex', [], false, {
+          modelProvider: provider.id, model: 'gw-big', effort: 'high', deferStart: true, deferWorkspace: true
+        })
+        const started = await codexOpens(service.continue(chat.id))
+        expect(service.get(chat.id).chatOptions).toMatchObject({ model: 'gw-big', effort: 'high' })
+        await service.send(chat.id, '你好')
+        expect(daemon.written(started.sessionId!).at(-1)).toMatchObject({
+          method: 'turn/start', params: { model: 'gw-big', effort: 'high' }
+        })
+        await check('gw-big', 'high')
+        await expect(check('gw-big', 'unknown')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        await expect(check('gw-small', 'high')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        expect(catalog).toHaveBeenCalledTimes(1)
+        expect(providers.get(provider.id)?.models[0]?.efforts).toEqual([])
+      } finally {
+        if (prior) codex.catalog = prior
+        else delete codex.catalog
+      }
+    })
+
     it('offers Fast only on declared Codex provider models and clears it on a model switch', async () => {
       const provider = await providers.save(gateway({
         agents: ['codex'], anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },

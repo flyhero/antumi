@@ -470,7 +470,7 @@ const EMPTY_TASKS: Record<string, Task> = {}
 function WorktreeButton() {
   const supported = useWorktreesSupported()
   const { list, external, temps, scanning, stale } = useWorktrees()
-  const tasks = useCore((s) => (supported && list && list.length > 0 ? s.tasks : EMPTY_TASKS))
+  const tasks = useCore((s) => (supported && (list?.length || external.length) ? s.tasks : EMPTY_TASKS))
   const open = useWindow((s) => s.worktreesOpen && !s.marketOpen)
   if (!supported) return null
   const { count, bytes, cleanable, counting, unknown } = worktreeSummary(worktreeRows([...(list ?? []), ...external], tasks), temps)

@@ -20,6 +20,13 @@ describe('worktree groups', () => {
     worktree('open', { taskId: 'done', inUse: true, touchedAt: 9 })
   ], tasks)
 
+  it('counts an external-only active task as blocked in both summaries', () => {
+    const external = [worktree('review', { taskId: 'review', place: 'storage', size: 12 })]
+    const rows = worktreeRows(external, tasks)
+    expect(rows[0]?.blocker).toBe('task-active')
+    expect(worktreeSummary(rows)).toMatchObject({ count: 1, cleanable: 0, bytes: 12 })
+  })
+
   it('sorts worktrees by what can be done about them, the oldest first', () => {
     expect(groupWorktrees(rows).map((group) => [group.id, group.rows.map((row) => row.worktree.branch)])).toEqual([
       ['cleanable', ['antumi/gone', 'antumi/done']],

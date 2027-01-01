@@ -41,7 +41,7 @@ export type WorktreeTasks = {
 // a delegated member's among them, whose worktree is the call's while that is open. Letting go of
 // a call's worktree tells the call, which then knows not to look for it.
 export type WorktreeConversations = {
-  list(): Pick<Conversation, 'id' | 'taskId' | 'projectPaths' | 'starting' | 'chat' | 'agentCallId' | 'parentConversationId' | 'archivedAt' | 'updatedAt'>[]
+  list(): Pick<Conversation, 'id' | 'taskId' | 'projectPaths' | 'referencePaths' | 'starting' | 'chat' | 'agentCallId' | 'parentConversationId' | 'archivedAt' | 'updatedAt'>[]
   // Each delegation's worktree as the call records it: the member's conversation may not exist yet.
   callWorktrees?(): CallWorktree[]
   // Refuses, in the call's own order, if it was taken up since the list was read.
@@ -49,7 +49,7 @@ export type WorktreeConversations = {
   // Told once the folder is actually gone, never before.
   worktreeRemoved?(callId: string): Promise<void>
   // Every conversation, group members and squads' included, by the folders it works in.
-  all?(): Pick<Conversation, 'id' | 'taskId' | 'agentCallId' | 'squadRunId' | 'starting' | 'chat' | 'projectPaths' | 'archivedAt'>[]
+  all?(): Pick<Conversation, 'id' | 'taskId' | 'agentCallId' | 'squadRunId' | 'starting' | 'chat' | 'projectPaths' | 'referencePaths' | 'archivedAt'>[]
   // An archived conversation's worktree is gone; taking a conversation that worked there out lays it out again.
   worktreeCleaned?(worktree: CleanedWorktree): void
   // Whether an archived conversation would lay a worktree out again on this branch of `repo`.
@@ -344,6 +344,9 @@ export class WorktreeService {
 
   // Each is looked at again as it stands, so nothing that changed since the list was read goes.
   async clean(paths: readonly string[], deleteBranch = false, externalId?: string, cleanIds?: readonly string[], cutoff?: () => number | null): Promise<WorktreeCleanResult[]> {
+    if (!cutoff && !externalId && !cleanIds?.length) {
+      return paths.map((path) => ({ path, removed: false, reason: 'worktree-cleanup-credentials-missing' }))
+    }
     const asked = new Set(paths)
     const expected = paths.map((dir, i) => {
       if (cutoff) return { key: this.idleCandidates.get(dir), afterDelete: undefined }
@@ -542,10 +545,15 @@ export class WorktreeService {
   private async owners(found: readonly Folder[], finalIdentity?: string) {
     if (!found.length) return []
     const aliases = new Map<string, string>()
-    const paths = new Set(this.projects.active?.() ?? [])
+    const references = (tasks: Task[], busy: ReadonlySet<string>) => tasks.flatMap((task) =>
+      task.status === 'running' || busy.has(task.id) ? task.repos.flatMap((repo) => repo.reference ? [repo.path] : []) : [])
+    const paths = new Set([...(this.projects.active?.() ?? []), ...references(this.tasks.list(), await this.tasks.inUse())])
     for (const row of this.conversations.all?.() ?? this.conversations.list()) {
       if (row.archivedAt == null || row.starting || row.chat?.turn === 'running') {
         for (const dir of row.projectPaths) paths.add(dir)
+        // A read-only reference can be the worktree being inspected, including while its
+        // conversation is still starting and before the first writable project is recorded.
+        for (const dir of row.referencePaths ?? []) paths.add(dir)
       }
     }
     for (const dir of paths) {
@@ -562,8 +570,9 @@ export class WorktreeService {
     const conversations = this.conversations.list()
     const all = this.conversations.all?.() ?? conversations
     const calls = this.conversations.callWorktrees?.() ?? []
-    const active = this.projects.active?.() ?? []
+    const active = [...(this.projects.active?.() ?? []), ...references(tasks, busy)]
     const open = all.filter((each) => each.archivedAt == null || each.starting || each.chat?.turn === 'running')
+    for (const each of open) active.push(...each.referencePaths ?? [])
     const occupied = (root: string, dir: string) => !aliases.has(dir) || within(root, dir) || within(root, aliases.get(dir) ?? dir)
     return found.map((folder) => {
       const real = folder.external?.real ?? folder.dir
@@ -578,7 +587,7 @@ export class WorktreeService {
         : undefined
       const planningTask = folder.endingPlan && receipt?.kind === 'planning' ? receipt.owner : null
       const agentCall = call ? { id: call.id, parentId: call.parentId, open: call.open } : null
-      const inUse = entries.length > 1 || matching.length > 1 || !!(taskId && (busy.has(taskId) || call)) ||
+      const inUse = entries.length > 1 || matching.length > 1 || !!(taskId && (busy.has(taskId) || call || this.roots.checkouts.redo(taskId))) ||
         !!agentCall?.open || active.some((dir) => occupied(real, dir)) ||
         open.some((each) => (each.starting || each.chat?.turn === 'running' ||
           (each.id !== (conversation?.id ?? call?.conversationId) && !(each.taskId && (each.taskId === taskId || each.taskId === planningTask)))) &&
@@ -606,6 +615,12 @@ export class WorktreeService {
       const creator = taskId ? receipt?.kind === 'task' && receipt.owner === taskId
         : receipt?.kind === (owner.agentCall ? 'delegation' : 'conversation') && receipt.owner === owner.conversationId
       if (!receipt || !creator) worktree.place ??= 'storage'
+      if (receipt?.cleanup === false) {
+        // Legacy task rows can resume and hand off this checkout, but never become a cleanup
+        // credential merely because the current core reconstructed its receipt.
+        worktree.place ??= 'storage'
+        worktree.protected = 'worktree-unsafe'
+      }
       if (receipt && (receipt.identity !== identity || receipt.gitDir !== worktree.gitDir ||
           receipt.gitIdentity !== await directoryIdentity(receipt.gitDir) || receipt.branch !== worktree.branch ||
           (receipt.branch === null && receipt.head !== worktree.oid))) {

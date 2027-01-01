@@ -14,6 +14,7 @@ import { WorkNotes } from './work-notes'
 import { memoriesIn, memoryFixture, REMEMBERED } from './memory-fixtures'
 import { AgentMemoryStore } from './agent-memory-store'
 import { TaskStore } from './task-store'
+import { WorktreeRoots } from './worktree-roots'
 import { ConversationStore } from './conversation-store'
 import { ConversationService } from './conversation-service'
 import { ProjectRegistry } from './project-registry'
@@ -1808,6 +1809,46 @@ describe('reusable agent roles and delegated work', () => {
       await waitFor(() => store.call(call.id).worktree?.stage === 'ready')
       expect(seen).toEqual([{ aborted: true }])
       expect(store.call(call.id)).toMatchObject({ state: 'cancelled', worktree: { setupFailures: [] } })
+    })
+
+    it.each(['setup', 'ready', 'unrelated', 'wrong owner'] as const)('reconciles a saved delegation layout with a missing child (%s)', async (phase) => {
+      const { setup } = heldSetup()
+      const layoutRoot = path.join(root, 'worktrees')
+      profiles.setWorkspaces({ root: layoutRoot, setup })
+      const call = await profiles.dispatch(parentId, developer.id, 'Edit', 'recover', 'worktree')
+      await waitFor(() => store.call(call.id).worktree?.stage === 'setup')
+      await delivery.close()
+      await profiles.close()
+      store = new AgentProfileStore(path.join(root, 'antumi.db'))
+      const tree = store.call(call.id).worktree!
+      conversations.delete(call.conversationId)
+      store.patchCall(call.id, { worktree: { ...tree, stage: phase === 'setup' ? 'setup' : 'ready' } })
+      if (phase === 'unrelated') conversations.create(developer.agent, tree.dir, [tree.dir], call.conversationId)
+      if (phase === 'wrong owner') {
+        const receipts = new WorktreeRoots(layoutRoot).checkouts
+        receipts.save(tree.dir, { ...receipts.get(tree.dir)!, owner: parentId })
+      }
+      const ran: string[] = []
+      profiles = new AgentProfileService(store, chats, { profile: () => {}, call: () => delivery?.tick() }, undefined, undefined, { ready: () => ready, disabled: () => disabled, usage: () => usage })
+      bindDelivery()
+      profiles.setWorkspaces({ root: layoutRoot, setup: { ...setup, setUp: async (id) => { ran.push(id); return [] } } })
+      await profiles.reconcile()
+      await waitFor(() => store.call(call.id).state === (phase === 'unrelated' || phase === 'wrong owner' ? 'failed' : 'running'))
+      await profiles.reconcile()
+      expect(git(tree.dir, 'branch', '--show-current')).toBe(tree.branch)
+      expect(ran).toEqual(phase === 'setup' ? [call.conversationId] : [])
+      if (phase === 'wrong owner') {
+        expect(chats.find(call.conversationId)).toBeNull()
+        return
+      }
+      const child = chats.get(call.conversationId)
+      if (phase === 'unrelated') {
+        expect(child.agentCallId).toBeFalsy()
+        expect(child.sessionId).toBeNull()
+      } else {
+        expect(child).toMatchObject({ agentCallId: call.id, parentConversationId: parentId, projectPaths: [tree.dir] })
+        expect(sent(child.sessionId!)).toHaveLength(1)
+      }
     })
 
     it('runs a setup cut short by a restart again before the member starts', async () => {

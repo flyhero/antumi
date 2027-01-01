@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
-import { CHECKOUT_SCHEMA, CheckoutStore } from './checkout-store'
+import { CHECKOUT_SCHEMA, REDO_SCHEMA, CheckoutStore } from './checkout-store'
 import { databaseSchemaChecks } from './database-schema'
 import { Rejection } from './rejection'
 import { FIRST_PATROL_PROMPT, PATROL_PROMPT, SECOND_PATROL_PROMPT, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
@@ -811,7 +811,10 @@ export const MIGRATIONS = [
   `ALTER TABLE agent_temp ADD COLUMN idle INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE agent_temp ADD COLUMN boot TEXT;
    CREATE INDEX agent_temp_history ON agent_temp(root) WHERE agent IS NULL;`,
-  CHECKOUT_SCHEMA
+  CHECKOUT_SCHEMA,
+  REDO_SCHEMA + `
+   CREATE INDEX task_reference_paths ON task_repos(task_id, path) WHERE is_reference=1;
+   CREATE INDEX conversation_references ON conversations(id) WHERE reference_paths!='[]';`
 ]
 
 
@@ -1071,6 +1074,18 @@ export class TaskStore {
     }))
   }
 
+  // Temp cleanup runs on agent exit. Read only reference rows, without loading task or chat history.
+  activeReferences(taskBusy: (id: string) => boolean, chatBusy: (id: string) => boolean): string[] {
+    const tasks = this.db.prepare(`SELECT task_id, path, status FROM task_repos JOIN tasks ON task_id=tasks.id
+      WHERE is_reference=1`).all()
+    const chats = this.db.prepare(`SELECT id, archived_at, reference_paths FROM conversations WHERE reference_paths!='[]'`).all()
+    return [
+      ...tasks.flatMap((row) => row.status === 'running' || taskBusy(String(row.task_id)) ? [String(row.path)] : []),
+      ...chats.flatMap((row) => row.archived_at === null || chatBusy(String(row.id))
+        ? z.array(z.string()).parse(JSON.parse(String(row.reference_paths))) : [])
+    ]
+  }
+
   list(status?: TaskStatus): Task[] {
     return status
       ? this.many(`${SELECT} WHERE status = ? ORDER BY updated_at DESC`, status)
@@ -1241,6 +1256,7 @@ export class TaskStore {
         values.push(JSON.stringify(patch.launch))
       }
       if (patch.attempts !== undefined) {
+        this.checkouts.finishRedo(id)
         sets.push('attempts = ?')
         values.push(JSON.stringify(patch.attempts))
       }
@@ -1275,6 +1291,7 @@ export class TaskStore {
         WHERE task_id=? AND id=(SELECT source_investigation_conversation_id FROM tasks WHERE id=?)`)
         .run(this.now(), this.now(), id, id)
       link?.write(this.db)
+      this.checkouts.finishRedo(id)
       return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0
     })
   }

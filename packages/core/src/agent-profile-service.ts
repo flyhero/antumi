@@ -891,7 +891,7 @@ export class AgentProfileService {
     // A setup still copying or about to run its command runs nothing more.
     this.settingUp.get(call.id)?.abort()
     const conversation = this.lookup(call.conversationId)
-    if (!conversation) return
+    if (!conversation || (call.worktree && !this.ownsChild(call, conversation, call.worktree))) return
     if (this.working(conversation)) await this.chats.interrupt(conversation.id)
     await this.chats.stop(conversation.id)
     await this.stopTerminals(conversation.id)
@@ -928,6 +928,15 @@ export class AgentProfileService {
     }
     for (const call of this.store.calls(id).filter((each) => agentCallOpen(each) && each.state !== 'queued')) {
       const child = this.lookup(call.conversationId)
+      if (child && call.worktree && !this.ownsChild(call, child, call.worktree)) {
+        this.patch(call.id, { state: 'failed', error: AGENT_CALL_NOT_STARTED })
+        continue
+      }
+      if (call.worktree && call.state === 'starting' && !child?.sessionId && !child?.starting &&
+          !call.attempt && !answerToSend(call) && (!child || !this.chats.chatPage(child.id).items.some((item) => item.id === `u:${stepRef(call)}`))) {
+        this.patch(call.id, { state: 'queued' })
+        continue
+      }
       if (!child) { await this.end(call.id, { state: 'failed', error: AGENT_CALL_NOT_STARTED }); continue }
       if (child.chat?.turn === 'awaiting' || child.chat?.request?.async) {
         if (call.state !== 'awaiting') this.patch(call.id, { state: 'awaiting' })
@@ -1004,10 +1013,9 @@ export class AgentProfileService {
         if (!call.worktree) { await this.layOut(call, current); continue }
         if (this.settingUp.has(call.id)) continue
         try {
-          if (!this.workspaces) throw new Rejection('worktree-unsafe')
-          await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, call.conversationId, call.worktree)
+          await this.ensureWorktreeChild(call, current, call.worktree)
         } catch (error) {
-          await this.end(call.id, { state: 'failed', error: failure(error) })
+          this.patch(call.id, { state: 'failed', error: failure(error) })
           continue
         }
         if (call.worktree.stage !== 'ready') {
@@ -1077,22 +1085,39 @@ export class AgentProfileService {
       await this.end(call.id, { state: 'failed', error: failure(error) })
       return
     }
-    const stage = layout.created && setups.length && workspaces.setup ? 'setup' : 'ready'
+    const stage = setups.length && workspaces.setup ? 'setup' : 'ready'
     const worktree: AgentCallWorktree = { source, dir: layout.dir, branch: layout.branch, base: layout.base, stage, setupFailures: [], outcome: null, removed: false }
     this.patch(call.id, { worktree })
     try {
-      const profile = call.profile
-      await this.chats.create(profile.agent, [layout.dir], call.permissionMode === agentBypassMode(profile.agent),
-        { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined, serviceTier: call.serviceTier,
-          modelProvider: profile.modelProvider ?? undefined, profile, parentId: current.id, callId: call.id, work: call.instruction, readOnly: call.readOnly, readOnlyByInstruction: call.readOnlyByInstruction,
-          referencePaths: current.referencePaths, deferStart: true, unlisted: true }, null, call.conversationId)
+      await this.ensureWorktreeChild(call, current, worktree)
     } catch (error) {
-      await this.end(call.id, { state: 'failed', error: failure(error) })
+      this.patch(call.id, { state: 'failed', error: failure(error) })
       return
     }
     if (stage !== 'setup' || !workspaces.setup) return
     this.runSetup(call.id, call.conversationId, workspaces.setup, { topLevel: layout.topLevel, dir: layout.dir }, setups)
   }
+
+  private ownsChild(call: AgentCall, child: Conversation, tree: AgentCallWorktree): boolean {
+    return child.id === call.conversationId && child.agentCallId === call.id && child.parentConversationId === call.parentId &&
+      child.workspacePath === tree.dir && child.projectPaths.length === 1 && child.projectPaths[0] === tree.dir
+  }
+
+  // A restart may find the saved layout before its deferred conversation was written.
+  private async ensureWorktreeChild(call: AgentCall, current: Conversation, tree: AgentCallWorktree): Promise<void> {
+    if (!this.workspaces || tree.removed || current.id !== call.parentId) throw new Rejection('worktree-unsafe')
+    await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, call.conversationId, tree)
+    if (!this.lookup(call.conversationId)) {
+      if (call.attempt || answerToSend(call) || tree.outcome) throw new Rejection('worktree-unsafe')
+      const profile = call.profile
+      await this.chats.create(profile.agent, [tree.dir], call.permissionMode === agentBypassMode(profile.agent),
+        { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined, serviceTier: call.serviceTier,
+          modelProvider: profile.modelProvider ?? undefined, profile, parentId: current.id, callId: call.id, work: call.instruction, readOnly: call.readOnly, readOnlyByInstruction: call.readOnlyByInstruction,
+          referencePaths: current.referencePaths, deferStart: true, unlisted: true }, null, call.conversationId)
+    }
+    if (!this.ownsChild(call, this.chats.get(call.conversationId), tree)) throw new Rejection('worktree-unsafe')
+  }
+
   // Setup runs in the member's name, in a tab of its own, so cancelling the call stops it. Its
   // failures go to the member in its first message, as a task's do; they end nothing. A call that
   // ended meanwhile still has its stage settled, so nothing shows it as setting up for good.

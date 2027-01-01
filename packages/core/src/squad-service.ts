@@ -383,6 +383,11 @@ export class SquadService {
     }
   }
 
+  private ownsWorktreeChild(runId: string, work: SquadWork, child: Conversation): boolean {
+    return child.id === work.conversationId && child.squadRunId === runId &&
+      child.workspacePath === work.worktree?.dir && child.projectPaths.length === 1 && child.projectPaths[0] === child.workspacePath
+  }
+
   private async stopConversation(id: string): Promise<void> {
     await this.chats.stop(id)
     await this.stopTerminals(id)
@@ -1051,7 +1056,15 @@ export class SquadService {
       let conversation: Conversation
       try { conversation = this.chats.get(work.conversationId) } catch (error) {
         if (!(error instanceof Rejection && error.reason === 'conversation-not-found')) throw error
+        if (work.state === 'starting' && work.worktree && !work.worktree.removed && !work.handoff) {
+          this.announce(this.store.patchWork(id, work.id, { state: 'queued' }))
+          continue
+        }
         await this.failWork(run, work, '成员启动中断，请重试工作')
+        continue
+      }
+      if (work.worktree && !this.ownsWorktreeChild(id, work, conversation)) {
+        this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: '成员会话与工作树不匹配' }))
         continue
       }
       if (work.worktree?.stage === 'setup') {
@@ -1077,6 +1090,10 @@ export class SquadService {
       if (this.chats.steerUnsettled(work.conversationId)) continue
       const items = this.chats.chatPage(work.conversationId).items
       const sent = items.some((item) => item.id === `u:${refOf(work)}`)
+      if (!sent && work.state === 'starting' && work.worktree && !conversation.sessionId && !conversation.starting) {
+        this.announce(this.store.patchWork(id, work.id, { state: 'queued' }))
+        continue
+      }
       if (!sent && conversation.sessionId) {
         const context = await this.tasks.squadContext(run.taskId, work.worktree)
         const member = run.squad.members.find((each) => each.id === work.memberId)!
@@ -1185,13 +1202,31 @@ export class SquadService {
         this.memberAllowed(member)
         const task = this.tasks.get(run.taskId)
         let prepared = work
-        if (!work.conversationId) {
+        let missing = !work.conversationId
+        if (work.worktree) {
+          try {
+            if (!this.workspaces || work.worktree.removed || work.workspace !== 'worktree') throw new Rejection('worktree-unsafe')
+            await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, conversationId, work.worktree)
+            let child: Conversation | undefined
+            try { child = this.chats.get(conversationId) } catch (error) {
+              if (!(error instanceof Rejection && error.reason === 'conversation-not-found') || work.handoff) throw error
+              missing = true
+            }
+            if (child && !this.ownsWorktreeChild(id, work, child)) throw new Rejection('worktree-unsafe')
+          } catch (error) {
+            // No verified child to stop or workspace to read a failure report from.
+            this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: failure(error) }))
+            continue
+          }
+        }
+        if (missing) {
           const writable = task.repos.filter((repo) => !repo.reference)
           let projects = writable.map((repo) => repo.worktreePath ?? repo.path)
           const setup = this.workspaces?.setup
           const repo = writable[0]
           const setups = work.workspace === 'worktree' && setup && repo ? await setup.requireTrusted([repo.path]) : []
-          if (work.workspace === 'worktree') {
+          if (work.worktree) projects = [work.worktree.dir]
+          else if (work.workspace === 'worktree') {
             const source = projects[0]
             if (!source || projects.length !== 1 || !this.workspaces) throw new Rejection('invalid-params', '独立 worktree 需要单个可写 Git 项目，请改用 scope')
             const root = await worktreeRoots(this.workspaces.root).forCheckout(conversationId, [], repo?.path)
@@ -1208,9 +1243,6 @@ export class SquadService {
             this.setupMember(id, work.id, conversationId, prepared.worktree, setups)
             continue
           }
-        } else if (work.worktree) {
-          if (!this.workspaces) throw new Rejection('worktree-unsafe')
-          await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, conversationId, work.worktree)
         }
         const asked = this.recalled(conversationId, work)
         const context = await this.tasks.squadContext(task.id, prepared.worktree)

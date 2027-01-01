@@ -67,7 +67,7 @@ import { fileDiff, repoChanges } from './task-changes'
 import type { TaskPatch, TaskStore } from './task-store'
 import type { TrustedSetup } from './project-config'
 import type { WorktreeSetup } from './worktree-setup'
-import { normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, removePlanningCheckouts, restartBranches, startOptions, withKnownWorktrees } from './workspace'
+import { normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, removePlanningCheckouts, restartBranches, startOptions, withKnownWorktrees, type Workspace } from './workspace'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 
@@ -754,7 +754,9 @@ export class TaskService {
       const attempt = task.attempts.length + 1
       const { repos, kept } = await restartBranches(task, this.dependenciesOf(task), attempt, this.roots.checkouts)
       const attempts = [...task.attempts, { reason: reason || null, branches: kept, at: Date.now() }]
-      return this.changed(this.save(task.id, { status: 'pending', repos, attempts, plan: null, awaitingInput: false }))
+      const saved = this.save(task.id, { status: 'pending', repos, attempts, plan: null, awaitingInput: false })
+      if (this.roots.checkouts !== this.store.checkouts) this.roots.checkouts.finishRedo(task.id)
+      return this.changed(saved)
     })
   }
 
@@ -911,7 +913,7 @@ export class TaskService {
       const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, await this.taskRoot(task), Date.now(), this.workspaceStarts(task.id))
       checkDependenciesNow()
       this.store.update(task.id, { repos: workspace.repos })
-      const setupWorktrees = workspace.entries.filter((entry) => entry.created && entry.topLevel).map((entry) => entry.dir)
+      const setupWorktrees = workspace.entries.filter((entry) => this.needsSetup(entry)).map((entry) => entry.dir)
       const setupAbort = new AbortController()
       const setupEntry = { key: hooks?.setupKey ?? null, controller: setupAbort }
       const canLaunch = () => !setupAbort.signal.aborted && hooks?.shouldSendInitial?.() !== false && !this.launches.get(task.id)?.abort.signal.aborted
@@ -1144,23 +1146,29 @@ export class TaskService {
     if (entry && (key === undefined || entry.key === key)) entry.controller.abort()
   }
 
-  // The config of each project whose worktree this start lays out, refused before anything is laid
-  // out when the user has yet to trust its commands; going on in worktrees already there asks nothing.
+  // Trust is required before creating a worktree or resuming an interrupted setup.
   private async trustedSetups(task: Task, pendingWorktrees?: ReadonlySet<string>): Promise<TrustedSetup[]> {
     if (!this.setup) return []
     if (pendingWorktrees) {
-      const paths = task.repos.flatMap((repo) => !repo.reference && repo.worktreePath && pendingWorktrees.has(repo.worktreePath) ? [repo.path] : [])
+      const paths = task.repos.flatMap((repo) => !repo.reference && repo.worktreePath &&
+        (pendingWorktrees.has(repo.worktreePath) || this.roots.checkouts.get(repo.worktreePath)?.setupPending) ? [repo.path] : [])
       return paths.length ? this.setup.requireTrusted(paths) : []
     }
     // A reference project is only read, where it is, so setup never runs there.
-    const laidOut = await Promise.all(task.repos.map(async (repo) => repo.reference || (repo.worktreePath !== null && (await stat(repo.worktreePath).catch(() => null))?.isDirectory() === true)))
+    const laidOut = await Promise.all(task.repos.map(async (repo) => repo.reference || (repo.worktreePath !== null &&
+      !this.roots.checkouts.get(repo.worktreePath)?.setupPending && (await stat(repo.worktreePath).catch(() => null))?.isDirectory() === true)))
     return this.setup.requireTrusted(task.repos.filter((_, index) => !laidOut[index]).map((repo) => repo.path))
   }
 
-  private async setUp(conversationId: string, workspace: { entries: readonly { topLevel: string | null; dir: string; created: boolean }[] }, setups: readonly TrustedSetup[], signal?: AbortSignal): Promise<string[]> {
-    if (!this.setup || setups.length === 0) return []
-    const made = workspace.entries.flatMap(({ topLevel, dir, created }) => (created && topLevel ? [{ topLevel, dir }] : []))
-    return made.length ? this.setup.setUp(conversationId, made, setups, signal) : []
+  private needsSetup(entry: { dir: string; created: boolean; reference: boolean; topLevel: string | null }): boolean {
+    return !entry.reference && !!entry.topLevel && (entry.created || !!this.roots.checkouts.get(entry.dir)?.setupPending)
+  }
+
+  private async setUp(conversationId: string, workspace: Pick<Workspace, 'entries'>, setups: readonly TrustedSetup[], signal?: AbortSignal): Promise<string[]> {
+    const made = workspace.entries.flatMap((entry) => this.needsSetup(entry) && entry.topLevel ? [{ topLevel: entry.topLevel, dir: entry.dir }] : [])
+    const failures = this.setup && setups.length && made.length ? await this.setup.setUp(conversationId, made, setups, signal) : []
+    if (!signal?.aborted) for (const { dir } of made) this.roots.checkouts.setupDone(dir)
+    return failures
   }
 
   // A chat task is handed in for review by the user: its agent does not end with the work. A squad

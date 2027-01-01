@@ -6193,6 +6193,9 @@ export interface MessageValues {
   "Storage.deferred": NoValues
   "Storage.recheck": NoValues
   "Storage.unsafe": NoValues
+  "Storage.recoveryFailed": NoValues
+  "Storage.redoPending": NoValues
+  "Storage.cleanupCredentialsMissing": NoValues
   "Storage.rootUnavailable": NoValues
   "Storage.unavailable": NoValues
   "Storage.contents": NoValues

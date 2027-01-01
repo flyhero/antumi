@@ -1004,6 +1004,7 @@ describe('TaskService', () => {
     const reviewing = status === 'review' ? await handIn(running.id) : service.get(running.id)
     // Answers Codex's start like app-server: the handshake, then its thread.
     const image = await attachments.put(pngBytes(4, 3))
+    if (status === 'review') store.checkouts.forget(running.repos[0]!.worktreePath!)
     const handing = service.handoff(reviewing.id, 'codex', 'Check the tests', undefined, { images: [image.id] })
     const codexSession = `pipe-${daemon.spawns.length + 1}`
     const asked = (method: string) => daemon.written(codexSession).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
@@ -1022,6 +1023,16 @@ describe('TaskService', () => {
       { type: 'localImage', path: expect.stringContaining(image.id) }
     ] } })
     expect(conversations.chatPage(handed.conversationId ?? '').items.filter((item) => item.kind === 'user').at(-1)).toMatchObject({ images: [{ id: image.id, width: 4, height: 3 }] })
+  })
+
+  it('resumes a legacy task without authorizing automatic cleanup of its checkout', async () => {
+    const running = await service.start(readyTask('Legacy', [initRepo('app')]).id)
+    await handIn(running.id)
+    const dir = running.repos[0]!.worktreePath!
+    store.checkouts.forget(dir)
+    await service.resumeChat(running.id)
+    expect(store.checkouts.get(dir)).toMatchObject({ owner: running.id, cleanup: false })
+    expect(daemon.spawns.at(-1)?.cwd).toBe(realpathSync(dir))
   })
 
   it('lets its chat drop an additional project, leaving that worktree on disk', async () => {
@@ -1739,6 +1750,26 @@ describe('TaskService', () => {
       writeFileSync(path.join(repo, '.env'), 'TOKEN=1')
       return repo
     }
+
+    it('runs setup and checks for both repositories after a partial workspace start', async () => {
+      const configs = new ProjectConfigStore(path.join(dir, 'project-trust.json'))
+      const terminals = projectTerminals()
+      service.setWorktreeSetup(new WorktreeSetup(configs, terminals))
+      const repos = [configured('app'), configured('other')]
+      for (const repo of repos) await configs.trust(repo, (await configs.info(repo))?.hash ?? '')
+      const task = readyTask('Retry setup', repos)
+      const collision = path.join(dir, 'worktrees', task.id.slice(0, 8), 'other')
+      mkdirSync(collision, { recursive: true })
+      await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'worktree-failed' })
+      rmSync(collision, { recursive: true })
+      const started = await service.start(task.id)
+      await settle()
+      const paths = started.repos.map((row) => row.worktreePath).sort()
+      expect(terminals.ran.map((run) => run.cwd).sort()).toEqual(paths)
+      await service.submitChecked(task.id)
+      expect(terminals.ran.filter((run) => run.purpose === 'check').map((run) => run.cwd).sort()).toEqual(paths)
+      expect(paths.every((dir) => dir && !store.checkouts.get(dir)?.setupPending)).toBe(true)
+    })
 
     it('aborts held worktree setup and skips sending the initial prompt', async () => {
       const configs = new ProjectConfigStore(path.join(dir, 'project-trust.json'))

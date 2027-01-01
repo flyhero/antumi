@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, renameSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TaskStore } from './task-store'
 import { WorktreeRoots } from './worktree-roots'
 import { WorktreeService } from './worktree-service'
-import { prepareConversationWorktrees, restoreWorktree, branchKey, branchSlug, normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, projectHeadDetails, removePlanningCheckouts, withKnownWorktrees } from './workspace'
+import { prepareConversationWorktrees, restartBranches, restoreWorktree, branchKey, branchSlug, normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, projectHeadDetails, removePlanningCheckouts, withKnownWorktrees } from './workspace'
 
 describe('branchKey', () => {
   it('keeps an issue key as it is, and strips what a branch name should not carry', () => {
@@ -140,6 +140,156 @@ describe('prepareWorkspace', () => {
     expect(first.entries[0]).toMatchObject({ created: true, topLevel: path.normalize(git(source, 'rev-parse', '--show-toplevel')) })
     const again = await prepareWorkspace({ ...task(source), repos: first.repos }, [], root)
     expect(again.entries[0]?.created).toBe(false)
+  })
+
+  it('recovers a legacy task checkout from its persisted path and branch without granting cleanup', async () => {
+    const source = repo()
+    const root = tempDir()
+    const file = path.join(tempDir(), 'core.db')
+    const store = new TaskStore(file)
+    const worktreePath = path.join(root, '76b8c0de', 'app')
+    const branch = 'antumi/legacy'
+    git(source, 'worktree', 'add', '-q', '--no-track', '-b', branch, worktreePath, 'HEAD')
+    const row = { ...task(source).repos[0]!, worktreePath, branch, start: { ref: 'HEAD', commit: git(source, 'rev-parse', 'HEAD'), note: null, at: 7 } }
+    const location = { root, checkouts: store.checkouts }
+    try {
+      await expect(prepareWorkspace({ ...task(source), repos: [row] }, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      const input = store.update(store.create('Legacy').id, { repos: [row] })
+      const workspace = await prepareWorkspace(input, [], location)
+      expect(workspace.entries[0]).toMatchObject({ dir: worktreePath, created: false, branch })
+      expect(store.checkouts.get(worktreePath)).toMatchObject({ owner: input.id, branch, cleanup: false })
+      store.checkouts.forget(worktreePath)
+      git(worktreePath, 'commit', '--allow-empty', '-qm', 'legacy')
+      const result = await restartBranches(input, [], 1, store.checkouts)
+      expect(result.kept).toEqual([{ path: source, branch: branch + '-try1' }])
+      expect(store.checkouts.get(worktreePath)?.cleanup).toBe(false)
+      store.update(input.id, { repos: result.repos, attempts: [{ reason: null, at: 1, branches: result.kept }] })
+      expect(store.checkouts.redo(input.id)).toBeUndefined()
+      git(source, 'worktree', 'move', worktreePath, path.join(root, 'moved'))
+      mkdirSync(worktreePath)
+      await expect(prepareWorkspace(input, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+    } finally { store.close() }
+  })
+
+  it('refuses a replacement directory with a copied Git pointer before first legacy recovery', async () => {
+    const source = repo()
+    const root = tempDir()
+    const store = new TaskStore(path.join(tempDir(), 'core.db'))
+    try {
+      const input = store.create('Legacy')
+      const location = { root, checkouts: store.checkouts }
+      const first = await prepareWorkspace({ ...task(source), id: input.id }, [], location)
+      const saved = store.update(input.id, { repos: first.repos })
+      store.checkouts.forget(first.cwd)
+      const original = first.cwd + '-old'
+      renameSync(first.cwd, original)
+      mkdirSync(first.cwd)
+      copyFileSync(path.join(original, '.git'), path.join(first.cwd, '.git'))
+      writeFileSync(path.join(first.cwd, 'mine'), 'keep')
+      await expect(prepareWorkspace(saved, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect(store.checkouts.get(first.cwd)).toBeUndefined()
+      expect(existsSync(path.join(first.cwd, 'mine'))).toBe(true)
+    } finally { store.close() }
+  })
+
+  it('refuses a legacy path re-registered on the same branch after the task was saved', async () => {
+    const source = repo()
+    const root = tempDir()
+    const store = new TaskStore(path.join(tempDir(), 'core.db'))
+    try {
+      const input = store.create('Legacy')
+      const location = { root, checkouts: store.checkouts }
+      const first = await prepareWorkspace({ ...task(source), id: input.id }, [], location)
+      const saved = store.update(input.id, { repos: first.repos })
+      store.checkouts.forget(first.cwd)
+      git(source, 'worktree', 'remove', first.cwd)
+      git(source, 'worktree', 'add', '-q', first.cwd, first.repos[0]!.branch!)
+      writeFileSync(path.join(first.cwd, 'mine'), 'keep')
+      await expect(prepareWorkspace(saved, [], location)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+      expect(store.checkouts.get(first.cwd)).toBeUndefined()
+      expect(existsSync(path.join(first.cwd, 'mine'))).toBe(true)
+    } finally { store.close() }
+  })
+
+  it('finishes a redo interrupted between checkout and saving the receipt without touching new files', async () => {
+    const source = repo()
+    const root = tempDir()
+    const file = path.join(tempDir(), 'core.db')
+    let store = new TaskStore(file)
+    try {
+      const input = store.create('Redo')
+      const first = await prepareWorkspace({ ...task(source), id: input.id }, [], { root, checkouts: store.checkouts })
+      const saved = store.update(input.id, { repos: first.repos })
+      git(first.cwd, 'commit', '-qm', 'attempt', '--allow-empty')
+      vi.spyOn(store.checkouts, 'save').mockImplementationOnce(() => { throw new Error('interrupted') })
+      await expect(restartBranches(saved, [], 1, store.checkouts)).rejects.toThrow('interrupted')
+      store.close()
+      store = new TaskStore(file)
+      writeFileSync(path.join(first.cwd, 'mine'), 'keep')
+      const result = await restartBranches(store.get(input.id)!, [], 1, store.checkouts)
+      expect(result.kept).toHaveLength(1)
+      expect(existsSync(path.join(first.cwd, 'mine'))).toBe(true)
+      expect(store.checkouts.get(first.cwd)?.start).toEqual(result.repos[0]?.start)
+      store.update(input.id, { repos: result.repos, attempts: [{ reason: null, at: 1, branches: result.kept }] })
+      expect(store.checkouts.redo(input.id)).toBeUndefined()
+    } finally { store.close() }
+  })
+
+  it('resolves every redo start before renaming any branch', async () => {
+    const source = repo()
+    const other = repo()
+    const root = tempDir()
+    const store = new TaskStore(path.join(tempDir(), 'core.db'))
+    try {
+      git(other, 'branch', 'release')
+      const input = { ...task(source), repos: [...task(source).repos, { ...task(other).repos[0]!, startRef: 'refs/heads/release' }] }
+      const first = await prepareWorkspace(input, [], { root, checkouts: store.checkouts })
+      git(first.cwd, 'commit', '-q', '--allow-empty', '-m', 'first')
+      git(other, 'branch', '-d', 'release')
+      await expect(restartBranches({ ...input, repos: first.repos }, [], 1, store.checkouts)).rejects.toMatchObject({ reason: 'start-not-found' })
+      expect(git(first.cwd, 'branch', '--show-current')).toBe(first.repos[0]!.branch)
+      expect(store.checkouts.redo(input.id)).toBeUndefined()
+    } finally { store.close() }
+  })
+
+  it('resumes a second repository after rename and restart without resetting later branches or files', async () => {
+    const source = repo()
+    const other = repo()
+    const root = tempDir()
+    const file = path.join(tempDir(), 'core.db')
+    let store = new TaskStore(file)
+    try {
+      const input = { ...task(source), repos: [...task(source).repos, ...task(other).repos] }
+      const first = await prepareWorkspace(input, [], { root, checkouts: store.checkouts })
+      const running = { ...input, repos: first.repos }
+      const second = first.entries[1]!.dir
+      const branch = first.repos[1]!.branch!
+      for (const dir of [first.cwd, second]) git(dir, 'commit', '-q', '--allow-empty', '-m', 'attempt')
+      // The second checkout cannot replace an ignored local file with a new tracked one.
+      writeFileSync(path.join(other, 'local'), 'tracked')
+      git(other, 'add', 'local')
+      git(other, 'commit', '-qm', 'new base')
+      writeFileSync(path.join(other, '.git', 'info', 'exclude'), 'local\n')
+      writeFileSync(path.join(second, 'local'), 'private')
+      await expect(restartBranches(running, [], 1, store.checkouts)).rejects.toMatchObject({ reason: 'worktree-failed' })
+      expect(store.checkouts.redo(input.id)?.repos.map((row) => row.done)).toEqual([true, false])
+      expect(git(second, 'branch', '--show-current')).toBe(branch + '-try1')
+      store.close()
+      store = new TaskStore(file)
+      const draft = path.join(first.cwd, 'later')
+      writeFileSync(draft, 'mine')
+      git(other, 'branch', branch, 'HEAD')
+      await expect(restartBranches(running, [], 1, store.checkouts)).rejects.toBeDefined()
+      expect(git(other, 'rev-parse', branch)).toBe(git(other, 'rev-parse', 'HEAD'))
+      expect(existsSync(path.join(second, 'local'))).toBe(true)
+      git(other, 'branch', '-d', branch)
+      rmSync(path.join(second, 'local'))
+      const resumed = await restartBranches(running, [], 1, store.checkouts)
+      expect(resumed.kept.map((row) => row.path)).toEqual([source, other])
+      expect(git(second, 'branch', '--show-current')).toBe(branch)
+      expect(existsSync(draft)).toBe(true)
+      expect(store.checkouts.get(second)?.start).toEqual(resumed.repos[1]?.start)
+    } finally { store.close() }
   })
 
   it('reads a reference project where it is, git repo or plain folder, and never makes the primary one', async () => {

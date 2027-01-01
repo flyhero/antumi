@@ -148,6 +148,18 @@ describe('WorktreeService', () => {
 
   const hasBranch = (prefix: string) => git(app, 'branch', '--list', `antumi/${prefix}`) !== ''
 
+  it('never offers a recovered task receipt for automatic or explicit cleanup', async () => {
+    const { at } = await completed('ab')
+    const checkouts = new WorktreeRoots(root).checkouts
+    checkouts.save(at, { ...checkouts.get(at)!, cleanup: false })
+    const worktrees = service()
+    const [row] = await worktrees.list()
+    expect(row).toMatchObject({ path: at, place: 'storage', protected: 'worktree-unsafe' })
+    expect(await worktrees.idle(later())).toEqual([])
+    expect(await worktrees.clean([at], false, row?.externalId)).toMatchObject([{ removed: false, reason: 'worktree-unsafe' }])
+    expect(existsSync(at)).toBe(true)
+  })
+
   it('only deletes local task branches when opted in and proven against their recorded base', async () => {
     const keep = (await completed('aa')).at
     const gone = (await completed('bb')).at
@@ -838,7 +850,7 @@ describe('WorktreeService', () => {
     const [offer] = await w.list([id('aa')])
     conversations.length = 0
     expect(await w.idle(later())).toEqual([])
-    expect((await w.clean([at]))[0]?.removed).toBe(false)
+    expect((await w.clean([at]))[0]).toMatchObject({ removed: false, reason: 'worktree-cleanup-credentials-missing' })
     expect((await w.clean([at], false, undefined, [offer!.cleanId!]))[0]?.removed).toBe(true)
   })
 
@@ -851,6 +863,40 @@ describe('WorktreeService', () => {
     const paths = await w.idle(later())
     expect(paths).toEqual([at])
     w.setGitRemoval((_dirs, run) => { all[0]!.starting = true; return run() })
+    expect((await w.cleanIdle(paths, later))[0]?.reason).toBe('worktree-in-use')
+    expect(existsSync(at)).toBe(true)
+  })
+
+  it('protects a worktree referenced read-only by an active conversation, including aliases', async () => {
+    const { at } = await completed('ref')
+    const alias = path.join(dir, 'reference-alias')
+    symlinkSync(at, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    const all: ReturnType<NonNullable<WorktreeConversations['all']>> = [{
+      id: id('reader'), squadRunId: null, taskId: null, starting: false, projectPaths: [], referencePaths: [alias], archivedAt: null
+    }]
+    const w = new WorktreeService(root, hooks, () => {}, { list: () => [], all: () => all })
+    const [row] = await w.list()
+    expect(row).toMatchObject({ path: at, inUse: true })
+    expect((await w.clean([at], false, undefined, [row!.cleanId!]))[0]).toMatchObject({ removed: false, reason: 'worktree-in-use' })
+    all[0]!.archivedAt = 1
+    expect(await w.idle(later())).toEqual([at])
+  })
+
+  it('protects read-only roots and children during task launch and rechecks references under the removal lock', async () => {
+    const { at } = await completed('reader')
+    const reader = task('user', 'pending', null)
+    reader.repos.push({ path: path.join(at, 'child'), reference: true, branch: null, start: null, startRef: null, worktreePath: null })
+    busy.add(reader.id)
+    const rows: ReturnType<WorktreeConversations['list']> = []
+    const w = new WorktreeService(root, hooks, () => {}, { list: () => rows })
+    expect(await w.idle(later())).toEqual([])
+    busy.clear()
+    const paths = await w.idle(later())
+    expect(paths).toEqual([at])
+    w.setGitRemoval((_dirs, run) => {
+      rows.push({ id: id('reader'), taskId: id('reader'), starting: true, projectPaths: [], referencePaths: [at], updatedAt: 1 })
+      return run()
+    })
     expect((await w.cleanIdle(paths, later))[0]?.reason).toBe('worktree-in-use')
     expect(existsSync(at)).toBe(true)
   })

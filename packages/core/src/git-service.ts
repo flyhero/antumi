@@ -31,7 +31,7 @@ export class GitService {
   private readonly unlocking = new Map<string, Set<() => void>>()
   // How long a message waits for a git operation in its repository to end; a test may shorten it.
   guardWaitMs = 30_000
-  constructor(private readonly tasks: Pick<TaskService, 'get' | 'list' | 'isLaunching'>, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
+  constructor(private readonly tasks: Pick<TaskService, 'get' | 'list' | 'isLaunching'>, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'> & Partial<Pick<ConversationService, 'startingReferences'>>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
 
   private directory(target: GitTarget): string {
     if (target.kind === 'project') {
@@ -175,10 +175,13 @@ export class GitService {
         }
       }
     }
+    for (const reference of this.conversations.startingReferences?.() ?? []) {
+      if (await checkoutKey(reference) === checkout) return `会话正在使用「${project}」启动。请等该会话空闲后重试。`
+    }
     for (const conversation of this.conversations.listAll()) {
       if (conversation.id === exceptConversationId) continue
       if (!conversation.starting && !this.conversations.isGitPending(conversation.id) && (!conversation.sessionId || conversation.chat?.turn === 'idle')) continue
-      for (const folder of conversation.projectPaths) {
+      for (const folder of [...conversation.projectPaths, ...conversation.referencePaths ?? []]) {
         if (await checkoutKey(folder) !== checkout) continue
         const title = `会话「${conversation.title}」`
         if (conversation.chat?.turn === 'awaiting') {

@@ -72,6 +72,25 @@ describe('TaskStore migrations', () => {
     raw.close()
   })
 
+  it('reads only active reference paths for temp cleanup, including starts before registration', () => {
+    const store = new TaskStore(file)
+    const chats = new ConversationStore(file)
+    try {
+      const task = store.create('Reader')
+      store.update(task.id, { repos: ['/app', '/docs'].map((path, index) => ({
+        path, reference: index > 0, worktreePath: null, branch: null, startRef: null, start: null
+      })) })
+      const child = chats.create('claude', '/app', ['/app'], randomUUID())
+      chats.setReferencePaths(child.id, ['/notes'])
+      expect(store.activeReferences(() => false, () => false)).toEqual(['/notes'])
+      chats.setArchived(child.id, true)
+      expect(store.activeReferences(() => false, () => false)).toEqual([])
+      expect(store.activeReferences((id) => id === task.id, (id) => id === child.id)).toEqual(['/docs', '/notes'])
+      store.update(task.id, { status: 'running' })
+      expect(store.activeReferences(() => false, () => false)).toEqual(['/docs'])
+    } finally { chats.close(); store.close() }
+  })
+
   it('stores repos in order and dependencies alongside', () => {
     const store = new TaskStore(file)
     const a = store.create('A')

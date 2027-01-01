@@ -62,6 +62,7 @@ export const codex: AgentAdapter = {
     ready: async () => {}
   },
   providerModels: codexProviderModels,
+  nativeProviderEfforts: true,
   permissionModes: Object.keys(CODEX_MODES),
   // A thread is Codex's own, wherever the conversation's folder moved. A resumed thread keeps its
   // first developer instructions: neither -c developer_instructions, thread/resume's

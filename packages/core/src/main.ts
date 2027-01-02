@@ -1410,11 +1410,12 @@ daemon.onConnect(() => {
   daemon
     .request('list', {})
     .then(async ({ sessions }) => {
-      temps.reconcile(sessions)
-      await cliMaintenance.reconcile(sessions)
-      await conversations.reconcile(sessions, listedAt)
-      await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
-      terminals.reconcile(sessions)
+      await temps.restore(sessions, async () => {
+        await cliMaintenance.reconcile(sessions)
+        await conversations.reconcile(sessions, listedAt)
+        await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
+        terminals.reconcile(sessions)
+      })
       await discussions.reconcile()
       await squads.reconcile()
       await profiles.reconcile()
@@ -1913,7 +1914,7 @@ async function shutdown(): Promise<void> {
   sessionStream.clear()
   daemon.stop()
   await worktrees.close()
-  temps.close()
+  await temps.stop()
   mobile.stop()
   await web.stop()
   await devices.stop()

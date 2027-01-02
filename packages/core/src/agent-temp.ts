@@ -41,6 +41,8 @@ export class AgentTemps {
   private readonly removing = new Set<string>()
   private readonly starting = new Set<string>()
   private readonly earlyExits = new Map<string, boolean>()
+  private recovery?: Promise<void>
+  private closing = false
   private boot?: Promise<string | null>
   private cursor?: { root: string; identity: string; dir: Dir }
   private discovering = false
@@ -56,7 +58,14 @@ export class AgentTemps {
     this.db = new DatabaseSync(file)
   }
 
+  async stop(): Promise<void> {
+    this.closing = true
+    await this.recovery
+    this.close()
+  }
+
   close(): void {
+    this.closing = true
     void this.cursor?.dir.close().catch(() => {})
     this.db.close()
   }
@@ -130,6 +139,31 @@ export class AgentTemps {
     }
   }
 
+  async restore(sessions: readonly SessionInfo[], restoreUsers: () => Promise<void>): Promise<void> {
+    this.reconcile(sessions)
+    await restoreUsers()
+    if (!this.closing) void this.recover()
+  }
+
+  // Called after daemon and terminal restoration. A persisted rowid cursor
+  // keeps nonempty directories from starving later launches across restarts.
+  recover(): Promise<void> {
+    return this.recovery ??= this.sweep().catch((error) => console.error('[antumi-core] temporary folders', error))
+  }
+
+  private async sweep(): Promise<void> {
+    const limit = Math.min(16, this.pageSize)
+    const rows = this.db.prepare(`SELECT rowid AS position,id,agent FROM agent_temp
+      WHERE rowid>(SELECT position FROM agent_temp_sweep) ORDER BY rowid LIMIT ?`).all(limit + 1)
+    const advance = this.db.prepare('UPDATE agent_temp_sweep SET position=?')
+    for (const row of rows.slice(0, limit)) {
+      if (this.closing) return
+      if (row.agent && (await this.clean(String(row.id), true)).removed) this.changed()
+      advance.run(Number(row.position))
+    }
+    if (rows.length <= limit) advance.run(0)
+  }
+
   exit(sessionId: string, idle = false): void {
     this.live.delete(sessionId)
     const row = this.db.prepare('SELECT id FROM agent_temp WHERE sessionId=? AND idle=0').get(sessionId)
@@ -152,7 +186,7 @@ export class AgentTemps {
     if (row.idle !== 1 && row.idle !== 2) {
       const current = row.boot && await this.currentBoot()
       if (!current || current === row.boot || current.split('/')[0] !== row.boot?.split('/')[0]) return 'unconfirmed'
-      if (current.startsWith('windows/') && Date.parse(current.slice(8)) <= row.createdAt) return 'unconfirmed'
+      if (current.startsWith('windows/') && !(Date.parse(current.slice(8)) > row.createdAt)) return 'unconfirmed'
     }
     if (row.path !== path.join(row.root, row.id) || !z.string().uuid().safeParse(row.id).success) return 'changed'
     try {
@@ -163,7 +197,7 @@ export class AgentTemps {
     }
   }
 
-  async clean(id: string): Promise<WorktreeCleanResult> {
+  async clean(id: string, automatic = false): Promise<WorktreeCleanResult> {
     const data = this.db.prepare('SELECT * FROM agent_temp WHERE id=?').get(id)
     if (!data || this.removing.has(id)) return { path: '', removed: false, reason: 'temp-unavailable' }
     const row = Stored.parse(data)
@@ -185,7 +219,7 @@ export class AgentTemps {
       return kept('unavailable')
     } finally {
       this.removing.delete(id)
-      this.changed()
+      if (!automatic) this.changed()
     }
   }
 

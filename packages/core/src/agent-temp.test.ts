@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROCESS_OWNER_ENV, rpcSchemas } from '@antumi/protocol'
 import { AgentTemps } from './agent-temp'
-import { TaskStore } from './task-store'
+import { MIGRATIONS, TaskStore } from './task-store'
 import { WorktreeService } from './worktree-service'
 import { WorktreeRoots } from './worktree-roots'
 
@@ -166,10 +166,45 @@ describe('agent temp ownership', () => {
     await expect.poll(() => existsSync(env.TEMP)).toBe(false)
   })
 
+  it('restores an earlier storage database and advances one bounded recovery page per core', async () => {
+    temps.close()
+    const db = new DatabaseSync(file)
+    db.exec(`DROP TABLE agent_temp_sweep;
+      ALTER TABLE conversations DROP COLUMN archived_apart;
+      PRAGMA user_version = ${MIGRATIONS.length - 2}`)
+    db.close()
+    new TaskStore(file).close()
+    const restart = () => new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {}, () => active ? [active] : [], async () => boot, 2)
+    temps = restart()
+    const first = await temps.prepare('codex', {})
+    writeFileSync(path.join(first.env.TEMP, 'keep'), 'data')
+    const second = await temps.prepare('codex', {})
+    temps.started(second.tempId, 'parent')
+    temps.exit('parent')
+    const third = await temps.prepare('codex', {})
+    const fourth = await temps.prepare('codex', {})
+    temps.close()
+    boot = 'linux/reboot'
+    temps = restart()
+    const recover = vi.spyOn(temps, 'recover')
+    await temps.restore([], async () => {
+      expect(recover).not.toHaveBeenCalled()
+      active = fourth.env.TEMP
+    })
+    expect(recover).toHaveBeenCalledOnce()
+    await temps.recover()
+    expect([first, second, third, fourth].map((entry) => existsSync(entry.env.TEMP))).toEqual([true, false, true, true])
+    temps.close()
+    temps = restart()
+    await temps.recover()
+    expect([first, second, third, fourth].map((entry) => existsSync(entry.env.TEMP))).toEqual([true, false, false, true])
+  })
+
   it('accepts a different kernel boot session for an ordinary launch, never just a new core', async () => {
     const { tempId, env } = await temps.prepare('codex', {})
     temps.started(tempId, 'normal')
     temps.exit('normal')
+    await temps.recover()
     expect((await temps.clean(tempId)).reason).toBe('temp-unconfirmed')
     temps.close()
     boot = 'linux/second'

@@ -804,6 +804,7 @@ export const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS conversations_parent ON conversations(parent_conversation_id) WHERE parent_conversation_id IS NOT NULL;
    CREATE INDEX IF NOT EXISTS conversations_routine ON conversations(routine_id) WHERE routine_id IS NOT NULL;
    CREATE INDEX IF NOT EXISTS chat_turns_ended ON chat_turns(ended_at) WHERE task_id IS NULL;`,
+  `ALTER TABLE conversations ADD COLUMN archived_apart INTEGER NOT NULL DEFAULT 0;`,
   `CREATE TABLE agent_temp (
     id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, root TEXT NOT NULL, identity TEXT NOT NULL,
     agent TEXT, owner TEXT, sessionId TEXT UNIQUE, createdAt INTEGER NOT NULL, endedAt INTEGER
@@ -814,7 +815,9 @@ export const MIGRATIONS = [
   CHECKOUT_SCHEMA,
   REDO_SCHEMA + `
    CREATE INDEX task_reference_paths ON task_repos(task_id, path) WHERE is_reference=1;
-   CREATE INDEX conversation_references ON conversations(id) WHERE reference_paths!='[]';`
+   CREATE INDEX conversation_references ON conversations(id) WHERE reference_paths!='[]';`,
+  `CREATE TABLE agent_temp_sweep (position INTEGER NOT NULL);
+   INSERT INTO agent_temp_sweep VALUES(0);`
 ]
 
 
@@ -1000,6 +1003,13 @@ export class TaskStore {
           this.db.exec(TASK_AUTO_RUN_MIGRATION)
         }
         version = 51
+      }
+      // Pre-release storage builds used the archive migration's slot for agent_temp.
+      const archive = MIGRATIONS.findIndex((sql) => sql.includes('ADD COLUMN archived_apart'))
+      if (version > archive && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_temp'").get() &&
+          !this.db.prepare("SELECT 1 FROM pragma_table_info('conversations') WHERE name='archived_apart'").get()) {
+        this.db.exec(MIGRATIONS[archive]!)
+        version++
       }
       for (const sql of MIGRATIONS.slice(version)) {
         this.db.exec(sql)

@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROCESS_OWNER_ENV, rpcSchemas } from '@antumi/protocol'
 import { ConversationStore } from './conversation-store'
-import { AgentTemps } from './agent-temp'
+import { applyLegacyMigrations } from './legacy-database'
+import { activeTempFolders, AgentTemps } from './agent-temp'
 import { MIGRATIONS, TaskStore } from './task-store'
 import { WorktreeService } from './worktree-service'
 import { WorktreeRoots } from './worktree-roots'
@@ -168,10 +169,25 @@ describe('agent temp ownership', () => {
     await expect.poll(() => existsSync(env.TEMP)).toBe(false)
   })
 
+  it('upgrades the upstream archived_apart schema without replaying the archive change', () => {
+    const previous = path.join(home, 'upstream.db')
+    const raw = new DatabaseSync(previous)
+    const archive = MIGRATIONS.findIndex((sql) => sql.includes('ADD COLUMN archived_apart'))
+    applyLegacyMigrations(raw, MIGRATIONS.slice(0, archive + 1))
+    raw.close()
+    new TaskStore(previous).close()
+    const reopened = new DatabaseSync(previous)
+    try {
+      expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(MIGRATIONS.length)
+      expect(reopened.prepare('SELECT position FROM agent_temp_sweep').get()?.position).toBe(0)
+      expect(reopened.prepare('SELECT * FROM agent_temp').all()).toEqual([])
+    } finally { reopened.close() }
+  })
+
   it('restores an earlier storage database and advances one bounded recovery page per core', async () => {
     temps.close()
     const db = new DatabaseSync(file)
-    db.exec(`DROP INDEX open_conversation_paths; DROP INDEX managed_temp_paths; DROP TABLE agent_temp_sweep;
+    db.exec(`DROP INDEX active_terminal_folders; DROP INDEX open_conversation_paths; DROP INDEX managed_temp_paths; DROP TABLE agent_temp_sweep;
       ALTER TABLE conversations DROP COLUMN archived_apart;
       PRAGMA user_version = ${MIGRATIONS.length - 3}`)
     db.close()
@@ -233,8 +249,11 @@ describe('agent temp ownership', () => {
     boot = 'linux/reboot'
     const store = new TaskStore(file)
     const starts: string[] = []
+    const terminals = { activeFolders: () => starts.slice(0, 1) }
+    const conversations = { startingChatIds: () => [], startingFolders: () => starts.slice(1) }
+    const tasks = { startingTaskIds: () => [] }
     temps = new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {},
-      () => [...starts, ...store.activeFolders([], [])], async () => boot)
+      () => activeTempFolders(store, terminals, conversations, tasks, tasks), async () => boot)
     try {
       await temps.restore([{ sessionId: 'old', tempId: launches[3]!.tempId, exited: true, tempIdle: true, exitCode: 0 }], async () => {
         expect((await temps.clean(launches[3]!.tempId)).reason).toBe('temp-active')

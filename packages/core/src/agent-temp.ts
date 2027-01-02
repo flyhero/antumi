@@ -33,6 +33,17 @@ async function bootSession(): Promise<string | null> {
   return z.string().uuid().safeParse(value.trim()).success ? process.platform + '/' + value.trim() : null
 }
 
+export function activeTempFolders(
+  store: { activeFolders(tasks: string[], chats: string[]): string[] },
+  terminals: { activeFolders(): string[] },
+  conversations: { startingFolders(): string[]; startingChatIds(): string[] },
+  tasks: { startingTaskIds(): string[] },
+  squads: { startingTaskIds(): string[] }
+): string[] {
+  return [...terminals.activeFolders(), ...conversations.startingFolders(),
+    ...store.activeFolders([...tasks.startingTaskIds(), ...squads.startingTaskIds()], conversations.startingChatIds())]
+}
+
 export type TempPage = { entries: AgentTemp[]; truncated: boolean; next?: number; full?: boolean }
 
 export class AgentTemps {

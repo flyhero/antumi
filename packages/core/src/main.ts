@@ -58,7 +58,7 @@ import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
 import { WebhookNotices } from './webhook-notices'
 import { CredentialStore } from './credential-store'
-import { AgentTemps } from './agent-temp'
+import { activeTempFolders, AgentTemps } from './agent-temp'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
 import { PluginOrigins } from './plugin-origins'
@@ -192,7 +192,7 @@ const pullRequestStore = new PullRequestStore(paths.database)
 const tempRoots = new WorktreeRoots(path.join(paths.home, 'agent-temp'), { picked: () => chatSettings.current().tempRoot, home: paths.home, temporary: true })
 const activeFolders = (): string[] => [...terminals.activeFolders(), ...conversations.startingFolders()]
 const temps = new AgentTemps(paths.database, tempRoots, () => server?.broadcast('worktrees.changed', {}),
-  () => [...activeFolders(), ...store.activeFolders([...service.startingTaskIds(), ...squads.startingTaskIds()], conversations.startingChatIds())])
+  () => activeTempFolders(store, terminals, conversations, service, squads))
 temps.disconnected()
 const daemon = new DaemonClient(paths.daemonSocket, temps)
 const conversationsStore = new ConversationStore(paths.database)

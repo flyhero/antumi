@@ -819,6 +819,7 @@ export const MIGRATIONS = [
   `CREATE TABLE agent_temp_sweep (position INTEGER NOT NULL);
    INSERT INTO agent_temp_sweep VALUES(0);`,
   `CREATE INDEX open_conversation_paths ON conversations(id) WHERE archived_at IS NULL;
+   CREATE INDEX active_terminal_folders ON terminals(cwd) WHERE exited=0;
    CREATE INDEX managed_temp_paths ON agent_temp(path COLLATE NOCASE) WHERE agent IS NOT NULL;`
 ]
 

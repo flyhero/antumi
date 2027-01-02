@@ -328,6 +328,8 @@ export class TaskService {
   private namer: BranchNamer | null = null
   private readonly naming = new Map<string, Promise<void>>()
   setBranchNamer(namer: BranchNamer): void { this.namer = namer }
+  startingTaskIds(): string[] { return [...this.launching] }
+
   isLaunching(id: string): boolean { return this.launching.has(id) || (this.squads?.preparing(id) ?? false) }
 
   private sweeper: Pick<AttachmentSweeper, 'sweep'> | null = null

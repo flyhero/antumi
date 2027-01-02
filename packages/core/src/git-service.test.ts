@@ -61,7 +61,7 @@ describe('Git management', () => {
     store = new TaskStore(database)
     favorites = new GitFavoriteStore(database)
     service = new GitService({ get: (id) => { const task = tasks.find((task) => task.id === id); if (!task) throw new Error('task missing'); return task }, list: () => tasks, isLaunching: () => launching }, {
-      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false, startingReferences: () => pendingReferences
+      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false, startingFolders: () => pendingReferences
     }, favorites)
     target = { kind: 'conversation', id: conversations[0]!.id, project: repo }
   })

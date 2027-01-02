@@ -190,12 +190,10 @@ const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const pullRequestStore = new PullRequestStore(paths.database)
 const tempRoots = new WorktreeRoots(path.join(paths.home, 'agent-temp'), { picked: () => chatSettings.current().tempRoot, home: paths.home, temporary: true })
-const activeFolders = (): string[] => [...terminals.activeFolders(), ...conversations.startingReferences()]
+const activeFolders = (): string[] => [...terminals.activeFolders(), ...conversations.startingFolders()]
 const temps = new AgentTemps(paths.database, tempRoots, () => server?.broadcast('worktrees.changed', {}),
-  () => [...activeFolders(), ...store.activeReferences((id) => service.isLaunching(id), (id) => {
-    const chat = conversations.get(id)
-    return !!chat.starting || chat.chat?.turn === 'running'
-  })])
+  () => [...activeFolders(), ...store.activeFolders([...service.startingTaskIds(), ...squads.startingTaskIds()], conversations.startingChatIds())])
+temps.disconnected()
 const daemon = new DaemonClient(paths.daemonSocket, temps)
 const conversationsStore = new ConversationStore(paths.database)
 const runs = new AgentRunStore(paths.database)

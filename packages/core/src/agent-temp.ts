@@ -43,6 +43,9 @@ export class AgentTemps {
   private readonly earlyExits = new Map<string, boolean>()
   private recovery?: Promise<void>
   private closing = false
+  private restoring = false
+  private generation = 0
+  private kernel?: string | null
   private boot?: Promise<string | null>
   private cursor?: { root: string; identity: string; dir: Dir }
   private discovering = false
@@ -71,7 +74,7 @@ export class AgentTemps {
   }
 
   private currentBoot(): Promise<string | null> {
-    return this.boot ??= this.readBoot().catch(() => null)
+    return this.boot ??= this.readBoot().catch(() => null).then((value) => this.kernel = value)
   }
 
   private async activeDirs(): Promise<string[]> {
@@ -129,7 +132,39 @@ export class AgentTemps {
     if (!this.starting.size) this.earlyExits.clear()
   }
 
-  disconnected(): void { this.live.clear() }
+  disconnected(): void {
+    this.generation++
+    this.restoring = true
+    this.live.clear()
+  }
+
+  private idle(row: Stored): boolean {
+    if (this.restoring || this.starting.has(row.id) || (row.sessionId && this.live.has(row.sessionId))) return false
+    if (row.idle === 1 || row.idle === 2) return true
+    const current = this.kernel
+    if (!current || !row.boot || current === row.boot || current.split('/')[0] !== row.boot.split('/')[0]) return false
+    return !current.startsWith('windows/') || Date.parse(current.slice(8)) > row.createdAt
+  }
+
+  // Check the registry, including launches outside the loaded pages. A history
+  // entry records discovery only and confers no ownership.
+  protects(dir: string): boolean {
+    const parents = []
+    for (let at = dir; ; at = path.dirname(at)) {
+      parents.push(at)
+      if (path.dirname(at) === at) break
+    }
+    const prefix = dir + path.sep
+    const end = dir + String.fromCharCode(path.sep.charCodeAt(0) + 1)
+    const rows = this.db.prepare(`SELECT * FROM agent_temp WHERE agent IS NOT NULL AND
+      path COLLATE NOCASE IN (SELECT value FROM json_each(?))
+      UNION ALL SELECT * FROM agent_temp WHERE agent IS NOT NULL AND
+      path COLLATE NOCASE >= ? AND path COLLATE NOCASE < ?`)
+    for (const data of rows.iterate(JSON.stringify(parents), prefix, end)) {
+      if (!this.idle(Stored.parse(data))) return true
+    }
+    return false
+  }
 
   reconcile(sessions: readonly SessionInfo[]): void {
     for (const { sessionId, tempId, exited, tempIdle } of sessions) {
@@ -140,8 +175,12 @@ export class AgentTemps {
   }
 
   async restore(sessions: readonly SessionInfo[], restoreUsers: () => Promise<void>): Promise<void> {
+    const generation = ++this.generation
+    this.restoring = true
     this.reconcile(sessions)
     await restoreUsers()
+    if (generation !== this.generation) return
+    this.restoring = false
     if (!this.closing) void this.recover()
   }
 
@@ -156,9 +195,10 @@ export class AgentTemps {
     const rows = this.db.prepare(`SELECT rowid AS position,id,agent FROM agent_temp
       WHERE rowid>(SELECT position FROM agent_temp_sweep) ORDER BY rowid LIMIT ?`).all(limit + 1)
     const advance = this.db.prepare('UPDATE agent_temp_sweep SET position=?')
+    const active = rows.some((row) => row.agent) ? await this.activeDirs() : []
     for (const row of rows.slice(0, limit)) {
       if (this.closing) return
-      if (row.agent && (await this.clean(String(row.id), true)).removed) this.changed()
+      if (row.agent && (await this.clean(String(row.id), true, active)).removed) this.changed()
       advance.run(Number(row.position))
     }
     if (rows.length <= limit) advance.run(0)
@@ -176,18 +216,15 @@ export class AgentTemps {
 
   private finish(id: string): void {
     this.db.prepare('UPDATE agent_temp SET endedAt=?,idle=1 WHERE id=?').run(Date.now(), id)
-    void this.clean(id).catch((error) => console.error('[antumi-core] temp cleanup', error))
+    if (!this.restoring) void this.clean(id).catch((error) => console.error('[antumi-core] temp cleanup', error))
   }
 
   private async blocker(row: Stored, active: readonly string[]): Promise<AgentTemp['blocker']> {
     if (path.dirname(row.path) !== row.root || await directoryIdentity(row.path) !== row.identity) return 'changed'
     if (!row.agent) return 'history'
-    if (this.starting.has(row.id) || (row.sessionId && this.live.has(row.sessionId)) || active.some((dir) => within(row.path, dir))) return 'active'
-    if (row.idle !== 1 && row.idle !== 2) {
-      const current = row.boot && await this.currentBoot()
-      if (!current || current === row.boot || current.split('/')[0] !== row.boot?.split('/')[0]) return 'unconfirmed'
-      if (current.startsWith('windows/') && !(Date.parse(current.slice(8)) > row.createdAt)) return 'unconfirmed'
-    }
+    if (this.restoring || this.starting.has(row.id) || (row.sessionId && this.live.has(row.sessionId)) || active.some((dir) => within(row.path, dir))) return 'active'
+    if (row.boot && !this.idle(row)) await this.currentBoot()
+    if (!this.idle(row)) return 'unconfirmed'
     if (row.path !== path.join(row.root, row.id) || !z.string().uuid().safeParse(row.id).success) return 'changed'
     try {
       const dir = await opendir(row.path)
@@ -197,7 +234,7 @@ export class AgentTemps {
     }
   }
 
-  async clean(id: string, automatic = false): Promise<WorktreeCleanResult> {
+  async clean(id: string, automatic = false, snapshot?: readonly string[]): Promise<WorktreeCleanResult> {
     const data = this.db.prepare('SELECT * FROM agent_temp WHERE id=?').get(id)
     if (!data || this.removing.has(id)) return { path: '', removed: false, reason: 'temp-unavailable' }
     const row = Stored.parse(data)
@@ -205,12 +242,12 @@ export class AgentTemps {
     this.removing.add(id)
     try {
       if (await this.alreadyRemoved(row)) return this.forgetRemoved(row)
-      const blocker = await this.blocker(row, await this.activeDirs())
+      const blocker = await this.blocker(row, snapshot ?? await this.activeDirs())
       if (blocker) return kept(blocker)
-      const active = await this.activeDirs()
+      const active = new Set(await this.activeDirs())
       if (await directoryIdentity(row.path) !== row.identity) return kept('changed')
-      if ((row.sessionId && this.live.has(row.sessionId)) || active.some((dir) => within(row.path, dir)) ||
-          this.active().some((dir) => !active.includes(dir))) return kept('active')
+      if (!this.idle(row) || [...active].some((dir) => within(row.path, dir)) ||
+          this.active().some((dir) => !active.has(dir))) return kept('active')
       // Persist intent before rmdir. A failed DELETE can then be retried after restart.
       this.db.prepare('UPDATE agent_temp SET idle=2 WHERE id=?').run(id)
       await rmdir(row.path)

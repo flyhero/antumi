@@ -175,6 +175,8 @@ export class SquadService {
     return squad
   }
   archive(id: string, archived: boolean): Squad { const squad = this.store.archive(id, archived); this.events.squad(squad); return squad }
+  startingTaskIds(): string[] { return [...this.starting.keys()] }
+
   preparing(id: string): boolean { return this.starting.has(id) }
   agent(id: string, claimed?: Squad): AgentKind {
     const squad = claimed?.id === id ? claimed : this.store.get(id)

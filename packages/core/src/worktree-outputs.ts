@@ -86,7 +86,7 @@ export async function inspectOutput(dir: string, repo: string, relative: string,
 
 // Use only the entries re-read for this execution. A new file stays put,
 // and rmdir refuses to remove its parent.
-export async function removeOutput(output: Output): Promise<void> {
+export async function removeOutput(output: Output, verify: () => void): Promise<void> {
   const directories = new Map(output.members.filter((m) => !m.digest).map((m) => [m.file, m]))
   for (const member of output.members) {
     const { file, identity } = member
@@ -97,9 +97,11 @@ export async function removeOutput(output: Output): Promise<void> {
           stamp(await lstat(original, { bigint: true })) !== member.source ||
           await directoryIdentity(path.dirname(file)) !== parent.identity ||
           stamp(await lstat(file, { bigint: true })) !== identity) throw new Rejection('worktree-unsafe', file)
+      verify()
       await unlink(file)
     } else {
       if (await directoryIdentity(file) !== identity) throw new Rejection('worktree-unsafe', file)
+      verify()
       await rmdir(file)
     }
   }

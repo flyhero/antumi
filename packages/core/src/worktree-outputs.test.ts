@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AgentTemps } from './agent-temp'
+import { TaskStore } from './task-store'
+import { WorktreeRoots } from './worktree-roots'
 import { WorktreeService } from './worktree-service'
 
 describe('worktree outputs', () => {
@@ -19,6 +22,34 @@ describe('worktree outputs', () => {
     git(app, 'commit', '-q', '--allow-empty', '-m', 'init')
   })
   afterEach(() => rmSync(dir, { recursive: true }))
+
+  it('protects a checkout in an unconfirmed launch even off-page, including inside the removal lock', async () => {
+    const file = path.join(dir, 'temp.db')
+    new TaskStore(file).close()
+    const temps = new AgentTemps(file, new WorktreeRoots(path.join(dir, 'temp')), () => {}, undefined, async () => 'linux/first', 1)
+    const launch = await temps.prepare('codex', {})
+    const at = path.join(launch.env.TEMP, 'checkout')
+    git(app, 'worktree', 'add', '-q', '-b', 'held', at)
+    temps.started(launch.tempId, 'parent')
+    temps.exit('parent')
+    await temps.prepare('codex', {})
+    const w = new WorktreeService(path.join(dir, 'managed'), {
+      list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {}
+    }, () => {}, undefined, Date.now, undefined, { recent: () => [app] }, temps)
+    try {
+      const [row] = await w.list(undefined, true, undefined, false, [at])
+      expect(row?.inUse).toBe(true)
+      expect((await w.clean([at], false, row!.externalId))[0]?.reason).toBe('worktree-in-use')
+      temps.exit('parent', true)
+      await expect.poll(async () => (await temps.clean(launch.tempId)).reason).toBe('temp-contents')
+      w.setGitRemoval(async (_dirs, run) => {
+        temps.disconnected()
+        return run()
+      })
+      expect((await w.clean([at], false, row!.externalId))[0]?.reason).toBe('worktree-in-use')
+      expect(existsSync(at)).toBe(true)
+    } finally { await w.close(); temps.close() }
+  }, 30000)
 
   it('inspects one stable page at a time, keeping the unpaged client contract', async () => {
     const names = ['c', 'a', 'b']

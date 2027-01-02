@@ -328,7 +328,9 @@ export class WorktreeService {
           last.owner.agentCall?.id !== fresh.agentCall?.id) throw new Rejection('worktree-unsafe')
       const blocked = checkCleanWorktree({ ...fresh, ...last.owner, protected: undefined }, task)
       if (blocked) throw new Rejection(blocked)
-      await removeOutput(output)
+      await removeOutput(output, () => {
+        if (this.temps?.protects(dir)) throw new Rejection('worktree-in-use')
+      })
       return { path: output.path, removed: true, reason: null }
     }
     try {
@@ -487,7 +489,7 @@ export class WorktreeService {
         parent = path.dirname(parent)
         ancestor = ancestor.slice(0, ancestor.lastIndexOf('/'))
         if (this.roots.all().some((root) => sameWorktreePath(root, parent)) ||
-            await directoryIdentity(parent) !== ancestor || !await rmdir(parent).then(() => true, () => false)) break
+            await directoryIdentity(parent) !== ancestor || this.temps?.protects(parent) || !await rmdir(parent).then(() => true, () => false)) break
       }
     }
     const result: WorktreeCleanResult = { path: worktree.path, removed: true, reason: null }
@@ -602,7 +604,7 @@ export class WorktreeService {
         : undefined
       const planningTask = folder.endingPlan && receipt?.kind === 'planning' ? receipt.owner : null
       const agentCall = call ? { id: call.id, parentId: call.parentId, open: call.open } : null
-      const inUse = entries.length > 1 || matching.length > 1 || !!(taskId && (busy.has(taskId) || call || this.roots.checkouts.redo(taskId))) ||
+      const inUse = !!this.temps?.protects(real) || entries.length > 1 || matching.length > 1 || !!(taskId && (busy.has(taskId) || call || this.roots.checkouts.redo(taskId))) ||
         !!agentCall?.open || active.some((dir) => occupied(real, dir)) ||
         open.some((each) => (each.starting || each.chat?.turn === 'running' ||
           (each.id !== (conversation?.id ?? call?.conversationId) && !(each.taskId && (each.taskId === taskId || each.taskId === planningTask)))) &&

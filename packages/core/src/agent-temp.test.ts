@@ -4,6 +4,7 @@ import os from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROCESS_OWNER_ENV, rpcSchemas } from '@antumi/protocol'
+import { ConversationStore } from './conversation-store'
 import { AgentTemps } from './agent-temp'
 import { MIGRATIONS, TaskStore } from './task-store'
 import { WorktreeService } from './worktree-service'
@@ -156,7 +157,8 @@ describe('agent temp ownership', () => {
     temps.started(tempId, 'early')
     temps.disconnected()
     const session = { sessionId: 'early', tempId, exited: true, exitCode: 0 }
-    temps.reconcile([session])
+    await temps.restore([session], async () => {})
+    await temps.recover()
     expect((await temps.clean(tempId)).reason).toBe('temp-unconfirmed')
     expect(existsSync(env.TEMP)).toBe(true)
     temps.close()
@@ -169,9 +171,9 @@ describe('agent temp ownership', () => {
   it('restores an earlier storage database and advances one bounded recovery page per core', async () => {
     temps.close()
     const db = new DatabaseSync(file)
-    db.exec(`DROP TABLE agent_temp_sweep;
+    db.exec(`DROP INDEX open_conversation_paths; DROP INDEX managed_temp_paths; DROP TABLE agent_temp_sweep;
       ALTER TABLE conversations DROP COLUMN archived_apart;
-      PRAGMA user_version = ${MIGRATIONS.length - 2}`)
+      PRAGMA user_version = ${MIGRATIONS.length - 3}`)
     db.close()
     new TaskStore(file).close()
     const restart = () => new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {}, () => active ? [active] : [], async () => boot, 2)
@@ -198,6 +200,49 @@ describe('agent temp ownership', () => {
     temps = restart()
     await temps.recover()
     expect([first, second, third, fourth].map((entry) => existsSync(entry.env.TEMP))).toEqual([true, false, false, true])
+  })
+
+  it('checks both sides of a registered launch boundary independently of discovery pages', async () => {
+    const launch = await temps.prepare('codex', {})
+    const dir = launch.env.TEMP
+    expect(temps.protects(dir)).toBe(true)
+    temps.started(launch.tempId, 'running')
+    expect(temps.protects(path.dirname(dir))).toBe(true)
+    temps.exit('running')
+    expect(temps.protects(dir + '-other')).toBe(false)
+    temps.close()
+    temps = new AgentTemps(file, new WorktreeRoots(path.dirname(dir)), () => {}, undefined, async () => boot, 1)
+    await temps.prepare('codex', {})
+    expect((await temps.list()).entries.some((row) => row.path === dir)).toBe(false)
+    expect(temps.protects(path.join(dir, 'checkout'))).toBe(true)
+    const db = new DatabaseSync(file)
+    db.prepare('UPDATE agent_temp SET agent=NULL WHERE id=?').run(launch.tempId)
+    db.close()
+    expect(temps.protects(dir)).toBe(false)
+  })
+
+  it('defers exit cleanup until restored users include persisted projects, references and concurrent starts', async () => {
+    const launches = []
+    for (let i = 0; i < 6; i++) launches.push(await temps.prepare('codex', {}))
+    const dirs = launches.map((launch) => launch.env.TEMP)
+    temps.close()
+    const chats = new ConversationStore(file)
+    const chat = chats.create('claude', dirs[0]!, [dirs[0]!, dirs[1]!], launches[0]!.tempId)
+    chats.setReferencePaths(chat.id, [dirs[2]!])
+    chats.close()
+    boot = 'linux/reboot'
+    const store = new TaskStore(file)
+    const starts: string[] = []
+    temps = new AgentTemps(file, new WorktreeRoots(path.join(home, 'temp')), () => {},
+      () => [...starts, ...store.activeFolders([], [])], async () => boot)
+    try {
+      await temps.restore([{ sessionId: 'old', tempId: launches[3]!.tempId, exited: true, tempIdle: true, exitCode: 0 }], async () => {
+        expect((await temps.clean(launches[3]!.tempId)).reason).toBe('temp-active')
+        starts.push(dirs[3]!, path.join(dirs[4]!, 'planned'))
+      })
+      await temps.recover()
+      expect(dirs.map((dir) => existsSync(dir))).toEqual([true, true, true, true, true, false])
+    } finally { store.close() }
   })
 
   it('accepts a different kernel boot session for an ordinary launch, never just a new core', async () => {

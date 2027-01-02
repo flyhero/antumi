@@ -817,7 +817,9 @@ export const MIGRATIONS = [
    CREATE INDEX task_reference_paths ON task_repos(task_id, path) WHERE is_reference=1;
    CREATE INDEX conversation_references ON conversations(id) WHERE reference_paths!='[]';`,
   `CREATE TABLE agent_temp_sweep (position INTEGER NOT NULL);
-   INSERT INTO agent_temp_sweep VALUES(0);`
+   INSERT INTO agent_temp_sweep VALUES(0);`,
+  `CREATE INDEX open_conversation_paths ON conversations(id) WHERE archived_at IS NULL;
+   CREATE INDEX managed_temp_paths ON agent_temp(path COLLATE NOCASE) WHERE agent IS NOT NULL;`
 ]
 
 
@@ -1084,16 +1086,18 @@ export class TaskStore {
     }))
   }
 
-  // Temp cleanup runs on agent exit. Read only reference rows, without loading task or chat history.
-  activeReferences(taskBusy: (id: string) => boolean, chatBusy: (id: string) => boolean): string[] {
-    const tasks = this.db.prepare(`SELECT task_id, path, status FROM task_repos JOIN tasks ON task_id=tasks.id
-      WHERE is_reference=1`).all()
-    const chats = this.db.prepare(`SELECT id, archived_at, reference_paths FROM conversations WHERE reference_paths!='[]'`).all()
-    return [
-      ...tasks.flatMap((row) => row.status === 'running' || taskBusy(String(row.task_id)) ? [String(row.path)] : []),
-      ...chats.flatMap((row) => row.archived_at === null || chatBusy(String(row.id))
-        ? z.array(z.string()).parse(JSON.parse(String(row.reference_paths))) : [])
-    ]
+  // Use the open/session indexes and the small set of launches not yet persisted.
+  activeFolders(startingTasks: string[], startingChats: string[]): string[] {
+    const tasks = this.db.prepare(`SELECT path, worktree_path FROM task_repos WHERE task_id IN (
+      SELECT id FROM tasks WHERE status='running' UNION SELECT value FROM json_each(?))`).all(JSON.stringify(startingTasks))
+    const chats = this.db.prepare(`SELECT workspace_path, project_paths, reference_paths FROM conversations WHERE id IN (
+      SELECT id FROM conversations WHERE archived_at IS NULL UNION SELECT value FROM json_each(?)
+      UNION SELECT id FROM conversations WHERE session_id > '')`).all(JSON.stringify(startingChats))
+    const paths = (json: unknown) => z.array(z.string()).parse(JSON.parse(String(json)))
+    return [...new Set([
+      ...tasks.flatMap((row) => row.worktree_path ? [String(row.path), String(row.worktree_path)] : [String(row.path)]),
+      ...chats.flatMap((row) => [String(row.workspace_path), ...paths(row.project_paths), ...paths(row.reference_paths)])
+    ])]
   }
 
   list(status?: TaskStatus): Task[] {

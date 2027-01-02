@@ -121,6 +121,7 @@ async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<bo
 }
 
 export class WorktreeService {
+  private readonly listing = new Map<string, { rows: Promise<ManagedWorktree[]>; next?: Promise<ManagedWorktree[]> }>()
   private readonly counts: StorageCounts
   private readonly seen = new Map<string, Snapshot>()
   private readonly idleCandidates = new Map<string, string>()
@@ -178,6 +179,23 @@ export class WorktreeService {
   // and no count is started: that is a quick look before archiving or deleting them. With
   // `external`, those of the user's projects that Antumi did not lay out as well.
   async list(conversationIds?: readonly string[], external = false, project?: string, refresh = false, paths?: readonly string[]): Promise<ManagedWorktree[]> {
+    if (conversationIds || paths) return this.readList(conversationIds, external, project, refresh, paths)
+    const key = JSON.stringify([external, project, refresh])
+    const current = this.listing.get(key)
+    const again = () => this.list(undefined, external, project, refresh)
+    // All callers arriving mid-read share one fresh follow-up for this scope.
+    if (current) return current.next ??= current.rows.then(again, again)
+    const listing = { rows: this.readList(undefined, external, project, refresh)
+      .then((rows): ManagedWorktree[] | Promise<ManagedWorktree[]> =>
+        this.listing.get(key) === listing ? rows : this.listing.get(key)?.rows ?? again())
+      .finally(() => {
+        if (this.listing.get(key) === listing) this.listing.delete(key)
+      }) }
+    this.listing.set(key, listing)
+    return listing.rows
+  }
+
+  private async readList(conversationIds: readonly string[] | undefined, external: boolean, project: string | undefined, refresh: boolean, paths?: readonly string[]): Promise<ManagedWorktree[]> {
     const recheck = refresh && paths?.length === 1
     const prior = recheck ? this.seen.get(paths[0]!) : undefined
     const own = prior ? [] : await this.allFolders()
@@ -371,6 +389,7 @@ export class WorktreeService {
     if (task) this.tasks.forgetWorktree(task.id, worktree.path)
     if (worktree.agentCall) await this.conversations.worktreeRemoved?.(worktree.agentCall.id).catch(() => {})
     if (kept) this.conversations.worktreeCleaned?.(kept)
+    this.listing.clear()
     this.seen.delete(worktree.path)
     this.counts.forget(worktree.path)
     const receipt = this.roots.checkouts.get(worktree.path)
@@ -520,6 +539,7 @@ export class WorktreeService {
       listed.set(repo, known)
       return known
     }
+    // Read one checkout at a time to leave slots in the shared Git queue.
     const results: Inspected[] = []
     for (const { folder, real, taskId, repoPath, branch, owner, receipt } of owned.filter(({ folder, real, owner }) => !wanted || wanted({ dir: folder.dir, real, conversationId: owner.conversationId }))) {
       const identity = await directoryIdentity(folder.dir)

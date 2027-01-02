@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkCleanWorktree, Task, type PullRequestLink, type PullRequestStatus, type TaskStatus } from '@antumi/protocol'
 import { WorktreeService, type WorktreeConversations, type WorktreeTasks } from './worktree-service'
 import { deleteProvenWorktreeBranch } from './worktree-branch-clean'
@@ -305,6 +305,34 @@ describe('WorktreeService', () => {
     expect(listed.get(alone)).toMatchObject({ taskId: null, planning: true, alone: true })
     expect(listed.get(locked)).toMatchObject({ locked: true, inUse: true })
     expect(listed.get(done)?.inUse).toBe(false)
+  })
+
+  it('shares a follow-up per project and invalidates reads that predate cleanup', async () => {
+    const { at } = await completed('ac')
+    const w = service()
+    const [row] = await w.list(undefined, false, undefined, false, [at])
+    const recent = vi.spyOn(hooks, 'inUse')
+    let release = () => {}
+    const waiting = new Promise<void>((resolve) => { release = resolve })
+    recent.mockImplementationOnce(async () => { await waiting; return busy })
+    const before = w.list()
+    const joined = w.list()
+    try {
+      await vi.waitFor(() => expect(recent).toHaveBeenCalled())
+      expect((await w.clean([at], false, undefined, [row!.cleanId!]))[0]?.removed).toBe(true)
+    } finally {
+      release()
+      recent.mockRestore()
+    }
+    expect(await Promise.all([before, joined])).toEqual([[], []])
+    const projects: string[] = []
+    const calls = vi.spyOn(w, 'list')
+    const other = path.join(dir, 'seed')
+    const reads = [app, app, app, other].map((project) => w.list(undefined, true, project))
+    await Promise.all(reads)
+    for (const call of calls.mock.calls.slice(4)) projects.push(call[2]!)
+    expect(projects).toEqual([app])
+    await w.close()
   })
 
   it('lets a skipped checkout use its own budget without bypassing the removal walk', async () => {

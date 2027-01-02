@@ -1280,7 +1280,7 @@ const worktrees = new WorktreeService(worktreeRoots, service, (sizes) => server?
 }, Date.now, (taskId) => pullRequestStore.list(taskId), {
   recent: () => projects.recent(),
   active: activeFolders,
-  activityVersion: () => projectActivity + terminals.launchVersion + conversations.folderVersion
+  activityVersion: () => projectActivity + terminals.launchVersion + conversations.folderVersion + service.launchVersion + squads.launchVersion
 }, temps)
 service.planningCleanup = (dir, identity, repo) => worktrees.cleanPlanning(dir, identity, repo)
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>

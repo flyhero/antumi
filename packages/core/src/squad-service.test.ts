@@ -187,7 +187,9 @@ describe('squad execution', () => {
     await trust()
     const send = vi.spyOn(chats, 'send')
 
+    const version = squads.launchVersion
     const starting = squads.start(taskId)
+    expect(squads.launchVersion).toBe(version + 1)
     await waitFor(() => terminals.waitForExit.mock.calls.length === 1)
     const run = current()
     expect(changed[0]).toMatchObject({ id: run.id, state: 'running', leaderConversationId: leaderId() })

@@ -316,6 +316,8 @@ export class TaskService {
   setStatusJournal(journal: (before: Task, status: TaskStatus) => TaskWriteLink | null): void { this.statusJournal = journal }
 
   private readonly launching = new Set<string>()
+  private starts = 0
+  get launchVersion(): number { return this.starts }
   // Each start under way (launchChat), called off when its task is cancelled; ended once it has.
   private readonly launches = new Map<string, { abort: AbortController; ended: Promise<void> }>()
   private gitGuard: ((dirs: readonly string[]) => Promise<void>) | null = null
@@ -1400,6 +1402,7 @@ export class TaskService {
     if (this.launching.has(task.id)) {
       throw new Rejection('run-in-progress')
     }
+    this.starts++
     this.launching.add(task.id)
     let end = () => {}
     this.launches.set(task.id, { abort: new AbortController(), ended: new Promise<void>((resolve) => { end = resolve }) })

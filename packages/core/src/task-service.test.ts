@@ -894,11 +894,14 @@ describe('TaskService', () => {
     const api = initRepo('api')
     const web = initRepo('web')
     const task = readyTask('Starting', [api, web])
+    const version = service.launchVersion
     const starting = service.start(task.id)
+    expect(service.launchVersion).toBe(version + 1)
     expect(() => service.update({ id: task.id, repos: [web, api] })).toThrow(expect.objectContaining({ reason: 'run-in-progress' }))
     await starting
     await handIn(task.id)
     const resuming = service.resumeChat(task.id)
+    expect(service.launchVersion).toBe(version + 2)
     expect(() => service.update({ id: task.id, repos: [] })).toThrow(expect.objectContaining({ reason: 'run-in-progress' }))
     await resuming
   })

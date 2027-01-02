@@ -89,6 +89,8 @@ export class SquadService {
   private readonly chains = new Map<string, Promise<unknown>>()
   // A start of the task's squad under way, by task, settled when it ends (see callOff).
   private readonly starting = new Map<string, Promise<void>>()
+  private starts = 0
+  get launchVersion(): number { return this.starts }
   // Runs whose projects' checks are running before review.
   private readonly checking = new Set<string>()
   // Tasks whose leader is being brought back for a follow-up: not waiting on the user meanwhile.
@@ -748,6 +750,7 @@ export class SquadService {
   }
 
   private begin(taskId: string): () => void {
+    this.starts++
     let end = () => {}
     this.starting.set(taskId, new Promise<void>((resolve) => { end = resolve }))
     return () => { this.starting.delete(taskId); end() }

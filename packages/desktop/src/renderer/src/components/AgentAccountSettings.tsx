@@ -92,6 +92,7 @@ function CreditsForm({ submit, onCancel }: { submit: (credits: AccountCredits) =
 // The browser sign-in as the service's own client does it: the page to open (or copy), and the wait until the user has finished there.
 function BrowserSignIn({ agent, id, onClose }: { agent: AgentKind; id: string; onClose: () => void }) {
   const host = useHostKey()
+  const byCli = useCore((s) => s.accounts?.accounts.some((each) => each.agent === agent && each.id === id && each.signInByCli) ?? false)
   const [url, setUrl] = useState<string | null>(null)
   const [state, setState] = useState<{ state: string; error: string | null }>({ state: 'waiting', error: null })
   const [copied, setCopied] = useState(false)
@@ -123,7 +124,7 @@ function BrowserSignIn({ agent, id, onClose }: { agent: AgentKind; id: string; o
       </span>
       <button type="button" className="button ghost" onClick={onClose}>{state.state === 'waiting' ? t('ChatCommandSettings.cancel') : t('AgentAccounts.browserClose')}</button>
       {/* An agent that reads credits signs in as its desktop app (WorkBuddy), which its note warns of; any other as its own CLI. */}
-      <p className="settings-row-description">{agentDescriptor(agent).accountCredits ? t('AgentAccounts.browserNote') : t('AgentAccounts.browserNoteCli', { value1: agentLabel(agent) })}</p>
+      <p className="settings-row-description">{byCli ? t('AgentAccounts.browserNoteKept') : agentDescriptor(agent).accountCredits ? t('AgentAccounts.browserNote') : t('AgentAccounts.browserNoteCli', { value1: agentLabel(agent) })}</p>
     </div>
   )
 }
@@ -216,7 +217,7 @@ function AccountRow({ account, active, checkinEnabled }: { account: AgentAccount
         </div>
       </div>
       {takesCredits && !account.credits
-        ? (account.signedIn || showsCheckin) && <span className="settings-quota-note">{t(showsCheckin ? 'AgentAccounts.creditsNoneCheckin' : 'AgentAccounts.creditsNone')}</span>
+        ? (account.signedIn || showsCheckin) && !account.loginNote && <span className="settings-quota-note">{t(showsCheckin ? 'AgentAccounts.creditsNoneCheckin' : 'AgentAccounts.creditsNone')}</span>
         : <UsageSummary account={account} />}
       {((showsCheckin && account.credits) || signInCheckin) && <AccountCheckinRow key={account.creditsUpdatedAt} account={account} />}
       {((hasCheckin && account.credits) || signInCheckin) && <SettingsRow
@@ -225,8 +226,9 @@ function AccountRow({ account, active, checkinEnabled }: { account: AgentAccount
         control={(labelId) => <Toggle labelId={labelId} checked={Boolean(account.checkin)} disabled={busy} onChange={(on) => void act(() => setAccountCheckin(host, account.agent, account.id, on))} />}
       />}
       {account.signInUnreadable && <span className="settings-quota-note" role="alert">{t('AgentAccounts.signInUnreadable', { ...at, value1: agentLabel(account.agent) })}</span>}
-      {account.loginNote === 'ended' && <span className="settings-quota-note" role="alert">{t('AgentAccounts.loginEnded')}</span>}
-      {account.loginNote && account.loginNote !== 'ended' && <span className="settings-quota-note">{t('AgentAccounts.loginRenewFailed', { value1: account.loginNote })}</span>}
+      {account.loginNote === 'ended' && <span className="settings-quota-note" role="alert">{account.signInByCli ? t('AgentAccounts.loginRevoked', { value1: agentLabel(account.agent) }) : t('AgentAccounts.loginEnded')}</span>}
+      {account.loginNote === 'moved' && <span className="settings-quota-note" role="alert">{t('AgentAccounts.loginMoved', { value1: agentLabel(account.agent) })}</span>}
+      {account.loginNote && account.loginNote !== 'ended' && account.loginNote !== 'moved' && <span className="settings-quota-note">{t('AgentAccounts.loginRenewFailed', { value1: account.loginNote })}</span>}
       {account.creditsFrom === 'browser' && !account.loginNote && <span className="settings-quota-note">{t('AgentAccounts.creditsFromBrowser')}</span>}
       {browsing && <BrowserSignIn agent={account.agent} id={account.id} onClose={() => setBrowsing(false)} />}
       {givingCredits && <CreditsForm submit={(given) => setAccountCredits(host, account.agent, account.id, given)} onCancel={() => setGivingCredits(false)} />}

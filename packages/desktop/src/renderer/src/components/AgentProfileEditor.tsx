@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentDescriptor, agentMode, MAX_CALLABLE_TARGETS, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, channelOpenings, unattendedPermission, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, MAX_CALLABLE_TARGETS, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, channelOpenings, unattendedPermission, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo, type AgentProfileAvatar } from '@antumi/protocol'
 import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
 import { agentProfileTemplateModel, startingAgent, type AgentProfileTemplate } from '../agent-profile-templates'
 import { draftAskers, draftedText, redrafted, redraftOverwrites, requestAgentProfileDraft, type DraftFailure } from '../agent-profile-drafting'
@@ -181,6 +181,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     const { projectPaths: _none, ...rest } = fields
     setFields(paths.length > 0 || profile?.projectPaths ? { ...rest, projectPaths: paths } : rest)
   }
+  const setFace = (avatar: AgentProfileAvatar, avatarImage?: string | null) => setFields({ ...fields, avatar, ...(avatarImage === undefined ? {} : { avatarImage }) })
   const channels = useChannels()
   // A core that tells one that only reads to read takes any agent kind for it.
   const readsByInstruction = useLastReached(useReadsByInstruction())
@@ -601,8 +602,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       event.currentTarget.blur()
     }} />
   const avatar = profile && (faces
-    ? <AvatarPicker id={profile.id} avatar={fields.avatar} disabled={busy} onChange={(avatar) => setFields({ ...fields, avatar })} />
-    : <MascotAvatar id={profile.id} avatar={fields.avatar} />)
+    ? <AvatarPicker id={profile.id} avatar={fields.avatar} image={fields.avatarImage} disabled={busy} onChange={setFace} />
+    : <MascotAvatar id={profile.id} avatar={fields.avatar} image={fields.avatarImage} />)
   return <>
     {profile && <AgentsPageHeader mark={avatar} title={nameField} hosted="named"
       actions={<>{!away && profile.archivedAt === null && !forChannels(profile) && <AgentChatActions id={profile.id} />}{actions}</>}
@@ -664,7 +665,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           <div className="profile-editor-field-head"><label htmlFor={`${formId}-name`} className="profile-editor-label">{t('AgentProfiles.name')}</label></div>
           <div className="profile-editor-identity">
             {faces
-              ? <AvatarPicker id={faceKey} avatar={fields.avatar ?? newFace} disabled={busy} onChange={(avatar) => setFields({ ...fields, avatar })} />
+              ? <AvatarPicker id={faceKey} avatar={fields.avatar ?? newFace} image={fields.avatarImage} disabled={busy} onChange={setFace} />
               : <span className="profile-editor-avatar" aria-hidden="true"><AgentIcon agent={fields.agent} /></span>}
             <input id={`${formId}-name`} className="input" required autoFocus maxLength={60} value={fields.name} onChange={(event) => setFields({ ...fields, name: event.target.value })} />
           </div>

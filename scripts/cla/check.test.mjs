@@ -133,8 +133,14 @@ function fakeGitHub() {
       const issue = pr
         ? { number, state: pr.state, pull_request: {}, body: pr.body, html_url: `https://github.com/flyhero/antumi/pull/${number}` }
         : { number, state: 'open', body: this.issueText, html_url: `https://github.com/flyhero/antumi/issues/${number}` }
-      await go('issue_comment', { comment, issue }, overrides)
+      await go('issue_comment', { action: 'created', comment, issue, sender: user }, overrides)
       return comment
+    },
+    async edit(number, comment, body, sender = comment.user) {
+      Object.assign(comment, { body, updated_at: '2027-01-10T08:35:00Z' })
+      const issue = { number, state: 'open', body: this.issueText, html_url: `https://github.com/flyhero/antumi/issues/${number}` }
+      if (pulls.has(number)) issue.pull_request = {}
+      await go('issue_comment', { action: 'edited', comment, issue, sender })
     },
     state: (number) => statuses.get(pulls.get(number).head.sha)?.state,
     signed: () => (store.file === undefined ? [] : JSON.parse(store.file))
@@ -280,9 +286,11 @@ describe('the pull request check', () => {
     const hub = fakeGitHub()
     hub.open(1, maintainer, [[author(maintainer), { email: 'noreply@anthropic.com', user: { databaseId: 77, login: 'claude' } }]])
     hub.open(2, { id: 50, login: 'dependabot[bot]', type: 'Bot' }, [[{ email: '49699333+dependabot[bot]@users.noreply.github.com', user: null }]])
-    await hub.push(1)
-    await hub.push(2)
-    expect([hub.state(1), hub.state(2)]).toEqual(['success', 'success'])
+    hub.open(3, maintainer, [[author(maintainer), { email: 'traecli@bytedance.com', user: null }]])
+    // Only the tool's own address: its company's people still sign
+    hub.open(4, maintainer, [[author(maintainer), { email: 'someone@bytedance.com', user: null }]])
+    for (const number of [1, 2, 3, 4]) await hub.push(number)
+    expect([1, 2, 3, 4].map((number) => hub.state(number))).toEqual(['success', 'success', 'success', 'pending'])
   })
 
   it('holds commits whose author GitHub does not know, or does not list', async () => {
@@ -371,6 +379,28 @@ describe('signing', () => {
     expect(hub.state(1)).toBe('success')
   })
 
+  it('counts once its author edits the comment down to the sentence', async () => {
+    const hub = fakeGitHub()
+    hub.open(1, ann, [[author(ann)]])
+    await hub.push(1)
+    const comment = await hub.say(900, ann, `${ZH}\n谢谢！`)
+    expect(hub.signed()).toEqual([])
+    await hub.edit(900, comment, ZH)
+    expect(hub.signed()).toMatchObject([{ githubId: 10, text: ZH, signedAt: '2027-01-10T08:35:00Z' }])
+    expect(hub.state(1)).toBe('success')
+
+    const said = hub.on(900).length
+    await hub.edit(900, comment, `${ZH}\n补一句。`)
+    expect([hub.on(900).length, hub.signed().length]).toEqual([said, 1])
+  })
+
+  it('does not count when someone else edited the comment', async () => {
+    const hub = fakeGitHub()
+    const comment = await hub.say(900, ann, '再想想')
+    await hub.edit(900, comment, ZH, bob)
+    expect(hub.signed()).toEqual([])
+  })
+
   it('is recorded once however often it is repeated', async () => {
     const hub = fakeGitHub()
     await hub.say(900, ann, ZH)
@@ -392,6 +422,10 @@ describe('an exemption', () => {
 
     hub.pull(1).head.sha = 'later'
     await hub.push(1)
+    expect(hub.state(1)).toBe('pending')
+
+    const comment = await hub.say(1, maintainer, 'Thanks')
+    await hub.edit(1, comment, '/cla exempt')
     expect(hub.state(1)).toBe('pending')
   })
 })

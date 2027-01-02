@@ -77,6 +77,8 @@ export class ConversationTitles {
   private mode: TitleNaming = 'off'
   private generate: TitleGenerator | null = null
   private handedText: HandedText = () => null
+  // Chats in minimal mode: their rounds still count, so turning it off never names old history.
+  private quiet: (conversation: Conversation) => boolean = () => false
   private readonly pending = new Map<string, object>()
 
   constructor(private readonly store: ConversationStore, private readonly changed: (conversation: Conversation) => void) {}
@@ -90,6 +92,8 @@ export class ConversationTitles {
 
   setHandedText(read: HandedText): void { this.handedText = read }
 
+  setQuiet(read: (conversation: Conversation) => boolean): void { this.quiet = read }
+
   observe(id: string, items: readonly ChatItem[]): void {
     if (!items.some((item) => item.kind === 'turn' && item.state === 'completed' && !item.resumed)) return
     const conversation = this.store.get(id)
@@ -99,6 +103,7 @@ export class ConversationTitles {
     const answer = messages.findLast((message) => message.role === 'assistant' && message.complete)
     if (!answer || !messages.some((message) => message.role === 'user' && message.sequence < answer.sequence)) return
     if (!this.store.claimTitleRound(id, answer.sequence)) return
+    if (this.quiet(conversation)) return
     const mode = this.mode
     const generate = this.generate
     if (mode === 'off' || !generate || (mode === 'first' && progress.rounds > 0)) return

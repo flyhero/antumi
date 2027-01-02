@@ -35,12 +35,16 @@ await claimEndpoint(paths.daemonSocket).catch((error: unknown) => {
   process.exit(1)
 })
 
+// A Windows pipe can be opened read-only. Keep silent sockets for shutdown, not broadcasts.
+const pending = new Set<net.Socket>()
 const clients = new DaemonClients()
 const awake = new AwakeService()
 const host = createSessionHost((event, source) => clients.publish(event, source), awake, { version: packageJson.version, leave: () => shutdown() })
 
-async function dispatch<M extends DaemonMethod>(method: M, raw: unknown): Promise<DaemonResult<M>> {
-  const result = await host.handlers[method](daemonSchemas[method].params.parse(raw))
+async function dispatch<M extends DaemonMethod>(socket: net.Socket, method: M, raw: unknown): Promise<DaemonResult<M>> {
+  const params = daemonSchemas[method].params.parse(raw)
+  if (pending.delete(socket)) clients.add(socket)
+  const result = await host.handlers[method](params)
   return daemonSchemas[method].result.parse(result)
 }
 
@@ -58,14 +62,16 @@ async function handleLine(socket: net.Socket, line: string): Promise<void> {
     return
   }
   try {
-    reply({ result: await dispatch(method, params) })
+    reply({ result: await dispatch(socket, method, params) })
   } catch (error) {
     reply({ error: error instanceof Error ? error.message : String(error) })
   }
 }
 
 const server = net.createServer((socket) => {
-  clients.add(socket)
+  pending.add(socket)
+  socket.once('close', () => pending.delete(socket))
+  socket.once('error', () => socket.destroy())
   socket.on('data', createLineDecoder((line) => { void handleLine(socket, line) }))
 })
 
@@ -91,6 +97,7 @@ function shutdown(): void {
   awake.dispose()
   host.killAll()
   // Clients still connected (core) would keep close waiting; they reconnect to the next daemon.
+  for (const socket of pending) socket.destroy()
   clients.destroy()
   // Windows ends this process's children with it, the taskkill still stopping an agent's own
   // children among them: leave once nothing is left to wait for, or shortly after.

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { UsageAutomationEntry, UsageAutomationPolicy, accountUsage, agentDescriptor, quotaVerdict, type AgentAccounts, type AgentKind, type QuotaReads,
+import { DEFAULT_EXPIRING_RESET_HOURS, UsageAutomationEntry, UsageAutomationPolicy, accountUsage, agentDescriptor, quotaVerdict, type AgentAccounts, type AgentKind, type QuotaReads,
   type AgentUsage, type ResetCreditOutcome, type UsageAutomationState, type UsageWindow } from '@antumi/protocol'
 import { WarmupUncertain } from './quota-warmup'
 
@@ -82,8 +82,13 @@ export class UsageAutomation {
     if (!capabilities) throw new Error('该 Agent 不支持额度预热')
     if (!capabilities.resetCredits && (policy.weekReset || policy.expiringReset)) throw new Error('该 Agent 不支持自动用卡')
     if (!this.account(policy.agent, policy.account)) throw new Error('没有这个账号')
-    this.db.prepare('INSERT OR REPLACE INTO usage_automation_policies(scope,data) VALUES (?,?)').run(`${policy.agent}/${policy.account}`,
-      JSON.stringify({ ...policy, identity: this.account(policy.agent, policy.account)?.email ?? null }))
+    const scope = `${policy.agent}/${policy.account}`
+    // Older clients omit the threshold when saving unrelated settings.
+    const expiringResetHours = policy.expiringResetHours ?? this.savedPolicy(policy.agent, policy.account)?.expiringResetHours
+    // The new lead time may open the window before the read already planned.
+    this.nextRead.delete(scope)
+    this.db.prepare('INSERT OR REPLACE INTO usage_automation_policies(scope,data) VALUES (?,?)').run(scope,
+      JSON.stringify({ ...policy, expiringResetHours, identity: this.account(policy.agent, policy.account)?.email ?? null }))
     return this.state()
   }
 
@@ -117,9 +122,12 @@ export class UsageAutomation {
   }
 
   private account(agent: AgentKind, id: string) { return this.deps.accounts().accounts.find((entry) => entry.agent === agent && entry.id === id) }
-  private enabled(agent: AgentKind, account: string): boolean {
+  private savedPolicy(agent: AgentKind, account: string) {
     const row = this.db.prepare('SELECT data FROM usage_automation_policies WHERE scope=?').get(`${agent}/${account}`)
-    const saved = row ? SavedPolicy.parse(JSON.parse(String(row.data))) : null
+    return row ? SavedPolicy.parse(JSON.parse(String(row.data))) : null
+  }
+  private enabled(agent: AgentKind, account: string): boolean {
+    const saved = this.savedPolicy(agent, account)
     return Boolean(saved && saved.identity !== null && saved.identity === this.account(agent, account)?.email)
   }
   private actions(): Action[] { return this.db.prepare('SELECT data FROM usage_automation_log').all().map((row) => Action.parse(JSON.parse(String(row.data)))) }
@@ -242,9 +250,14 @@ export class UsageAutomation {
           if (JSON.stringify(current) !== JSON.stringify(policy)) return
           const reading = accountUsage(this.deps.usage(), policy.agent, policy.account)
           if (!reading || reading.status !== 'ok' || now - reading.updatedAt > 30 * 60_000) return
-          if (policy.expiringReset && reading.resetCredits?.usable) {
-            const credit = reading.resetCredits.credits.find((entry) => entry.id && entry.expiresAt !== null && entry.expiresAt > now && entry.expiresAt - now <= 24 * HOUR)
-            if (credit?.id && credit.expiresAt && reading.windows.some((window) => window.usedPercent > 0 && credit.clears.includes(window.kind) && (window.resetsAt === null || window.resetsAt > now))) {
+          if (policy.expiringReset && reading.resetCredits) {
+            const checkedAt = this.now()
+            const credit = reading.resetCredits.credits.find((entry) => entry.id && entry.expiresAt !== null && entry.expiresAt > checkedAt)
+            const lead = Math.round((policy.expiringResetHours ?? DEFAULT_EXPIRING_RESET_HOURS) * HOUR)
+            // The window opening is worth a read of its own, on hourly too: a short one would pass between reads and the card be lost.
+            if (credit?.expiresAt && credit.expiresAt - lead > checkedAt) {
+              this.nextRead.set(scope, Math.min(now + every, credit.expiresAt - lead))
+            } else if (reading.resetCredits.usable && credit?.id && credit.expiresAt && reading.windows.some((window) => window.usedPercent > 0 && credit.clears.includes(window.kind) && (window.resetsAt === null || window.resetsAt > checkedAt))) {
               const action = this.action(policy.agent, policy.account, 'expiring', `expiring/${policy.agent}/${policy.account}/${credit.id}`, credit.expiresAt)
               action.credit = credit.id
               if (action.state !== 'completed' && action.attempts < 3 && action.next <= now) await this.spend(action).catch(() => {})

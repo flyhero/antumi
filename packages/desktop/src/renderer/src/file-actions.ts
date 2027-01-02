@@ -2,7 +2,7 @@ import { t } from './i18n'
 import { readWholeFile } from './file-feed'
 import { downloadBlob } from './download-markdown'
 import { fileName } from './plugin-file-viewers'
-import { MAX_WEB_DOWNLOAD_BYTES, type ResolvedFile } from '@antumi/protocol'
+import { MAX_WEB_DOWNLOAD_BYTES, type ResolvedFile, type RpcClient } from '@antumi/protocol'
 import { openFileInBrowser } from './browser-state'
 import { perform, showFilesPanel, useBrowserSupported, useCore, useHostKey } from './core-store'
 import { showError, useWindow } from './window-store'
@@ -53,9 +53,17 @@ export function revealFilesFolder(host: HostKey, scope: FileScope, folder: strin
   showFilesPanel(host, scope)
 }
 
+export async function resolveNamed(rpc: RpcClient, scope: ReturnType<typeof fileScopeParams>, reference: FileReference): Promise<ResolvedFile | null> {
+  for (const path of [reference.path, ...reference.fallbacks ?? []]) {
+    const found = await rpc.call('files.resolve', { ...scope, path })
+    if (found) return found
+  }
+  return null
+}
+
 export async function resolveChatFile(host: HostKey, scope: FileScope, reference: FileReference): Promise<ResolvedFile | null> {
   return perform(host, async (rpc) => {
-    const found = await rpc.call('files.resolve', { ...fileScopeParams(scope), path: reference.path })
+    const found = await resolveNamed(rpc, fileScopeParams(scope), reference)
     if (!found) showError(t('ChatMarkdown.fileNotFound', { value1: reference.path }))
     return found
   })
@@ -89,12 +97,17 @@ export async function downloadWebFile(host: HostKey, scope: FileScope, path: str
 export async function showChatFile(host: HostKey, scope: FileScope, reference: FileReference): Promise<void> {
   if (filePreviewSupported(host)) {
     const found = await resolveChatFile(host, scope, reference)
-    if (found) showResolvedFile(host, scope, found, reference.line)
+    if (!found) return
+    // A folder has no tab to open: the tree shows one of the projects', the file manager any other.
+    if (found.kind !== 'directory') showResolvedFile(host, scope, found, reference.line)
+    else if (found.root !== null) revealFilesFolder(host, scope, found.path)
+    else await revealResolvedFile(host, found)
   } else if (canRevealFile(host)) {
     if (await revealFile(host, fileCandidates(reference.path, scope.roots))) return
     const found = coreOf(host).getState().rpc?.features.includes('find-file')
       ? await perform(host, (rpc) => rpc.call('projects.findFile', { roots: [...scope.roots], path: reference.path })) : null
     if (found?.length && await revealFile(host, found)) return
+    if (reference.fallbacks?.length && await revealFile(host, reference.fallbacks)) return
     showError(t('ChatMarkdown.fileNotFound', { value1: reference.path }))
   }
 }

@@ -115,7 +115,7 @@ export function TeamOrbit({ call, waiting, finished }: { call: SquadCall; waitin
         <OuterStars entries={outer} />
         {leader && !radial && <Node member={leader} leader state={leaderWaiting ? 'awaiting' : 'idle'} x={19} y={46} />}
         <span className="orbit-hub" title={radial ? leader?.name : undefined}>
-          <TeamBadge badge={teamBadge(call.squad)} />
+          <TeamBadge badge={teamBadge(call.squad)} image={call.squad.avatarImage} />
           {radial && <span className="orbit-name">{t('SquadWorkPanel.leader')}</span>}
           {radial && leaderWaiting && <span className="orbit-status" data-waiting><WarningIcon /></span>}
         </span>

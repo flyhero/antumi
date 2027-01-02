@@ -10,6 +10,8 @@ import { Session, SessionPlatform, SessionStore } from '../session/session';
 import { connectorsRevision } from '../model/connectors';
 import { useWords } from '../model/words';
 import { CONNECTORS_KEY } from '../common/Ui';
+import { AGENT_PICTURES_KEY } from '../common/AgentFace';
+import { agentPicturesRevision } from '../model/agent-pictures';
 import { harmonySocket } from './HarmonySocket';
 import { pushToken } from './HmsKits';
 import { LOCKED_KEY } from './AppLock';
@@ -186,6 +188,7 @@ export function appSession(context: common.UIAbilityContext): Session {
   session.subscribe(() => {
     if (AppStorage.get<boolean>(LOCKED_KEY) !== session.locked) AppStorage.setOrCreate<boolean>(LOCKED_KEY, session.locked);
     if (AppStorage.get<number>(CONNECTORS_KEY) !== connectorsRevision()) AppStorage.setOrCreate<number>(CONNECTORS_KEY, connectorsRevision());
+    if (AppStorage.get<number>(AGENT_PICTURES_KEY) !== agentPicturesRevision()) AppStorage.setOrCreate<number>(AGENT_PICTURES_KEY, agentPicturesRevision());
   });
   followBadge(session);
   session.boot();

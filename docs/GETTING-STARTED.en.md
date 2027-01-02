@@ -116,7 +116,7 @@ Entries from top to bottom:
 | Agents | Three tabs: My agents, Teams, Group chat configs |
 | Tasks | The board; the + beside it creates a task |
 | Chats | The list of every chat: search, group and sort, new; pinned group chats and agents' home conversations are on top |
-| Plugin market | At the bottom of the sidebar. Browse by category or filter by installed plugins. Click the entry again to return. |
+| Market | At the bottom of the sidebar. Browse plugins, manage skills and connect MCP servers. Click the entry again to return. |
 
 ### The status bar at the bottom
 
@@ -346,7 +346,7 @@ Agents you no longer use can be archived: after **Archive** in the card's “⋯
 | Home conversation | The fixed way to reach it. Pinned to the **Agents** section at the top of the chat list, click and chat; WeChat remote can connect straight to it too |
 | Work | Board tasks, routines and item automation can all be given to it, carried out with its instructions, memory and permissions. Its tasks, delegations and routine runs are listed under **Work** on the agent's page |
 | Routines | Run daily, on weekdays, weekly or by Cron expression, each time in a new conversation or all in the home conversation. Turn on **Patrol on a schedule** and by default it takes a read-only look every weekday at 10:00 and notes what awaits review, what is waiting on you and what failed as to-dos |
-| Chat platforms | Connect to Feishu, Lark, DingTalk, WeCom or Slack so colleagues can mention it. Read-only answers by default; set a connection to **Open** and what colleagues ask it simply does, leaving steps that need confirmation to you |
+| Chat platforms | Connect to Feishu, Lark, DingTalk, WeCom, Slack or Discord so colleagues can mention it. Read-only answers by default; set a connection to **Open** and what colleagues ask it simply does, leaving steps that need confirmation to you |
 | Memory | The chat shows what it “remembered”; under **Memory** you can view, edit and clear it, or let it tidy entries for you to confirm. It does not read or write the CLI's own memory files |
 | Permissions | Not a section of its own: set under **Ask me before acting?** in Configuration, from ask each time to allow everything, per agent |
 
@@ -427,7 +427,7 @@ Available modes depend on the version, backend and model. Check **Settings → E
 
 **Optional,** to import tasks from GitHub, Jira, Linear or ZenTao.
 
-1. Open **Plugin market** at the bottom of the sidebar, choose **Task sync** and install the plugin for your platform. Review its scan status and requested access before confirming.
+1. Open **Market → Plugins** at the bottom of the sidebar, choose **Task sync** and install the plugin for your platform. Review its scan status and requested access before confirming.
 2. Open **Settings → Task sources**, expand the source, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
 3. In **Inbox** in the sidebar, click **Sync now**, then **Import task** on an issue. The inbox can be filtered by type.
 
@@ -614,11 +614,21 @@ The steps are the same; click **Add 钉钉**. What differs:
 - Member IDs are the userIds of the address book, shown in a member's details in the admin console. Group IDs (starting `cid`) are shown nowhere: have the colleague mention the robot once and take them from the “no access” reply.
 - A DingTalk robot can neither answer in a thread nor add 👀: its answer is a new message in the group that mentions the asker, and each mention is a new question that does not remember the last. In a direct message it remembers what came before.
 
+### On Discord
+
+The steps are the same; click **Add Discord**. What differs:
+
+- In the Discord developer portal, create an application. Leave every privileged intent on its Bot page off. Under OAuth2 → URL Generator, choose the `bot` scope and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Read Message History and Add Reactions, then open the generated URL to add the bot to your server.
+- Enter the Bot Token (Bot page → Reset Token) and the Server ID. With Developer Mode on in Discord's advanced settings, right-click a server, channel or member to copy its ID. A connection answers in one server only.
+- A channel on the list covers its threads. Mentioned in a channel, the bot starts a thread and answers there; mentioned in an existing thread, it answers in that thread.
+- It sees only the message that mentions it, not the discussion before it, so put what it needs in the question.
+- To keep a moderators' channel apart from public ones, make two agents, each with a Discord application of its own, and leave the public one locked down. [Chat platform connections](https://github.com/flyhero/antumi/blob/main/docs/CHANNELS.md#discord) (Chinese) says why.
+
 ## Features
 
 ### Ask AI about Antumi
 
-In a desktop conversation whose agent supports Antumi skill bundles, type `/help` with an optional question, such as `/help How do I add another account?`. **Help → Ask AI about Antumi** opens a new conversation for your question. Answers use the selected agent account or model provider, count toward its usage, and become part of the conversation. Turn off **Antumi help skill** in [**Settings → Skills**](antumi:settings/skills) to remove it from future agent starts; the change applies the next time an agent starts.
+In a desktop conversation whose agent supports Antumi skill bundles, type `/help` with an optional question, such as `/help How do I add another account?`. **Help → Ask AI about Antumi** opens a new conversation for your question. Answers use the selected agent account or model provider, count toward its usage, and become part of the conversation. Turn off **Antumi help skill** in [**Market → Skills**](antumi:settings/skills) to remove it from future agent starts; the change applies the next time an agent starts.
 
 When an agent does not support Antumi skill bundles, or the tool is unavailable for the moment, open **Help → User guide** (this document).
 
@@ -635,6 +645,8 @@ Out of quota, or want another agent to carry on? Click the agent's name at the b
 In the task's **Team** panel, click **Change model** under the lead or another member. If they are working or waiting for your answer, wait for the assignment to end. You can also click **Stop team**, which interrupts active and queued work for the whole team.
 
 The lead uses the new model for the next message or member result. Other members use it on their next assignment or when you click **Retry**. For a paused team, click **Resume team**. The change applies only to this run. The branch, working folder, roles, permissions and team defaults stay the same.
+
+Where the model offers it, you can pick a speed here too. If you change this member's model in the team settings later, the panel shows the new settings; click **Use in this task** to switch to them.
 
 ### Export a task's chat
 
@@ -719,7 +731,7 @@ Before your first message to the helper, you can tick **Include main conversatio
 | Import sessions | The **Import sessions** entry at the top right of [Settings → Chats](antumi:settings/conversation): bring a half-finished CLI session from the terminal into Antumi and carry on |
 | Usage | **Statistics** in the sidebar shows tokens and cost by time, model, account and project; [Settings → Quota](antumi:settings/usage) shows what each account has left |
 | Year in review | From December 15 to January 31, open it from **Statistics** in the sidebar. Your year of agent usage becomes a set of cards and a **Story**, which you can copy or save as pictures. Counted on this computer, never uploaded |
-| Skills and MCP | [Settings → Skills](antumi:settings/skills) manages the skills library; Settings → MCP connects your own MCP servers |
+| Skills and MCP | [Market → Skills](antumi:settings/skills) manages the skills library; Market → MCP servers connects your own MCP servers |
 
 ## Settings reference
 
@@ -786,8 +798,8 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Whether the browser shows itself when an agent opens a page; which sites are always allowed | [Settings → Browser](antumi:settings/browser) |
 | Pair a phone, reach the computer from outside, personal WeChat, phone push | [Settings → Phone](antumi:settings/mobile) |
 | Open Antumi in a browser, revoke a signed-in browser | [Settings → Web access](antumi:settings/web-access) |
-| Install, update or turn off skills | [Settings → Skills](antumi:settings/skills) |
-| Connect MCP servers and choose which agents may use them | Settings → MCP |
+| Install, update or turn off skills | [Market → Skills](antumi:settings/skills) |
+| Connect MCP servers and choose which agents may use them | Market → MCP servers |
 | Move to another computer: export agents, teams, group-chat setups, chat commands, providers and MCP to a file, preview it on the other computer, then import | Settings → Transfer settings |
 
 ### Other

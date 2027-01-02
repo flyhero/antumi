@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BrowserCaptureMode, BrowserTab } from '@antumi/protocol'
-import { browserConversationChoices, browserConversationTarget, browserQuoteText, focusBrowserComposer, sendBrowserContextToComposer, shownChoices } from '../browser-context'
+import { browserConversationChoices, browserConversationTarget, browserQuoteText, focusBrowserComposer, pickedElementName, sendBrowserContextToComposer, shownChoices } from '../browser-context'
 import { useCore, useWindowAndCore, useHostKey, usePerform } from '../core-store'
 import { useWindow } from '../window-store'
 import { t } from '../i18n'
@@ -10,6 +10,26 @@ import { Popover } from './Popover'
 import { Spinner } from './Spinner'
 import { BrowserDiagnostics } from './BrowserDiagnostics'
 import './browser-actions.css'
+
+// Asks about a picked element here, in Antumi's own window: a page can read and change whatever is
+// typed on it, and the agent takes the comment for the user's word. No form of its own: it sits in the
+// address bar's, and a browser submits a nested form by loading the window anew.
+export function ElementComment({ name, onDone }: { name: string; onDone: (note: string | null) => void }) {
+  const [note, setNote] = useState('')
+  const add = () => onDone(note.trim())
+  return <div className="browser-element-comment" role="group" aria-label={name}>
+    <span className="browser-element-name" title={name}>{name}</span>
+    <input className="input" autoFocus value={note} maxLength={2000} placeholder={t('BrowserActions.elementNote')} aria-label={t('BrowserActions.elementNote')} onChange={(event) => setNote(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+        event.preventDefault(); event.stopPropagation()
+        if (event.key === 'Enter') add()
+        else onDone(null)
+      }} />
+    <button type="button" className="button primary" onClick={add}>{t('BrowserActions.addElement')}</button>
+    <button type="button" className="button ghost" onClick={() => onDone(null)}>{t('ChatCommandSettings.cancel')}</button>
+  </div>
+}
 
 export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
   const host = useHostKey()
@@ -21,30 +41,40 @@ export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
   const [added, setAdded] = useState(0)
   const active = useRef(false)
   const stopped = useRef(false)
+  const [asking, setAsking] = useState<{ name: string; done: (note: string | null) => void } | null>(null)
+  const answer = useRef<((note: string | null) => void) | null>(null)
   const close = useCallback(() => setOpen(false), [])
-  const cancel = useCallback(() => { stopped.current = true; void perform((rpc) => rpc.call('browser.cancelCapture', { tabId: tab.id })) }, [tab.id, perform])
+  // While a comment is asked for nothing is being picked on the page, whose tab may be the one just closed.
+  const cancel = useCallback(() => { stopped.current = true; if (answer.current) answer.current(null); else void perform((rpc) => rpc.call('browser.cancelCapture', { tabId: tab.id })) }, [tab.id, perform])
   useEffect(() => {
     if (!busy) return
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); cancel() } }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); cancel() } }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [busy, cancel])
   useEffect(() => () => { if (active.current) cancel() }, [cancel])
   useEffect(() => { if (done) { const timer = setTimeout(() => setDone(false), 1800); return () => clearTimeout(timer) } }, [done])
+  // null: the user drops this element and is done, or a page that picks for them could go on asking.
+  const askComment = (name: string) => new Promise<string | null>((resolve) => {
+    const done = (note: string | null) => { answer.current = null; setAsking(null); resolve(note) }
+    answer.current = done
+    setAsking({ name, done })
+  })
   const capture = async (mode: BrowserCaptureMode) => {
     close(); setBusy(mode); setAdded(0); active.current = true; stopped.current = false
     const swatch = document.createElement('span')
     swatch.style.color = 'var(--accent)'; document.body.append(swatch)
     const accent = getComputedStyle(swatch).color; swatch.remove()
-    const note = mode === 'element' ? { placeholder: t('BrowserActions.elementNote'), add: t('BrowserActions.addElement') } : undefined
     let count = 0
     try {
       // One element after another, until the user is done.
       do {
-        const context = await perform((rpc) => rpc.call('browser.capture', { tabId: tab.id, mode, accent, note }))
+        const context = await perform((rpc) => rpc.call('browser.capture', { tabId: tab.id, mode, accent }))
         if (!context) { if (mode === 'selection') useWindow.setState({ error: t('BrowserActions.noSelection') }); break }
+        const note = mode === 'element' ? await askComment(pickedElementName(context)) : ''
+        if (note === null) break
         const text = browserQuoteText(mode, context, tab.id, { includeStyles: usePreferences.getState().browserCaptureStyles })
-        if (!await sendBrowserContextToComposer(host, tab, text, context.image ? [context.image] : [], { quote: true, note: context.note, stay: mode === 'element' })) break
+        if (!await sendBrowserContextToComposer(host, tab, text, context.image ? [context.image] : [], { quote: true, note, stay: mode === 'element' })) break
         setAdded(++count)
       } while (mode === 'element' && !stopped.current)
       if (count > 0) setDone(true)
@@ -68,7 +98,8 @@ export function BrowserCaptureButton({ tab }: { tab: BrowserTab }) {
       </Popover>}
       {done && <span className="visually-hidden" role="status">{t('BrowserActions.added')}</span>}
     </span>
-    {(busy === 'element' || busy === 'region') && <div className="browser-capture-status" role="status"><span>{busy === 'region' ? t('BrowserActions.pickRegionHint') : added > 0 ? t('BrowserActions.pickedElements', { count: added }) : t('BrowserActions.pickElementHint')}</span><button type="button" className="button ghost" onClick={cancel}>{t(added > 0 ? 'BrowserActions.donePicking' : 'ChatCommandSettings.cancel')}</button></div>}
+    {asking && <div className="browser-capture-status"><ElementComment name={asking.name} onDone={asking.done} /></div>}
+    {!asking && (busy === 'element' || busy === 'region') && <div className="browser-capture-status" role="status"><span>{busy === 'region' ? t('BrowserActions.pickRegionHint') : added > 0 ? t('BrowserActions.pickedElements', { count: added }) : t('BrowserActions.pickElementHint')}</span><button type="button" className="button ghost" onClick={cancel}>{t(added > 0 ? 'BrowserActions.donePicking' : 'ChatCommandSettings.cancel')}</button></div>}
   </>
 }
 

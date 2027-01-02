@@ -61,6 +61,6 @@ describe('the picture before a market author\'s name', () => {
 
   it.each([['zh-CN', '作者 '], ['en', 'By '], ['pt-BR', 'Por ']] as const)('keeps the words around the name in %s', async (language, before) => {
     await setLanguage(language)
-    try { expect(details()).toContain(`${before}${letter}acme ·`) } finally { await setLanguage('zh-CN') }
+    try { expect(details()).toContain(`${before}${letter}acme</p>`) } finally { await setLanguage('zh-CN') }
   })
 })

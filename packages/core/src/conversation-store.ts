@@ -5,7 +5,7 @@ import { AgentKind, AgentProfile, BACKGROUND_ASSISTANT_PREFIX, ChatContextUse, C
 import { isSqliteBusy } from './sqlite-busy'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
-  WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
+  WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY rowid DESC LIMIT 1)`
 const WorkspacePreparation = z.object({
   projects: z.array(z.string()), branch: z.string().optional(), worktree: z.boolean().default(true),
   worktrees: z.array(z.object({ topLevel: z.string(), dir: z.string() })).optional()
@@ -16,14 +16,14 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_
   project_paths AS projectPaths, project_group_path AS projectGroupPath, reference_paths AS referencePaths,
   managed_workspace AS managedWorkspace, session_id AS sessionId, created_at AS createdAt,
   updated_at AS updatedAt, ${lastEnded('exit_code')} AS lastExitCode, ${lastEnded('ended_at')} AS lastExitAt,
-  (SELECT plan_only FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS planOnly,
-  (SELECT backend FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS backend,
+  (SELECT plan_only FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) AS planOnly,
+  (SELECT backend FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) AS backend,
   task_id AS taskId, pinned_at AS pinnedAt, archived_at AS archivedAt, routine_id AS routineId, forked_from_id AS forkedFromId,
   discussion_id AS discussionId, squad_run_id AS squadRunId, workspace_read_only AS workspaceReadOnly, read_only_by_instruction AS readOnlyByInstruction, helper_of AS helperOf, source,
   agent_profile AS profile, parent_conversation_id AS parentConversationId, agent_call_id AS agentCallId,
   model_provider AS modelProvider, auto_investigation_id AS autoInvestigationId, channel,
   coding_rules_disabled AS codingRulesDisabled, coding_rule_ids AS codingRuleIds, plugin_id AS plugin,
-  (SELECT context_usage FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS context
+  (SELECT context_usage FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY rowid DESC LIMIT 1) AS context
   FROM conversations`
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
   session_id AS sessionId, received_sequence AS receivedSequence, started_at AS startedAt,
@@ -369,11 +369,18 @@ export class ConversationStore {
   }
 
   // Leaves updated_at alone too: putting a conversation away is not activity either. Taking it out
-  // is noted apart, so auto-archiving does not put it straight back.
-  setArchived(id: string, archived: boolean): Conversation {
-    if (archived) this.db.prepare('UPDATE conversations SET archived_at = ? WHERE id = ?').run(this.now(), id)
-    else this.db.prepare('UPDATE conversations SET archived_at = NULL, restored_at = ? WHERE id = ?').run(this.now(), id)
+  // is noted apart, so auto-archiving does not put it straight back. apart: a delegated member the
+  // user put away by itself, which stays there when its caller is taken out.
+  setArchived(id: string, archived: boolean, apart = false): Conversation {
+    if (archived) this.db.prepare('UPDATE conversations SET archived_at = ?, archived_apart = ? WHERE id = ?').run(this.now(), apart ? 1 : 0, id)
+    else this.db.prepare('UPDATE conversations SET archived_at = NULL, archived_apart = 0, restored_at = ? WHERE id = ?').run(this.now(), id)
     return this.get(id)!
+  }
+
+  // The members put away with their caller, not by themselves.
+  archivedWith(parentId: string): string[] {
+    return this.db.prepare('SELECT id FROM conversations WHERE parent_conversation_id = ? AND archived_at IS NOT NULL AND archived_apart = 0')
+      .all(parentId).map((row) => String(row.id))
   }
 
   // Free conversations nobody has touched since `before`, neither by activity nor by taking them out
@@ -470,11 +477,11 @@ export class ConversationStore {
   }
 
   stages(id: string): ConversationStage[] {
-    return this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? ORDER BY started_at, rowid`).all(id).map((row) => stage(row))
+    return this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? ORDER BY rowid`).all(id).map((row) => stage(row))
   }
 
   usageStages(session?: string): ConversationStage[] {
-    const query = this.db.prepare(`${STAGE_SELECT}${session === undefined ? '' : ' WHERE provider_session_id = ?'} ORDER BY started_at, rowid`)
+    const query = this.db.prepare(`${STAGE_SELECT}${session === undefined ? '' : ' WHERE provider_session_id = ?'} ORDER BY rowid`)
     return (session === undefined ? query.all() : query.all(session)).map((row) => stage(row))
   }
 
@@ -496,6 +503,12 @@ export class ConversationStore {
     return row ? stage(row) : null
   }
 
+  // Avoid rebuilding a successful stage's log just to check for a rejected provider session.
+  lastTurnFailed(stageId: string): boolean {
+    return this.db.prepare('SELECT state FROM chat_turns WHERE stage_id = ? ORDER BY ended_at DESC, rowid DESC LIMIT 1')
+      .get(stageId)?.state === 'failed'
+  }
+
   latestStage(id: string, agent: AgentKind): ConversationStage | null {
     const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? AND agent = ? ORDER BY rowid DESC LIMIT 1`).get(id, agent)
     return row ? stage(row) : null
@@ -509,13 +522,13 @@ export class ConversationStore {
 
   // The agent's newest chat stage in any conversation on its own account.
   latestChatStage(agent: AgentKind, isolatedHistory = false): ConversationStage | null {
-    const row = this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL AND isolated_history = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(agent, Number(isolatedHistory))
+    const row = this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL AND isolated_history = ? ORDER BY rowid DESC LIMIT 1`).get(agent, Number(isolatedHistory))
     return row ? stage(row) : null
   }
 
   // The agent's newest chat stages across accounts and providers, for reusing observed model efforts.
   recentChatStages(agent: AgentKind, limit = 10): ConversationStage[] {
-    return this.db.prepare(`${STAGE_SELECT} WHERE agent = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(agent, limit).map((row) => stage(row))
+    return this.db.prepare(`${STAGE_SELECT} WHERE agent = ? ORDER BY rowid DESC LIMIT ?`).all(agent, limit).map((row) => stage(row))
   }
 
   stage(id: string): ConversationStage | null {
@@ -604,7 +617,7 @@ export class ConversationStore {
   missingContextStages(): ConversationStage[] {
     return this.db.prepare(`${STAGE_SELECT} WHERE context_usage IS NULL AND id = (
       SELECT latest.id FROM conversation_stages latest WHERE latest.conversation_id = conversation_stages.conversation_id
-      ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1
+      ORDER BY latest.rowid DESC LIMIT 1
     )`).all().map(stage)
   }
 

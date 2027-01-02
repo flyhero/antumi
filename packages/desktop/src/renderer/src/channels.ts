@@ -52,6 +52,10 @@ export function useChannelTaskProfileSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channel-task-profile') ?? false)
 }
 
+export function useChannelDiscordSupported(): boolean {
+  return useCore((state) => state.rpc?.features.includes('channel-discord') ?? false)
+}
+
 // Why a task from a chat platform was sent back on its card, kept current by core's word.
 export function useChannelTaskFeedback(taskId: string, fromChat: boolean): ChannelTaskFeedback[] {
   const rpc = useCore((state) => state.rpc)

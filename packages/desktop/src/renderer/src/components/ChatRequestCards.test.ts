@@ -98,6 +98,15 @@ describe('approval card', () => {
     expect(renderToStaticMarkup(createElement(ChatRequestLine, { item: { ...item, resolution: 'allowedForSession', chosen: 'allowAlways' }, tool: undefined }))).toContain('所有会话都不再询问这个网站')
     expect(renderToStaticMarkup(createElement(ChatRequestLine, { item: { ...item, resolution: 'allowedForSession', chosen: 'allowForSession' }, tool: undefined }))).toContain('本会话不再询问')
   })
+  it('lists every repository a task would go to, and says what runs there', () => {
+    const item: ApprovalItem = { ...approval, requestId: 'antumi:task-repositories:1', tool: 'antumi_task_dispatch', title: '/work/api', detail: '/work/api\n/work/web', toolItemId: null, decisions: ['allow', 'allowForSession', 'deny'] }
+    const card = renderToStaticMarkup(createElement(ChatApprovalCard, { conversationId: 'conversation', item, tool: undefined }))
+    expect(card).toContain('Agent 想在这些仓库里派任务')
+    expect(card).toContain('>/work/api<')
+    expect(card).toContain('>/work/web<')
+    expect(card).toContain('沙箱外运行仓库自带的 Git 钩子和配置')
+    expect(card).toContain('本会话都允许用这些仓库')
+  })
   it('names the site and every file of an upload Antumi asks about', () => {
     const item: ApprovalItem = { ...approval, requestId: 'antumi:browser-upload:1', tool: 'browser_upload', title: 'www.zhihu.com', detail: '/tmp/a.png\n/Users/me/.ssh/id_rsa', toolItemId: null, decisions: ['allow', 'allowForSession', 'deny'] }
     const card = renderToStaticMarkup(createElement(ChatApprovalCard, { conversationId: 'conversation', item, tool: undefined }))
@@ -184,7 +193,10 @@ it('explains a held team result instead of saying the agent has not paused', () 
     answers: null, resolution: null
   }
   const render = (resultHeld: boolean) => renderToStaticMarkup(createElement(ChatQuestionCard, { conversationId: 'member', item, resultHeld }))
-  expect(render(false)).toContain('Agent 没停下来等')
+  const pending = render(false)
+  expect(pending).toContain('Agent 没停下来等')
+  expect(pending).toContain('aria-expanded="true">收起</button>')
+  expect(pending).toContain('Publish?')
   expect(render(true)).toContain('等待你回答，结果尚未交给队长')
   expect(render(true)).not.toContain('Agent 没停下来等')
 })

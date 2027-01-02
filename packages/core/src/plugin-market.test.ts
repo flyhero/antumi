@@ -128,6 +128,15 @@ describe('plugin market index', () => {
     expect(update()).toBeUndefined()
   })
 
+  it('says that a listed update starts to stay running or to be asked about members', () => {
+    const none = { antumi: [], network: [], files: [], processes: [] }
+    const installed = { id: 'antumi.github', version: '1.0.0', access: access({ network: ['https://api.github.com'] }), ...coded }
+    const listed = indexEntry({ version: '1.1.0', contributes: ['background', 'beforeTool'], members: true })
+    expect(marketUpdate(installed, [], listed, [], 5).accessAdded).toEqual({ ...none, background: true, members: true })
+    const already = { ...installed, contributes: { ...coded.contributes, background: { label: 'Inbox' }, beforeTool: { label: 'Guard', match: { kinds: ['command' as const] }, members: true } } }
+    expect(marketUpdate(already, [], listed, [], 5).accessAdded).toBeUndefined()
+  })
+
   it('counts code where the installed pack had none, whatever its access list says', () => {
     const pack = { id: 'antumi.github', version: '1.0.0', env: [], contributes: { sources: [], pages: [] } }
     const update = marketUpdate(pack, [], indexEntry({ version: '1.1.0', code: true, access: access() }), [], 5)

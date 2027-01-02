@@ -89,7 +89,7 @@ export function SidebarNavigation() {
       <button type="button" className="inbox-entry" aria-label={listLabel} aria-expanded={!hidden} aria-controls="sidebar-conversation-panel" data-tooltip={listLabel} data-tooltip-side="right" onClick={() => hidden && !open ? openSidebarConversations() : setPreference('sidebarHidden', !hidden)}>
         <ConversationListIcon shown={!hidden} /><span className="sidebar-navigation-label">{listLabel}</span>
       </button>
-      <MarketEntry />
+      <MarketEntry tooltipSide="right" />
     </div>
   </nav>
 }

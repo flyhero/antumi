@@ -68,6 +68,13 @@ export const PLUGIN_TURN_STATES = ['completed', 'interrupted', 'failed'] as cons
 export const PluginTurnState = z.enum(PLUGIN_TURN_STATES)
 export type PluginTurnState = z.infer<typeof PluginTurnState>
 
+// Tokens a turn reported. cacheRead is the part of input read from the provider's prompt cache, null
+// where unknown: zero means a true zero. Antumi before interface 0.28.0 leaves it out.
+export const PluginTurnUsage = z.object({
+  input: z.number().nullable(), output: z.number().nullable(), total: z.number().nullable(), cacheRead: z.number().nullable().optional()
+})
+export type PluginTurnUsage = z.infer<typeof PluginTurnUsage>
+
 // Titles and state only: what was said is conversations.items, under conversations:content.
 export const PluginConversation = z.object({
   id: Id,
@@ -106,7 +113,7 @@ export const PluginChatItem = z.discriminatedUnion('kind', [
   ItemBase.extend({
     kind: z.literal('turn'), state: PluginTurnState, durationMs: z.number().nullable(),
     failure: z.string().max(100).nullable(),
-    usage: z.object({ input: z.number().nullable(), output: z.number().nullable(), total: z.number().nullable() }).nullable()
+    usage: PluginTurnUsage.nullable()
   })
 ])
 export type PluginChatItem = z.infer<typeof PluginChatItem>

@@ -71,7 +71,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
   </p>
   if (!detail) return <article className="chat-delegation" style={badgeStyle(badge.color)} data-team-call-id={call.id} data-state={state} data-active={working || undefined} data-finished={finished || undefined}>
     <header className="chat-delegation-header">
-      {!showOrbit && <TeamBadge badge={badge} />}
+      {!showOrbit && <TeamBadge badge={badge} image={call.squad.avatarImage} />}
       <span className="chat-delegation-heading">
         <strong title={call.squad.name}>{call.squad.name}</strong>
         <span>{t('Squads.totalPeople', { count: call.squad.members.length })}</span>

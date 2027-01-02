@@ -30,6 +30,8 @@ export interface AgentProfile {
   homeConversationId: string | null
   // The face the user rerolled for it; null for the one its id gives.
   avatar: FaceChoice | null
+  // The id of the picture the user uploaded for it (avatar-images); null for its drawn face.
+  avatarImage: string | null
   updatedAt: number
 }
 
@@ -58,6 +60,7 @@ export function parseAgentProfile(value: JsonValue | undefined): AgentProfile | 
     archived: numberOrNull(record['archivedAt']) !== null,
     homeConversationId: textOrNull(record['homeConversationId']),
     avatar: mascot !== null && color !== null ? { mascot: mascot, color: color } : null,
+    avatarImage: textOrNull(record['avatarImage']),
     updatedAt: numberOf(record['updatedAt'], 0)
   }
 }

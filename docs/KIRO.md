@@ -27,7 +27,7 @@ Kiro CLI v3 将工作流模式（`mode`：`vibe` / `spec` / `plan` 等）与工�
 
 - **模型目录与积分倍率**：Antumi 在临时 `KIRO_HOME` 目录中探测模型与推理强度（`effortLevel`），不会在 `~/.kiro/sessions` 留下空会话。模型下拉会显示每个模型的积分倍率（如 `x1`、`x1.3`、`x0.05`）。
 - **多项目目录**：支持通过 `additionalDirectories` 传入额外项目目录，并附带路径提示。
-- **MCP**：支持传入 Antumi 内置 MCP 与「设置 → MCP」中启用的用户 MCP 服务器，并支持从 `~/.kiro/settings/mcp.json`（或 `$KIRO_HOME/settings/mcp.json`）导入。
+- **MCP**：支持传入 Antumi 内置 MCP 与「市场 → MCP 服务器」中启用的用户 MCP 服务器，并支持从 `~/.kiro/settings/mcp.json`（或 `$KIRO_HOME/settings/mcp.json`）导入。
 - **本地技能**：Antumi 会只读展示 `~/.kiro/skills`（或 `$KIRO_HOME/skills`）与 `~/.agents/skills` 中的技能；由于 `kiro-cli acp` 暂不提供命令行注入技能目录的参数，Antumi 技能库不会自动注入 Kiro 会话。
 - **历史会话导入与原生恢复**：支持扫描 `$KIRO_HOME/sessions/<workspaceHash>/<sessionId>/` 下的 `session.json` 与 `messages.jsonl`，导入后可通过 `session/load`（携带 `_meta.kiro.requireExisting: true`）原生恢复；若远端会话不存在则自动降级为交接（handoff）。
 - **上下文与用量边界**：会话内会根据 Kiro 的 `context_usage` 通知显示当前上下文 token 数。截至 `kiro-cli 3.8.2`，Kiro CLI 尚未公开独立的 credits 查询命令或 ACP 用量扩展方法，因此底栏暂不显示账户剩余 credits，请在 `kiro.dev` 账号页面或 Kiro 会话内使用 `/usage` 查看。

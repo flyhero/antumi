@@ -1,6 +1,6 @@
 import { localized, t, tr } from '../i18n'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ALLOW_SITE_ALWAYS, isHostApproval, isTerminalRunTool, isUploadApproval, terminalToolKind, type ChatDecision, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation } from '@antumi/protocol'
+import { ALLOW_SITE_ALWAYS, isHostApproval, isTaskRepositoriesApproval, isTerminalRunTool, isUploadApproval, terminalToolKind, type ChatDecision, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation } from '@antumi/protocol'
 import { useMemberModeHint } from '../agent-call-mode'
 import { antumiToolPresentation, antumiToolTitle, type SavedAgents } from '../antumi-tool-presentation'
 import { choiceAction, choiceText, chosenText, isPlainDeny } from '../approval-choice-text'
@@ -29,6 +29,9 @@ const TERMINAL_DECISION_LABEL: Record<ChatDecision, string> = localized(() => ({
 // Antumi's own question before an agent gives a page files.
 const UPLOAD_DECISION_LABEL: Record<ChatDecision, string> = localized(() => ({ allow: t('ChatRequestCards.allowOnce'), allowForSession: t('ChatRequestCards.allowUploadsToSiteForThisConversation'), deny: t('approvalChoiceText.deny') }))
 
+// Antumi's own question before a task goes to repositories inside the conversation's folder.
+const REPOSITORIES_DECISION_LABEL: Record<ChatDecision, string> = localized(() => ({ allow: t('ChatRequestCards.allowOnce'), allowForSession: t('ChatRequestCards.allowRepositoriesForThisConversation'), deny: t('approvalChoiceText.deny') }))
+
 // A request to run a command in a terminal of the agent's own: Antumi's (the command is its title)
 // or the agent's own permission prompt for the tool (the command is in the call's input).
 function terminalCommand(item: Extract<ChatItem, { kind: 'approval' }>, input: string | null | undefined): string | null {
@@ -52,7 +55,7 @@ function antumiCall(item: ApprovalItem, tool: ToolItem | undefined, agents: Save
   return name ? { name, title: antumiToolTitle(tool, agents) } : null
 }
 function decisionLabel(item: ApprovalItem, decision: ChatDecision): string {
-  return (isHostApproval(item) ? HOST_DECISION_LABEL : isUploadApproval(item) ? UPLOAD_DECISION_LABEL : isTerminalRunTool(item.tool) ? TERMINAL_DECISION_LABEL : DECISION_LABEL)[decision]
+  return (isHostApproval(item) ? HOST_DECISION_LABEL : isUploadApproval(item) ? UPLOAD_DECISION_LABEL : isTaskRepositoriesApproval(item) ? REPOSITORIES_DECISION_LABEL : isTerminalRunTool(item.tool) ? TERMINAL_DECISION_LABEL : DECISION_LABEL)[decision]
 }
 const RESOLUTION_TEXT: Record<NonNullable<ApprovalItem['resolution']>, string> = localized(() => ({
   allowed: t('approvalChoiceText.allowed'),
@@ -200,9 +203,10 @@ export function ChatApprovalCard({ conversationId, item, tool, singleApproval = 
   const command = isCommandTool(item.tool)
   const host = isHostApproval(item)
   const upload = isUploadApproval(item)
+  const repositories = isTaskRepositoriesApproval(item)
   const terminal = terminalCommand(item, tool?.input)
   const antumi = antumiCall(item, tool, Object.values(agents))
-  const documentCall = !host && !upload && terminal === null && !command
+  const documentCall = !host && !upload && !repositories && terminal === null && !command
   // Clipped arguments take a few parses to read, so not again on every key the card handles.
   const toolDoc = useMemo(() => (documentCall ? extractApprovalDocument(tool?.input) : null), [documentCall, tool?.input])
   const detailDoc = useMemo(() => (documentCall ? extractApprovalDocument(item.detail) : null), [documentCall, item.detail])
@@ -212,14 +216,16 @@ export function ChatApprovalCard({ conversationId, item, tool, singleApproval = 
   // Claude describes a file call by the file's name, which the title already has. A site's card
   // says the site in the headline and the whole address below. When detail is the serialized
   // write payload itself, DocumentBlock represents it so it cannot flood the title row.
-  const detail = host || upload || detailDoc !== null ? null : item.detail && !title.includes(shorten(item.detail)) ? shorten(item.detail) : null
+  const detail = host || upload || repositories || detailDoc !== null ? null : item.detail && !title.includes(shorten(item.detail)) ? shorten(item.detail) : null
   const what = host
     ? <>{tr('ChatRequestCards.agentWantsToOpen', { value1: <span className="mono">{title}</span> })}</>
     : upload
       ? <>{tr('ChatRequestCards.agentWantsToUpload', { value1: <span className="mono">{item.title}</span> })}</>
-      : terminal !== null
-        ? <>{tr('ChatRequestCards.agentWantsToRunInTheTerminal', { value1: <span className="mono">{commandKeyword(terminal)}</span> })}</>
-        : <>{toolLabel(antumi?.name ?? item.tool)}{title && <> <span className="mono">{title}</span></>}</>
+      : repositories
+        ? <>{t('ChatRequestCards.agentWantsTaskInRepositories')}</>
+        : terminal !== null
+          ? <>{tr('ChatRequestCards.agentWantsToRunInTheTerminal', { value1: <span className="mono">{commandKeyword(terminal)}</span> })}</>
+          : <>{toolLabel(antumi?.name ?? item.tool)}{title && <> <span className="mono">{title}</span></>}</>
   const submit = () => {
     if (!current) return
     void respond(current.decision, {
@@ -255,7 +261,8 @@ export function ChatApprovalCard({ conversationId, item, tool, singleApproval = 
       <div className="chat-request-title">{tr('ChatRequestCards.approvalNeeded', { value1: terminal !== null ? what : detail ?? what })}</div>
       {detail && terminal === null && <p className="chat-request-detail muted">{what}</p>}
       {host && item.detail && <p className="chat-request-detail mono muted">{item.detail}</p>}
-      {upload && item.detail?.split('\n').map((file, index) => <p key={index} className="chat-request-detail mono muted">{file}</p>)}
+      {(upload || repositories) && item.detail?.split('\n').map((file, index) => <p key={index} className="chat-request-detail mono muted">{file}</p>)}
+      {repositories && <p className="chat-request-detail muted">{t('ChatRequestCards.repositoriesRunOutsideSandbox')}</p>}
       {item.reason && <p className="chat-request-detail muted">{tr('ChatRequestCards.whyAgentIsAsking', { value1: item.reason })}</p>}
       {item.notes?.map((note) => <p key={note.plugin} className="chat-request-detail">{t('ChatRequestCards.pluginNote', { name: note.name, text: note.text })}</p>)}
       {terminal !== null ? (
@@ -350,6 +357,7 @@ export function ChatQuestionCard({ conversationId, item, resultHeld, escapeToSki
   const [mode, setMode] = useState<'question' | 'note' | 'reply'>('question')
   const [note, setNote] = useState('')
   const [reply, setReply] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
   const card = useRef<HTMLDivElement>(null)
 
   // The card takes the keys when it comes up, unless the user is writing something; and it keeps
@@ -357,16 +365,27 @@ export function ChatQuestionCard({ conversationId, item, resultHeld, escapeToSki
   useEffect(() => {
     if (!autoFocus) return
     const active = document.activeElement
+    // An answer being typed takes them itself, as when the card opens again.
+    if (active instanceof HTMLInputElement && card.current?.contains(active)) return
     const editor = active instanceof HTMLElement && active.isContentEditable
     const writing = active instanceof HTMLTextAreaElement ? active.value !== '' : editor && !active.querySelector('.cm-placeholder') && active.textContent !== ''
     const within = active === document.body || (active !== null && card.current?.contains(active))
     if (!writing && (within || active instanceof HTMLTextAreaElement || editor)) {
       card.current?.querySelector<HTMLElement>('[data-option], .chat-ask-input')?.focus()
     }
-  }, [index, autoFocus])
+  }, [index, autoFocus, collapsed])
 
   const question = questions[index]
   if (!question) return null
+  if (collapsed) return (
+    <div className="chat-request chat-ask-summary" data-waiting>
+      <button type="button" className="chat-tool-header" aria-expanded={false} autoFocus onClick={() => setCollapsed(false)}>
+        <span className="chat-tool-name">{t('ChatWorking.waitingForYourAnswer')}</span>
+        <span className="chat-tool-summary" title={question.question}>{question.question}</span>
+        <span className="link-button chat-ask-toggle">{t('ChatVisualization.expand')}</span>
+      </button>
+    </div>
+  )
   const allowNotesAndReply = questions.every((each) => each.freeTextField === undefined)
   const replying = reply.trim() !== ''
   const textOnly = (each: ChatQuestion) => Boolean(each.freeTextField) && each.options.length === 0
@@ -479,6 +498,7 @@ export function ChatQuestionCard({ conversationId, item, resultHeld, escapeToSki
         <span className="chat-dock-spacer" />
         {item.async && <span className="chat-ask-async muted">{resultHeld ? t('SquadWorkPanel.resultHeld') : t('ChatRequestCards.agentHasNotPausedYourAnswerWillBe')}</span>}
         {questions.length > 1 && !free && <span className="chat-ask-count muted">{index + 1}/{questions.length}</span>}
+        <button type="button" className="link-button chat-ask-toggle" aria-expanded onClick={() => setCollapsed(true)}>{t('ChatVisualization.collapse')}</button>
       </div>
       {mode === 'note' && (
         <textarea

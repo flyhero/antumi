@@ -6,6 +6,7 @@ import { PALETTE_KEY, currentColors } from './Theme';
 import { MOTION_KEY } from './Motion';
 import { AgentMark, AgentTile } from './Ui';
 import { AgentProfile } from '../model/agents';
+import { agentPicture } from '../model/agent-pictures';
 import { DiscussionMember } from '../model/discussion';
 
 // A saved agent's face, as the desktop and the Android app draw it (model/agent-mascots.ts), in a
@@ -14,6 +15,9 @@ import { DiscussionMember } from '../model/discussion';
 // The face exists only as SVG text. Image draws SVG from a file of the app's (file://, as the
 // background picture is drawn), so each face is written once to the app's cache under a name that
 // changes with its drawing, and drawn from there; where that fails the agent's mark stands in.
+// A picture the user uploaded for the agent (model/agent-pictures.ts) is drawn instead, round.
+
+export const AGENT_PICTURES_KEY = 'antumi_agent_pictures';
 
 const written: Map<string, string> = new Map<string, string>();
 
@@ -90,7 +94,9 @@ export struct RingedAvatar {
   // waiting, running, or '' for no ring
   @Prop @Watch('turn') status: string = '';
   @Prop @Watch('turn') animate: boolean = true;
+  @StorageProp(AGENT_PICTURES_KEY) @Watch('draw') pictures: number = 0;
   @State private uri: string = '';
+  @State private uploaded: boolean = false;
   @State private failed: boolean = false;
   @State private angle: number = 0;
 
@@ -100,8 +106,10 @@ export struct RingedAvatar {
 
   draw(): void {
     this.failed = false;
-    if (this.faceId.length === 0) {
-      this.uri = '';
+    const picture = agentPicture(this.faceId);
+    this.uploaded = picture.length > 0;
+    if (this.uploaded || this.faceId.length === 0) {
+      this.uri = picture;
       return;
     }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -134,6 +142,7 @@ export struct RingedAvatar {
           .width(this.side - this.inset() * 2)
           .height(this.side - this.inset() * 2)
           .objectFit(ImageFit.Contain)
+          .borderRadius(this.uploaded ? this.side / 2 : 0)
           .draggable(false)
           .onError(() => {
             this.failed = true;
@@ -183,7 +192,9 @@ export struct FaceTile {
   @Prop @Watch('draw') faceId: string = '';
   @Prop @Watch('draw') mascot: string = '';
   @Prop @Watch('draw') color: string = '';
+  @StorageProp(AGENT_PICTURES_KEY) @Watch('draw') pictures: number = 0;
   @State private uri: string = '';
+  @State private uploaded: boolean = false;
   @State private failed: boolean = false;
 
   aboutToAppear(): void {
@@ -192,8 +203,10 @@ export struct FaceTile {
 
   draw(): void {
     this.failed = false;
-    if (this.faceId.length === 0) {
-      this.uri = '';
+    const picture = agentPicture(this.faceId);
+    this.uploaded = picture.length > 0;
+    if (this.uploaded || this.faceId.length === 0) {
+      this.uri = picture;
       return;
     }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -207,6 +220,7 @@ export struct FaceTile {
         .width(14)
         .height(14)
         .objectFit(ImageFit.Contain)
+        .borderRadius(this.uploaded ? 7 : 0)
         .draggable(false)
         .accessibilityLevel('no-hide-descendants')
         .onError(() => {

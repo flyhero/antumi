@@ -22,6 +22,8 @@ import type { UsageReport } from './usage-source'
 import type { WireLog } from './wire-log'
 
 const START_TIMEOUT_MS = 30_000
+// How long a start the user waits on goes on being refused before it is given up.
+const START_RETRY_LIMIT_MS = 10 * 60_000
 const STDERR_TAIL_CHARS = 8 * 1024
 // What a failed start's report keeps from the start too: a traceback fills the tail on its own.
 const STDERR_HEAD_CHARS = 4 * 1024
@@ -142,7 +144,8 @@ type Live = ChatStage & {
   // Whether a waiting plan can be answered right now, as last told to the sink.
   planActionable: boolean | undefined
   provider: string | null
-  started: { resolve(): void; reject(error: Error): void } | null
+  started: { resolve(): void; reject(error: Error): void; refresh?(): void } | null
+  startRetry?: ReturnType<typeof setTimeout>
   // When anything last went either way, or the user last changed something.
   lastActive: number
   // A process this stage just started: the stderr it wrote before core attached goes to the wire log too.
@@ -284,7 +287,7 @@ export class ChatHost {
   // Takes over the process a chat stage runs: its log is replayed first, then whatever the daemon
   // holds past it, while output arriving meanwhile waits so nothing is read twice or out of order.
   // With waitForStart it resolves once the agent can take a message.
-  async open(stage: ChatStage, sessionId: string, consumed: number, waitForStart: boolean): Promise<void> {
+  async open(stage: ChatStage, sessionId: string, consumed: number, waitForStart: boolean, byUser = false): Promise<void> {
     const open = this.lives.get(sessionId)
     if (open) return this.catchUp(open)
     for (const previous of this.lives.values()) {
@@ -373,7 +376,7 @@ export class ChatHost {
     // The chat appeared: a client that listed the conversation before now holds it without one,
     // and flush() tells only of a change from what the log replayed.
     this.sink.activity(stage.conversationId)
-    if (started) await this.withinStartTimeout(live, started, this.startTimeoutOverride(stage.agent) ?? adapterOf(stage.agent).startTimeoutMs ?? START_TIMEOUT_MS)
+    if (started) await this.withinStartTimeout(live, started, byUser)
   }
 
   // Drops a stage that never got going without logging its end.
@@ -384,6 +387,7 @@ export class ChatHost {
       this.clearStuck(live)
       this.clearWatchTimer(live)
       if (live.requestExpiry) clearTimeout(live.requestExpiry.timer)
+      clearTimeout(live.startRetry)
     }
     this.lives.delete(sessionId)
     this.invalidateHistory(stageId)
@@ -563,10 +567,11 @@ export class ChatHost {
   }
 
   // For every running stage of the agent at once: the setting is the agent's, not one conversation's.
-  pauseSuggestions(agent: AgentKind, paused: boolean): void {
+  // without: conversations that go without them whatever the setting.
+  pauseSuggestions(agent: AgentKind, paused: boolean, without: (conversationId: string) => boolean = () => false): void {
     for (const live of this.lives.values()) {
       if (!live.attached || live.agent !== agent) continue
-      const frames = live.driver.pauseSuggestions?.(paused) ?? []
+      const frames = live.driver.pauseSuggestions?.(paused || without(live.conversationId)) ?? []
       frames.forEach((frame) => void this.write(live, frame).catch(ignore))
       this.flush(live)
     }
@@ -1285,6 +1290,20 @@ export class ChatHost {
     for (const frame of live.driver.due()) {
       void this.write(live, frame).catch(ignore)
     }
+    const retry = live.driver.startRetry?.()
+    if (retry && !live.startRetry) {
+      live.started?.refresh?.()
+      live.startRetry = setTimeout(() => {
+        live.startRetry = undefined
+        if (this.lives.get(live.sessionId) !== live || !live.attached || live.driver.startRetry?.() !== retry) return
+        try {
+          void this.write(live, retry.frame).catch(ignore)
+        } catch (error) {
+          live.started?.reject(error instanceof Error ? error : new Error(String(error)))
+        }
+      }, retry.delayMs)
+      live.startRetry.unref()
+    }
     this.askHeld(live)
     if (this.sink.maySendQueued?.(live.sessionId) === false) return
     const queued = live.driver.queuedToSend()
@@ -1536,6 +1555,7 @@ export class ChatHost {
   }
 
   private end(live: Live, code: number | null): void {
+    clearTimeout(live.startRetry)
     if (live.silence) clearTimeout(live.silence.timer)
     this.clearStuck(live)
     this.clearWatchTimer(live)
@@ -1617,10 +1637,21 @@ export class ChatHost {
     }
   }
 
-  private withinStartTimeout(live: Live, started: Promise<void>, timeoutMs: number): Promise<void> {
+  private withinStartTimeout(live: Live, started: Promise<void>, byUser: boolean): Promise<void> {
+    const override = this.startTimeoutOverride(live.agent)
+    const timeoutMs = override ?? adapterOf(live.agent).startTimeoutMs ?? START_TIMEOUT_MS
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(this.withSnapshot(live, new Rejection('chat-start-timeout', live.driver.startWaitsFor?.() ?? 'the agent did not start in time'))), timeoutMs)
+      const timer = setTimeout(() => {
+        const waitsFor = live.driver.startWaitsFor?.()
+        // Refused to the end rather than silent: the reason is what the user can act on.
+        if (waitsFor && live.driver.startRetry?.()) return reject(this.startFailure(live, waitsFor, false))
+        reject(this.withSnapshot(live, new Rejection('chat-start-timeout', waitsFor ?? 'the agent did not start in time')))
+      }, timeoutMs)
       timer.unref()
+      // Only a fresh refusal extends an interactive wait, and not for ever: it holds an agent's slot.
+      // Explicit deadlines and unattended launches stay bounded, as does a retry that gets no answer.
+      const since = this.now()
+      if (live.started && byUser && override === undefined) live.started.refresh = () => { if (this.now() - since < START_RETRY_LIMIT_MS) timer.refresh() }
       started.then(resolve, reject).finally(() => clearTimeout(timer))
     })
   }

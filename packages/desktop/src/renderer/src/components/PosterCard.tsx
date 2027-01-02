@@ -6,6 +6,7 @@ import { groupSeats, listedMembers, posterTint, type Poster, type PosterFace, ty
 import { agentLabel } from '../labels'
 import { AgentIcon } from './icons'
 import styles from './poster.css?raw'
+import { AvatarPicture } from './AvatarPicture'
 
 // The page's variables the sheet reads.
 export const POSTER_VARIABLES = ['--palette-surface', '--text', '--text-muted', '--font'] as const
@@ -15,7 +16,9 @@ const FACE_SIZE: Record<PosterShape, number> = { portrait: 380, story: 460 }
 const FACE_DROP = 30
 
 function Face({ face, size, x, top }: { face: PosterFace; size: number; x: number; top: number }) {
-  return <img className="poster-face" src={agentAvatarUri(face.id, face.avatar)} alt="" style={{ width: size, height: size, left: x - size / 2, top }} />
+  const style = { width: size, height: size, left: x - size / 2, top }
+  const drawn = <img className="poster-face" src={agentAvatarUri(face.id, face.avatar)} alt="" style={style} />
+  return face.image ? <AvatarPicture image={face.image} className="poster-face" style={style} fallback={drawn} /> : drawn
 }
 
 // Names, tools and counts, and the description and models (modelOf) where asked for: never instructions, projects or

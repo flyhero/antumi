@@ -42,6 +42,12 @@ it('leaves a copy the face its own id gives, not the one rerolled for the source
   expect(agentProfileCopySeed({ ...source, avatar: { mascot: 'frog', color: 'mint' } }, [source])).not.toHaveProperty('avatar')
 })
 
+it('copies a team with its picture, and an agent without its own', () => {
+  const avatarImage = 'c'.repeat(64)
+  expect(agentProfileCopySeed({ ...source, avatarImage }, [source])).not.toHaveProperty('avatarImage')
+  expect(squadCopySeed({ ...team, avatarImage }, [team]).avatarImage).toBe(avatarImage)
+})
+
 it('counts active and archived names case-insensitively and keeps the full localized suffix', () => {
   setLocale('en')
   const existing = [

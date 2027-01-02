@@ -654,6 +654,34 @@ describe('Antigravity ACP', () => {
     expect(stuck.failure()).toContain('离开了只读模式')
   })
 
+  it.each([
+    { method: 'session/new', dialect: antigravityDialect, resume: null },
+    { method: 'session/resume', dialect: antigravityAgyCliDialect, resume: opened.sessionId }
+  ])('explains lazy Antumi MCP tools once on the wire after $method', ({ method, dialect, resume }) => {
+    const mcp = { command: 'node', args: ['mcp.js'] }
+    const { driver, sent, apply, receive } = start({ mcp, resume, extraDirs: ['/other'] }, dialect)
+    expect(sent[2]?.method).toBe(method)
+    const command = driver.send('/help')
+    expect(command.wire).toMatchObject({ params: { prompt: [{ text: '/help' }] } })
+    apply({ dir: 'out', at: 8, frame: command.logged })
+    receive({ id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    const first = driver.send('hello')
+    const prompt = JSON.stringify(first.wire)
+    for (const part of ['call_mcp_tool', 'ServerName', 'antumi', 'ToolName', 'Arguments', '不要重复', '- /other']) expect(prompt).toContain(part)
+    expect(Request.parse(first.logged).params).toEqual({ sessionId: opened.sessionId, prompt: [{ type: 'text', text: 'hello' }] })
+    apply({ dir: 'out', at: 10, frame: first.logged })
+    receive({ id: 'antigravity-prompt-2', result: { stopReason: 'end_turn' } })
+    expect(driver.send('again').wire).toMatchObject({ params: { prompt: [{ text: 'again' }] } })
+  })
+
+  it('omits lazy MCP guidance without the built-in server or on a locked channel', () => {
+    const mcp = { command: 'node', args: ['mcp.js'] }
+    for (const options of [{ userMcp: [{ ...mcp, name: 'custom', type: 'stdio' as const }] }, { mcp, lockdown: true }]) {
+      const { driver } = start(options, antigravityAgyCliDialect)
+      expect(JSON.stringify(driver.send('hello').wire)).not.toContain('call_mcp_tool')
+    }
+  })
+
   it('names the other projects only on the wire of its first prompt', () => {
     const { driver } = start({ extraDirs: ['/other'] })
     const { wire, logged } = driver.send('hello')

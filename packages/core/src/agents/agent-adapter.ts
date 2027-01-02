@@ -77,6 +77,9 @@ export type AgentLaunch = {
   // run that only reads and that nobody watches, where one of them would run a program unasked. The
   // user's own configuration still loads. Set only for an adapter that has skipsProjectConfig.
   skipProjectConfig?: boolean
+  // Without the CLI's own control of the desktop's apps, for an agent whose CLI has it: someone on a
+  // chat platform is not to drive the user's computer.
+  computerUse?: 'off'
   isolatedHistory?: boolean
 }
 
@@ -108,6 +111,19 @@ export type NativeCheckinSupport = {
   status(): Promise<CheckinReading | 'unsupported-sign-in' | 'device-missing' | null>
 }
 
+// A sign-in the agent's own CLI makes, keeps and renews in the account's folder, for these editions: Antumi starts it and reads it.
+export type CliSignIn = {
+  editions: readonly string[]
+  // The page for the user to open, and the login once they finished there. `env`: what points the CLI at the account's folder.
+  begin(home: string, env: Record<string, string>): Promise<{ url: string; done: Promise<AccountSession>; cancel(): void }>
+  read(home: string): Promise<AccountSession | 'none' | 'unreadable'>
+  forget(home: string): Promise<void>
+  // What runs the CLI on it.
+  env(home: string): Record<string, string>
+  // Sent with Antumi's own calls on it (balance, check-in).
+  headers(): Record<string, string>
+}
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
@@ -118,8 +134,12 @@ export type AccountSupport = {
   }
   // Whether a failed turn's error says the service refused the account's sign-in, which core then renews or ends (accessRefused).
   loginRefused?(error: string): boolean
+  // Its usage readings do not show every limit a chat runs into: core remembers which accounts did, and until when.
+  limitsUnread?: true
   // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
   browserSignIn?: BrowserSignInFlow
+  // Takes the place of browserSignIn for its editions.
+  cliSignIn?: CliSignIn
   // The timezone defines which day the service counts as today. retryAfter: how long the daily claim waits after this failure,
   // where the service wants longer than the usual ten minutes.
   checkin?: {
@@ -198,9 +218,10 @@ export type SessionRewind = {
 }
 
 // The stage an adapter's launch steps act for.
-export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean }
+export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean; backend?: string | null }
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
-type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+// sessionConfig goes to the driver, which gives it as it opens the session (ChatStageOptions).
+type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[]; sessionConfig?: Record<string, unknown> }
 
 export type AgentSessionContext = {
   sessionsRoot: string
@@ -254,6 +275,8 @@ export interface AgentAdapter {
     }
   }
   readonly kind: AgentKind
+  // Only a terminal turn error can invalidate an otherwise resumable native session.
+  invalidSessionError?(message: string): boolean
   // Resolves the active backend for a new stage.
   resolveBackend?(onProvider?: boolean): Promise<string | null>
   // The user's choice among its descriptor's backends, or auto (backendChoice), at core's start and
@@ -295,7 +318,7 @@ export interface AgentAdapter {
   }
   // How long its handshake may take, where the host's own wait is too short.
   readonly startTimeoutMs?: number
-  // Who asks before Antumi's MCP tools run a terminal command or upload a file: the agent itself, or Antumi in the chat.
+  // Who asks before Antumi's MCP tools run a terminal command, upload a file or send a task to a repository inside the folder: the agent itself, or Antumi in the chat.
   readonly mcpApproval: 'agent' | 'antumi'
   // What its model calls one of Antumi's MCP tools, where that differs from the tool's own name so
   // much that the own name in an instruction gets called as is (OpenCode's antumi_antumi_agent_list).
@@ -303,6 +326,9 @@ export interface AgentAdapter {
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
   providerModels?(provider: ProviderModelsLaunch): ChatModel[]
+  // A provider's model with no levels listed or seen before is checked against the agent's own
+  // catalog, by exact id, before a start is refused its effort.
+  readonly nativeProviderEfforts?: boolean
   // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
   // per-model levels), not as the provider lists them: the levels it reports for a provider's model
   // are the ones offered, and this reads them without a chat. Anything it writes goes in the
@@ -368,7 +394,9 @@ export interface AgentAdapter {
     // removes once the process is gone.
     prepare(stage: AgentStage, mcp: McpServer | undefined, launch: AgentLaunch): Promise<PreparedLaunch>
     // After its handshake, before its first message.
-    ready(stage: AgentStage, signal?: AbortSignal): Promise<void>
+    ready(stage: AgentStage, signal?: AbortSignal, mcp?: McpServer): Promise<void>
+    // A chat can outlive the MCP server its agent started. Check only at an idle boundary.
+    mcpDisconnected?(stage: AgentStage): Promise<boolean>
     // Stops what the launch started beside the agent's own process, before the conversation's private
     // files go ('delete'), when the credentials it ran on change ('credentials'), or when a start runs on
     // another route ('route') — moving the conversation to another provider, a handoff, or a task reroute.
@@ -382,7 +410,8 @@ export interface AgentAdapter {
     recovery?: {
       reason: string
       notice: string
-      prepare(stage: AgentStage, launch: AgentLaunch, failure: Rejection): Promise<PreparedLaunch>
+      // Omit to repeat the ordinary launch with a fresh stage.
+      prepare?(stage: AgentStage, launch: AgentLaunch, failure: Rejection): Promise<PreparedLaunch>
     }
     // Backoff delays (ms) for retrying transient cold-start failures before the stage is ready.
     startRetry?: {

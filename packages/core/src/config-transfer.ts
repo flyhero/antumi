@@ -44,6 +44,7 @@ import {
   type Squad
 } from '@antumi/protocol'
 import { writePrivateJson } from '@antumi/protocol/node'
+import type { AvatarImageStore } from './avatar-image-store'
 import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
 import type { DiscussionPresetService } from './discussion-preset-service'
@@ -108,6 +109,8 @@ export type ConfigTransferDeps = {
   providers: Pick<ModelProviderStore, 'list' | 'save'>
   mcp: Pick<McpServerStore, 'list' | 'importServer' | 'planImport'>
   registry: ConfigImportStore
+  // Where uploaded pictures of agents and teams are; without it they are not carried.
+  avatarImages?: Pick<AvatarImageStore, 'put' | 'data'>
   version?: string
   platform?: string
   now?: () => number
@@ -239,10 +242,11 @@ export class ConfigTransferService {
       return {
         sourceId: profile.id,
         groupName: profile.groupId ? groups.get(profile.groupId) ?? null : null,
-        fields: agentExportFields(profile)
+        fields: agentExportFields(profile),
+        ...this.exportedPicture(profile.avatarImage)
       }
     }) : []
-    const squads = wanted.has('squads') ? this.deps.squads.list().filter((squad) => squad.archivedAt === null).map((squad): ConfigTransferSquad => ({ sourceId: squad.id, fields: squadExportFields(squad) })) : []
+    const squads = wanted.has('squads') ? this.deps.squads.list().filter((squad) => squad.archivedAt === null).map((squad): ConfigTransferSquad => ({ sourceId: squad.id, fields: squadExportFields(squad), ...this.exportedPicture(squad.avatarImage) })) : []
     const discussionPresets = wanted.has('discussionPresets') ? this.deps.presets.list().map((preset): ConfigTransferDiscussionPreset => ({ sourceId: preset.id, fields: DiscussionPresetFields.parse(preset) })) : []
     const chatCommands = wanted.has('chatCommands') ? this.deps.chatCommands.list().map((command): ConfigTransferChatCommand => ({ sourceId: command.id, fields: ChatCommandFields.parse(command) })) : []
     const modelProviders = wanted.has('modelProviders') ? this.deps.providers.list().map((provider): ConfigTransferModelProvider => {
@@ -290,6 +294,25 @@ export class ConfigTransferService {
       throw new Rejection('config-transfer-too-large', '导出的配置过大，导入时无法装进单个请求，请少选几个类别或精简条目后再试')
     }
     return bundle
+  }
+
+  private exportedPicture(id: string | null | undefined): { avatarImageData?: string } {
+    const data = id ? this.deps.avatarImages?.data(id) : null
+    return data ? { avatarImageData: data } : {}
+  }
+
+  // What an entry's picture is here: the file's own, kept now, or one this home already has. One
+  // it cannot have leaves the field out, which keeps what the target shows.
+  private importedPicture(id: string | null | undefined, data: string | undefined): { avatarImage?: string | null } {
+    if (id === null) return { avatarImage: null }
+    const store = this.deps.avatarImages
+    if (!store) return {}
+    if (data) {
+      try { return { avatarImage: store.put(data) } } catch (error) {
+        if (!(error instanceof Rejection)) throw error
+      }
+    }
+    return id && store.data(id) ? { avatarImage: id } : {}
   }
 
   preview(content: string, options: { pathMappings?: ConfigTransferPathMapping[] } = {}): ConfigTransferPreview {
@@ -469,7 +492,8 @@ export class ConfigTransferService {
       const previous = match.target
       try {
         const groupId = previous ? null : this.groupId(agent.groupName)
-        const fields = this.agentFields(agent.fields, previous, providerTargets, local, mcpNames, move, note)
+        const { avatarImage, ...source } = agent.fields
+        const fields = { ...this.agentFields(source, previous, providerTargets, local, mcpNames, move, note), ...this.importedPicture(avatarImage, agent.avatarImageData) }
         const saved = this.deps.profiles.save(fields, previous?.id ?? agent.sourceId, groupId, { createWithId: previous === null })
         agentTargets.set(agent.sourceId, saved.id)
         if (match.action === 'conflict') kept('agents', agent.sourceId, agent.fields.name, match)
@@ -880,7 +904,8 @@ export class ConfigTransferService {
       description: squad.fields.description,
       instructions: squad.fields.instructions,
       members,
-      leaderId: squad.fields.leaderId
+      leaderId: squad.fields.leaderId,
+      ...this.importedPicture(squad.fields.avatarImage, squad.avatarImageData)
     }
   }
 

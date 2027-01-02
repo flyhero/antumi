@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { conversationReference, conversationReferenceId, conversationReferenceParts, conversationReferenceUrl, plainTeamMentions } from './conversation-reference'
+import { conversationLink, conversationLinkId, conversationReference, conversationReferenceId, conversationReferenceParts, conversationReferenceUrl, plainTeamMentions } from './conversation-reference'
 
 const id = 'aaaaaaaa-0000-4000-8000-000000000001'
 
@@ -24,6 +24,14 @@ describe('conversation references', () => {
       expect(conversationReferenceParts(text)).toEqual([{ kind: 'text', text }])
     }
     expect(conversationReferenceParts('')).toEqual([])
+  })
+
+  it('reads the conversation a web link names, and no other address', () => {
+    expect(conversationLinkId(conversationLink(id))).toBe(id)
+    expect(conversationLinkId(`https://antumi.top/open#${id.toUpperCase()}`)).toBe(id)
+    for (const url of ['https://antumi.top/open/', `https://antumi.top/docs/#${id}`, `https://antumi.top.example.com/open/#${id}`, `https://example.com/open/#${id}`, `${conversationLink(id)}/extra`, conversationReferenceUrl(id)]) {
+      expect(conversationLinkId(url)).toBeNull()
+    }
   })
 
   it('keeps repeated titles tied to each distinct id', () => {

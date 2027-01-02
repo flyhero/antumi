@@ -70,10 +70,10 @@ export function scheduleText(schedule: RoutineSchedule): string {
 
 // When the routine next starts a run, in a few words.
 export function nextRunText(routine: Pick<Routine, 'enabled' | 'schedule' | 'nextRunAt'>, now: number): string {
+  if (routine.schedule.kind === 'manual') return t('RoutinesSection.manualOnly')
   if (!routine.enabled) return t('SquadWorkPanel.paused')
-  if (routine.schedule.kind === 'manual') return t('routines.runsOnlyWhenStartedManually')
   const next = routine.nextRunAt ?? (routine.schedule.kind === 'cron' ? null : nextOccurrence(routine.schedule, now))
-  return next === null ? t('routines.noNextRun') : t('overview.next', { value1: scheduleTime(next, now) })
+  return next === null ? t('routines.noNextRun') : scheduleTime(next, now)
 }
 
 // Started well after the time it stands for: the computer was asleep, or quota was out.

@@ -1,4 +1,4 @@
-import type { ChannelCredentialKey, ChannelPlatform } from './channel'
+import { CHANNEL_PLATFORMS, type ChannelCredentialKey, type ChannelPlatform } from './channel'
 
 // One of a platform's own tools an agent may be given to use as the bot (docs/CHANNEL-LOOP.md): its
 // name on the platform, whether it can change something, and the scopes the app needs for it.
@@ -8,6 +8,9 @@ export type PlatformTool = { name: string; write: boolean; label: string; scopes
 // added by an entry here, a connector in core's gateway and a formatter (docs/CHANNELS.md, 扩展点).
 export type ChannelPlatformDescriptor = {
   label: string
+  // A platform added since clients began saying what they read: one that does not name it is sent
+  // nothing of it (system.hello `reads`), as its schemas would refuse the whole list.
+  clientRead?: string
   // What the user pastes in to connect, in the order asked. prefix: how a real one starts, to catch
   // two pasted the wrong way round.
   credentials: readonly { key: ChannelCredentialKey; label: string; prefix?: string }[]
@@ -18,6 +21,8 @@ export type ChannelPlatformDescriptor = {
   textLimit: number
   minGapMs: number
   textBytes?: boolean
+  // What core itself says there is English, unless the asker writes Chinese (core's channel-texts.ts).
+  english?: true
   groupSession?: boolean
   // cards: buttons on a message, their clicks reported back (docs/CHANNEL-LOOP.md). followUps: a
   // message in a thread can be told from one outside it, so a thread can go on without a mention.
@@ -139,9 +144,26 @@ export const CHANNEL_PLATFORM_DESCRIPTORS = {
     minGapMs: 2100,
     groupSession: true,
     features: { reactions: false, cards: false, followUps: false, tasks: false }
+  },
+  discord: {
+    label: 'Discord',
+    clientRead: 'channel-discord',
+    // A bot may be in several servers; a connection answers in the one named here.
+    credentials: [{ key: 'botToken', label: 'Bot Token' }, { key: 'guildId', label: 'Server ID' }],
+    console: 'https://discord.com/developers/applications',
+    // A message holds 2000 characters, the mention core may put before the first among them.
+    textLimit: 1900,
+    minGapMs: 1000,
+    english: true,
+    // A thread message without a mention comes with no text unless the bot has the privileged
+    // Message Content intent, which it does not ask for.
+    features: { reactions: true, cards: false, followUps: false }
   }
 } satisfies Record<ChannelPlatform, ChannelPlatformDescriptor>
 
 export function channelPlatform(platform: ChannelPlatform): ChannelPlatformDescriptor {
   return CHANNEL_PLATFORM_DESCRIPTORS[platform]
 }
+
+// What a client that knows these platforms says it reads.
+export const CHANNEL_READS = CHANNEL_PLATFORMS.flatMap((platform) => channelPlatform(platform).clientRead ?? [])

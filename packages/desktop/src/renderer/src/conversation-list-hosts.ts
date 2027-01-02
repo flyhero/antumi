@@ -69,7 +69,7 @@ export function listRows(state: ListState, several: boolean): ListRows {
   }
   const pullOf = (owner: string, conversation: Conversation) => pullRequests[owner] && pullRequestLine(pullRequests[owner], conversation)
   const items = [
-    ...Object.values(conversations).filter(listCandidate).map((conversation) => conversationItem(conversation, pullOf(conversation.id, conversation))),
+    ...Object.values(conversations).filter((conversation) => listCandidate(conversation, conversations[conversation.parentConversationId ?? ''])).map((conversation) => conversationItem(conversation, pullOf(conversation.id, conversation))),
     ...(offers.discussions ? Object.values(discussions).map(discussionItem) : []),
     ...(offers.tasks ? Object.values(tasks).flatMap((task) => {
       const conversation = task.conversationId ? conversations[task.conversationId] : undefined

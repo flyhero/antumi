@@ -1,11 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { ChatItem } from '@antumi/protocol'
 import { catalogOf } from '../../chat-catalog'
 import type { ChatStageOptions } from '../../chat-driver'
 import { AcpDriver } from '../acp/acp-driver'
-import { workbuddyDialect, workbuddyLoginRefused, workbuddyPromptError, workbuddyUsageLimit, creditRate } from './workbuddy-dialect'
+import { workbuddyDialect, workbuddyImageFiles, workbuddyLoginRefused, workbuddyPromptError, workbuddyUsageLimit, creditRate } from './workbuddy-dialect'
 
 const Frame = z.looseObject({ id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional() })
 const Record = z.object({ dir: z.enum(['in', 'out']), at: z.number(), frame: Frame })
@@ -42,6 +44,35 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
       ['glm-5.3', ['low', 'medium', 'high', 'xhigh']],
       ['kimi-k3-2', ['low', 'medium', 'high', 'xhigh']]
     ])
+  })
+
+  it('shows a picture its CLI drew into a file, and still does from the log with the file gone', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-drawn-'))
+    const file = path.join(dir, 'cat.png')
+    writeFileSync(file, 'PNG')
+    const id = `${'c'.repeat(64)}.png`
+    const taken: string[] = []
+    const driver = new AcpDriver(workbuddyDialect, 'stage', { ...options, keepImage: (data) => { taken.push(data); return { id, width: 8, height: 6 } } })
+    recording.forEach((record) => driver.apply(record))
+    const update = (fields: object) => ({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'workbuddy-session', update: { toolCallId: 'draw-1', ...fields } } })
+    const drawn = (paths: string[]) => ({ type: 'text', text: JSON.stringify({ type: 'image_gen_tool_result', images: paths.map((localPath) => ({ localPath })) }) })
+    const frames = [
+      update({ sessionUpdate: 'tool_call', title: 'ImageGen', kind: 'other', status: 'pending', rawInput: {} }),
+      update({ sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: drawn([file, path.join(dir, 'gone.png'), path.join(dir, 'notes.txt')]) })
+    ]
+    const asked = { jsonrpc: '2.0', id: 'workbuddy-prompt-draw', method: 'session/prompt', params: { sessionId: 'workbuddy-session', prompt: [{ type: 'text', text: 'draw a cat' }] } }
+    send(driver, asked)
+    const logged = frames.map((frame) => { receive(driver, frame); return driver.logged(frame) })
+    rmSync(dir, { recursive: true, force: true })
+    expect(taken).toEqual([Buffer.from('PNG').toString('base64')])
+    expect(items(driver, 'tool').at(-1)).toMatchObject({ images: [{ id, width: 8, height: 6 }] })
+
+    const again = new AcpDriver(workbuddyDialect, 'stage', options)
+    recording.forEach((record) => again.apply(record))
+    send(again, asked)
+    logged.forEach((frame) => receive(again, frame))
+    expect(items(again, 'tool').at(-1)).toMatchObject({ images: [{ id, width: 8, height: 6 }] })
+    for (const other of [undefined, 'text', { type: 'text', text: 'image_gen_tool_result' }, { type: 'text', text: '{"type":"image_gen_tool_result"}' }]) expect(workbuddyImageFiles(other)).toEqual([])
   })
 
   it('starts on a non-default model and effort while keeping model metadata across config-only updates', () => {
@@ -116,8 +147,19 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     expect(items(chinese, 'usageLimit')).toHaveLength(1)
     const frequency = 'Quota exceeded: 429\n您的使用量已超出频率限制，将在 2026-12-12 23:21:25 UTC+8 重置，您也可以切换其他模型继续使用。'
     expect(items(stop(frequency), 'usageLimit')).toMatchObject([{
-      rateLimited: true, resetsAt: Date.parse('2026-12-12T15:21:25Z'), message: expect.stringContaining(frequency)
+      throttled: true, resetsAt: Date.parse('2026-12-12T15:21:25Z'), message: expect.stringContaining(frequency)
     }])
+    expect(items(stop(frequency), 'usageLimit')[0]?.rateLimited).toBeFalsy()
+    // As reported in #985, the time in the error's data first (Unix seconds), else in its words; with the CLI's heading or not.
+    const english = "429 usage exceeds frequency limit, but don't worry, your usage will reset at 2026-12-18 20:47:03 UTC+8, alternatively, you can switch to the other models to continue using it. (id/id)"
+    const words = '429 您的使用量已超出频率限制，将在 2026-10-14 15:36:11 UTC+8 重置，您也可以切换其他模型继续使用。 (id/id)'
+    for (const heading of ['', 'Quota exceeded: ']) {
+      expect(items(stop(heading + english, { details: english, statusCode: 429, code: 6004, extra: { resetAt: 1797598000 } }), 'usageLimit')).toMatchObject([{ throttled: true, resetsAt: 1797598000_000 }])
+      expect(items(stop(heading + english), 'usageLimit')).toMatchObject([{ throttled: true, resetsAt: Date.parse('2026-12-18T12:47:03Z') }])
+      expect(items(stop(heading + words, { details: words, code: 6004 }), 'usageLimit')).toMatchObject([{ throttled: true, resetsAt: Date.parse('2026-10-14T07:36:11Z') }])
+    }
+    expect(items(stop('Quota exceeded: busy', { code: 6004 }), 'usageLimit')).toMatchObject([{ rateLimited: true, resetsAt: null }])
+    expect(items(stop('busy', { code: 60040 }), 'usageLimit')).toHaveLength(0)
     expect(workbuddyUsageLimit('Quota exceeded: 429. Rate limit reached.')).toEqual({ rateLimited: true, resetsAt: null })
     // The CLI's error as it sends it (-32003, its data the service's code): 14018 is the account out of credits, whatever the words.
     const coded = stop('Quota exceeded: 您的积分已用完', { details: '您的积分已用完', code: 14018, category: 'quota' })

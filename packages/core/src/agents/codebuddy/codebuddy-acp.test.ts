@@ -37,6 +37,24 @@ function opened(extra: Partial<ChatStageOptions> = {}) {
 const planOptions = [{ kind: 'allow_always', name: 'Always Allow', optionId: 'allow_always' }, { kind: 'allow_once', name: 'Allow', optionId: 'allow' }, { kind: 'reject_once', name: 'Reject', optionId: 'reject' }, { kind: 'reject_once', name: 'Exit plan mode', optionId: 'reject_and_exit_plan' }]
 
 describe('CodeBuddy Code ACP', () => {
+  it('takes a used-up account and a frequency limit with its reset for usage limits, and no other failure', () => {
+    const stop = (message: string, data?: unknown) => {
+      const driver = replayed(recording)
+      const prompt = driver.send('go')
+      send(driver, prompt.logged)
+      receive(driver, { id: Frame.parse(prompt.logged).id, error: { code: -32003, message, data } })
+      return items(driver, 'usageLimit')
+    }
+    const said = '429 额度已用尽，请访问以下链接，购买加量包以获取更多额度：https://www.codebuddy.cn/profile/usage  (id/id)'
+    expect(stop(`Quota exceeded: ${said}：${said}`)).toMatchObject([{ resetsAt: null, status: 'waiting' }])
+    expect(stop('Quota exceeded: no credits', { details: 'no credits', code: 14018 })).toHaveLength(1)
+    expect(stop('Quota exceeded: slow down', { details: 'slow down', code: 6004, resetAt: 1797598023 })).toMatchObject([{ throttled: true, resetsAt: 1797598023_000 }])
+    // A model upstream's own quota, an overload, and a limit that does not say when it lifts.
+    expect(stop('Quota exceeded: 上游模型额度已用尽')).toHaveLength(0)
+    expect(stop('Quota exceeded: model overloaded', { code: 14003 })).toHaveLength(0)
+    expect(stop('usage exceeds frequency limit', { code: 6004 })).toHaveLength(0)
+  })
+
   it('opens its session past the switch it lists as a boolean option, with its seven modes and the configured model', () => {
     const driver = opened()
     expect(driver.ready()).toBe(true)

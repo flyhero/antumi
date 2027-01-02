@@ -941,10 +941,38 @@ describe('ChannelService', () => {
       await say('U9', true, channels.pairOwner(channel.id).code)
       expect(channels.list().find((each) => each.id === channel.id)).toMatchObject({ owner: { user: 'U9' } })
       await vi.waitFor(() => expect(posts().some((text) => text?.includes('已认出你是主人'))).toBe(true))
-      await say('U9', true, '改一下')
-      expect((await answered()).channel).toMatchObject({ platform, open: true, owner: true })
+      await say('U9', true, '汇总我的待办')
+      const own = await answered()
+      expect(own.channel).toMatchObject({ platform, open: true, owner: true, direct: true })
+      expect(own.channel).not.toHaveProperty('thread')
+      expect(daemon.spawns[0]!.args.join(' ')).toContain('一对一私聊')
+      await say('U9', false, '这是私聊，汇总我的待办')
+      const group = await answered()
+      expect(group.id).not.toBe(own.id)
+      expect(group.channel).toMatchObject({ platform, open: true, owner: true, direct: false })
+      expect(daemon.spawns[1]!.args.join(' ')).toContain('这是群聊')
       await say('U1', false, '在哪')
       expect(isLocked(await answered())).toBe(true)
+    })
+
+    it.each([
+      [undefined, { kind: 'direct', place: 'D9' }],
+      [true, { kind: 'mention', thread: 'root' }]
+    ] as const)('starts a new owner conversation once when the stored audience no longer fits (direct: %s)', async (direct, event) => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, ownerOpen: true })
+      await pairAs('U9')
+      const question = { ...event, user: 'U9' }
+      await ask(question)
+      const old = await answered()
+      conversationStore.setChannel(old.id, { ...old.channel!, direct })
+      await ask(question)
+      const next = await answered()
+      expect(next.id).not.toBe(old.id)
+      expect(next.channel?.direct).toBe(question.kind === 'direct')
+      expect(conversations.get(old.id).channel?.direct).toBe(direct)
+      await ask(question)
+      expect((await answered()).id).toBe(next.id)
     })
 
     it('holds the owner to no daily count, nor counts theirs against everyone else', async () => {
@@ -997,6 +1025,7 @@ describe('ChannelService', () => {
       await pairAs('U9')
       await ask({ kind: 'direct', place: 'D9', user: 'U9' })
       expect(isLocked(await answered())).toBe(true)
+      expect(daemon.spawns[0]!.args.join(' ')).not.toContain('一对一私聊')
       channel = await channels.save({ ...channel, ownerOpen: true })
       const { ownerOpen: _none, ...older } = channel
       expect(await channels.save({ ...older, open: false })).toMatchObject({ open: false, ownerOpen: true })

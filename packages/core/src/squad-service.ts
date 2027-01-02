@@ -260,6 +260,10 @@ export class SquadService {
       if (task.conversationId) {
         if (plan) await this.chats.interrupt(task.conversationId)
         await this.chats.stop(task.conversationId)
+        // The speed picked for the last run's leader was that run's alone; a redo leads in the same chat.
+        const last = this.latest(task.id)?.squad
+        const led = last?.members.find((member) => member.id === last.leaderId)
+        if (led?.serviceTier && !leader.serviceTier) await this.chats.followSquadLeaderModel(task.conversationId, led.agent, { serviceTier: null })
       }
       const current = this.tasks.get(taskId)
       const { status, agent, launch } = current
@@ -521,7 +525,7 @@ export class SquadService {
       // A saved agent's member stays that agent, on the new one for this run: its route is replaced,
       // the rest (instructions, skills, servers, permissions) goes along. The saved agent is left as it is.
       const profile = member.profile && { ...member.profile, ...route }
-      const next: Member = { ...member, ...route, ...(profile ? { profile } : {}) }
+      const next: Member = { ...member, ...route, serviceTier: undefined, ...(profile ? { profile } : {}) }
       this.memberAllowed(next)
       const memberModes = { ...run.memberModes }
       const manual = manualMembers(run).filter((id) => id !== member.id)
@@ -597,7 +601,7 @@ export class SquadService {
 
   // Each assignment gets a new chat from the run's snapshot. Only the leader keeps its chat:
   // release its idle process so the next message or result starts it on the new model.
-  async setMemberModel(id: string, memberId: string, { model, effort }: Pick<Member, 'model' | 'effort'>): Promise<SquadRun> {
+  async setMemberModel(id: string, memberId: string, { model, effort, serviceTier }: Pick<Member, 'model' | 'effort'> & { serviceTier?: string | null }): Promise<SquadRun> {
     return this.serially(id, async () => {
       const run = this.store.run(id)
       if (run.state !== 'running' && run.state !== 'paused') throw new Rejection('not-running')
@@ -605,9 +609,11 @@ export class SquadService {
       const member = run.squad.members.find((each) => each.id === memberId)
       if (!member) throw new Rejection('squad-member-invalid')
       if (run.works.some((work) => work.memberId === memberId && squadWorkActive(work))) throw new Rejection('chat-busy', '请等当前工作结束或先停止团队')
-      const changed = member.model !== model || member.effort !== effort
+      // Another model may not offer the speed the last one ran at.
+      const tier = serviceTier === undefined && member.model === model ? member.serviceTier : serviceTier ?? undefined
+      const changed = member.model !== model || member.effort !== effort || member.serviceTier !== tier
       if (changed) await this.chats.validateStartOptions(member.agent, {
-        model, effort, permissionMode: squadWorkMode(run, member), requirePermissionMode: true
+        model, effort, serviceTier: tier, permissionMode: squadWorkMode(run, member), requirePermissionMode: true
       }, providerOf(member))
       // A redo may have reused this conversation for another run while the catalog was read.
       const task = this.tasks.get(run.taskId)
@@ -615,9 +621,9 @@ export class SquadService {
       if (this.tasks.isLaunching(task.id)) throw new Rejection('run-in-progress')
       if (!changed) return run
       if (memberId === run.squad.leaderId && run.leaderConversationId) {
-        await this.chats.followSquadLeaderModel(run.leaderConversationId, member.agent, { model, effort })
+        await this.chats.followSquadLeaderModel(run.leaderConversationId, member.agent, { model, effort, serviceTier: tier ?? null })
       }
-      const members = run.squad.members.map((each) => each.id === memberId ? { ...each, model, effort } : each)
+      const members = run.squad.members.map((each) => each.id === memberId ? { ...each, model, effort, serviceTier: tier } : each)
       return this.announce(this.store.patchRun(id, { squad: { ...run.squad, members } }))
     })
   }
@@ -1242,7 +1248,7 @@ export class SquadService {
             projects = [worktree.dir]
           }
           await this.chats.create(member.agent, projects, run.allowBypass,
-            { permissionMode: squadWorkMode(run, member, work.capability), model: member.model ?? undefined, effort: member.effort ?? undefined, modelProvider: providerOf(member), profile: member.profile, deferStart: true, work: work.instruction },
+            { permissionMode: squadWorkMode(run, member, work.capability), model: member.model ?? undefined, effort: member.effort ?? undefined, serviceTier: member.serviceTier, modelProvider: providerOf(member), profile: member.profile, deferStart: true, work: work.instruction },
             null, conversationId, null, { runId: id, readOnly: work.capability === 'readOnly', referencePaths: task.repos.flatMap((repo) => repo.reference ? [repo.path] : []) })
           if (prepared.worktree?.stage === 'setup') {
             this.setupMember(id, work.id, conversationId, prepared.worktree, setups)

@@ -18,6 +18,9 @@ export class SquadStore {
     if (!row) throw new Rejection('squad-not-found')
     return Squad.parse(JSON.parse(String(row.data)))
   }
+  pictures(): string[] {
+    return this.db.prepare("SELECT json_extract(data, '$.avatarImage') AS id FROM squads").all().flatMap((row) => typeof row.id === 'string' ? [row.id] : [])
+  }
   create(fields: SquadFields, id?: string): Squad {
     const at = this.now()
     return this.save({ ...SquadFields.parse(fields), id: id ?? randomUUID(), archivedAt: null, createdAt: at, updatedAt: at })

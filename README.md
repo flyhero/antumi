@@ -69,7 +69,7 @@ Agents keep running on the computer when your phone disconnects. Keep the comput
 
 - **Triage incoming bugs.** Connect GitHub, Jira, Linear or ZenTao through plugins. Set up [issue automation](docs/GETTING-STARTED.en.md#task-sources) to investigate new reports, create fix tasks or post findings back to the issue.
 - **Start each morning with a code review.** [Schedule a weekday routine](docs/GETTING-STARTED.en.md#routines) to check yesterday’s commits for risks and missing tests. Hand the follow-up to another agent or team.
-- **Answer project questions in chat.** Connect [Slack, Feishu, Lark, DingTalk or WeCom](docs/GETTING-STARTED.en.md#let-colleagues-ask-on-slack-feishu-or-dingtalk). The agent replies in the channel when someone mentions it. By default it can only read the projects you choose.
+- **Answer project questions in chat.** Connect [Slack, Feishu, Lark, DingTalk, WeCom or Discord](docs/GETTING-STARTED.en.md#let-colleagues-ask-on-slack-feishu-or-dingtalk). The agent replies in the channel when someone mentions it. By default it can only read the projects you choose.
 - **Keep going when quota runs out.** For agents with [multiple accounts](docs/GETTING-STARTED.en.md#multiple-accounts), Antumi can switch to an available account when it detects a quota limit. You can also [hand the conversation to another agent](docs/GETTING-STARTED.en.md#handoff).
 
 ## Supported agents

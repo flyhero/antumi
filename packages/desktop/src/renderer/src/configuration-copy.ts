@@ -20,8 +20,9 @@ function copyName(name: string, records: readonly { name: string }[], limit: num
   }
 }
 
-// A copy is another agent: it takes the face its own id gives rather than the one rerolled for the source.
-export function agentProfileCopySeed({ avatar: _face, ...profile }: AgentProfile, profiles: readonly AgentProfile[]): AgentProfileFields {
+// A copy is another agent: it takes the face its own id gives rather than the one rerolled or uploaded
+// for the source.
+export function agentProfileCopySeed({ avatar: _face, avatarImage: _picture, ...profile }: AgentProfile, profiles: readonly AgentProfile[]): AgentProfileFields {
   return AgentProfileFields.parse({ ...profile, name: copyName(profile.name, profiles, 60) })
 }
 
@@ -31,6 +32,7 @@ export function squadCopySeed(squad: Squad, squads: readonly Squad[], createId: 
   return {
     name: copyName(squad.name, squads, 200),
     badge: teamBadge(squad),
+    ...(squad.avatarImage ? { avatarImage: squad.avatarImage } : {}),
     description: squad.description,
     instructions: squad.instructions,
     members,

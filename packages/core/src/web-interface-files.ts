@@ -49,6 +49,19 @@ export async function readWebBuild(dir: string): Promise<WebBuild | null> {
   }
 }
 
+// Lists the files under root without following symbolic links: a linked folder could lead outside.
+async function listFiles(root: string, dir = root, files = new Map<string, string>()): Promise<Map<string, string>> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue
+    const file = path.join(dir, entry.name)
+    if (entry.isDirectory()) await listFiles(root, file, files)
+    else if (entry.isFile() && !entry.name.toLowerCase().endsWith('.html')) {
+      files.set(`/${path.relative(root, file).split(path.sep).join('/')}`, file)
+    }
+  }
+  return files
+}
+
 type Loaded = {
   root: string
   build: string
@@ -133,12 +146,7 @@ export class WebInterfaceFiles {
     const root = await realpath(this.dir)
     const build = await readWebBuild(root)
     if (!build) throw new Error('no interface files')
-    const files = new Map<string, string>()
-    for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || entry.name.toLowerCase().endsWith('.html')) continue
-      const file = path.join(entry.parentPath, entry.name)
-      files.set(`/${path.relative(root, file).split(path.sep).join('/')}`, file)
-    }
+    const files = await listFiles(root)
     this.loaded = { root, build: build.build, mark, files, compressed: new Map() }
     return this.loaded
   }

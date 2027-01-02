@@ -6,7 +6,7 @@ import type { ChatItem } from '@antumi/protocol'
 import type { ChatRecord, ChatStageOptions } from '../../chat-driver'
 import { parseChatRecord } from '../../chat-log'
 import { PLAN_RUN, PLAN_SAVED } from '../../plan-replies'
-import { CodexAppServer, commandDescription, unwrapShell } from './codex-app-server'
+import { CodexAppServer, commandDescription, isInvalidEncryptedContent, unwrapShell } from './codex-app-server'
 
 const OPTIONS: ChatStageOptions = { cwd: '/work/repo', extraDirs: [], resume: null }
 
@@ -1230,6 +1230,19 @@ describe('CodexAppServer commands', () => {
     expect(ofKind(replay(logged.map((frame) => ({ dir: 'in' as const, at, frame }))).items.list(), 'notice')).toMatchObject([{ id: 'mcp:github' }])
   })
 
+  it('says when Antumi\'s own tool server did not start, and still does when rebuilt from its log', () => {
+    const mcp = { command: 'node', args: ['mcp.mjs'] }
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, mcp })
+    handshake(driver)
+    const status = (name: string, state: string) => ({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1', name, status: state, error: null, failureReason: null } })
+    const frames = [status('antumi', 'starting'), status('antumi', 'failed')]
+    frames.forEach((frame) => driver.apply({ dir: 'in', at, frame }))
+    expect(ofKind(driver.items.list(), 'notice')).toMatchObject([{ id: 'mcp:antumi', text: expect.stringContaining('Antumi 的工具服务没连上') }])
+    const logged = frames.map((frame) => driver.logged(frame)).filter((frame) => frame !== null)
+    expect(logged).toEqual([{ method: 'mcpServer/startupStatus/updated', params: { name: 'antumi', status: 'failed', antumiMcp: true } }])
+    expect(ofKind(replay(logged.map((frame) => ({ dir: 'in' as const, at, frame })), { ...OPTIONS, mcp }).items.list(), 'notice')).toMatchObject([{ id: 'mcp:antumi' }])
+  })
+
   it('answers a request it does not handle with an error, once', () => {
     const driver = new CodexAppServer('stage-1', OPTIONS)
     handshake(driver)
@@ -1248,6 +1261,55 @@ describe('CodexAppServer commands', () => {
     expect(ofKind(old.items.list(), 'notice')[0]?.level).toBe('error')
   })
 
+  it.each([
+    { resume: null, fork: undefined, code: -32600, thread: 'saved' },
+    { resume: 'saved', fork: 'turn', code: -32600, thread: 'saved' },
+    { resume: 'saved', fork: undefined, code: -32603, thread: 'saved' },
+    { resume: 'saved', fork: undefined, code: -32600, thread: 'other' }
+  ])('does not retry a writer error outside the matching resume: %o', ({ resume, fork, code, thread }) => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, resume, fork })
+    driver.apply({ dir: 'out', at, frame: driver.due()[0] })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })
+    driver.due().forEach((frame) => driver.apply({ dir: 'out', at, frame }))
+    const message = `thread ${thread} already has an active writer`
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-thread', error: { code, message } } })
+    expect(driver.startRetry()).toBeNull()
+    expect(driver.failure()).toBe(message)
+  })
+
+  it('replays only an outstanding refusal and stops if the original thread becomes unavailable', () => {
+    const records: ChatRecord[] = [
+      { dir: 'out', at, frame: { id: 'antumi-thread', method: 'thread/resume', params: { threadId: 'saved' } } },
+      { dir: 'in', at, frame: { id: 'antumi-thread', error: { code: -32600, message: 'thread saved already has an active writer' } } }
+    ]
+    const options = { ...OPTIONS, resume: 'saved' }
+    const retry = replay(records, options).startRetry()
+    expect(retry?.frame).toMatchObject({ method: 'thread/resume', params: { threadId: 'saved' } })
+    const driver = replay([...records, { dir: 'out', at, frame: retry?.frame }], options)
+    expect(driver.startRetry()).toBeNull()
+    driver.apply({ dir: 'in', at, frame: { method: 'thread/started', params: { thread: { id: 'other' } } } })
+    expect(driver.ready()).toBe(false)
+    const message = 'no rollout found for thread id saved'
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-resume-1', error: { code: -32600, message } } })
+    expect(driver.failure()).toBe(message)
+    expect(driver.explainFailure('thread saved already has an active writer')).toBeNull()
+    expect(driver.sessionLost()).toBe(false)
+    expect(driver.startRetry()).toBeNull()
+  })
+
+  it('says a team lead lacks its tools where that ends a wait for the writer', () => {
+    const options = { ...OPTIONS, resume: 'saved' }
+    const busy = 'thread saved already has an active writer'
+    const driver = replay([
+      { dir: 'out', at, frame: { id: 'antumi-thread', method: 'thread/resume', params: { threadId: 'saved' } } },
+      { dir: 'in', at, frame: { id: 'antumi-thread', error: { code: -32600, message: busy } } }
+    ], options)
+    driver.apply({ dir: 'out', at, frame: driver.startRetry()?.frame })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-resume-1', error: { code: -32603, message: 'required MCP servers failed to initialize: antumi: timed out' } } })
+    expect(driver.startRetry()).toBeNull()
+    expect(driver.explainFailure(busy)).toContain('Antumi 的工具服务没能启动')
+  })
+
   it('says what to do when the Codex app has the thread open', () => {
     const resumed = new CodexAppServer('stage-1', OPTIONS)
     resumed.due().forEach((frame) => resumed.apply({ dir: 'out', at, frame }))
@@ -1258,6 +1320,16 @@ describe('CodexAppServer commands', () => {
     expect(notice?.text).toContain('退出它，再回来重新发送')
     expect(notice?.text).not.toContain('\u001b')
     expect(resumed.explainFailure('error: something else')).toBeNull()
+  })
+
+  it('says why a team lead did not start when the Antumi server it requires failed', () => {
+    const lead = new CodexAppServer('stage-1', OPTIONS)
+    lead.due().forEach((frame) => lead.apply({ dir: 'out', at, frame }))
+    lead.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })
+    lead.due().forEach((frame) => lead.apply({ dir: 'out', at, frame }))
+    lead.apply({ dir: 'in', at, frame: { id: 'antumi-thread', error: { code: -32603, message: 'error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: antumi: timed out handshaking with MCP server' } } })
+    expect(lead.failure()).toContain('required MCP servers')
+    expect(lead.explainFailure('')).toMatch(/^Antumi 的工具服务没能启动[^]*\nantumi: timed out handshaking with MCP server$/)
   })
 
   it('reads the command inside the shell wrapper Codex adds', () => {
@@ -1525,6 +1597,35 @@ describe('CodexAppServer rate limits', () => {
     const driver = replay([record])
     expect(driver.takeUsage()).toBeNull()
     expect(driver.logged({ method: 'account/rateLimits/updated', params: { rateLimits: limits } })).toBeNull()
+  })
+})
+
+describe('Codex invalid session errors', () => {
+  const error = { message: 'The encrypted content for item cmp_example could not be verified.', type: 'invalid_request_error', param: null, code: 'invalid_encrypted_content' }
+  const body = JSON.stringify({ type: 'error', error, status: 400 })
+
+  it.each([
+    body,
+    'Error running remote compact task: ' + body,
+    'unexpected status 400 Bad Request: ' + body + ', url: https://example.invalid',
+    'Error running remote compact task: exceeded retry limit, last status: 400 Bad Request: ' + JSON.stringify({ error }) + ', request id: test'
+  ])('recognizes a rejected encrypted item in %s', (message) => {
+    expect(isInvalidEncryptedContent(message)).toBe(true)
+  })
+
+  it.each([
+    error.message,
+    'User quoted: ' + body,
+    'Error running remote compact task: invalid_encrypted_content',
+    'unexpected status 400 Bad Request: {}, url: ' + body,
+    'unexpected status 503 Service Unavailable: ' + body,
+    JSON.stringify({ error, status: 401 }),
+    JSON.stringify({ type: 'message', error }),
+    JSON.stringify({ error: { code: 'invalid_request_error', message: body } }),
+    JSON.stringify({ error: { type: 'invalid_encrypted_content' } }),
+    body.slice(0, -1)
+  ])('ignores unrelated or ambiguous errors in %s', (message) => {
+    expect(isInvalidEncryptedContent(message)).toBe(false)
   })
 })
 

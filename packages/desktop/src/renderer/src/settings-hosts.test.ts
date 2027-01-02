@@ -78,7 +78,9 @@ beforeEach(() => {
 
 it('has every section in one class, and marks this computer\'s own while another is chosen', () => {
   const page = navigation(draw(BOX))
-  expect(titles(page).toSorted()).toEqual([...COMPUTER, ...HOST, ...MIXED].toSorted())
+  // The market owns these entries. Legacy links still need the host checks below.
+  const inSettings = HOST.filter((title) => title !== 'Skills' && title !== 'MCP')
+  expect(titles(page).toSorted()).toEqual([...COMPUTER, ...inSettings, ...MIXED].toSorted())
   const marked = page.split('class="settings-nav-item"').slice(1).filter((item) => item.includes(OWN)).map((item) => titles(`class="settings-nav-item"${item}`)[0])
   expect(marked.toSorted()).toEqual(COMPUTER.toSorted())
 })

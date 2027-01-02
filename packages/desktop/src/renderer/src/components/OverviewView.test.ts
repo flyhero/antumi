@@ -143,7 +143,9 @@ describe('overview page', () => {
     // They fill in pages of the main window.
     vi.stubGlobal('location', { hash: '#overview-window' })
     captured.values.clear()
-    expect(render()).toContain('暂时没有进行中的工作')
+    const detached = render()
+    expect(detached).toContain('暂时没有进行中的工作')
+    expect(detached).not.toContain('class="overview-header"')
     vi.stubGlobal('location', undefined)
     captured.values.clear()
     testCore.setState({ tasks: { task: task() } })
@@ -206,7 +208,7 @@ describe('overview page', () => {
     expect(testCore.getState().unseen).toEqual({})
   })
 
-  it('says in the head what waits, what is new and what runs, and only that', () => {
+  it('shows the date in the header and keeps the combined counts for screen readers', () => {
     connect()
     testCore.setState({
       tasks: { review: task({ id: 'review', status: 'review', title: '待验收' }) },
@@ -214,7 +216,10 @@ describe('overview page', () => {
       schedules: [run({ notBefore: now + 3600_000 })]
     })
     const markup = render()
-    expect(markup).toContain('1 件等你 · 1 个在跑</p>')
+    expect(markup).toContain('class="overview-links"')
+    expect(markup).toContain('10月14日 周三')
+    expect(markup).toContain('<p class="visually-hidden">1 件等你 · 1 个在跑</p>')
+    expect(markup).toContain('进行中<span class="overview-count">1</span>')
     expect(markup).toContain('Claude Code 工作中')
     expect(markup).toContain('data-next=""')
   })
@@ -256,9 +261,29 @@ describe('overview page', () => {
     connect()
     testCore.setState({ conversations: { [id(1)]: chat({ chat: { turn: 'running' } }) } })
     const markup = render()
-    expect(markup).toContain('没有等你的事了')
+    expect(markup).toContain('<span class="overview-clear">没有等你的事了</span>')
+    expect(markup).toContain('进行中<span class="overview-count">1</span>')
+    expect(markup).not.toContain('overview-quiet')
+    expect(markup).not.toContain('data-lane="mine"')
+    expect(markup).not.toContain('data-lane="unread"')
+    expect(markup).toContain('data-background="running"')
     expect(markup).toContain('提交修复')
     expect(markup).not.toContain('暂时没有进行中的工作')
+  })
+
+  it('keeps the schedule alone until a reply arrives', () => {
+    connect()
+    testCore.setState({ routines: [routine()] })
+    const later = render()
+    expect(later).toContain('data-background="later"')
+    expect(later).not.toContain('data-lane="running"')
+    expect(later).toContain('定时巡检')
+
+    testCore.setState({ conversations: { [id(1)]: chat() }, unseen: { [id(1)]: true } })
+    captured.values.clear()
+    const active = render()
+    expect(active).not.toContain('data-background=')
+    for (const lane of ['mine', 'unread', 'running', 'later']) expect(active).toContain(`data-lane="${lane}"`)
   })
 
   it('gathers what is left to do, checks an item off and hands an agent\'s one to it', () => {

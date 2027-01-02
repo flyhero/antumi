@@ -1,4 +1,4 @@
-import { container, elements, handler, type FakeElement } from './test-dom'
+import { container, elements, handler, testDocument, type FakeElement } from './test-dom'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +75,11 @@ describe('the routines of two computers', () => {
     await settled()
     expect(box.params('routines.runNow')).toEqual([{ id: uuid(3) }])
     expect(here.methods()).toEqual([])
-    press('Edit', 1)
+    const more = button('More actions', 1)
+    act(() => handler(more, 'onClick')({ currentTarget: more }))
+    const edit = elements(testDocument.body, (each) => each.getAttribute('role') === 'menuitem' && each.textContent === 'Edit')[0]
+    if (!edit) throw new Error('no Edit menu item')
+    act(() => handler(edit, 'onClick')({}))
     expect(edited.at(-1)).toEqual({ host: BOX, routine: 'Box middle' })
   })
 

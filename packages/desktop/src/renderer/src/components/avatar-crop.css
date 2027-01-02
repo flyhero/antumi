@@ -1,0 +1,11 @@
+.modal.avatar-crop { width: min(340px, calc(100vw - 24px)); overflow: auto; }
+.avatar-crop .modal-body { gap: 12px; padding: 18px 22px; justify-items: center; }
+.avatar-crop .modal-header { justify-self: stretch; }
+.avatar-crop-view { width: min(280px, 100%); aspect-ratio: 1; align-self: center; border-radius: var(--radius); background: var(--fill); cursor: grab; touch-action: none; }
+.avatar-crop-view[data-round] { border-radius: 50%; }
+.avatar-crop-view:active { cursor: grabbing; }
+.avatar-crop-view:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.avatar-crop p { margin: 0; text-align: center; }
+.avatar-crop-zoom { display: flex; align-items: center; gap: 10px; align-self: stretch; }
+.avatar-crop-zoom input { flex: 1; }
+.avatar-crop footer { display: flex; justify-content: flex-end; gap: 8px; align-self: stretch; }

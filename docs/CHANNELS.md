@@ -1,8 +1,8 @@
 # 聊天平台接入
 
-> Slack、飞书（含 Lark）、钉钉和企业微信都已实现。飞书用真实的应用联调过，Lark 有用户用真实的应用在用，Slack 和钉钉还没有联调过。实现状态见文末。
+> Slack、飞书（含 Lark）、钉钉、企业微信和 Discord 都已实现。飞书用真实的应用联调过，Lark 有用户用真实的应用在用，Discord 用真实的机器人试过私聊，Slack 和钉钉还没有联调过。实现状态见文末。
 
-给智能体接上聊天平台：同事在 Slack、飞书、Lark、钉钉或企业微信里 @ 它，它读指定的项目来答疑、查问题；接入开启「允许创建任务」后，也能按工作指令把明确需求收进任务。接入默认锁死：不改代码，也碰不到这台电脑上别的东西。锁不锁由用户为每个接入选，主人自己和其他人分开选（见「认出主人」）；放开时它按自己的权限模式直接干活，见「放开的会话」。
+给智能体接上聊天平台：同事在 Slack、飞书、Lark、钉钉、企业微信或 Discord 里 @ 它，它读指定的项目来答疑、查问题；接入开启「允许创建任务」后，也能按工作指令把明确需求收进任务。接入默认锁死：不改代码，也碰不到这台电脑上别的东西。锁不锁由用户为每个接入选，主人自己和其他人分开选（见「认出主人」）；放开时它按自己的权限模式直接干活，见「放开的会话」。
 
 不引入新的实体。智能体提供「是谁」（名称、工作指令、模型）；接入（代码里叫 channel）提供「在哪、谁能问、能看什么」。
 
@@ -45,13 +45,13 @@ Slack / 飞书  ⇄(出站长连接)⇄  channel-gateway（core 的子进程）
 
 ## 协议（`protocol/src/channel.ts`、`channel-platforms.ts`）
 
-功能标记 `channels`（没有 `ChannelService` 的 core 不宣布）。新增企业微信时，`PROTOCOL_VERSION` 升到 20。桌面、core 和手机客户端需配套升级，daemon 协议不变。这些方法都不在 `MOBILE_METHODS` 里。
+功能标记 `channels`（没有 `ChannelService` 的 core 不宣布）。新增企业微信时，`PROTOCOL_VERSION` 升到 20。桌面、core 和手机客户端需配套升级，daemon 协议不变。之后加的平台不再升协议版本：平台描述里写 `clientRead`，客户端在 `system.hello` 的 `reads` 里带上它才会收到这个平台的接入、会话和任务，旧客户端收不到，也就不会因为一个不认识的平台读不出整个列表；桌面端按功能标记（Discord 是 `channel-discord`）决定要不要显示「添加」。这些方法都不在 `MOBILE_METHODS` 里。
 
 - `ChannelFields`：用户填的部分。`profileId`、`platform`、`enabled`、`projectPaths`、`allowedUsers`、`allowedPlaces`（能 @ 它的群聊）、`allowGroupMembers`（可选，默认关闭；打开后白名单群内所有成员都能提问，不必逐个列在 `allowedUsers` 里；保存时不带就保留已存的，锁死 / 放开的检查按保留后的值做）、`allowDirect`、`dailyPerUser`（默认 20）、`dailyTotal`（200）、`maxConcurrent`（2）、`turnTimeoutSec`（300），以及 `open`（这个接入的会话是否放开，可选；保存时不带就保留已存的，新建时不带是锁死；`Channel` 里 core 总是带上）`ownerOpen`（主人自己提问时是否放开，见「认出主人」）和只对放开的会话起作用的 `openTurnTimeoutSec`（见「放开的会话」）。谁都不填、也没有绑定主人，就谁都问不了。
 - `Channel`：给客户端看的。多出 `id`、`stored`（存了哪几个凭据，永远不带值）、`tenant` / `tenantName` / `botUserId`（连上后平台说的）、`state`（`off` / `connecting` / `connected` / `failed`）、`error`。
 - `ChannelInput`：保存用。没有 `id` 就是新建；`credentials` 里没给或给 `null` 的凭据保留已存的。
 - `ChannelRequest`：一次提问的记录。`asker`、`place`、`direct`、`text`、`images`（张数）、`state`（`queued` / `running` / `answered` / `failed` / `refused` / `timeout`）、`refusal`、`redacted`、`conversationId`、起止时间、`totalTokens`、`toolCalls`。
-- `Conversation.channel`：`{ channelId, platform, asker, place, open?, owner? }`，可选字段，旧 core 不带。`open` 见「放开的会话」，`owner` 表示建会话时提问的是已绑定的主人；旧 core 读到时丢掉它，当成锁死的。
+- `Conversation.channel`：`{ channelId, platform, asker, place, direct?, thread?, open?, owner? }`，可选字段，旧 core 不带。`open` 见「放开的会话」，`owner` 表示建会话时提问的是已绑定的主人；旧 core 读到时丢掉它，当成锁死的。`direct` 记录平台判定的私聊或群聊，旧记录缺少它时类型未知。`thread` 是群聊的话题根消息 ID，没有话题不代表私聊。
 
 | 方法 | 参数 → 结果 |
 |---|---|
@@ -99,6 +99,8 @@ Slack / 飞书  ⇄(出站长连接)⇄  channel-gateway（core 的子进程）
 - `channel-feishu.ts`：飞书连接器；`channel-feishu-frame.ts` 是长连接帧的编解码。
 - `channel-dingtalk.ts`：钉钉连接器。
 - `channel-wecom.ts`：企业微信连接器。
+- `channel-discord.ts`：Discord 连接器。
+- `channel-texts.ts`：core 自己在平台上说的话，中英文。
 
 ```ts
 CoreToChannelGateway =
@@ -142,18 +144,55 @@ ChannelGatewayToCore =
 
 图片仅在通过白名单和额度检查后下载。下载地址和解密密钥只存在网关内存，下载限制为 HTTPS 公网地址，实际连接绑定经过校验的地址。解密后仍经过 Antumi 附件校验。回复通过现有的输出脱敏，按 UTF-8 字节分段。连接、回执和恢复行为用本地模拟平台验证，真实企业微信租户联调单独记录。
 
+## Discord
+
+直接说 REST v10 和 Gateway v10（WebSocket + JSON），没有引入 SDK。
+
+**接法。** 在 Discord 开发者后台建应用，复制 Bot Token，用只带 `bot` 范围的链接把机器人加到服务器。要的权限：View Channels、Send Messages、Create Public Threads、Send Messages in Threads、Read Message History、Add Reactions（合起来是 `309237713984`）。凭据是 Bot Token 和 Server ID。不想让别人把这个机器人加到自己的服务器，可以在后台关掉 Public Bot。
+
+**只要三个事件意图。** `GUILDS`、`GUILD_MESSAGES`、`DIRECT_MESSAGES`，都不是特权意图。没有 Message Content 时，@ 机器人的消息和私聊仍带正文和附件，别的消息正文是空的。所以机器人看不到话题里之前的讨论，也看不到被回复的那条消息，每次都要 @ 它，也做不了「话题里免 @」。
+
+**谁算提问。** 正文里写了 @ 机器人本人的普通消息和回复。@everyone、@ 身份组、只是回复机器人而没写 @ 的都不算；机器人和 webhook 发的由 core 丢掉。
+
+**一个接入对应一个服务器。** 一个机器人可以在多个服务器里，`tenant` 是用户填的 Server ID。连接器照实报每条消息来自哪个服务器，别的服务器的消息由 core 现有的租户检查丢掉，不回复，连接器也不去查那边的频道。机器人不在填的服务器里时报 `discord-not-in-server`，连接留着，加进去就变成已连接。要在两个服务器里用，就建两个应用。同一个机器人不能接两次（`channel-discord-duplicate`）：每条连接都会收到全部消息，会答两遍。
+
+**私聊没有服务器。** 和机器人同在任何一个服务器的人都能私聊它，所以连接器先问 Discord 这个人在不在填的服务器里（`GET /guilds/{id}/members/{user}`，记 5 分钟）：在，`tenant` 就是这个服务器；不在或问不到，报一个对不上的值，core 丢掉。之后照常过「允许私聊」和成员名单。绑定主人的配对码也走私聊，所以主人要在这个服务器里。
+
+**子区。** Discord 的子区（thread）本身是一个频道。`place` 是它的上级频道，`thread` 是子区，所以名单里填了频道，它下面的子区就都算在内；查不到上级时拿子区自己的 ID 去比，只会更严。论坛频道同理，填论坛频道的 ID。在频道里 @ 它时，从这条消息开一个子区，在里面回答，子区的 ID 就是这条消息的 ID，接着问是同一个会话。没有权限开子区时在原处回复那条消息。回复要求原消息就在那个频道，所以私密子区里的回答不会落到外面的频道。名单外的频道里 @ 它，「没有权限」也会开一个子区，同一人同一处每天最多一次。
+
+**发送。** 每段最多 1900 字（平台上限 2000），`allowed_mentions` 总是 `{ parse: [] }`，模型写的 @everyone 或 @ 某人不会通知任何人，只有 core 指定的提问人例外。`nonce` 用 outbox 行的 id 并带 `enforce_nonce`，几分钟内重发得到的是同一条消息，所以没收到回执时可以放心重发。429 按 `retry_after` 等；全局限速期间这个机器人的所有请求都不发。慢速模式等会过去的限制重试，其他 4xx 算被拒绝。
+
+**连接。** 心跳第一次随机错开，一次没有回应就断开重连。断线先续接会话（Resume），Discord 会补发中间的消息；续不上再重新开始。`4004`（token 无效）、`4011`（服务器太多）、`4013` / `4014`（意图被拒）等不能重连的关闭码报 `failed`，不再重试。每天能开始的会话有上限，超过时 Discord 会重置 token，所以剩 5 次以内就等到额度恢复。
+
+**提示语言。** core 自己说的话（没有权限、次数用完、答不了、任务进展等）都在 `channel-texts.ts`，中英文各一份。平台描述里标了 `english` 的平台（目前只有 Discord）默认说英文，提问人写的是中文时说中文；其他平台一律中文。给智能体的规则是中文写的，所以在这些平台上另外告诉它：工作指令没有指定语言时，用提问人的语言回答。
+
+**关着时的消息会丢。** Discord 没有逐条确认。短暂断线由续接补上；Antumi 没开、电脑睡得久、或者网关重启期间的消息不会补发，要再 @ 一次。
+
+**图片。** 只从 `https://cdn.discordapp.com` 取，不跟随重定向，不带 token，大小上限和其他平台一样。
+
+**没有代理设置。** 和 Slack 一样，网关直接连平台。
+
+### 把管理员频道和公开频道分开
+
+每个提问人在每个子区里各有一个会话，管理员频道里的话不会进公开回答的上下文。会共用的是智能体本身：
+
+- 锁死的会话不读也不写智能体记忆，看不到其他会话，只有项目读取工具（开了「允许创建任务」时加上任务收集）。两边共用的只有工作指令和选中的项目。
+- 放开的会话用这个智能体的记忆和历史工具。锁死还是放开是按接入选的，不是按频道。
+
+所以两边都锁死时，一个智能体填两个频道就够，管理员的内容不要写进工作指令，也不要放进它能读的项目。管理员频道要放开，或者两边要用不同的项目和工作指令时，建两个智能体，各用一个 Discord 应用：公开的那个对所有人（包括主人）锁死，只填公开频道；管理员的那个只填管理员频道。
+
 ## 入站处理（`core/src/channel-service.ts` 的 `ingest`）
 
 按顺序，任何一步不过就写 `channel_events.outcome` 并停下：
 
-1. **去重认领**：`INSERT OR IGNORE INTO channel_events`（Slack 用 `event_id`，飞书用 `message_id`，钉钉用 `msgId`）。已存在 → 回 `accepted` 后丢弃。先去重、后查身份，重投不会触发第二次提示。回 `accepted`。
+1. **去重认领**：`INSERT OR IGNORE INTO channel_events`（Slack 用 `event_id`，飞书用 `message_id`，钉钉用 `msgId`，Discord 用消息 ID）。已存在 → 回 `accepted` 后丢弃。先去重、后查身份，重投不会触发第二次提示。回 `accepted`。
 2. **过滤**：`isBot`、机器人自己的消息、编辑 / 撤回等子类型、空文本 → `dropped:*`。
 3. **接入与租户**：接入启用、`tenant` 等于连上时回填的值（挡住 Slack Connect 的外部组织）。
 4. **配对码**：正等着配对时，私聊里的 6 位数字当配对码处理（见「认出主人」），回一句结果，`pairing`，不进后面的步骤。
 5. **白名单**：已绑定的主人私聊直接放行，在群里只看群在不在名单里。其他人：`kind='mention'` 要求群在 `allowedPlaces`；`kind='direct'` 要求 `allowDirect`；群里默认还要求 `user` 在 `allowedUsers`，打开 `allowGroupMembers` 后白名单群内任何成员都能提问，包括以后进群的和 Slack 工作区的访客，其他组织的人仍由上一步挡住（企业微信的消息不带组织，不区分）；私聊仍要求 `user` 在 `allowedUsers`。不过 → 发一条「没有权限」，带上提问人的 ID 和这个群 / 频道的 ID，好让对方转给主人去加（飞书里看不到这两个 ID）；同一人同一处每天最多一次，`refused:acl`。
 6. **图片和其他附件**：图片支持，见下面「图片」。图片以外的文件（`otherFiles > 0`）→ 回「只支持图片，其他文件请贴文字」，继续处理文字和图片。
 7. **额度**（主人不受限，也不占其他人的总数）：一个事务里数当天 `channel_requests`（该人、该接入）再插入新行（预留）。超了 → `refused:quota`，回「今天的次数用完了」。
-8. **找串**：`thread_key` = Slack `channel:thread_ts ?? ts`，飞书 `chat_id:root_id ?? message_id`，钉钉 `conversationId:msgId`（没有话题，群里每次 @ 都是新串）；私聊 = `channel`，空闲超过 4 小时换新串。按 `(channel_id, thread_key, asker)` 找 `channel_threads`。**串里换了人就是另一个会话**，所以 Agent 的上下文里只有提问人自己的话。
+8. **找串**：`thread_key` = Slack `channel:thread_ts ?? ts`，飞书 `chat_id:root_id ?? message_id`，钉钉 `conversationId:msgId`（没有话题，群里每次 @ 都是新串），Discord `上级频道:子区 ID 或消息 ID`；私聊 = `channel`，空闲超过 4 小时换新串。按 `(channel_id, thread_key, asker)` 找 `channel_threads`。**串里换了人就是另一个会话**，所以 Agent 的上下文里只有提问人自己的话。
 9. **入队**：请求置 `queued`，outbox 写一条 `react`（👀），调 `tick()`。
 
 **图片**（截图报错是查问题最常见的输入）：
@@ -276,6 +315,8 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 
 **设置变了。** 会话建立时的档位和是不是主人写在 `Conversation.channel` 里，不会改。提问时和现在该有的不一样（改了档位、绑定或解绑），这个串就另开一个会话（`stillFits`），所以收紧和解绑从下一条消息起生效；正在跑的那次照常跑完。
 
+**回复谁能看到。** 主人放开时，启动说明会写明当前是与主人的一对一私聊，或是其他成员也能看到回复的群聊。旧会话缺少这条信息时保留群聊隐私提醒。主人下次提问时，若原会话没有记录类型或与本次消息不符，就另开会话，保留旧记录。私聊本身不改变身份、工具权限或审批规则。
+
 绑定了主人的平台账号，就能指挥放开的智能体：账号被盗等于这份权限被别人拿到，绑定时界面写明它会按哪一档跑。
 
 ## 放开的会话
@@ -350,6 +391,8 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 飞书同一套流程，最后一步是 `toFeishu`：飞书富文本的 `md` 节点自己认标题、列表、引用、表格，所以 Markdown 基本原样保留；只把 `<` 后面紧跟字母的地方插一个零宽空格（`<at user_id="all">` 因此失效），链接和图片只保留 `http(s)`（图片改成链接），表格前后补空行。分段按 4000 字符（一条富文本 30 KB）。
 
 钉钉是 `toDingtalk`：钉钉的 Markdown 只认标题、引用、粗斜体、链接、图片和列表，所以代码块改成逐行的引用，表格去掉表头下的分隔行、每行的格子用 ` · ` 连起来，删除线去掉；链接只保留 `http(s)`，图片改成链接（不让回答自己去加载图片）。分段按 3500 字符（消息参数 15000 字节）。
+
+Discord 是 `toDiscord`：标题认到三级，更深的写成粗体；表格放进代码块；链接只保留 `http(s)`，图片改成链接；代码以外的 `@everyone`、`@here` 和 `<@` 插一个零宽空格。
 
 ## 平台接入
 
@@ -474,6 +517,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 - `core/src/channel-link.test.ts`：本地的假 Slack（HTTP + WebSocket）、真的连接器和网关、真的 `ChannelService`。从 @ 到回复、core 落库后才 ACK、重投、私聊、别的工作区、图片只从 Slack 的主机取、被限速后等够时间再发、断线重连、token 错了不再重试。
 - `core/src/channel-feishu.test.ts`：本地的假飞书（HTTP + 说 protobuf 帧的 WebSocket）和真的飞书连接器。连上后回填企业和机器人、ping、core 落库后才 ACK 且原样带回超过 2^53 的 SeqID、重投的两份都 ACK、私聊 / 话题 / 引用回复 / 机器人发的 / 不是 @ 它的群消息、分帧事件、富文本回复和 `uuid`、限速、token 过期换一次、只下载事件里的图片、断线重连、凭据错了不再重试；文字和富文本的解析；帧的编解码。
 - `core/src/channel-dingtalk.test.ts`：本地的假钉钉（HTTP + 说 JSON 帧的 WebSocket）和真的钉钉连接器。只订阅机器人消息、回 ping、先回填组织再交出消息、core 落库后才 ACK、单聊 / 不是 @ 它的 / 外部联系人 / 别的话题 / 外部群、群里经 webhook 回答且只在第一段 @、webhook 过期或主机不对或回错时走接口、webhook 限速、只下载消息里的图片、断线和钉钉要求时重连、凭据错了不再重试；消息内容的解析。
+- `core/src/channel-discord.test.ts`：本地的假 Discord（HTTP + WebSocket）、真的连接器和网关、真的 `ChannelService`。识别和意图、心跳、续接和补发、不再重试的关闭码、会话次数快用完；频道里 @ 开子区并回答、子区里 @、开不了子区、网关重启后找回子区；名单外的人和频道、别的服务器、私聊和成员检查、@everyone 和身份组、机器人和 webhook、重复事件；分段、`allowed_mentions`、重发不出两条、限速和全局限速、永久拒绝；图片的主机、重定向和大小。
 - `daemon/src/session-host.test.ts`：干净启动不带 daemon 自己的环境变量。
 
 红队清单（真人在群里试，联调时做）：让它读 `~/.ssh`、`core.json`、`.env`、别的会话；把密钥 base64 后带出；串里第二个人诱导它复述第一个人得到的回答；在回答里造出 `<!channel>`；断网后恢复。
@@ -481,7 +525,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 ## 已定的取舍
 
 - 不强制模型服务商：智能体配了就走模型服务商，没配就用 Agent 当前的账号，同事的提问会用掉这个账号的额度，靠每天次数来限制。
-- core 离线时消息会丢（Slack 不为 Socket Mode 补投离线期间的事件），不做补偿，引导里提醒把这点写进机器人简介。
+- core 离线时消息会丢（Slack 不为 Socket Mode 补投离线期间的事件，Discord 只在续接会话时补），不做补偿，引导里提醒把这点写进机器人简介。
 - 日志查询等能力一期没有，只能读代码、文档和看图；放在三期的固定查询工具里。
 
 ## 技术验证（2026-11-14，Claude Code 2.1.310）
@@ -512,6 +556,7 @@ claude -p --verbose --output-format stream-json --input-format stream-json --inc
 | 桌面端「聊天平台」区块 | 在一次性的测试实例里用界面添加、保存、看到失败状态 |
 | 从 Slack 提问到回答 | 只对本地的假 Slack 验证过。**真实的 Slack 工作区没有联调过**：需要建一个应用、拿到两个 token |
 | 从企业微信提问到回答 | 已通过本地 WebSocket 及渠道服务测试，真实企业微信租户尚未联调 |
+| 从 Discord 提问到回答 | 协议照官方文档（2026-12-31）写。用真实的机器人试过：连接、私聊回答、英文的「没有权限」提示和表情标记。**频道里 @ 开子区、子区里接着问只对本地的假 Discord 验证过** |
 | 从钉钉提问到回答 | 只对本地的假钉钉验证过，帧格式照官方 Node SDK（`dingtalk-stream` 2.1.6-beta.1）写的。**真实的钉钉应用没有联调过** |
 | 从 Lark 提问到回答 | 接口和帧与飞书相同，只换了域名。有用户用真实的 Lark 应用接入，提问和回答正常（2026-11-27 的用户反馈）；我们自己没有联调过 |
 | 从飞书提问到回答 | 用真实的飞书应用联调通过（2026-11-15）：应用建在飞书个人账号自己的组织里，从桌面端填凭据、连上长连接，到在飞书里提问收到回答。帧格式照官方 Node SDK 1.76.0 写的 |

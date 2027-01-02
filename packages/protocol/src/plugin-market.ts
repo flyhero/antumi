@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PluginAccess, PluginEnvNames } from './plugin-access'
+import { type PluginAccessAdded, PluginAccess, PluginEnvNames } from './plugin-access'
 import { PluginFileExtensions } from './plugin-file-viewers'
 import { PluginPlatform, PluginPlatforms } from './plugin-platforms'
 import { PluginDisplayIcon, PluginId, PluginVersion, RecommendedPlugin } from './plugin'
@@ -35,7 +35,10 @@ const pinnedFields = {
   platforms: PluginPlatforms.optional().catch(undefined),
   // The manifest's env, for the user to see before the download. Absent: none, or listed before the
   // index kept it.
-  env: PluginEnvNames.optional()
+  env: PluginEnvNames.optional(),
+  // Its beforeTool is asked about team members and delegated members too. Absent: not, or listed before
+  // the index kept it; installing asks about it then.
+  members: z.literal(true).optional().catch(undefined)
 }
 
 // A GitHub account's name, which an entry's repository starts with.
@@ -64,6 +67,12 @@ export type UnpinnedPluginEntry = z.infer<typeof UnpinnedPluginEntry>
 export const PluginMarketEntry = z.union([PinnedPluginEntry, UnpinnedPluginEntry])
 export type PluginMarketEntry = z.infer<typeof PluginMarketEntry>
 export const isPinnedPluginEntry = (entry: PluginMarketEntry): entry is PinnedPluginEntry => 'sha256' in entry
+
+// What an entry says its plugin reaches, as a client lists it and as an install is approved: the access
+// list, and the rest of what installing would otherwise ask about. contributes names a process that stays.
+export function marketReach({ access, env, members, contributes }: Pick<PinnedPluginEntry, 'access' | 'env' | 'members' | 'contributes'>): PluginAccessAdded {
+  return { ...access, ...(env ? { env } : {}), ...(contributes.includes('background') ? { background: true } : {}), ...(members ? { members } : {}) }
+}
 
 // Versions found to be bad after they were listed. Antumi only warns; it never disables them.
 export const PluginFlag = z.object({ id: PluginId, versions: z.array(PluginVersion).min(1).max(100), reason: Text(400), reasonEn: Text(400) })

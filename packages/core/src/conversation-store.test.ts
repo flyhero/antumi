@@ -166,3 +166,67 @@ describe('ConversationStore saving how far a streaming agent was read', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+// A clock step back between stages must not make the older stage look newest.
+describe('ConversationStore stage ordering across a clock step back', () => {
+  let root: string
+  let tasks: TaskStore
+  let store: ConversationStore
+  const T2 = Date.UTC(2026, 11, 31, 12, 0, 0)
+  const T1 = T2 - 60_000
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    root = mkdtempSync(path.join(os.tmpdir(), 'antumi-store-'))
+    // TaskStore lays out the shared schema, conversations included.
+    tasks = new TaskStore(path.join(root, 'antumi.db'))
+    store = new ConversationStore(path.join(root, 'antumi.db'))
+  })
+
+  afterEach(() => {
+    store.close()
+    tasks.close()
+    vi.useRealTimers()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('keeps planOnly, stages, latest lookups and context on the newest inserted stage', () => {
+    vi.setSystemTime(T2)
+    const chat = store.create('claude', root, [])
+    const stage1 = store.startStage(chat.id, 'claude', null, 0, '11111111-1111-4111-8111-111111111111', true)
+    store.setStageContext(stage1.id, { used: 1_000, window: 200_000 })
+    store.endStage(stage1.id, 7)
+
+    vi.setSystemTime(T1)
+    const stage2 = store.startStage(chat.id, 'claude', null, 0, '22222222-2222-4222-8222-222222222222', false)
+
+    expect(store.stages(chat.id).map((each) => each.id)).toEqual([stage1.id, stage2.id])
+    expect(store.lastStage(chat.id)?.id).toBe(stage2.id)
+    expect(store.activeStage(chat.id)?.id).toBe(stage2.id)
+    expect(store.get(chat.id)?.planOnly).toBe(false)
+    expect(store.latestChatStage('claude')?.id).toBe(stage2.id)
+    expect(store.recentChatStages('claude').map((each) => each.id)).toEqual([stage2.id, stage1.id])
+    // Only the newest inserted stage still lacks usage, though the older one started later.
+    expect(store.missingContextStages().map((each) => each.id)).toEqual([stage2.id])
+
+    store.setStageContext(stage2.id, { used: 2_000, window: 200_000 })
+    expect(store.get(chat.id)?.context?.used).toBe(2_000)
+    expect(store.missingContextStages()).toEqual([])
+  })
+
+  it('takes last exit code and ended time from the newest inserted stage', () => {
+    vi.setSystemTime(T2)
+    const chat = store.create('claude', root, [])
+    const stage1 = store.startStage(chat.id, 'claude', null, 0, '11111111-1111-4111-8111-111111111111', true)
+    store.endStage(stage1.id, 7)
+
+    vi.setSystemTime(T1)
+    const stage2 = store.startStage(chat.id, 'claude', null, 0, '22222222-2222-4222-8222-222222222222', false)
+    store.endStage(stage2.id, 0)
+
+    expect(store.stages(chat.id).map((each) => each.id)).toEqual([stage1.id, stage2.id])
+    expect(store.lastStage(chat.id)?.id).toBe(stage2.id)
+    expect(store.activeStage(chat.id)).toBeNull()
+    expect(store.get(chat.id)).toMatchObject({ planOnly: false, lastExit: { code: 0, at: T1 } })
+  })
+})

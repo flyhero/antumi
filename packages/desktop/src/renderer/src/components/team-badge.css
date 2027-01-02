@@ -5,3 +5,6 @@
 
 .squad-team-card .squad-crest { width: 40px; height: 40px; }
 .squad-team-symbol.squad-crest, .orbit-hub .squad-team-symbol.squad-crest { background: transparent; border-radius: 0; object-fit: contain; }
+.squad-team-symbol.squad-crest[data-picture] { border-radius: var(--radius); object-fit: cover; }
+.squad-team-symbol.squad-crest[data-picture][data-small] { border-radius: var(--radius-xs); }
+.orbit-hub .squad-team-symbol.squad-crest[data-picture] { border-radius: 50%; }

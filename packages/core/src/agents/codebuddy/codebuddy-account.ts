@@ -46,6 +46,7 @@ export const codebuddyAccounts: AccountSupport = {
   login: [],
   logout: [],
   signInFolder: true,
+  limitsUnread: true,
   // Set even when empty: a variable the user's shell left would otherwise pick the edition.
   keys: (apiKey, edition) => ({ CODEBUDDY_API_KEY: apiKey, CODEBUDDY_INTERNET_ENVIRONMENT: EDITION_ENV[edition] ?? '' }),
   browserSignIn: codebuddyBrowserSignIn,

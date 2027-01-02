@@ -20,6 +20,8 @@ export interface QuotedMessage {
   body: string
 }
 
+const BROWSER_QUOTE = 'browser'
+const PAGE_FENCE = '<untrusted-source source="browser">'
 const MARKER = /^<!-- quote (\d+)(?: from (\S+))? -->$/
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const QUOTE = /^ {0,3}> ?/
@@ -55,6 +57,15 @@ export function parseQuotes(message: string): QuotedMessage {
   }
   if (quotes.length === 0) return { quotes: quotes, body: message }
   return { quotes: quotes, body: lines.slice(at).join('\n').trim() }
+}
+
+// A quote as it is drawn (protocol's quoteShown): what was picked on a page goes by the line that
+// names it, the first inside its fence; one sent before there was a fence opens with that line.
+export function quoteShown(quote: QuotedPassage): string {
+  if (quote.source !== BROWSER_QUOTE) return quote.text
+  const lines = quote.text.split('\n')
+  const name = lines.indexOf(PAGE_FENCE) + 1
+  return name < lines.length ? lines[name] : ''
 }
 
 export function messageBlocks(message: string): MessageBlock[] {

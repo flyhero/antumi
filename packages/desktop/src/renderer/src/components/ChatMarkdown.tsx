@@ -1,5 +1,5 @@
 import { t, tr, useLocale } from '../i18n'
-import { createContext, memo, useContext, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
@@ -14,7 +14,7 @@ import { openHostSettings } from '../front-host'
 import { canRevealFile, canShowFileImages, revealFile } from '../desktop-bridge'
 import { chatSettingsSection } from '../guide-settings-links'
 import { openWebPage } from '../browser-state'
-import { fileCandidates, fileReference, isAbsolutePath, isImagePath, linkTarget, previewUrl, type FileReference, type LinkTarget } from '../file-links'
+import { fileCandidates, fileReference, isAbsolutePath, isImagePath, linkTarget, previewUrl, replyFolders, type FileReference, type LinkTarget } from '../file-links'
 import { WebDownloadButton } from './FileMenu'
 import { CopyButton } from './CopyButton'
 import { ChatCodeRun, ChatRunnable } from './ChatCodeRun'
@@ -27,8 +27,9 @@ import { useChatFiles } from './ChatContextMenu'
 import { ImageViewer, type ViewerImage } from './ImageViewer'
 import { ExternalIcon } from './icons'
 import type { HostKey } from '../../../shared/backend-location'
-import { codexVisualizations, conversationReferenceId } from '@antumi/protocol'
+import { codexVisualizations, conversationLinkId, conversationReferenceId } from '@antumi/protocol'
 import { ConversationReferenceLink } from './ConversationReferenceLink'
+import { useOpenConversationLink } from './ChatReference'
 import { usePreferences } from '../preferences'
 import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { MarkdownSurface } from './MarkdownSurface'
@@ -36,6 +37,9 @@ import { ChatVisualization, type VisualizationScope } from './ChatVisualization'
 
 // The folders a conversation works in, the primary first: where a file a reply names is looked for.
 export const ChatRoots = createContext<readonly string[]>([])
+
+// The folders the reply being drawn names.
+const ReplyFolders = createContext<readonly string[]>([])
 
 // Files open in the chat inspector; outside a chat, or on older cores, they are revealed.
 function FileLink({ reference, code = true, children }: { reference: FileReference; code?: boolean; children: ReactNode }) {
@@ -45,10 +49,14 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
   const searchable = useFindFileSupported()
   const scope = useChatFiles()
   const supported = useFilePreviewSupported()
+  const folders = useContext(ReplyFolders)
   const candidates = fileCandidates(reference.path, roots)
   if ((!canRevealFile(host) && !(scope && supported)) || candidates.length === 0) return code ? <code>{children}</code> : <>{children}</>
   // A reply from a former workspace must keep resolving relative paths there.
-  const target = scope && roots !== scope.roots && candidates.length === 1 ? { ...reference, path: candidates[0]! } : reference
+  const rooted = scope && roots !== scope.roots && candidates.length === 1 ? { ...reference, path: candidates[0]! } : reference
+  // Only a relative name can be somewhere else than it says.
+  const fallbacks = isAbsolutePath(reference.path) || reference.path.startsWith('~') ? [] : folders.flatMap((folder) => fileCandidates(reference.path, [folder]))
+  const target = { ...rooted, fallbacks }
   const reveal = async () => {
     if (scope) return showChatFile(host, scope, target)
     if (await revealFile(host, candidates)) return
@@ -56,6 +64,7 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
       ? await perform((rpc) => rpc.call('projects.findFile', { roots: [...roots], path: reference.path }))
       : null
     if (found && found.length > 0 && await revealFile(host, found)) return
+    if (fallbacks.length > 0 && await revealFile(host, fallbacks)) return
     showError(t('ChatMarkdown.fileNotFound', { value1: reference.path }))
   }
   return (<>
@@ -65,6 +74,7 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
       title={scope && supported ? t('ChatMarkdown.preview', { value1: reference.path, value2: reference.line ? `:${reference.line}` : '' }) : t('ChatMarkdown.showIn', { FILE_MANAGER: FILE_MANAGER(), value2: reference.path })}
       data-file-path={target.path}
       data-file-line={reference.line ?? undefined}
+      data-file-fallbacks={fallbacks.length > 0 ? fallbacks.join('\n') : undefined}
       onClick={() => void reveal()}
     >
       {code ? <code>{children}</code> : children}
@@ -137,12 +147,18 @@ function ImageLink({ image, children }: { image: LocalImage; children: ReactNode
 function ChatLink({ href, title, className, children }: { href?: string; title?: string; className?: string; children: ReactNode }) {
   const host = useHostKey()
   const roots = useContext(ChatRoots)
+  const openConversation = useOpenConversationLink()
   const conversationId = href ? conversationReferenceId(href) : null
   if (conversationId) return <ConversationReferenceLink id={conversationId}>{children}</ConversationReferenceLink>
   const settings = href ? chatSettingsSection(href) : null
   if (settings) return <a href={href} onClick={(event) => {
     event.preventDefault()
     openHostSettings(host, settings)
+  }}>{children}</a>
+  const linked = href ? conversationLinkId(href) : null
+  if (linked) return <a href={href} title={title ?? href} className={className} onClick={(event) => {
+    event.preventDefault()
+    openConversation(linked)
   }}>{children}</a>
   const target = href ? linkTarget(href) : null
   const image = localImage(host, target, roots)
@@ -331,14 +347,17 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true,
   const packs = useMarkdownThemePacks()
   const windowsPaths = useCore((state) => state.rpc?.home?.windows) ?? (globalThis.window?.antumi?.platform === 'win32')
   const transform = windowsPaths ? transformWindowsUrl : transformPosixUrl
+  const folders = useMemo(() => replyFolders(text), [text])
   return (
     <MarkdownSurface theme={theme} packs={packs}>
       <ChatRunnable.Provider value={runnable}>
         <ChatSettled.Provider value={highlight}>
           <ChatSkillConversation.Provider value={conversationId ?? null}>
+            <ReplyFolders.Provider value={folders}>
             {(visualization ? codexVisualizations(text, !highlight) : [{ kind: 'markdown' as const, text }]).map((part, index) => part.kind === 'visualization' && visualization
               ? <ChatVisualization key={`${index}:${part.reference.path}`} scope={visualization} reference={part.reference} />
               : part.kind === 'markdown' ? <Markdown key={index} remarkPlugins={chatRemarkPlugins} rehypePlugins={highlight ? rehypePlugins : streamingRehypePlugins} components={components} urlTransform={transform}>{part.text}</Markdown> : null)}
+            </ReplyFolders.Provider>
           </ChatSkillConversation.Provider>
         </ChatSettled.Provider>
       </ChatRunnable.Provider>

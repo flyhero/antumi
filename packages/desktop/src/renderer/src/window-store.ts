@@ -27,7 +27,8 @@ export type Section = 'tasks' | 'conversations' | 'discussions' | 'squads' | 'pl
 // What this window shows and how it is laid out, one for the window however many cores it talks to.
 // What a core says is in core-store: a field belongs there if a second core would bring another one.
 // The page the market was opened over (nonChatPage), and the dock and inspectors beside it.
-type MarketLeft = { page: string | null; panels: UtilityPanelKind[]; inspectorOpen: boolean; conversationInspectorOpen: boolean }
+export type MarketSection = 'plugins' | 'skills' | 'mcp' | 'installed-skills'
+type MarketLeft = { settingsSection: string | null; page: string | null; panels: UtilityPanelKind[]; inspectorOpen: boolean; conversationInspectorOpen: boolean }
 
 export type WindowState = {
   section: Section
@@ -84,6 +85,7 @@ export type WindowState = {
   overviewOpen: boolean
   // The plugin market lies over whatever is open, which stays as it was for when it closes. Its own
   // layout, begun afresh each time: the menu as icons or with names, or nothing of the window but it.
+  marketSection: MarketSection
   marketOpen: boolean
   marketMenuWide: boolean
   marketFocused: boolean
@@ -210,6 +212,7 @@ export const useWindow = create<WindowState>()(() => ({
   routinesTab: 'routines',
   routinesHost: null,
   overviewOpen: true,
+  marketSection: 'plugins',
   marketOpen: false,
   marketMenuWide: false,
   marketFocused: false,
@@ -310,10 +313,12 @@ export function setSettingsOpen(open: boolean, section: string | null = null, co
 
 // The market over what is open now. Nothing selected or drafted is touched, so leaving it for the
 // same page finds that as it was, with the panels beside it.
-export function openMarket(): void {
-  useWindow.setState((s) => s.marketOpen ? { settingsOpen: false } : {
+export function openMarket(marketSection: MarketSection = 'plugins'): void {
+  useWindow.setState((s) => s.marketOpen ? { settingsOpen: false, marketSection } : {
+    marketSection,
     marketOpen: true, marketMenuWide: false, marketFocused: false, settingsOpen: false,
     marketLeft: {
+      settingsSection: s.settingsSection,
       page: nonChatPage(s),
       // Those Antumi opened by itself come back by themselves.
       panels: visibleUtilityPanelOrder(s.utilityPanelOrder, openPanels(s)).filter((kind) => !isPluginPanel(kind) || !s.autoPanels.shown.includes(kind)),
@@ -324,7 +329,7 @@ export function openMarket(): void {
 
 // Back to where it was opened from: the plugin settings, or the page under it.
 export function closeMarket(): void {
-  useWindow.setState((s) => ({ marketOpen: false, ...(s.marketLeft?.page === 'settings' ? { settingsOpen: true, settingsSection: 'plugins' } : {}) }))
+  useWindow.setState((s) => ({ marketOpen: false, ...(s.marketLeft?.page === 'settings' ? { settingsOpen: true, settingsSection: s.marketLeft.settingsSection } : {}) }))
 }
 
 // Filling the window puts away what stands beside it; a panel opened from there shows beside it again.

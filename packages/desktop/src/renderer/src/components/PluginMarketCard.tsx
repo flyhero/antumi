@@ -1,6 +1,6 @@
-import { t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import type { MarketCategory, MarketRow } from '../plugin-market-view'
-import { BoltIcon, BrainIcon, CalendarCheckIcon, CheckIcon, PullRequestIcon } from './icons'
+import { BoltIcon, BrainIcon, ChevronRightIcon, DownloadIcon, CalendarCheckIcon, CheckIcon, PullRequestIcon } from './icons'
 import { PluginAuthorAvatar } from './PluginAuthorAvatar'
 import { PluginIconMark } from './PluginIconMark'
 
@@ -35,11 +35,11 @@ export function PluginMarketCard({ row, busy, working, onOpen, onInstall, onUpda
     <div className="market-card-head">
       <span className="market-logo" data-image={icon && 'data' in icon ? '' : undefined}><PluginIconMark icon={icon} /></span>
       <span className="market-card-who">
-        <button type="button" className="market-card-name" aria-haspopup="dialog" onClick={onOpen}>{row.name}</button>
+        <button type="button" className="market-card-name" aria-haspopup="dialog" onClick={onOpen}>{row.name}<ChevronRightIcon /></button>
         <span className="market-card-author"><PluginAuthorAvatar author={row.author} /><span className="market-card-author-name">{row.author}</span></span>
       </span>
       {row.update !== null
-        ? <button type="button" className="market-get" disabled={busy} aria-label={t('PluginMarket.actionOn', { action: t('PluginMarket.update'), name: row.name })} onClick={onUpdate}>{working ? t('PluginSettings.processing') : t('PluginMarket.update')}</button>
+        ? <button type="button" className="market-get" data-update="" disabled={busy} aria-label={t('PluginMarket.actionOn', { action: t('PluginMarket.update'), name: row.name })} onClick={onUpdate}>{working ? t('PluginSettings.processing') : t('PluginMarket.update')}</button>
         : row.installed ? <span className="market-got"><CheckIcon />{t('PluginSettings.installed')}</span>
         : row.unsupportedOn !== null ? <span className="market-got">{t('PluginMarket.unsupported')}</span>
         : <button type="button" className="market-get" disabled={busy} aria-label={t('PluginMarket.actionOn', { action: t('PluginMarket.install'), name: row.name })} onClick={onInstall}>{working ? t('PluginSettings.processing') : t('PluginMarket.install')}</button>}
@@ -48,6 +48,10 @@ export function PluginMarketCard({ row, busy, working, onOpen, onInstall, onUpda
     <div className="market-card-foot">
       {row.category !== null && <span className="market-card-category"><CategoryIcon category={row.category} />{categoryLabel(row.category)}</span>}
       {row.platforms !== null && <span className="plugin-tag" data-warn={row.unsupportedOn !== null ? '' : undefined}>{t('PluginMarket.platformsOnly', { platforms: row.platforms })}</span>}
+      {row.downloads !== null && <span className="market-downloads">
+        <DownloadIcon /><span className="visually-hidden">{t('PluginMarket.downloads', { count: row.downloads })}</span>
+        <span aria-hidden="true">{row.downloads.toLocaleString(getLanguage())}</span>
+      </span>}
       <span className="market-card-version">{row.version === null ? t('PluginMarket.unscanned') : `v${row.version}`}</span>
     </div>
   </div>

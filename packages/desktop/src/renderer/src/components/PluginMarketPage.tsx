@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLUGIN_MARKET_OFFICIAL_REPOSITORY, PROJECT_GITHUB_URL } from '@antumi/protocol'
-import { useCore, useHostKey } from '../core-store'
+import { useCore, useHostKey, useSkillsSupported, useMcpServersSupported } from '../core-store'
 import { openHostSettings } from '../front-host'
 import { t } from '../i18n'
 import { modalOverlayOpen } from '../panel-shortcuts'
 import { usePluginMarket } from '../plugin-market'
 import { featuredRow, MARKET_SORTS, MARKET_UNFILTERED, marketFiltered, marketRows, marketUpdates, shownCategories, type MarketRow, type MarketSort } from '../plugin-market-view'
-import { setMarketFocused, useWindow } from '../window-store'
+import { setMarketFocused, useWindow, type MarketSection } from '../window-store'
 import { ChatPicker } from './ChatPicker'
 import { HostedTitle } from './HostPicker'
-import { BlocksIcon, DashboardIcon, ExternalIcon, MaximizeIcon, PackageCheckIcon, RefreshIcon, RestoreIcon, SearchIcon, SortIcon } from './icons'
+import { BlocksIcon, BoltIcon, PlugIcon, DashboardIcon, ExternalIcon, MaximizeIcon, PackageCheckIcon, RefreshIcon, RestoreIcon, SearchIcon, SortIcon } from './icons'
 import { CategoryIcon, categoryLabel, PluginMarketCard } from './PluginMarketCard'
 import { PluginMarketDetailDialog } from './PluginMarketDetail'
 import { PluginMarketFeatured } from './PluginMarketFeatured'
 import { PluginRecordsUnreadable } from './PluginRecordsUnreadable'
+import { SkillsSettingsSection } from './SkillsSettingsSection'
+import { McpSettingsSection } from './McpSettingsSection'
+import './settings-page.css'
 import './plugin-market.css'
 
 // Where an author lists a plugin (the index repository's issue form) and learns to write one.
@@ -25,13 +28,48 @@ function sortLabel(sort: MarketSort): string {
   return sort === 'updated' ? t('PluginMarket.sortUpdated') : t('PluginMarket.sortName')
 }
 
+export function PluginMarketPage() {
+  const focused = useWindow((s) => s.marketFocused)
+  const requested = useWindow((s) => s.marketSection)
+  const plugins = useCore((s) => s.rpc?.features.includes('plugin-market') ?? true)
+  const skills = useSkillsSupported()
+  const mcp = useMcpServersSupported()
+  const sections = [
+    { id: 'plugins', label: t('SettingsPage.plugins'), Icon: BlocksIcon, available: plugins },
+    { id: 'mcp', label: t('PluginMarket.servers'), Icon: PlugIcon, available: mcp },
+    { id: 'skills', label: t('SettingsPage.skills'), Icon: BoltIcon, available: skills }
+  ] as const
+  const available = sections.filter((item) => item.available)
+  const active = available.find((item) => item.id === (requested === 'installed-skills' ? 'skills' : requested)) ?? available[0] ?? sections[0]
+  const page = useRef<HTMLElement>(null)
+  useEffect(() => { if (page.current) page.current.scrollTop = 0 }, [active.id])
+  const select = (marketSection: MarketSection) => useWindow.setState({ marketSection })
+
+  return <section className="market-page" ref={page} aria-label={t('PluginMarket.market')}>
+    {focused && <div className="titlebar-drag" />}
+    <div className="market-inner">
+      <header className="market-header">
+        <HostedTitle>{t('PluginMarket.market')}</HostedTitle>
+        <nav aria-label={t('PluginMarket.market')}>
+          {available.map(({ id, label, Icon }) => <button key={id} type="button" aria-current={id === active.id ? 'page' : undefined} onClick={() => select(id)}><Icon />{label}</button>)}
+        </nav>
+        <button type="button" className="icon-button market-focus" aria-pressed={focused} aria-label={focused ? t('PluginMarket.unfocus') : t('PluginMarket.focus')} data-tooltip={focused ? t('PluginMarket.unfocus') : t('PluginMarket.focus')} data-tooltip-align="end" onClick={() => setMarketFocused(!focused)}>
+          {focused ? <RestoreIcon /> : <MaximizeIcon />}
+        </button>
+      </header>
+      {active.id === 'plugins' ? <PluginCatalog /> : <div className="settings market-library">
+        {active.id === 'skills' ? <SkillsSettingsSection key={requested} discover={requested !== 'installed-skills'} /> : <McpSettingsSection />}
+      </div>}
+    </div>
+  </section>
+}
+
 // The plugin market as a page of the window. It asks for the index when it opens and when the user
 // refreshes it, never on a timer; a card opens the entry in full over the page.
-export function PluginMarketPage() {
+function PluginCatalog() {
   const host = useHostKey()
   const rpc = useCore((state) => state.rpc)
   const unreadable = useCore((state) => state.pluginsState?.unreadable)
-  const focused = useWindow((s) => s.marketFocused)
   const { market, loading, failure, pending, outcome, load, install, update, plugins, installedIds } = usePluginMarket()
   const [filters, setFilters] = useState(MARKET_UNFILTERED)
   const { query, category, installedOnly, sort } = filters
@@ -70,12 +108,8 @@ export function PluginMarketPage() {
   }
   const manage = () => openHostSettings(host, 'plugins')
 
-  return <section className="market-page" aria-label={t('PluginMarket.title')}>
-    {focused && <div className="titlebar-drag" />}
-    <div className="market-inner">
-      <header className="market-header">
-        <span className="market-header-mark" aria-hidden="true"><BlocksIcon /></span>
-        <HostedTitle>{t('PluginMarket.title')}</HostedTitle>
+  return <>
+      <div className="market-tools">
         <label className="market-search">
           <SearchIcon />
           <input ref={search} type="search" value={query} onChange={(event) => filter({ query: event.target.value })} placeholder={t('PluginMarket.search')} aria-label={t('PluginMarket.search')} />
@@ -84,10 +118,7 @@ export function PluginMarketPage() {
         <button type="button" className="market-installed" aria-pressed={installedOnly} onClick={() => filter({ installedOnly: !installedOnly, category: null })}>
           <PackageCheckIcon />{t('PluginSettings.installed')}<span className="market-count">{all.filter((row) => row.installed).length}</span>
         </button>
-        <button type="button" className="icon-button market-focus" aria-pressed={focused} aria-label={focused ? t('PluginMarket.unfocus') : t('PluginMarket.focus')} data-tooltip={focused ? t('PluginMarket.unfocus') : t('PluginMarket.focus')} data-tooltip-align="end" onClick={() => setMarketFocused(!focused)}>
-          {focused ? <RestoreIcon /> : <MaximizeIcon />}
-        </button>
-      </header>
+      </div>
 
       {unreadable ? <PluginRecordsUnreadable unreadable={unreadable} />
         : rpc && !served ? <p className="market-note">{t('PluginMarket.notServed')}</p>
@@ -123,9 +154,8 @@ export function PluginMarketPage() {
         <a href={GUIDE_URL} target="_blank" rel="noopener noreferrer">{t('IntegrationHelp.developmentGuide')}<ExternalIcon /></a>
         <a href={SUBMIT_URL} target="_blank" rel="noopener noreferrer">{t('PluginMarket.submit')}<ExternalIcon /></a>
       </footer>
-    </div>
     {open && <PluginMarketDetailDialog row={open} busy={busy} working={pending === open.id}
       status={outcome?.id === open.id && outcome.kind === 'done' ? outcome.text : null} refusal={outcome?.id === open.id && outcome.kind === 'refused' ? outcome.text : null}
       onInstall={() => change(open)} onUpdate={() => change(open)} onManage={manage} onClose={() => setOpenId(null)} />}
-  </section>
+  </>
 }

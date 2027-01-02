@@ -15,6 +15,7 @@ import { startBlockerOf, startModeOf } from '../entry/src/main/ets/model/task-st
 import { taskActions } from '../entry/src/main/ets/model/task-board'
 import { openTodoCount } from '../entry/src/main/ets/model/todos'
 import { homeOf, listedAgents } from '../entry/src/main/ets/model/agents'
+import { agentPicture } from '../entry/src/main/ets/model/agent-pictures'
 import { workSections } from '../entry/src/main/ets/model/agent-work'
 import { PreviewRoute } from '../entry/src/main/ets/model/preview'
 import { runUnderWay } from '../entry/src/main/ets/model/routines'
@@ -1212,6 +1213,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     const ROUTINE = '33333333-3333-4333-8333-333333333333'
     const RUN = '44444444-4444-4444-8444-444444444444'
     const MEMBER = '55555555-5555-4555-8555-555555555555'
+    const PICTURE = 'a'.repeat(64)
     const profile = (change: Partial<AgentProfile> = {}): AgentProfile => ({
       id: AGENT, name: '代码审查员', description: '审查改动', instructions: '', agent: 'claude', model: null, effort: null, modelProvider: null,
       capability: 'readOnly', delegationMode: null, skills: null, mcpServers: null, callableProfiles: [], callableSquads: [], audience: 'user',
@@ -1237,7 +1239,11 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
       'system.environment': () => ENVIRONMENT,
       'agentProfiles.list': () => {
         asked.push('list')
-        return [profile(), profile({ id: OTHER_AGENT, name: '归档的', archivedAt: 5 })]
+        return [profile({ avatarImage: PICTURE }), profile({ id: OTHER_AGENT, name: '归档的', archivedAt: 5 })]
+      },
+      'avatarImages.get': ({ id }) => {
+        asked.push(`picture ${id}`)
+        return { image: 'data:image/webp;base64,AAAA' }
       },
       'agentProfiles.work': ({ id }) => {
         asked.push(`work ${id}`)
@@ -1261,21 +1267,28 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         return new Promise((resolve) => (releaseRun = () => resolve(run({ status: 'starting', outcome: null }))))
       },
       'mobile.chatDefaults': () => ({ defaultPermissionMode: null, disabledAgents: ['codex'] })
-    }, null, ['agent-mobile', 'agent-profile-deletion', 'mobile-routines', 'mobile-routine-run', 'mobile-disabled-agents'])
+    }, null, ['agent-mobile', 'agent-profile-deletion', 'mobile-routines', 'mobile-routine-run', 'mobile-disabled-agents', 'avatar-images'])
     const phone = session()
     await paired(phone)
     await until(() => (phone.agents !== null && phone.routines !== null && phone.disabledAgents !== null ? true : undefined))
     expect(phone.agentsSupported()).toBe(true)
     expect(listedAgents(phone.agents!).map((each) => each.name)).toEqual(['代码审查员'])
+    // Its uploaded picture is read once, over the gateway's allowlist.
+    await until(() => (agentPicture(AGENT) !== '' ? true : undefined))
+    expect(agentPicture(AGENT)).toBe('data:image/webp;base64,AAAA')
+    expect(agentPicture(OTHER_AGENT)).toBe('')
+    expect(asked.filter((each) => each === `picture ${PICTURE}`)).toHaveLength(1)
     expect(phone.routines!.map((each) => `${each.title}:${each.profileId}`)).toEqual([`每日审查:${AGENT}`])
     expect(phone.disabledAgents).toEqual(['codex'])
     // The agent the user turned off on the computer is not offered.
     expect(await phone.readyAgents()).toEqual(['claude'])
 
     // Changed, added and deleted on the computer, the phone follows.
+    // Saved without the picture, the agent has its drawn face back.
     computer.server.broadcast('agentProfiles.changed', { profile: profile({ name: '审查员', homeConversationId: NEW_ID }) })
     computer.server.broadcast('agentProfiles.changed', { profile: profile({ id: MEMBER, name: '文档助手' }) })
     await until(() => (phone.agents!.length === 3 && phone.agents!.some((each) => each.name === '审查员') ? true : undefined))
+    expect(agentPicture(AGENT)).toBe('')
     computer.server.broadcast('agentProfiles.deleted', { id: MEMBER })
     await until(() => (phone.agents!.length === 2 ? true : undefined))
     computer.server.broadcast('mobile.routinesChanged', { routines: [routine({ title: '每周审查', lastRun: run({ outcome: null }) })] })

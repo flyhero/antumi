@@ -3,7 +3,7 @@ import { stripAnsi } from '../../ansi-text'
 import type { ChatModelRequest, ModelTokens, WorkFailureReason } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { z } from 'zod'
-import { browserToolKind, MAX_WAKE_RELAYS, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, imageMarker, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { browserToolKind, MAX_WAKE_RELAYS, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, imageMarker, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
 import { wrappedShellScript } from '../../command-rules'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
@@ -212,11 +212,23 @@ const PREDICT_FORK = `${PREDICT_PREFIX}fork:`
 const PREDICT_TURN = `${PREDICT_PREFIX}turn:`
 const PREDICTION_PROMPT = 'Predict the message the user is most likely to send next, judging from this conversation. Reply with only that message as the user would type it, in the language they have been using, in at most 12 words. Do not call any tool. If nothing is clearly likely, reply with NONE.'
 // A prediction as a suggestion: one short line, or nothing when the model declined to guess.
-function predictedMessage(text: string): string | null {
+function predictedMessage(text: string, reply: string | null): string | null {
   // The model may end its guess with the footer it ends its replies with, below a rule. The rule is
   // looked for within a line too, as the guess is asked for on one.
   const message = text.trim().split(/(?:^|\s)-{3,}(?:\s|$)/, 1)[0] ?? ''
-  const line = message.trim().replace(/\s*\n\s*/g, ' ').replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
+  // A source count may lose the rule. Inline it could be part of a question, so
+  // require a copy of the reply's last line unless the model declined to guess.
+  const unquote = (value: string) => value.replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
+  const guess = unquote(message.trim())
+  const footer = /(?<!\S)[\w.-]+ · \d+ sources?(?: · \d+ (?:preferences?|past events?|work memor(?:y|ies)))*$/i.exec(guess)
+  let body = guess
+  if (footer) {
+    const prefix = guess.slice(0, footer.index)
+    if (!prefix || /\n[ \t]*$/.test(prefix) || /^none\.?$/i.test(prefix.trim()) || reply?.trimEnd().endsWith('\n' + footer[0])) {
+      body = unquote(prefix.trimEnd())
+    }
+  }
+  const line = body.replace(/\s*\n\s*/g, ' ')
   return line === '' || /^none\.?$/i.test(line) ? null : line.slice(0, 200)
 }
 // The text of a turn/start or turn/steer's input, its text parts joined.
@@ -237,36 +249,53 @@ const ErrorEvent = z.looseObject({
 const isUsageLimit = (info: unknown) => info === 'usageLimitExceeded'
 const HttpError = z.object({ httpStatusCode: z.number() })
 const ProviderError = z.object({
+  status: z.unknown().optional(),
+  type: z.unknown().optional(),
   error: z.object({ code: z.string().nullish(), type: z.string().nullish(), message: z.string().optional() })
 })
 const httpErrors = ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected', 'responseTooManyFailedAttempts']
 const rejectedCredentials = new Set(['invalid_api_key', 'expired_api_key', 'api_key_expired', 'invalid_token', 'expired_token', 'token_expired', 'authentication_error'])
 const openCircuits = /^(?:all channels (?:are |is )?(?:(?:in (?:a )?)?circuit[- ]breaker(?: state)?|circuit[- ]broken)(?: or (?:not available|unavailable))?|所有渠道(?:均|都|已)?(?:被)?熔断)[.!。]?$/i
 
-// Codex may wrap a response in a terminal error. Only inspect the provider status and body,
-// never the chat's output, arbitrary substrings in the error, or the URL Codex appends.
+// Codex may append a URL and request metadata after the body of a terminal HTTP error.
+function httpResponse(message: string) {
+  const match = /^(?:unexpected status |exceeded retry limit, last status: )(\d{3})\b[^:\n]*(?::\s*([\s\S]*))?$/i.exec(message)
+  if (match) return { status: Number(match[1]), body: match[2]?.split(/, (?:url|request id|cf-ray): /i, 1)[0]?.trim() }
+}
+
+// Only a terminal provider code warrants abandoning a native thread. A quoted error or
+// a human-readable description of a failure is not enough.
+export function isInvalidEncryptedContent(message: string): boolean {
+  const text = message.trim().replace(/^Error running remote compact task:\s*/i, '')
+  const response = httpResponse(text)
+  if (response && response.status !== 400) return false
+  const body = readProviderError(response?.body ?? text)
+  return body?.error.code === 'invalid_encrypted_content' && (body.status === undefined || body.status === 400)
+    && (body.type === undefined || body.type === 'error')
+}
+
 function providerFailure(error: { codexErrorInfo?: unknown; message?: string } | null | undefined): WorkFailureReason | undefined {
   if (!error) return
   const info = error.codexErrorInfo
   if (isUsageLimit(info) || info === 'rateLimitExceeded') return
-  const response = /^(?:unexpected status |exceeded retry limit, last status: )(\d{3})\b[^:\n]*(?::\s*([\s\S]*))?$/i.exec(error.message ?? '')
+  const response = httpResponse(error.message ?? '')
   const status = typeof info === 'object' && info !== null
     ? httpErrors.map((name) => HttpError.safeParse(Reflect.get(info, name)).data?.httpStatusCode).find((code) => code !== undefined)
     : undefined
-  const httpStatus = status ?? (response ? Number(response[1]) : undefined)
+  const httpStatus = status ?? response?.status
   if (httpStatus === 503) return 'model-unavailable'
   if (httpStatus !== undefined && httpStatus !== 401 && httpStatus < 500) return
   if (info === 'unauthorized' && (httpStatus === undefined || httpStatus === 401)) return 'credentials-invalid'
-  const body = response?.[2]?.split(/, (?:url|request id|cf-ray): /i, 1)[0]?.trim()
+  const body = response?.body
   if (!body) return
-  const provider = readProviderError(body)
+  const provider = readProviderError(body)?.error
   if ((httpStatus === 401 || httpStatus === undefined) &&
     (rejectedCredentials.has(provider?.code ?? '') || rejectedCredentials.has(provider?.type ?? ''))) return 'credentials-invalid'
   if (openCircuits.test(provider?.message ?? body) || provider?.code === 'all_channels_circuit_open') return 'model-unavailable'
 }
 
 function readProviderError(body: string) {
-  try { return ProviderError.safeParse(JSON.parse(body)).data?.error } catch { return undefined }
+  try { return ProviderError.safeParse(JSON.parse(body)).data } catch { return undefined }
 }
 const Resolved = z.looseObject({ requestId: Id })
 const CommandApproval = z.looseObject({
@@ -294,6 +323,7 @@ const McpToolApproval = z.looseObject({
     persist: z.array(z.string()).catch([]),
     // Newer Codex names the tool here; the message, which a connector may word itself, need not.
     tool_name: z.string().optional().catch(undefined),
+    connector_id: z.string().nullish().catch(null),
     tool_params: z.unknown().optional(),
     tool_params_display: z.array(z.looseObject({ name: z.string().nullish(), display_name: z.string().nullish(), value: z.unknown() })).catch([])
   })
@@ -328,8 +358,9 @@ function mcpApprovalOutcome(
   })
   return { resolution, chosen: choice?.id ?? null }
 }
-// userMcp: Antumi's mark, in the log, that the server was one of the user's it handed Codex.
-const McpStartup = z.looseObject({ name: z.string(), status: z.string(), userMcp: z.boolean().optional() })
+// userMcp: Antumi's mark, in the log, that the server was one of the user's it handed Codex;
+// antumiMcp: the same for Antumi's own tool server.
+const McpStartup = z.looseObject({ name: z.string(), status: z.string(), userMcp: z.boolean().optional(), antumiMcp: z.boolean().optional() })
 const Answers = z.looseObject({ answers: z.array(z.string()).catch([]) })
 
 type Pending = {
@@ -556,6 +587,8 @@ function replyText(questions: readonly ChatQuestion[], answers: Readonly<Record<
 // Codex's refusal to open a thread another process is writing.
 const WRITER_CONFLICT = /already has an active writer/i
 const WRITER_CONFLICT_TEXT = '这条会话的 Codex 线程正被别处占用：Codex 应用（ChatGPT 桌面版）或另一个 codex 进程正开着它，Codex 同一时间只允许一处写入。在 Codex 应用里切到别的对话或退出它，再回来重新发送。'
+// How thread/start and thread/resume fail when a team lead's required server does (REQUIRED_CODEX_MCP).
+const REQUIRED_MCP_FAILED = new RegExp(`required MCP servers failed to initialize: (${RESERVED_MCP_SERVER_NAME}: .+)`, 's')
 
 export class CodexAppServer implements ChatDriver {
   readonly items: ChatItems
@@ -566,6 +599,8 @@ export class CodexAppServer implements ChatDriver {
   private initialized = false
   private initializedSent = false
   private threadRequested = false
+  private writerConflicts = 0
+  private writerRetry: { delayMs: number; frame: unknown } | null = null
   private threadId: string | null = null
   // The subagents this thread sent off, by their own thread, to the call that spawned each.
   private readonly agents = new Map<string, string>()
@@ -603,7 +638,7 @@ export class CodexAppServer implements ChatDriver {
   private suggested: string | null = null
   private suggestionsOff: boolean
   // The last turn that completed, and the one a prediction was last asked for: none is asked twice.
-  private completedTurn: string | null = null
+  private completedTurn: { id: string; reply: string | null } | null = null
   private predictedTurn: string | null = null
   // The prediction under way: the turn it is for, its fork once opened, and what the fork has said.
   private prediction: { turn: string; fork: string | null; asked: boolean; text: string | null } | null = null
@@ -801,7 +836,7 @@ export class CodexAppServer implements ChatDriver {
   // turn has completed the thread is forked in prediction mode, which shares the parent's history
   // and prompt cache, and the fork is asked. It may only read: it answers, and is left to unload.
   private predictionFrames(): unknown[] {
-    const turn = this.completedTurn
+    const turn = this.completedTurn?.id
     if (this.suggestionsOff || this.options.lockdown || this.turn || !this.threadId || !turn || this.pending.size > 0) return []
     if (!this.prediction) {
       if (this.predictedTurn === turn) return []
@@ -841,6 +876,14 @@ export class CodexAppServer implements ChatDriver {
     })
   }
 
+  startRetry(): { delayMs: number; frame: unknown } | null {
+    return this.exited || this.threadId || this.startError ? null : this.writerRetry
+  }
+
+  startWaitsFor(): string | null {
+    return this.writerRetry ? WRITER_CONFLICT_TEXT : null
+  }
+
   ready(): boolean {
     // A draft may already name a skill before this stage's own list arrives.
     return this.threadId !== null && !this.exited && (!this.skillsRequested || this.skills !== null)
@@ -869,7 +912,7 @@ export class CodexAppServer implements ChatDriver {
   }
 
   sessionLost(): boolean {
-    return this.options.resume !== null && /\bno rollout found for thread id\b/i.test(this.startError ?? '')
+    return !this.writerConflicts && this.options.resume !== null && /\bno rollout found for thread id\b/i.test(this.startError ?? '')
   }
 
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
@@ -1102,16 +1145,27 @@ export class CodexAppServer implements ChatDriver {
     }
     if (method === 'mcpServer/startupStatus/updated') {
       const startup = McpStartup.safeParse(parsed.data.params)
-      return startup.success && this.unreachableUserMcp(startup.data) ? { method, params: { name: startup.data.name, status: startup.data.status, userMcp: true } } : null
+      if (!startup.success || !this.unreachableMcp(startup.data)) return null
+      return {
+        method,
+        params: {
+          name: startup.data.name, status: startup.data.status,
+          ...(startup.data.name === RESERVED_MCP_SERVER_NAME ? { antumiMcp: true } : { userMcp: true })
+        }
+      }
     }
     const kept = ['thread/started', 'turn/started', 'turn/completed', 'turn/plan/updated', 'item/started', 'item/completed', 'serverRequest/resolved', 'error']
     return kept.includes(method) ? stripImageBytes(this.loggedTool(withoutDrawnBytes(parsed.data))) : null
   }
 
   // Codex reports every server it starts, its own config's too; only the user's that Antumi handed
-  // it are Antumi's to point out, which a stage rebuilt from its log knows by the mark.
-  private unreachableUserMcp(startup: z.infer<typeof McpStartup>): boolean {
-    return startup.status === 'failed' && (startup.userMcp === true || (this.options.userMcp ?? []).some((server) => server.name === startup.name))
+  // it, and Antumi's own server, are Antumi's to point out. A stage rebuilt from its log knows both
+  // by the mark; a live one by the manifest options.
+  private unreachableMcp(startup: z.infer<typeof McpStartup>): boolean {
+    if (startup.status !== 'failed') return false
+    if (startup.userMcp || startup.antumiMcp) return true
+    if (startup.name === RESERVED_MCP_SERVER_NAME) return this.options.mcp !== undefined
+    return (this.options.userMcp ?? []).some((server) => server.name === startup.name)
   }
 
   // Stores the pictures an MCP result carries in its bytes (a screenshot), for the card to show.
@@ -1305,14 +1359,14 @@ export class CodexAppServer implements ChatDriver {
 
   // A fork takes the thread over through one turn into a new thread of its own (thread/fork with
   // lastTurnId, inclusive); the thread forked from stays as it was.
-  private openThread(): unknown {
+  private openThread(id = 'antumi-thread'): unknown {
     const { cwd, resume, fork } = this.options
     const { approvalPolicy, sandbox } = this.mode()
     const serviceTier = this.options.preferred?.serviceTier
-    const common = { cwd, approvalPolicy, sandbox, ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(serviceTier ? { serviceTier } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}) }
+    const common = { cwd, approvalPolicy, sandbox, ...(this.options.sessionConfig ? { config: this.options.sessionConfig } : {}), ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(serviceTier ? { serviceTier } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}) }
     if (resume && fork) return { id: 'antumi-thread', method: 'thread/fork', params: { threadId: resume, lastTurnId: fork, ...common, excludeTurns: true } }
     return resume
-      ? { id: 'antumi-thread', method: 'thread/resume', params: { threadId: resume, ...common, excludeTurns: true } }
+      ? { id, method: 'thread/resume', params: { threadId: resume, ...common, excludeTurns: true } }
       : { id: 'antumi-thread', method: 'thread/start', params: { ...common, ...(this.options.lockdown ? { environments: [] } : {}) } }
   }
 
@@ -1356,6 +1410,24 @@ export class CodexAppServer implements ChatDriver {
       }
     } else if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
       const thread = ThreadOpened.safeParse(frame.result)
+      if (method === 'thread/resume' && !this.threadId && !this.startError && this.options.resume) {
+        // Only an explicit refusal of this resume is safe to retry. Never infer one from
+        // stderr, a missing answer, or a turn that might already have run.
+        if (frame.error?.code === -32600 && error === `thread ${this.options.resume} already has an active writer` && frame.result === undefined) {
+          this.requests.delete(String(frame.id))
+          if (!this.writerConflicts) this.items.notice('info', '另一处正在使用这条 Codex 会话。请在那边切到其他对话或关闭会话，Antumi 会自动继续，无需重发。', at, { id: 'codex-writer' })
+          const delayMs = Math.min(500 * 2 ** this.writerConflicts, 5000)
+          this.writerRetry = { delayMs, frame: this.openThread(`antumi-resume-${++this.writerConflicts}`) }
+          return
+        }
+        if (this.writerConflicts && thread.success) {
+          if (thread.data.thread.id !== this.options.resume) {
+            this.startError = 'Codex 返回了另一条线程，已停止恢复。'
+            return
+          }
+          this.items.notice('info', '占用已解除，已恢复原 Codex 会话。', at, { id: 'codex-writer' })
+        }
+      }
       // The stage's thread is the first one opened: another would take its turns for a subagent's.
       if (thread.success && !this.threadId) {
         this.threadId = thread.data.thread.id
@@ -1457,7 +1529,9 @@ export class CodexAppServer implements ChatDriver {
     } else if (method === 'turn/completed') {
       const turn = TurnEvent.safeParse(params).data?.turn
       this.prediction = null
-      if (turn?.status === 'completed' && !this.turn && this.completedTurn === prediction.turn && prediction.text) this.suggested = predictedMessage(prediction.text)
+      if (turn?.status === 'completed' && !this.turn && this.completedTurn?.id === prediction.turn && prediction.text) {
+        this.suggested = predictedMessage(prediction.text, this.completedTurn.reply)
+      }
     }
   }
 
@@ -1497,12 +1571,12 @@ export class CodexAppServer implements ChatDriver {
         return
       case 'thread/started': {
         const thread = ThreadEvent.safeParse(params)
-        if (thread.success && !this.threadId) this.threadId = thread.data.thread.id
+        if (thread.success && !this.threadId && !this.writerConflicts) this.threadId = thread.data.thread.id
         return
       }
       case 'mcpServer/startupStatus/updated': {
         const startup = McpStartup.safeParse(params)
-        if (startup.success && this.unreachableUserMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
+        if (startup.success && this.unreachableMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
         return
       }
       case 'turn/started': {
@@ -1517,7 +1591,7 @@ export class CodexAppServer implements ChatDriver {
         // A late completion must not settle the next locally recorded prompt, even before its id arrives.
         this.endedTurns.add(turn.data.turn.id)
         const { status, error, durationMs } = turn.data.turn
-        if (status === 'completed') this.completedTurn = turn.data.turn.id
+        if (status === 'completed') this.completedTurn = { id: turn.data.turn.id, reply: this.turn?.assistant ?? null }
         const state: ChatTurnState = status === 'interrupted' ? 'interrupted' : status === 'failed' ? 'failed' : 'completed'
         const message = state === 'failed' ? (error?.message ?? null) : null
         // Codex says nothing of when the limit lifts; core's usage reading does.
@@ -1995,7 +2069,10 @@ export class CodexAppServer implements ChatDriver {
     const said = request._meta.tool_name ?? /run tool "([^"]+)"/.exec(request.message)?.[1] ?? null
     const call = this.childThread(method, params) ? null : this.mcpCallAsked(request, said)
     const tool = said ?? call?.tool ?? null
-    const name = tool ? `${request.serverName}.${tool}` : request.serverName
+    // Codex's Computer Use asks for an app, whichever of its calls came first: a yes for the run
+    // covers every click and key in that app, so the card names it rather than the call.
+    const app = request._meta.connector_id === 'computer-use' ? request._meta.tool_params_display.find((param) => param.name === 'app')?.value : null
+    const name = typeof app === 'string' ? `Computer Use (${app})` : tool ? `${request.serverName}.${tool}` : request.serverName
     // The call's card already shows its arguments; listed again they made the headline the whole input.
     const shown = call?.itemId ? [] : [
       ...(tool ? [] : [request.message]),
@@ -2081,6 +2158,7 @@ export class CodexAppServer implements ChatDriver {
     }
     if (frame.method !== undefined && frame.id !== undefined) {
       this.requests.set(String(frame.id), frame.method)
+      if (frame.method === 'thread/resume') this.writerRetry = null
       if (frame.method === 'initialize') this.initSent = true
       if (frame.method === 'thread/start' || frame.method === 'thread/resume' || frame.method === 'thread/fork') this.threadRequested = true
       if (frame.method === 'model/list') this.modelsRequested = true
@@ -2289,7 +2367,11 @@ export class CodexAppServer implements ChatDriver {
   // Codex lets one process write a thread at a time: one the Codex app (or another codex) has open
   // cannot be resumed here until it lets go.
   explainFailure(stderr: string): string | null {
-    return WRITER_CONFLICT.test(stderr) || WRITER_CONFLICT.test(this.startError ?? '') ? WRITER_CONFLICT_TEXT : null
+    // Once a refused resume has gone on to fail for another reason, stderr still tells of the writer.
+    const logged = !(this.writerConflicts && this.startError) && WRITER_CONFLICT.test(stderr)
+    if (logged || WRITER_CONFLICT.test(this.startError ?? '')) return WRITER_CONFLICT_TEXT
+    const required = REQUIRED_MCP_FAILED.exec(this.startError ?? '')
+    return required ? `Antumi 的工具服务没能启动，团队队长没有它就不能派活，所以没有开始。请重新启动这个会话再试。\n${required[1]}` : null
   }
 
   private ended(stderr: string, at: number): void {

@@ -32,6 +32,10 @@ export function PluginAccessList({ access, added }: { access: PluginAccess | Plu
       <h3>{t('PluginAccess.bringsHeading')}</h3>
       <Lines lines={view.brings} />
     </section>}
+    {view.asks.length > 0 && <section>
+      <h3>{t('PluginRuns.beforeTool')}</h3>
+      <Lines lines={view.asks} />
+    </section>}
     {view.env.length > 0 && <section>
       <h3>{t('PluginAccess.envHeading')}</h3>
       <Lines lines={view.env} />

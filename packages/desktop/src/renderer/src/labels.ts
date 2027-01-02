@@ -355,6 +355,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'mcp-duplicate-key': t('labels.theSameKeyWasEnteredTwice'),
   'mcp-relative-cwd': t('labels.workingDirectoryMustBeAnAbsolutePath'),
   'mcp-bad-url': t('labels.addressMustStartWithHttpOrHttps'),
+  'mcp-registry-failed': t('labels.mcpRegistryFailed'),
   'mcp-import-gone': t('labels.thisServerIsNoLongerInTheOriginal'),
   'mcp-import-unsupported': t('labels.thisServerCannotBeImported'),
   'chat-starting': t('labels.agentIsStillStartingWaitBeforeSending'),
@@ -476,7 +477,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'memory-undone': t('labels.memoryUndone'),
   'memory-history-not-found': t('labels.memoryHistoryNotFound'),
   'memory-forget-held': t('labels.memoryForgetHeld'),
-  'memory-project-unreadable': t('labels.memoryProjectUnreadable')
+  'memory-project-unreadable': t('labels.memoryProjectUnreadable'),
+  'avatar-image-invalid': t('labels.avatarImageInvalid')
 }))
 
 // Reasons whose message says what went wrong in the agent's own words, kept after the summary.
@@ -486,6 +488,7 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'connector-invalid': t('labels.connectorInvalid'),
   'channel-project-not-recent': t('labels.channelProjectNotRecent'),
   'channel-wecom-duplicate': t('labels.channelWecomDuplicate'),
+  'channel-discord-duplicate': t('labels.channelDiscordDuplicate'),
   'channel-not-connected': t('labels.channelNotConnected'),
   'channel-credential-invalid': t('labels.channelCredentialInvalid'),
   'pull-request-cut-loose-open': t('PullRequest.cutLooseOpen'),
@@ -608,6 +611,10 @@ export function channelProblemText(error: string): string {
     case 'wecom-unconfirmed': return t('AgentChannels.wecom-unconfirmed')
     case 'wecom-invalid-delivery': return t('AgentChannels.wecom-invalid-delivery')
     case 'wecom-rejected': return t('AgentChannels.wecom-rejected')
+    case 'discord-invalid-token': return t('AgentChannels.discord-invalid-token')
+    case 'discord-not-in-server': return t('AgentChannels.discord-not-in-server')
+    case 'discord-intents': return t('AgentChannels.discord-intents')
+    case 'discord-too-many-servers': return t('AgentChannels.discord-too-many-servers')
     default: return error
   }
 }

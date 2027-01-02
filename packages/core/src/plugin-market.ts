@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, notableEnv, pluginHasCode, pluginRunsOn, type PinnedPluginEntry, PinnedPluginEntry as PinnedSchema, type PluginAccess, PluginFlag, PluginIndexEntry, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketStats, type PluginPlatform, type PluginUpdate, UnpinnedPluginEntry } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, marketReach, notableEnv, pluginHasCode, pluginRunsOn, type PinnedPluginEntry, PinnedPluginEntry as PinnedSchema, type PluginAccess, PluginFlag, PluginIndexEntry, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketStats, type PluginPlatform, type PluginUpdate, UnpinnedPluginEntry } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { fetchMarketIndex, fetchMarketStats } from './plugin-package'
 
@@ -60,14 +60,17 @@ export function flagFor(id: string, version: string, flagged: readonly PluginFla
 
 // From the index alone: only the version it lists is ever offered, never a flagged one, one made for
 // other systems, nor one kept on disk (the user switched back from it, and the version menu has it).
-// The entry names no MCP servers, so what it adds is its access list, code and environment
-// variables; installing finds any servers it adds.
+// The entry names no MCP servers, so what it adds is its access list, code, environment variables, a
+// process that stays and being asked about members; installing finds any servers it adds.
 export function marketUpdate(installed: Pick<PluginManifest, 'id' | 'version' | 'access' | 'entry' | 'env' | 'contributes'>, kept: readonly string[], entry: PinnedPluginEntry, flagged: readonly PluginFlag[], now: number, platform?: PluginPlatform): PluginUpdate {
   const available = rcompare(entry.version, installed.version) < 0 && !kept.includes(entry.version) && !flagFor(entry.id, entry.version, flagged) && pluginRunsOn(entry.platforms, platform)
   const access = available ? accessAdded(installed.access, entry.access) : null
   const code = available && entry.code && !pluginHasCode(installed)
   const env = available ? notableEnv(entry.env ?? []).filter((name) => !installed.env.includes(name)) : []
-  const added = access || code || env.length > 0 ? { ...(access ?? { antumi: [], network: [], files: [], processes: [] }), ...(code ? { code: true as const } : {}), ...(env.length > 0 ? { env } : {}) } : null
+  const reach = available ? marketReach(entry) : null
+  const background = reach?.background && !installed.contributes.background
+  const members = reach?.members && !installed.contributes.beforeTool?.members
+  const added = access || code || env.length > 0 || background || members ? { ...(access ?? { antumi: [], network: [], files: [], processes: [] }), ...(code ? { code: true as const } : {}), ...(env.length > 0 ? { env } : {}), ...(background ? { background: true as const } : {}), ...(members ? { members: true as const } : {}) } : null
   return { availability: available ? 'available' : 'current', latestVersion: available ? entry.version : installed.version, checkedAt: now, error: null, ...(added ? { accessAdded: added } : {}) }
 }
 

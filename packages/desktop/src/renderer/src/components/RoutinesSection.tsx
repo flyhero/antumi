@@ -1,4 +1,4 @@
-import { localized, t, tr } from '../i18n'
+import { t, tr } from '../i18n'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { isScheduleOpen, type Routine, type RoutineFields, type ScheduledRun } from '@antumi/protocol'
 import type { HostKey } from '../../../shared/backend-location'
@@ -12,7 +12,7 @@ import { reasonText } from '../labels'
 import { deleteRoutine, fetchRoutineRuns, isUnread, markRoutineAllSeen, nextRunText, pausedText, routineRunnerLabel, runOutcomeText, runRoutineNow, scheduleText, updateRoutine } from '../routines'
 import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
 import { useNow } from '../usage-format'
-import { BookIcon, BranchIcon, ChartIcon, ChevronRightIcon, ClockIcon, CopyIcon, DocumentIcon, FileChangesIcon, FolderIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, PulseIcon, RefreshIcon, TrashIcon } from './icons'
+import { BookIcon, BranchIcon, ChartIcon, ChatIcon, CheckIcon, ChevronRightIcon, ClockIcon, CopyIcon, DocumentIcon, FileChangesIcon, FolderIcon, InfoIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, PulseIcon, RefreshIcon, TrashIcon } from './icons'
 import { Spinner } from './Spinner'
 import type { ReactNode } from 'react'
 import { AgentsPageHeader } from './AgentsPageHeader'
@@ -21,7 +21,6 @@ import { Mark, SpokenMark } from './HostMark'
 import { AwakeNotice, LaterHostHeading, LaterHostTools, LaterPermissions } from './LaterHosts'
 import { RoutineEditor } from './RoutineEditor'
 import { useSettingsLink } from './SchedulePicker'
-import { Segmented } from './SettingsControls'
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from '../routine-templates'
 import { routineCopySeed } from '../configuration-copy'
 import type { MovedRoutine } from '../routine-draft'
@@ -65,9 +64,9 @@ function History({ routine, now }: { routine: Routine; now: number }) {
       <ul className="routine-history">
         {runs.map((run) => {
           const unread = isUnread(run)
-          const skipped = run.status === 'cancelled'
+          const outcome = run.outcome ?? run.status
           return (
-            <li key={run.id} className="routine-run" data-skipped={skipped || undefined} data-unread={unread || undefined}>
+            <li key={run.id} className="routine-run" data-outcome={outcome} data-unread={unread || undefined}>
               <span className="routine-run-dot" aria-label={unread ? t('OverviewView.unread') : undefined} />
               <span className="routine-run-when">{scheduleTime(run.dueAt ?? run.createdAt, now)}</span>
               {run.conversationId && conversations[run.conversationId] ? (
@@ -101,8 +100,6 @@ export function RoutineMenu({ onCopy, onDelete }: { onCopy: () => void; onDelete
   )
 }
 
-// A rule per row: what a run needs most (its results, running it, editing it) stays at hand, the
-// rest waits in its menu, so a page of rules is not a column of red links.
 function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: RowMark; now: number; onEdit: () => void; onCopy: () => void }) {
   const host = useHostKey()
   const away = useOutOfReach() !== null
@@ -115,8 +112,8 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
   const failure = routine.lastRun && (routine.lastRun.status === 'failed' || routine.lastRun.outcome === 'failed') ? routine.lastRun.error : null
   const paused = pausedText(routine)
   const manual = routine.schedule.kind === 'manual'
-  const status = manual ? 'manual' : routine.enabled ? 'enabled' : 'paused'
-  const statusText = manual ? t('RoutinesSection.manualOnly') : routine.enabled ? t('McpSettingsSection.enabled') : t('SquadWorkPanel.paused')
+  const runner = routineRunnerLabel(routine, profiles)
+  const meta = manual ? runner : `${scheduleText(routine.schedule)} · ${runner}`
   const act = async (kind: 'run' | 'toggle', operation: () => Promise<unknown>) => {
     if (acting.current) return
     acting.current = true
@@ -128,35 +125,37 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
     if (confirmed) await deleteRoutine(host, routine.id)
   }
   return (
-    <li className="routine-row" data-paused={status === 'paused' || undefined} data-open={open || undefined} data-interrupted={away || undefined}>
+    <li className="routine-row" data-paused={!manual && !routine.enabled || undefined} data-open={open || undefined} data-interrupted={away || undefined}>
       <div className="routine-line">
         <button type="button" className="routine-toggle" aria-expanded={open} aria-label={open ? t('RoutinesSection.collapseHistory') : t('RoutinesSection.expandHistory')} onClick={() => setOpen(!open)}>
           <ChevronRightIcon />
         </button>
         <span className="routine-main">
           <span className="routine-title-line">
-            <button type="button" className="schedule-title routine-title" onClick={() => setOpen(!open)}>{routine.title}<SpokenMark mark={mark} interrupted={away} /></button>
-            <span className="routine-status" data-state={status}>{statusText}</span>
+            <button type="button" className="schedule-title routine-title" title={routine.title} aria-expanded={open} onClick={() => setOpen(!open)}>{routine.title}<SpokenMark mark={mark} interrupted={away} /></button>
             {routine.unread > 0 && <span className="inbox-entry-count routine-unread" aria-label={t('RoutinesSection.unreadRuns', { value1: routine.unread })}>{routine.unread}</span>}
           </span>
-          <span className="schedule-meta">
+          <span className="schedule-meta" title={meta}>
             <Mark mark={mark} interrupted={away} />
-            {scheduleText(routine.schedule)} · {routineRunnerLabel(routine, profiles)} · {manual || !routine.enabled ? t('RoutinesSection.noAutomaticRuns') : nextRunText(routine, now)}
+            {meta}
             {routine.lastRun && isScheduleOpen(routine.lastRun) && <span> · {runOutcomeText(routine.lastRun, now)}</span>}
           </span>
           {paused ? <span className="routine-failure">{paused}</span>
             : failure && <span className="routine-failure">{t('RoutinesSection.lastFailure', { reason: reasonText(failure, failure) })}</span>}
         </span>
-        <span className="schedule-actions routine-actions">
-          {conversation && <button type="button" className="button ghost" onClick={() => selectConversation(conversation.id)}>{t('RoutinesSection.openConversation')}</button>}
-          {routine.unread > 0 && <button type="button" className="link-button" disabled={away} onClick={() => markRoutineAllSeen(host, routine.id)}>{t('RoutinesSection.markAllAsRead')}</button>}
+        <span className="routine-next">
+          {!manual && routine.enabled && <span className="routine-next-label">{t('RoutinesSection.nextRun')} </span>}
+          {nextRunText(routine, now)}
+        </span>
+        <span className="routine-auto">
           {!manual && <label className="switch routine-enabled">
             <input type="checkbox" role="switch" aria-label={t('RoutinesSection.automaticFor', { title: routine.title })} checked={routine.enabled} disabled={away || action !== null} onChange={(event) => { const enabled = event.currentTarget.checked; void act('toggle', () => updateRoutine(host, routine.id, { enabled })) }} />
             <span className="switch-track" aria-hidden="true" />
             <span>{t('RoutinesSection.automaticRuns')}</span>
           </label>}
-          <button type="button" className="button ghost routine-run-now" aria-label={t('RoutinesSection.runOnceFor', { title: routine.title })} data-tooltip={t('RoutinesSection.runImmediatelyIgnoringTimeAndQuota')} disabled={away || action !== null} onClick={() => void act('run', () => runRoutineNow(host, routine.id))}>{action === 'run' ? <Spinner /> : <PlayIcon />}{action === 'run' ? t('MobileSettings.starting') : t('RoutinesSection.runOnce')}</button>
-          <button type="button" className="tool-button" aria-label={t('chatTools.edit')} data-tooltip={t('chatTools.edit')} disabled={away} onClick={onEdit}><PencilIcon /></button>
+        </span>
+        <span className="schedule-actions routine-actions">
+          <button type="button" className="button ghost routine-run-now" aria-label={t('RoutinesSection.runOnceFor', { title: routine.title })} data-tooltip={t('RoutinesSection.runImmediatelyIgnoringTimeAndQuota')} disabled={away || action !== null} onClick={() => void act('run', () => runRoutineNow(host, routine.id))}>{action === 'run' ? <Spinner /> : <PlayIcon />}{action === 'run' ? t('MobileSettings.starting') : t('RoutinesSection.run')}</button>
           <button
             type="button"
             className="tool-button"
@@ -164,7 +163,7 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
             data-tooltip={t('FileEditor.moreActions')}
             aria-haspopup="menu"
             aria-expanded={menu !== null}
-            disabled={away}
+            disabled={away && !conversation}
             onClick={(event) => {
               const trigger = event.currentTarget
               const box = trigger.getBoundingClientRect()
@@ -175,9 +174,14 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
           </button>
         </span>
       </div>
-      {menu && !away && (
+      {menu && (
         <ContextMenu at={menu.at} align="end" trigger={menu.trigger} label={t('FileEditor.moreActions')} onClose={() => setMenu(null)}>
-          <RoutineMenu onCopy={() => { setMenu(null); onCopy() }} onDelete={() => { setMenu(null); void remove() }} />
+          {conversation && <MenuItem label={t('RoutinesSection.openConversation')} icon={<ChatIcon />} onSelect={() => { setMenu(null); selectConversation(conversation.id) }} />}
+          {!away && <>
+            {routine.unread > 0 && <MenuItem label={t('RoutinesSection.markAllAsRead')} icon={<CheckIcon />} onSelect={() => { setMenu(null); markRoutineAllSeen(host, routine.id) }} />}
+            <MenuItem label={t('chatTools.edit')} icon={<PencilIcon />} onSelect={() => { setMenu(null); onEdit() }} />
+            <RoutineMenu onCopy={() => { setMenu(null); onCopy() }} onDelete={() => { setMenu(null); void remove() }} />
+          </>}
         </ContextMenu>
       )}
       {open && <History routine={routine} now={now} />}
@@ -216,7 +220,6 @@ function Templates({ onPick, onBlank }: { onPick: (template: RoutineTemplate) =>
 // host: where it is saved, and whose agents and projects it picks from.
 type Editing = { host: HostKey; routine: Routine | null; seed: RoutineFields | null; template: RoutineTemplate | null; moved?: MovedRoutine }
 type Tab = 'rules' | 'templates'
-const TABS: readonly { value: Tab; label: string }[] = localized(() => ([{ value: 'rules', label: t('RoutinesSection.mine') }, { value: 'templates', label: t('RoutinesSection.templates') }]))
 
 function Permissions() {
   const mode = useCore((s) => s.chatSettings?.unattendedMode ?? 'acceptEdits')
@@ -226,10 +229,6 @@ function Permissions() {
 
 const runsByItself = (routine: Routine) => routine.enabled && routine.schedule.kind !== 'manual'
 
-// The routines' tab: a page head like the agents', then every computer's routines, each with when it
-// next runs and what its runs did: the runs' conversations are opened from here and nowhere else.
-// Beside them, on their own tab, templates to start one from, which is where a user without any lands
-// first.
 export function RoutinesSection() {
   const later = useLaterHosts()
   const { several, shown, byHost, newHost } = later
@@ -238,7 +237,8 @@ export function RoutinesSection() {
   const each = several ? every.filter(({ host }) => shown.includes(host)) : every
   const routines = mergedRoutines(each)
   const now = useNow(60_000)
-  const tabsId = useId()
+  const permissionsId = useId()
+  const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [tab, setTab] = useState<Tab>(() => (routines.length === 0 ? 'templates' : 'rules'))
   const [editing, setEditing] = useState<Editing | null>(null)
   const create = () => setEditing({ host: newHost, routine: null, seed: null, template: null })
@@ -253,24 +253,37 @@ export function RoutinesSection() {
     <>
       <AgentsPageHeader
         title={t('RoutinesEntry.scheduled')}
-        description={<LaterPermissions hosts={shown}><Permissions /></LaterPermissions>}
-        actions={<button type="button" className="button primary" onClick={create}><PlusIcon />{t('RoutinesView.newRoutine')}</button>}
+        actions={<>
+          <button type="button" className="tool-button" aria-expanded={permissionsOpen} aria-controls={permissionsId} aria-label={t('RoutinesSection.permissions')} data-tooltip={t('RoutinesSection.permissions')} onClick={() => setPermissionsOpen(!permissionsOpen)}><InfoIcon /></button>
+          <div className="routine-create">
+            <button type="button" className="button ghost" onClick={() => setTab(tab === 'rules' ? 'templates' : 'rules')}>
+              {tab === 'rules' ? t('RoutinesSection.templates') : t('RoutinesSection.mine_1485', { value1: routines.length })}
+            </button>
+            <button type="button" className="button primary" onClick={create}><PlusIcon />{t('RoutinesView.newRoutine')}</button>
+          </div>
+        </>}
       />
-      {each.map(({ host, value }) => value.some(runsByItself) && <HostScope key={host} host={host}>
+      <div id={permissionsId} hidden={!permissionsOpen} className="routine-permissions muted">
+        <LaterPermissions hosts={shown}><Permissions /></LaterPermissions>
+      </div>
+      {tab === 'rules' && each.map(({ host, value }) => value.some(runsByItself) && <HostScope key={host} host={host}>
         <AwakeNotice mode="on">{(link) => tr('RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe', { link })}</AwakeNotice>
       </HostScope>)}
       <section className="routines-section" aria-label={t('RoutinesSection.routineList')}>
-        <div className="squads-tabs">
-          <span id={tabsId} className="visually-hidden">{t('RoutinesSection.show')}</span>
-          <Segmented labelId={tabsId} value={tab} options={TABS.map((each) => (each.value === 'rules' ? { ...each, label: t('RoutinesSection.mine_1485', { value1: routines.length }) } : each))} onChange={setTab} />
-          {tab === 'rules' && <LaterHostTools of={later} />}
-        </div>
+        {tab === 'rules' && <LaterHostTools of={later} />}
         {tab === 'rules'
           ? routines.length === 0
             ? <p className="worktrees-empty muted">{t('RoutinesSection.noRoutinesYetClickNewToSetRecurring')}</p>
             : listsOf(routines, byHost).map(({ host, rows }) => <Fragment key={host ?? ''}>
               {host && <LaterHostHeading host={host} count={rows.length} />}
-              <ul className="worktree-list routine-list">{rows.map(row)}</ul>
+              <div className="worktree-list routine-list">
+                <div className="routine-columns" aria-hidden="true">
+                  <span>{t('RoutinesSection.task')} · {rows.length}</span>
+                  <span>{t('RoutinesSection.nextRun')}</span>
+                  <span>{t('RoutinesSection.automaticRuns')}</span>
+                </div>
+                <ul>{rows.map(row)}</ul>
+              </div>
             </Fragment>)
           : <Templates onPick={(template) => setEditing({ host: newHost, routine: null, seed: null, template })} onBlank={create} />}
         {editing && <HostScope host={editing.host}><RoutineEditor key={editing.host} routine={editing.routine} seed={editing.seed} template={editing.template} moved={editing.moved}

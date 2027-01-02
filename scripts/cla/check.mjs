@@ -7,7 +7,8 @@
 // at every open pull request.
 //
 // Comments it answers:
-//   the sentence in agreement.mjs  signs, on a pull request that shows the agreement or on the signing issue
+//   the sentence in agreement.mjs  signs, on a pull request that shows the agreement or on the signing issue;
+//                                  a comment its own author edited down to it counts too
 //   /cla recheck                   looks at the pull request again
 //   /cla exempt                    maintainer: lets this exact commit through, for a typo fix
 
@@ -24,7 +25,8 @@ const TOOL_EMAILS = new Set([
   'noreply@openai.com',
   'codex@openai.com',
   'cursoragent@cursor.com',
-  'copilot@github.com'
+  'copilot@github.com',
+  'traecli@bytedance.com'
 ])
 const isTool = (email) =>
   TOOL_EMAILS.has(email) || /(\[bot\]|\+copilot)@users\.noreply\.github\.com$/.test(email)
@@ -181,8 +183,11 @@ export async function run({ github, context, core, config }) {
     return
   }
 
-  const { comment, issue } = context.payload
+  const { action, comment, issue, sender } = context.payload
   if (comment.user.type === 'Bot') return
+  const edited = action === 'edited'
+  // Whoever may write here can edit anyone's comment, but signs for nobody else
+  if (edited && sender.id !== comment.user.id) return
   const number = issue.number
   const isPull = Boolean(issue.pull_request)
   const isMaintainer = maintainerIds.includes(comment.user.id)
@@ -221,7 +226,7 @@ export async function run({ github, context, core, config }) {
       login: comment.user.login,
       claVersion: version,
       claCommit: commit,
-      signedAt: comment.created_at,
+      signedAt: edited ? comment.updated_at : comment.created_at,
       commentId: comment.id,
       comment: comment.html_url,
       text: comment.body,
@@ -239,6 +244,7 @@ export async function run({ github, context, core, config }) {
   }
 
   if (/^\/cla(\s|$)/.test(comment.body)) {
+    if (edited) return
     const [, command] = comment.body.trim().split(/\s+/)
     if (command === 'recheck' && isPull) {
       await checkPull(number, await loadSignatures(github, repo))
@@ -255,6 +261,8 @@ export async function run({ github, context, core, config }) {
   const signature = readSignature(comment.body, version)
   if (signature === 'full') await record()
   else if (signature === 'noted') {
+    // Words added to a comment that has signed already take nothing back
+    if (edited && hasSigned(await loadSignatures(github, repo), comment.user.id, version)) return
     await reply(number, `@${comment.user.login} Not recorded: please post the sentence on its own, and anything else in a separate comment. The CLA can't be signed in part.`)
   }
 }

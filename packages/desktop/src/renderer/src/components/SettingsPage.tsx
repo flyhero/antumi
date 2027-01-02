@@ -1280,7 +1280,7 @@ const SKILLS_SECTION: Section = localized(() => ({
   description: t('SettingsPage.installAgentSkillsSkillMdFromGitRepositories'),
   keywords: [t('SettingsPage.skills'), 'skill', 'skills', t('SettingsPage.plugins'), 'plugin', 'obsidian', 'markdown', t('SettingsPage.install'), t('SettingsPage.update'), t('SettingsPage.rollback'), t('SettingsPage.repository'), 'git', ...AGENT_KINDS, t('WorkbuddyPlugins.title'), 'workbuddy'],
   Icon: BoltIcon,
-  Body: SkillsSettingsSection,
+  Body: () => <SkillsSettingsSection />,
   grouped: true
 }))
 
@@ -1616,7 +1616,9 @@ export function SettingsPage() {
   const shortcutMatches = shortcutRows !== null && (shortcutRows.actions.length > 0 || shortcutRows.visibleReferences.length > 0)
   const danmakuMatches = needle !== '' && matchesTerms([...DANMAKU_SEARCH_TERMS, ...DANMAKU_OWN_TERMS], needle)
   const webhookMatches = webhooks && needle !== '' && matchesTerms(webhookSearchTerms(), needle)
-  const { visible, openable } = foundSections(sections,
+  // Market pages remain searchable and reachable from older settings links.
+  const navigation = needle ? sections : sections.filter(({ id }) => id === activeId || (id !== 'mcp' && id !== 'skills'))
+  const { visible, openable } = foundSections(navigation,
     (section) => !needle || matches(section, needle) || searchPanel(section, needle) !== undefined
       || (section.id === 'notifications' && (danmakuMatches || webhookMatches)),
     (section) => section.id === 'keyboard-shortcuts' && shortcutMatches)

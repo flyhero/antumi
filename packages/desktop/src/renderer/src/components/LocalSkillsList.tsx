@@ -1,3 +1,5 @@
+import { BoltIcon } from './icons'
+import { MarketCardHead } from './MarketCardHead'
 import { useEffect, useState } from 'react'
 import { activatedSkillNames, agentDescriptor, AGENT_KINDS, type AgentKind, type LocalSkillFolder, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { usePerform } from '../core-store'
@@ -43,17 +45,15 @@ export function LocalSkillsList({ repos, fallback }: { repos: readonly SkillRepo
   return (
     <>
       <div className="settings-list-toolbar local-skills-toolbar">
-        <p className="settings-note">{t('SkillsSettingsSection.localIntro')}</p>
+        <span className="settings-skill-chip">{t('SkillsSettingsSection.readOnly')}</span>
         <button type="button" className="button" disabled={loading} onClick={() => void load()}>{t('SkillsSettingsSection.localRefresh')}</button>
       </div>
       {total === 0 && <p className="settings-note">{t('SkillsSettingsSection.localEmpty')}</p>}
-      <ul className="settings-project-list">
+      <ul className="market-grid">
         {folders.filter((folder) => folder.skills.length > 0).map((folder) => (
-          <li key={folder.dir} className="settings-skill-repo">
-            <div className="settings-row-text">
-              <div className="settings-entry-title"><strong className="mono" title={folder.dir}>{folder.dir}</strong><span className="settings-state-pill">{t('SkillsSettingsSection.localCount', { count: folder.skills.length })}</span></div>
-              <p className="settings-row-description">{t('SkillsSettingsSection.localLoadedBy', { value1: folder.agents.map(agentLabel).join(t('labels.listSeparator')) })}</p>
-            </div>
+          <li key={folder.dir} className="market-card">
+            <MarketCardHead icon={<BoltIcon />} identity={folder.dir} name={folder.dir} meta={t('SkillsSettingsSection.localCount', { count: folder.skills.length })} />
+            <p className="settings-row-description">{t('SkillsSettingsSection.localLoadedBy', { value1: folder.agents.map(agentLabel).join(t('labels.listSeparator')) })}</p>
             <div className="settings-skill-chips">
               {folder.skills.map((skill) => <span key={skill.dir} className={`settings-skill-chip${twiceFor(folder, skill.name).length ? ' problem' : ''}`} title={skill.description || skill.dir}>{skill.name}</span>)}
             </div>

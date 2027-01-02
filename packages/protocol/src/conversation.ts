@@ -399,6 +399,13 @@ export function isHelper(conversation: Pick<Conversation, 'helperOf'>): boolean 
   return conversation.helperOf != null
 }
 
+// Whether a delegated member is archived, and taken out, by itself: while its caller is there and
+// not archived, as an archived caller holds its members. One of a team or a group chat goes with that.
+export function archivesApart(member: Pick<Conversation, 'parentConversationId' | 'helperOf' | 'taskId' | 'squadRunId' | 'discussionId'>, caller: Pick<Conversation, 'archivedAt'> | null | undefined): boolean {
+  return Boolean(member.parentConversationId) && !isHelper(member) && !member.taskId && !member.squadRunId && !member.discussionId
+    && caller != null && caller.archivedAt == null
+}
+
 // A helper does a small thing rather than plan one: any mode but planning.
 export function helperAllowsMode(mode: string): boolean {
   return mode !== 'plan'

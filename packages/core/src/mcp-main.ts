@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { AntumiToolGroup, RpcError } from '@antumi/protocol'
+import { watchMcpProbes } from './agents/mcp-liveness'
 import { serveMcp } from './mcp-server'
 import { antumiHome, writePrivateJson } from '@antumi/protocol/node'
 import { runUserMcp } from './user-mcp-launch'
@@ -22,6 +23,7 @@ const { values } = parseArgs({
     'ready-file': { type: 'string' },
     // The ready file is written once the client has listed the tools rather than once it connects.
     'ready-on-list': { type: 'boolean' },
+    'watch-probes': { type: 'boolean' },
     // One of the user's MCP servers, started in its place (see runUserMcp), with only its
     // read-only tools under --read-only.
     run: { type: 'string' },
@@ -34,7 +36,8 @@ const { values } = parseArgs({
 
 // Speaks MCP on stdout, so nothing else may print there.
 const readyFile = values['ready-file']
-const ready = readyFile ? () => writePrivateJson(readyFile, { ready: true }) : undefined
+const probes = readyFile && values['watch-probes'] ? watchMcpProbes(readyFile) : undefined
+const ready = probes?.ready ?? (readyFile ? () => writePrivateJson(readyFile, { ready: true, pid: process.pid }) : undefined)
 const onList = values['ready-on-list']
 const off = (values.off ?? '').split(',').flatMap((each) => {
   const group = AntumiToolGroup.safeParse(each.trim())
@@ -50,7 +53,7 @@ const served = toolSet !== undefined
   : values.run
   ? runUserMcp(values.home ?? antumiHome(), values.run, values['read-only'])
   : serveMcp(values.home, values.conversation, values['plan-only'], onList ? undefined : ready, values.history, !values['no-todos'], onList ? ready : undefined, off, values.fast)
-served.catch((error: unknown) => {
+served.finally(() => probes?.close()).catch((error: unknown) => {
   const reason = error instanceof RpcError && error.reason ? ` (${error.reason})` : ''
   console.error(`antumi mcp: ${error instanceof Error ? error.message : String(error)}${reason}`)
   process.exitCode = 1

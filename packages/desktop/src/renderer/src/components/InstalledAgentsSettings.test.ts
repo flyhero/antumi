@@ -187,6 +187,16 @@ describe('InstalledAgentsSettings', () => {
     expect(overrideHtml).toContain('仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。')
   })
 
+  it('offers Codex minimal mode behind the gear only on a core that knows it', () => {
+    const dialog = () => renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'codex', model: false, extra: true, fetchCatalog: false, onClose() {} }))
+    testCore.setState({ environment: check('codex'), chatSettings: { promptSuggestions: true } })
+    expect(dialog()).not.toContain('纯净模式')
+
+    testCore.setState({ chatSettings: { promptSuggestions: true, codexMinimalMode: false } })
+    expect(dialog()).toContain('纯净模式')
+    expect(dialog()).toContain('普通 Codex 会话不注入 Antumi')
+  })
+
   it('offers the startup timeout behind the gear only on a core that supports it', () => {
     const dialog = () => renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'cursor', model: false, extra: false, timeout: true, fetchCatalog: false, onClose() {} }))
     testCore.setState({ environment: check('cursor'), chatSettings: { promptSuggestions: true } })

@@ -31,6 +31,10 @@ describe('PluginReview', () => {
     expect(drawn({ ...inspection, access: { antumi: [], network: [], files: [], processes: [] }, env: ['TRACKER_TOKEN'] })).toContain('TRACKER_TOKEN')
   })
 
+  it('says that it is asked about what members do', () => {
+    expect(drawn({ ...inspection, members: true })).toContain('团队成员和委派成员动手前也会先问它')
+  })
+
   it('says nothing of variables that only name folders', () => {
     expect(drawn({ ...inspection, env: ['APPDATA'] })).toBe(drawn(inspection))
   })

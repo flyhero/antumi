@@ -41,6 +41,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'agentProfiles.list': 'view',
   'agentProfiles.work': 'view',
   'taskCalls.list': 'view',
+  // The picture a saved agent was given (avatar-images); uploading one stays on the computer.
+  'avatarImages.get': 'view',
   // What a saved agent remembers, and how much of it waits for the user (mobile-agent-memories).
   // Writing, clearing, its history and its switches stay on the computer.
   'agentMemories.list': 'view',

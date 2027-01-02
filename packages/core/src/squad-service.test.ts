@@ -1192,6 +1192,55 @@ describe('squad execution', () => {
     expect(chats.get(leaderId()).chatOptions?.model).toBe('haiku')
   })
 
+  it('starts a member at the speed picked for the run, and drops it with the model that offered it', async () => {
+    await squads.update(squad.id, withAgent(id(2), 'codex'))
+    vi.spyOn(chats, 'chatCatalog').mockResolvedValue({ models: [
+      { id: 'gpt-fast', label: 'Fast one', description: null, isDefault: true, efforts: ['low'], serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] },
+      { id: 'gpt-plain', label: 'Plain one', description: null, isDefault: false, efforts: [], serviceTiers: [] }
+    ] })
+    const run = await start()
+    const pick = (model: string | null, serviceTier?: string | null, effort: string | null = null) => squads.setMemberModel(run.id, id(2), { model, effort, serviceTier })
+    await expect(pick('gpt-plain', 'priority')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect((await pick('gpt-fast', 'priority')).squad.members[1]).toMatchObject({ model: 'gpt-fast', serviceTier: 'priority' })
+    // An older client names none: kept on the same model, gone with another.
+    expect((await pick('gpt-fast', undefined, 'low')).squad.members[1]).toMatchObject({ effort: 'low', serviceTier: 'priority' })
+    expect((await pick('gpt-plain')).squad.members[1]?.serviceTier).toBeUndefined()
+    await pick('gpt-fast', 'priority')
+    await dispatch(id(2))
+    complete(chats.get(leaderId()).sessionId!, 'delegated')
+    const session = 'pipe-2'
+    await waitFor(() => Boolean(frameSent(session, 'initialize')))
+    daemon.emit(session, { id: 'antumi-init', result: {} })
+    await waitFor(() => Boolean(frameSent(session, 'thread/start')))
+    expect(frameSent(session, 'thread/start')).toMatchObject({ params: { model: 'gpt-fast', serviceTier: 'priority' } })
+    daemon.emit(session, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-fast', serviceTier: 'priority' } })
+    daemon.emit(session, { id: 'antumi-models', result: { data: [{ id: 'gpt-fast', serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }] } })
+    await waitFor(() => current().works[0]?.state === 'running')
+    expect(squads.list()[0]?.members[1]?.serviceTier).toBeUndefined()
+  })
+
+  it('leads the next run at the default speed after one picked for the last', async () => {
+    await squads.update(squad.id, withAgent(squad.leaderId, 'codex'))
+    vi.spyOn(chats, 'chatCatalog').mockResolvedValue({ models: [
+      { id: 'gpt-fast', label: 'Fast one', description: null, isDefault: true, efforts: [], serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }
+    ] })
+    const starting = start()
+    await openCodex('pipe-1')
+    const run = await starting
+    codexTurn(chats.get(leaderId()).sessionId!, 'turn-1').finish('completed')
+    await squads.setMemberModel(run.id, squad.leaderId, { model: null, effort: null, serviceTier: 'priority' })
+    expect(chatsStore.chatOptions(leaderId()).codex?.serviceTier).toBe('priority')
+    const lead = leaderId()
+    await squads.cancel(taskId)
+    tasks.update(taskId, { status: 'done' })
+    await service.redo(taskId, 'Again')
+    const again = start()
+    await openCodex('pipe-2')
+    await again
+    expect(leaderId()).toBe(lead)
+    expect(chatsStore.chatOptions(lead).codex?.serviceTier).toBeUndefined()
+  })
+
   it('rejects busy members, invalid choices and closed runs without stopping work', async () => {
     const run = await start()
     const choice = { model: 'haiku', effort: null }

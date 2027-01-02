@@ -37,11 +37,11 @@ class Rig {
     }
     this.pump()
   }
-  turn(id: string) {
+  turn(id: string, reply = 'done') {
     const message = this.driver.send('hello', [])
     this.record({ dir: 'out', at: ++this.at, frame: message.logged, ref: `r-${id}` })
     this.in({ method: 'turn/started', params: { threadId: 'T1', turn: { id } } })
-    this.in({ method: 'item/completed', params: { threadId: 'T1', item: { type: 'agentMessage', id: `m-${id}`, text: 'done' } } })
+    this.in({ method: 'item/completed', params: { threadId: 'T1', item: { type: 'agentMessage', id: `m-${id}`, text: reply } } })
     this.in({ method: 'turn/completed', params: { threadId: 'T1', turn: { id, status: 'completed' } } })
   }
   forkAsked(): Frame | undefined { return this.sent.findLast((frame) => frame.method === 'thread/fork') }
@@ -102,6 +102,14 @@ describe('Codex next-message prediction', () => {
     ['再帮我看看目前的进展\n\n---\nOpenViking · 1 source · 1 preference', '再帮我看看目前的进展'],
     ['NONE\r\n---\r\nOpenViking · 2 sources · 2 past events', null],
     ['---\nOpenViking · 1 source', null],
+    ['OpenViking · 2 sources · 2 past events', null],
+    ['NONE\nOpenViking · 2 sources · 2 past events', null],
+    ['继续\r\nOpenViking · 1 source · 1 preference', '继续'],
+    ['OpenViking · 2 sources · 2 past events 是什么意思？', 'OpenViking · 2 sources · 2 past events 是什么意思？'],
+    ['继续\nOpenViking · 4 sources · 1 preference · 1 past event · 2 work memories', '继续'],
+    ['OpenViking · 2 sources · 2 past events explained', 'OpenViking · 2 sources · 2 past events explained'],
+    ['NONE OpenViking · 2 sources · 2 past events', null],
+    ['“继续”\n  OpenViking · 1 source', '继续'],
     ['查一下 OpenViking 的记录', '查一下 OpenViking 的记录'],
     ['继续\n\n---\n来源：3 条记忆 | 2 个文件', '继续'],
     ['Run the tests\n---', 'Run the tests'],
@@ -122,6 +130,34 @@ describe('Codex next-message prediction', () => {
     rig.openFork()
     rig.answer(text)
     expect(rig.driver.suggestion()).toBe(expected)
+  })
+
+  it.each([
+    ['继续 OpenViking · 2 sources · 2 past events', '继续'],
+    ['“继续 OpenViking · 2 sources · 2 past events”', '继续'],
+    ['NONE OpenViking · 2 sources · 2 past events', null],
+    ['解释 OpenViking · 1 source · 1 preference', '解释 OpenViking · 1 source · 1 preference'],
+    ['查一下 OpenViking 的记录', '查一下 OpenViking 的记录']
+  ])('recognizes an inline copy of the reply footer in %j', (text, expected) => {
+    const rig = new Rig()
+    rig.start()
+    rig.turn('t1', 'done\n\n---\nOpenViking · 2 sources · 2 past events')
+    rig.openFork()
+    rig.answer(text)
+    expect(rig.driver.suggestion()).toBe(expected)
+  })
+
+  it('does not use a previous turn’s footer to trim a new suggestion', () => {
+    const rig = new Rig()
+    rig.start()
+    rig.turn('t1', 'done\n---\nOpenViking · 1 source')
+    rig.openFork()
+    rig.answer('继续 OpenViking · 1 source')
+    expect(rig.driver.suggestion()).toBe('继续')
+    rig.turn('t2')
+    rig.openFork()
+    rig.answer('解释 OpenViking · 1 source')
+    expect(rig.driver.suggestion()).toBe('解释 OpenViking · 1 source')
   })
 
   it('drops the suggestion when a message is sent, and ignores a late answer', () => {

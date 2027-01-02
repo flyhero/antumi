@@ -1,3 +1,5 @@
+import { BoltIcon } from './icons'
+import { MarketCardHead } from './MarketCardHead'
 import { useEffect, useId, useState } from 'react'
 import { activatedSkillNames, type SkillRef, type SkillRepo, type SkillUpdateCheck } from '@antumi/protocol'
 import { selectConversation, useCore, usePerform } from '../core-store'
@@ -69,18 +71,17 @@ export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { re
     setText(stored?.text ?? text)
     setEditing(false)
   })
-  return <li className="settings-skill-repo">
-    <div className="skill-library-overview">
-      <div className="settings-row-text">
-        <div className="settings-entry-title"><strong>{title}</strong>{managed && <span className="settings-state-pill">{t('SkillsSettingsSection.enabledCount', { count: selected.length, total: repo.skills.length })}</span>}</div>
-        {repo.source === undefined
-          ? owner === null
-            ? <p className="skill-library-url mono" title={repo.url}>{repo.url}</p>
-            : <p className="skill-library-url">{t('SkillsSettingsSection.fromPlugin', { name: owner })}</p>
-          : <p className="skill-library-url">{t('SkillsSettingsSection.fromConversation')} · <ConversationSource conversationId={repo.source.conversationId} /></p>}
-        {managed && <p className="settings-row-description">{repo.activation ? repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : repo.activation.agents.length ? t('McpSettingsSection.sharedWith', { value1: repo.activation.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent') : t('SkillsSettingsSection.legacyActivation')}</p>}
-      </div>
-      {managed && <button type="button" className="button" disabled={busy} onClick={onConfigure}>{t('SkillsSettingsSection.configure')}</button>}
+  return <li className="market-card">
+    <MarketCardHead icon={<BoltIcon />} identity={repo.url} name={title}
+      meta={managed && t('SkillsSettingsSection.enabledCount', { count: selected.length, total: repo.skills.length })}
+      action={managed && <button type="button" className="market-get" disabled={busy} onClick={onConfigure}>{t('SkillsSettingsSection.configure')}</button>} />
+    <div className="market-card-summary">
+      {repo.source === undefined
+        ? owner === null
+          ? <p className="skill-library-url mono" title={repo.url}>{repo.url}</p>
+          : <p className="skill-library-url">{t('SkillsSettingsSection.fromPlugin', { name: owner })}</p>
+        : <p className="skill-library-url">{t('SkillsSettingsSection.fromConversation')} · <ConversationSource conversationId={repo.source.conversationId} /></p>}
+      {managed && <p className="settings-row-description">{repo.activation ? repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : repo.activation.agents.length ? t('McpSettingsSection.sharedWith', { value1: repo.activation.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent') : t('SkillsSettingsSection.legacyActivation')}</p>}
     </div>
     <details className="skill-repo-details">
       <summary><span>{t('SkillsSettingsSection.detailsAndMaintenance')}</span><span className="mono muted" title={repo.commit}>{owner === null ? short(repo.commit) : repo.plugin?.version}</span></summary>

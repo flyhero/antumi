@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { PluginAccessScope } from './plugin-access'
+import { PluginTurnUsage } from './plugin-host-records'
 
 // The events a plugin may subscribe to (contributes.events), each with the access scope it needs
 // (docs/PLUGIN-SYSTEM-PLAN.md, 事件). A plugin's own lifecycle needs none.
@@ -48,7 +49,7 @@ export const PLUGIN_EVENT_DATA = {
   // outcome: completed, interrupted or failed; failure: why it failed, where Antumi knows.
   'turn.ended': ConversationRef.extend({
     outcome: z.string(), failure: z.string().nullable(), durationMs: z.number().nullable(),
-    usage: z.object({ input: z.number().nullable(), output: z.number().nullable(), total: z.number().nullable() }).nullable()
+    usage: PluginTurnUsage.nullable()
   }),
   // kind: approval or question. Only a reminder: a plugin cannot answer either.
   'request.waiting': ConversationRef.extend({ kind: z.string() }),

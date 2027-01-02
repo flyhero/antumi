@@ -1,7 +1,7 @@
 import { SkillName } from '@antumi/protocol'
 import { useEffect, useState } from 'react'
-import { usePerform } from '../core-store'
-import { setSettingsOpen } from '../window-store'
+import { useHostKey, usePerform } from '../core-store'
+import { openHostSettings } from '../front-host'
 import { t } from '../i18n'
 import { parseSkillPreview, unifiedSkillDiff } from '../skill-markdown'
 import { DiffLines } from './DiffLines'
@@ -21,6 +21,7 @@ export function saveStep(outside: boolean, text: string, held: string | null, fo
 // A SKILL.md an agent wrote out of this conversation: what it is called, how it differs from the skill
 // already learned under that name, and the one way its text reaches the library, a press of 保存.
 export function ChatSkillCard({ source, conversationId }: { source: string; conversationId: string }) {
+  const host = useHostKey()
   const perform = usePerform()
   const [text, setText] = useState(source)
   const [editing, setEditing] = useState(false)
@@ -134,7 +135,7 @@ export function ChatSkillCard({ source, conversationId }: { source: string; conv
           : <button type="button" className="button ghost" disabled={saving} onClick={() => { setBefore(text); setEditing(true); setSaved(false) }}>{t('ChatSkillCard.edit')}</button>}
         {!same && <button type="button" className="button primary" disabled={saving} onClick={() => void save()}>{saving ? t('ChatSkillCard.saving') : t('ChatSkillCard.save')}</button>}
         {saved && <span className="chat-skill-card-saved">{t('ChatSkillCard.saved')}</span>}
-        {saved && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'skills')}>{t('ChatSkillCard.view')}</button>}
+        {saved && <button type="button" className="link-button" onClick={() => openHostSettings(host, 'skills')}>{t('ChatSkillCard.view')}</button>}
       </footer>
     </article>
   )

@@ -12,6 +12,9 @@
 .avatar-picker-grid label:hover { background: var(--fill); }
 .avatar-picker-grid label:has(:checked) { background: var(--accent-bg); box-shadow: inset 0 0 0 2px var(--accent); }
 .avatar-picker-grid .agent-avatar { width: 100%; aspect-ratio: 1; }
+.avatar-picker-image { display: grid; align-content: start; gap: 8px; }
+.avatar-picker-drop { display: grid; place-content: center; justify-items: center; gap: 4px; aspect-ratio: 3 / 2; padding: 16px; border: 1px dashed var(--border); border-radius: var(--radius); background: transparent; color: var(--text); cursor: pointer; }
+.avatar-picker-drop:is(:hover, [data-over]) { border-color: var(--accent); background: var(--fill); }
 .avatar-picker-colors { display: flex; justify-content: space-between; gap: 6px; padding: 6px; }
 .avatar-picker-colors label { width: min(28px, 8vw); aspect-ratio: 1; border-radius: 50%; }
 .avatar-picker-colors label:has(:checked) { outline: 2px solid var(--text); outline-offset: 2px; }

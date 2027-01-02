@@ -5,7 +5,7 @@ import { hostIsUp } from './host-choice'
 import { subscribeCores } from './host-scope'
 import { coreOf, hostInFront, hostKeys, hostOf } from './hosts'
 import { findSavedHost, useNewWorkHosts } from './new-work-host'
-import { setSettingsOpen, useWindow, type WindowState } from './window-store'
+import { openMarket, setSettingsOpen, useWindow, type WindowState } from './window-store'
 
 // Which host a part of the window speaks of when nothing in it says: never a "current" host that an
 // action may fall back on, only where new things start and whose readings the bars show.
@@ -70,7 +70,8 @@ export function chooseConfigurationHost(host: HostKey): void {
 
 // Settings of one host, as what is about it opens them: its account, its providers, its rules.
 export function openHostSettings(host: HostKey, section: string | null = null, codingRulesProject: WindowState['settingsCodingRulesProject'] = null): void {
-  setSettingsOpen(true, section, codingRulesProject)
+  if (section === 'skills' || section === 'mcp') openMarket(section === 'skills' ? 'installed-skills' : 'mcp')
+  else setSettingsOpen(true, section, codingRulesProject)
   rememberConfigurationHost(host)
 }
 

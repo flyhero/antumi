@@ -99,6 +99,13 @@ beforeEach(() => {
 })
 
 describe('routine list controls', () => {
+  it('offers templates first with a way back to the list, and collapses permissions', () => {
+    const markup = render()
+    expect(markup).toContain('class="squad-cards"')
+    expect(markup).toContain('我的 · 0')
+    expect(node('button', '运行权限')['aria-expanded']).toBe(false)
+  })
+
   it('shows automatic state separately from a one-time run', () => {
     testCore.setState({ routines: [
       routine(1),
@@ -107,12 +114,16 @@ describe('routine list controls', () => {
     ] })
 
     const markup = render()
-    expect(markup).toContain('data-state="enabled">已启用')
-    expect(markup).toContain('data-state="paused">已暂停')
-    expect(markup).toContain('data-state="manual">仅手动')
+    expect(markup).toContain('任务 · 3')
+    expect(markup).toContain('>模板</button>')
+    expect(markup).toContain('下次运行')
+    expect(markup).toContain('</span>13:00</span>')
+    expect(markup).not.toContain('已启用')
+    expect(markup).toContain('已暂停')
+    expect(markup).toContain('仅手动')
     expect(markup).toContain('上次失败：Agent 没能以聊天界面启动')
-    expect(markup).toContain('不会自动运行')
-    expect(markup.match(/>立即运行一次</g)).toHaveLength(3)
+    expect(markup).not.toContain('不会自动运行')
+    expect(markup.match(/>运行</g)).toHaveLength(3)
 
     const switches = captured.nodes.filter((entry) => entry.type === 'input' && entry.props.role === 'switch')
     expect(switches.map((entry) => [entry.props['aria-label'], entry.props.checked])).toEqual([

@@ -101,7 +101,7 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
     const { name, description, instructions, agent, modelProvider, model, effort, capability, skills, mcpServers } = fields
     const saved = await perform((client) => client.call('agentProfiles.save', {
       name, description, instructions, agent, modelProvider, model, effort, capability, skills, mcpServers,
-      ...(groupId ? { groupId } : {}), ...(faces ? { avatar: fields.avatar ?? face } : {})
+      ...(groupId ? { groupId } : {}), ...(faces ? { avatar: fields.avatar ?? face, avatarImage: fields.avatarImage } : {})
     }), setError)
     if (!saved) { setSaving(false); return }
     coreOf(host).setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))
@@ -136,7 +136,8 @@ export function AgentProfileTemplatesDialog({ description, onDescriptionChange, 
       <header className="modal-header"><NamedTitle id={titleId}>{t('AgentProfiles.create')}</NamedTitle><button type="button" className="icon-button modal-close" disabled={saving} aria-label={t('BackdropPicker.close')} onClick={dismiss}><CloseIcon /></button></header>
       <div className="agent-create-controls" inert={busy}>
         <div className="agent-create-identity">
-          {faces && <AvatarPicker id={faceKey} avatar={fields.avatar ?? face} disabled={busy} onChange={(avatar) => setFields({ ...fields, avatar })} />}
+          {faces && <AvatarPicker id={faceKey} avatar={fields.avatar ?? face} image={fields.avatarImage} disabled={busy}
+            onChange={(avatar, avatarImage) => setFields({ ...fields, avatar, ...(avatarImage === undefined ? {} : { avatarImage }) })} />}
           <label>{t('AgentProfiles.name')}<input autoFocus className="input" required maxLength={60} value={fields.name}
             onChange={(event) => { setError(null); setFields({ ...fields, name: event.target.value }) }} /></label>
         </div>

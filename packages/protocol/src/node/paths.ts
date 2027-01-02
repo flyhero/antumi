@@ -32,6 +32,8 @@ export type AntumiPaths = {
   legacyJiraConfig: string
   // Images, by content hash; owner-only.
   attachments: string
+  // Pictures the user uploaded for agents and teams (AvatarImageStore).
+  avatars: string
   sessions: string
   // The hosted browser: where the desktop app says its host listens (owner-only), for core to
   // connect to. Earlier versions kept a Chromium download and profile here too.
@@ -44,6 +46,7 @@ export type AntumiPaths = {
   skills: string
   // The user's MCP servers; their secrets are in credentials.
   mcpServers: string
+  mcpRegistry: string
   modelProviders: string
   // The agents' accounts, and the config folder of each but the user's own.
   agentAccounts: string
@@ -69,12 +72,14 @@ export function antumiPaths(home: string = antumiHome()): AntumiPaths {
     chatSettings: path.join(home, 'chat-settings.json'),
     legacyJiraConfig: path.join(home, 'jira.json'),
     attachments: path.join(home, 'attachments'),
+    avatars: path.join(home, 'avatars'),
     sessions: path.join(home, 'sessions'),
     browser: path.join(home, 'browser'),
     browserHostFile: path.join(home, 'browser', 'host.json'),
     devices: path.join(home, 'devices'),
     skills: path.join(home, 'skills'),
     mcpServers: path.join(home, 'mcp-servers.json'),
+    mcpRegistry: path.join(home, 'mcp-registry.json'),
     modelProviders: path.join(home, 'model-providers.json'),
     agentAccounts: path.join(home, 'agent-accounts.json'),
     agentAccountHomes: path.join(home, 'agent-accounts'),

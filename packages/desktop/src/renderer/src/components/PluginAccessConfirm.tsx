@@ -1,11 +1,11 @@
 import { useId } from 'react'
-import { accessAdded, isPinnedPluginEntry, notableEnv, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, marketReach, notableEnv, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { pluginName } from '../plugin-name'
 import { backgroundText } from '../plugin-events-view'
-import { inspectionApproval, marketApproval, packageChanged, updateApproval, withApproval, withKeptData } from '../plugin-approval'
+import { approving, inspectionApproval, marketApproval, packageChanged, updateApproval, withApproval, withKeptData } from '../plugin-approval'
 import { PluginAccessList, PluginContributionList, PluginRunsList } from './PluginAccessList'
 
 const NO_ACCESS = { antumi: [], network: [], files: [], processes: [] }
@@ -14,11 +14,11 @@ const NO_ACCESS = { antumi: [], network: [], files: [], processes: [] }
 // of data alone has nothing to declare. Its MCP servers and tools go by where they send what agents
 // give them, so they are not named again among the rest.
 export function PluginReview({ inspection }: { inspection: PluginInspection }) {
-  const { mcpServers, env, background } = inspection
+  const { mcpServers, env, background, members } = inspection
   return <>
     <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : NO_ACCESS)} />
     {background && <PluginRunsList lines={[backgroundText(background)]} />}
-    {(mcpServers || notableEnv(env ?? []).length > 0) && <PluginAccessList access={{ ...NO_ACCESS, mcpServers, env }} added />}
+    {(mcpServers || members || notableEnv(env ?? []).length > 0) && <PluginAccessList access={{ ...NO_ACCESS, mcpServers, members, env }} added />}
     <PluginContributionList contributions={inspection.contributions.filter((item) => !mcpServers || (item.kind !== 'mcpServer' && item.kind !== 'tool'))} />
   </>
 }
@@ -69,12 +69,13 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
         title: t('PluginAccess.installTitle', { name: entry.name }),
         message: t('PluginMarket.pinnedBody', { version: entry.version, code: entry.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), at: entry.scanned.at }),
         confirm: t('PluginAccess.installConfirm'),
-        content: <PluginAccessList access={{ ...entry.access, env: entry.env }} />
+        content: <PluginAccessList access={marketReach(entry)} />
       }
     : { title: t('PluginAccess.installTitle', { name: entry.name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
   const approval = isPinnedPluginEntry(entry) ? marketApproval(entry) : undefined
-  return withKeptData((keptData) => withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess), ...(keptData ? { keptData } : {}) }), askWidened(entry.name, 'install', isPinnedPluginEntry(entry) ? entry.version : '')), askKeptData(entry.name))
+  const approved = approving(entry.id, approval, askWidened(entry.name, 'first', isPinnedPluginEntry(entry) ? entry.version : ''))
+  return withKeptData((keptData) => approved((shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess), ...(keptData ? { keptData } : {}) })), askKeptData(entry.name))
 }
 
 // Neither is preselected, as when uninstalling; required holds the button until one is picked.
@@ -104,19 +105,20 @@ function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {
   return { ...(approval ? { approval } : {}), ...(acceptAccess ? { acceptAccess } : {}) }
 }
 
-type Kind = 'install' | 'update' | 'switch' | 'restore'
-const TITLE = { restore: 'PluginAccess.restoreTitle', install: 'PluginAccess.installNewTitle', update: 'PluginAccess.updateTitle', switch: 'PluginAccess.switchTitle' } as const
-const BODY = { restore: 'PluginAccess.restoreBody', install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
-const CONFIRM = { restore: 'PluginAccess.restoreConfirm', install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
+// first: from the market, whose list may leave something out.
+type Kind = 'first' | 'install' | 'update' | 'switch' | 'restore'
+const TITLE = { first: 'PluginAccess.installTitle', restore: 'PluginAccess.restoreTitle', install: 'PluginAccess.installNewTitle', update: 'PluginAccess.updateTitle', switch: 'PluginAccess.switchTitle' } as const
+const BODY = { first: 'PluginAccess.unlistedBody', restore: 'PluginAccess.restoreBody', install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
+const CONFIRM = { first: 'PluginAccess.installConfirmAccess', restore: 'PluginAccess.restoreConfirm', install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
 
 function askAdded(name: string, kind: Kind, version: string, added: PluginAccessAdded): Promise<boolean> {
   // Installed from the market for the first time, whose list does not say it: that alone is new.
-  if (kind === 'install' && added.background && onlyBackground(added)) return askConfirm({ title: t('PluginBackground.installTitle', { name }), message: t('PluginBackground.installBody'), confirm: t('PluginAccess.installConfirmAccess') })
+  if (kind === 'first' && added.background && onlyBackground(added)) return askConfirm({ title: t('PluginBackground.installTitle', { name }), message: t('PluginBackground.installBody'), confirm: t('PluginAccess.installConfirmAccess') })
   return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <PluginAccessList access={added} added /> })
 }
 
-function onlyBackground({ antumi, network, files, processes, networkFromSettings, code, mcpServers = [], env = [] }: PluginAccessAdded): boolean {
-  return antumi.length + network.length + files.length + processes.length + mcpServers.length + env.length === 0 && !networkFromSettings && !code
+function onlyBackground({ antumi, network, files, processes, networkFromSettings, code, mcpServers = [], env = [], members }: PluginAccessAdded): boolean {
+  return antumi.length + network.length + files.length + processes.length + mcpServers.length + env.length === 0 && !networkFromSettings && !code && !members
 }
 
 // What core found a version to add beyond what was shown, listed; a core before approvals names

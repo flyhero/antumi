@@ -1,16 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Milestones } from '@antumi/protocol'
 import { dayKey } from './day-key'
 import { useHosts } from './host-scope'
 import type { CoreState } from './host-store'
-import { planLetter, unreadYear, yearLetterDue, type LetterDay } from './letters'
+import { useLocale } from './i18n'
+import { planLetter, unreadSpring, unreadYear, yearLetterDue, type LetterDay, type LetterState } from './letters'
 import { setPreference, usePreferences } from './preferences'
 import { postponeStarPrompt } from './star-prompt'
 
-export type DueLetter = { letter: LetterDay | { year: number }; use: Milestones; today: string }
+export type RegularLetter = { letter: LetterDay | { year: number }; use: Milestones; today: string }
 
-export const letterRead = ({ letter }: DueLetter, { read, yearRead }: { read: number; yearRead: number }): boolean =>
-  typeof letter === 'number' ? read >= letter : yearRead >= letter.year
+export type SpringLetter = NonNullable<ReturnType<typeof unreadSpring>>
+export type DueLetter = RegularLetter | SpringLetter
+
+export function letterRead(due: DueLetter, state: LetterState): boolean {
+  if (due.letter === 'spring') return (state.springRead ?? 0) >= due.year
+  return typeof due.letter === 'number' ? state.read >= due.letter : state.yearRead >= due.letter.year
+}
 
 // Undefined until the host is there to ask; null where its core is from before letters.
 export const milestonesRpc = (state: CoreState) => state.connection !== 'connected' || !state.rpc ? undefined : state.rpc.features.includes('milestones') ? state.rpc : null
@@ -19,13 +25,16 @@ export const milestonesRpc = (state: CoreState) => state.connection !== 'connect
 // goes by the one used longest.
 export function useDueLetter(): DueLetter | null | undefined {
   const hosts = useHosts(milestonesRpc)
-  const [due, setDue] = useState<DueLetter | null | undefined>(() => {
-    const today = dayKey(new Date())
+  const today = useMemo(() => dayKey(new Date()), [])
+  const language = useLocale(s => s.language)
+  // A greeting needs no usage counts, even when the next milestone check is years away.
+  const spring = useMemo(() => unreadSpring(usePreferences.getState().letters, today, language), [today, language])
+  const [due, setDue] = useState<RegularLetter | null | undefined>(() => {
     const { letters } = usePreferences.getState()
     return letters.askOn > today && unreadYear(letters, today) === null ? null : undefined
   })
   useEffect(() => {
-    const today = dayKey(new Date())
+    if (spring) return
     const rpcs = hosts.flatMap(({ value }) => value ? [value] : [])
     const saved = usePreferences.getState().letters
     if (saved.askOn > today && unreadYear(saved, today) === null) return
@@ -47,12 +56,15 @@ export function useDueLetter(): DueLetter | null | undefined {
       setDue(letter === null ? null : { letter, use, today })
     })
     return () => { live = false }
-  }, [hosts])
-  return due
+  }, [hosts, today, spring])
+  return spring ?? due
 }
 
 export function markLetterRead(letter: DueLetter['letter']): void {
-  setPreference('letters', { ...usePreferences.getState().letters, ...(typeof letter === 'number' ? { read: letter } : { yearRead: letter.year }), openedOn: dayKey(new Date()) })
+  const now = new Date()
+  const read = letter === 'spring' ? { springRead: now.getFullYear() }
+    : typeof letter === 'number' ? { read: letter } : { yearRead: letter.year }
+  setPreference('letters', { ...usePreferences.getState().letters, ...read, openedOn: dayKey(now) })
   // Nor is a star asked for on the day a letter is opened.
   postponeStarPrompt()
 }

@@ -60,8 +60,9 @@ export interface AcpDialect {
   isSessionLostError?(message: string): boolean
   // A failed turn's error that says the account's usage limit stopped it, as the agent words it:
   // the turn then ends as a usage limit (core can wait for the reset or move to another account),
-  // not as a plain failure. resetsAt: epoch ms, or null where the agent does not say.
-  usageLimit?(message: string): Omit<UsageLimitHit, 'message'> | null
+  // not as a plain failure. resetsAt: epoch ms, or null where the agent does not say. data: the failed
+  // prompt's own, where it had one.
+  usageLimit?(message: string, data?: unknown): Omit<UsageLimitHit, 'message'> | null
   // The session mode the agent offers for each of Antumi's permission modes it has.
   readonly modes: Partial<Record<ChatPermissionMode, string>>
   readonly legacyModes?: Partial<Record<ChatPermissionMode, string>>
@@ -152,6 +153,8 @@ export interface AcpDialect {
   toolTitle?(rawInput: unknown, context: { name: string; rawName?: string; kind?: string; title?: string; previousTitle?: string; locations?: { path: string; line?: number }[] }): string | null
   toolDescription?(rawInput: unknown, context: { name: string; rawName?: string; kind?: string; title?: string }): string | null
   normalizePath?(filePath: string): string
+  // Pictures a finished call left as files, to show with it.
+  toolImageFiles?(rawOutput: unknown): string[]
   // What a finished call printed and how it exited, where the agent reports them in rawOutput
   // fields of its own rather than as content; undefined leaves the output to the content.
   toolOutput?(rawOutput: unknown, context?: { name: string }): { text: string; exitCode: number | null } | undefined

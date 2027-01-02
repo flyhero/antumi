@@ -74,6 +74,8 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     expect(shared.env?.CODEBUDDY_CONFIG_DIR).toBeUndefined()
     expect(shared.env?.WORKBUDDY_CONFIG_DIR).toBe(path.join(sessionsRoot, 'c', 'launch', 's', 'workbuddy-models'))
     expect(shared.unsetEnv).toContain('CODEBUDDY_DISABLE_CUSTOM_MODELS_FILE')
+    // Nothing of an account's login: neither the file the CLI keeps it in nor its site.
+    for (const name of ['CODEBUDDY_AUTH_FILE_PATH', 'CODEBUDDY_AUTH_TOKEN', 'ACC_PRODUCT_CONFIG_V3', 'CODEBUDDY_INTERNET_ENVIRONMENT']) expect(shared.env, name).not.toHaveProperty(name)
     // No account is needed for isolation on a provider: its sessions get Antumi's folder of their own.
     const isolated = await workbuddy.launch!.prepare({ ...stage, stageId: 't' }, undefined, { ...launch, provider, isolatedHistory: true })
     expect(isolated.env?.CODEBUDDY_CONFIG_DIR).toBe(path.join(dir, 'agent-homes', 'workbuddy', 'model-provider'))

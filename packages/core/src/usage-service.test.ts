@@ -123,6 +123,24 @@ describe('UsageService', () => {
     expect(calls).toBe(2)
   })
 
+  it('leaves an account read on demand out of the poll once it has been read, but reads it when asked for', async () => {
+    let calls = 0
+    let now = 1_000_000
+    const service = new UsageService(
+      { workbuddy: async () => { calls++; return { signedIn: true, windows: [], plan: null } } },
+      () => {}, () => now, {}, () => [{ agent: 'workbuddy', id: 'cn', home: undefined, onDemand: true }]
+    )
+    const later = async (read: () => Promise<unknown>) => { now += 3_600_000; await read() }
+    await later(() => service.refresh(false, undefined, true))
+    expect(calls).toBe(1)
+    await later(() => service.refresh(false, undefined, true))
+    expect(calls).toBe(1)
+    await later(() => service.requestRefresh())
+    expect(calls).toBe(2)
+    await later(() => service.refreshOne('workbuddy', 'cn'))
+    expect(calls).toBe(3)
+  })
+
   it('reports unexpected failures as request-failed', async () => {
     const { service } = setup(async () => {
       throw new SyntaxError('bad json')

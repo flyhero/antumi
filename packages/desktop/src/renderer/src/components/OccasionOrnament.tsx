@@ -35,9 +35,8 @@ export function OccasionOrnament({ festival }: { festival: Festival | null }) {
   const waiting = due && !letterRead(due, letters)
   return (
     <div ref={ref} className="occasion-ornament">
-      {waiting ? room > 0 && <Envelope words={room > 1} onOpen={() => { setOpen(true); markLetterRead(due.letter) }} />
+      {waiting ? room > 0 && <Envelope spring={due.letter === 'spring'} words={room > 1} onOpen={() => { setOpen(true); markLetterRead(due.letter) }} />
         : due !== undefined && festival && room > 0 && !open && <Scene drawing={SCENES[festival]} />}
-      {/* Out of the ornament, whose clear parts let the pointer through: a dialog inside would inherit that. */}
       {/* Out of the ornament, which lets the pointer through: a dialog inside would inherit that. */}
       {open && due && createPortal(<LetterDialog due={due} onClose={() => setOpen(false)} onReview={reviewable ? (year) => { setOpen(false); setReviewing(year) } : undefined} />, document.body)}
       {reviewing !== null && createPortal(<Suspense fallback={null}><AnnualReviewDialog year={reviewing} onClose={() => setReviewing(null)} /></Suspense>, document.body)}
@@ -57,12 +56,16 @@ function Scene({ drawing }: { drawing: string }) {
   )
 }
 
-function Envelope({ words, onOpen }: { words: boolean; onOpen: () => void }) {
-  const hint = t('Letters.open')
+function Envelope({ spring, words, onOpen }: { spring: boolean; words: boolean; onOpen: () => void }) {
+  const hint = t(spring ? 'Letters.springOpen' : 'Letters.open')
   return (
     <button type="button" className="occasion-letter" aria-label={hint} data-tooltip={words ? undefined : hint} data-tooltip-side="top-end" onClick={onOpen}>
       {words && <span className="occasion-letter-words">{hint}</span>}
-      <span className="occasion-envelope"><img src={envelope} alt="" draggable={false} /></span>
+      <span className="occasion-envelope">
+        {spring
+          ? <span className="spring-packet" aria-hidden="true"><span>{t('Letters.springSeal')}</span></span>
+          : <img src={envelope} alt="" draggable={false} />}
+      </span>
     </button>
   )
 }

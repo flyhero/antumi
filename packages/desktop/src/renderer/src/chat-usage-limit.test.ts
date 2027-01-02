@@ -119,6 +119,19 @@ it('shows the WorkBuddy rate limit and team entry without the old resume control
   }
 })
 
+it('says an account was used too often, goes on by itself at the reset, and that another model may work', () => {
+  store.conversations = { [conversation.id]: { ...conversation, agent: 'workbuddy' } }
+  try {
+    const html = renderToStaticMarkup(createElement(ChatUsageLimitEntry, {
+      conversationId: conversation.id, item: item({ throttled: true, autoContinue: true, resetsAt: NOW + 3_600_000, continueAt: NOW + 3_605_000 })
+    }))
+    for (const shown of ['使用频率受限', '自动继续', '手动换个模型', '立即重试']) expect(html).toContain(shown)
+    expect(html).not.toContain('会话额度已用完')
+  } finally {
+    store.conversations = {}
+  }
+})
+
 it('offers one-click switching to another account with available quota on the limit card', () => {
   const accounts: AgentAccounts = {
     accounts: [

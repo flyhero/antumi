@@ -11,9 +11,9 @@ const execute = promisify(execFile)
 
 // A read-only run of the CLI before a launch, through the user's agent proxy. Its bundled model
 // catalog prints a prompt per model, past execFile's 1 MiB default.
-export const runCodexCli: CommandRunner = async (command, args) => {
+export const runCodexCli = async (command: string, args: readonly string[], env: Record<string, string> = {}): Promise<string> => {
   await refreshActiveAgentProxy()
-  const launch = planLaunch(command, [...args], process.cwd(), buildActiveAgentChildEnv('codex'))
+  const launch = planLaunch(command, [...args], process.cwd(), { ...buildActiveAgentChildEnv('codex'), ...env })
   const pending = execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
   pending.child.stdin?.end()
   return (await pending).stdout

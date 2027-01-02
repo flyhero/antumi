@@ -10,7 +10,7 @@ on:
   pull_request_target:
     types: [opened, reopened, synchronize]
   issue_comment:
-    types: [created]
+    types: [created, edited]
   # Looks at every open pull request
   workflow_dispatch:
 

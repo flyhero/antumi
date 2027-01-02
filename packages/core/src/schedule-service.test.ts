@@ -748,6 +748,39 @@ describe('ScheduleService', () => {
       expect(statusOf(item)?.status).toBe('continued')
     })
 
+    it('waits for the account whose limit lifts first when every one is limited, without trying before', async () => {
+      let active = 'default'
+      conversations.setAccounts({
+        exists: () => true, activeOf: () => active,
+        launch: async () => ({ id: active, env: active === 'default' ? null : { CLAUDE_CONFIG_DIR: `/accounts/${active}` } })
+      })
+      const first = clock + HOUR
+      const switches: [string, number | null][] = []
+      limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, (_conversationId, items) => emitted.push(...items), () => clock,
+        (_agent, spent, resetsAt) => {
+          switches.push([spent, resetsAt])
+          active = spent === 'default' ? 'work' : 'default'
+          return spent === 'default' ? 'work' : null
+        }, () => (active === 'default' ? first : null))
+      const { id, item } = await limitedChat(first)
+      await due()
+      expect(continues(id)).toHaveLength(1)
+      const stage = conversations.stages(id).at(-1)!
+      expect(stage.account).toBe('work')
+      // Soon after its resume, on the account it moved to: that one lifts later than the first.
+      const again: ChatItem = { ...item, stageId: stage.id, id: 'limit:again', at: clock, resetsAt: first + 2 * HOUR }
+      limits.observe(id, [again])
+      expect(switches).toEqual([['default', first], ['work', first + 2 * HOUR]])
+      expect(schedules.openFor(id)).toMatchObject([{ target: { itemId: 'limit:again' }, notBefore: first + 5_000 }])
+      clock += 20 * 60_000
+      await due()
+      expect(continues(id)).toHaveLength(1)
+      clock = first + 5_000
+      await due()
+      expect(continues(id)).toHaveLength(2)
+      expect(conversations.stages(id).at(-1)?.account).toBe('default')
+    })
+
     // Claude exits 143 when stopped, Codex 0; a stop core made is logged as one either way, so the held message moves.
     it.each([143, 0])('moves to another account when a limit interrupts a turn with a queued message held (stopped agent exits %i)', async (termExitCode) => {
       daemon.termExitCode = termExitCode

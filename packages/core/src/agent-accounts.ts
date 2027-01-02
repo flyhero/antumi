@@ -12,7 +12,7 @@ import {
 } from '@antumi/protocol'
 import { planLaunch, readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
-import type { AccountSession as Session, AccountSupport, CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-adapter'
+import type { AccountSession as Session, AccountSupport, CliSignIn, CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-adapter'
 import { renewalDue, sessionEnded, type BrowserSignInFlow } from './agents/browser-sign-in'
 import type { CredentialStore } from './credential-store'
 import { Rejection } from './rejection'
@@ -80,6 +80,8 @@ export type AccountDeps = {
   // The browser sign-in of each agent whose service has one (its adapter's accounts.browserSignIn), by the edition of the account:
   // asks for the page to open, waits for the user to finish there, renews a session, and gives the headers of the client it was made as.
   browserSignIn?: Partial<Record<AgentKind, BrowserSignInFlow>>
+  // The sign-in an agent's own CLI makes and keeps (its adapter's accounts.cliSignIn), in place of that one for its editions.
+  cliSignIn?: Partial<Record<AgentKind, CliSignIn>>
 }
 
 const KEY_CREDENTIAL = 'agent-account'
@@ -91,6 +93,8 @@ const keyInstance = (agent: AgentKind, id: string) => `${agent}/${id}`
 function payloadOf(session: Session): Record<string, string> {
   return { source: 'browser', token: session.access, userId: session.uid, refresh: session.refresh, expires: String(session.expires), refreshExpiresAt: String(session.refreshExpiresAt), domain: session.domain, enterpriseId: session.enterpriseId, name: session.name ?? '' }
 }
+// The access token of a login the CLI keeps, copied for Antumi's own reads: its file is read again before each (followCli).
+const CLI_HELD = 'cli'
 function sessionOf(payload: Record<string, string>): Session {
   return { access: payload.token ?? '', refresh: payload.refresh ?? '', expires: Number(payload.expires) || 0, refreshExpiresAt: Number(payload.refreshExpiresAt) || 0, domain: payload.domain ?? '', uid: payload.userId ?? '', enterpriseId: payload.enterpriseId ?? '', name: payload.name || null }
 }
@@ -151,8 +155,14 @@ export type AccountUsageHome = {
   home: string | undefined
   site: string | null
   signedIn: boolean | null
+  onDemand?: boolean
   identify?: (readToken?: object) => Promise<UsageIdentity>
 }
+
+// A limit that lifts within this is waited out on the account it hit.
+const SHORT_REST_MS = 30 * 60_000
+// How long an account is left alone after a limit that did not say when it lifts.
+const UNTOLD_REST_MS = 60 * 60_000
 
 // The agents' accounts (Settings → Agent → 账号): the list in one file, each account but the user's
 // own in a folder under `root`, named by its id and never moved, since Claude Code keys its sign-in
@@ -192,8 +202,12 @@ export class AgentAccountStore {
   // (an agent that reports none, TRAE, ties them all), the one that ran out longest ago goes first,
   // so three accounts take turns instead of the first two passing the limit back and forth.
   private readonly spentAt = new Map<string, number>()
+  // Accounts a chat ran into a limit on that readings do not show, until it lifts (told: the service said when).
+  private readonly resting = new Map<string, { until: number; told: boolean }>()
   private chain: Promise<unknown> = Promise.resolve()
   private readonly browserSignIns = new Map<string, BrowserSignInState>()
+  // Stops the sign-in the CLI is making for an account, for a newer one.
+  private readonly cliAttempts = new Map<string, () => void>()
   private readonly renewals = new Map<string, { attempt: { stamp: number; accessRefused: boolean }; work: Promise<void> }>()
   private readonly renewalErrors = new Map<string, string>()
   // Browser sign-ins the service said are gone: signed out until signed in again, and not asked to renew again.
@@ -370,6 +384,7 @@ export class AgentAccountStore {
           ...(site ? { site } : {}),
           signedIn,
           authState,
+          ...(this.cliSignIn(account.agent, account.id) ? { signInByCli: true } : {}),
           ...(this.unreadable.has(slot) && !signedIn ? { signInUnreadable: true } : {}),
           ...(reads ? { credits: auth !== null, ...(from ? { creditsFrom: from } : {}), ...(auth && updatedAt !== undefined ? { creditsUpdatedAt: updatedAt } : {}), ...(note ? { loginNote: note } : {}), checkin: Boolean(checkin) && auth !== null }
             : browser ? { ...(from ? { creditsFrom: from } : {}), ...(note ? { loginNote: note } : {}) } : {}),
@@ -440,6 +455,8 @@ export class AgentAccountStore {
     const apiKey = this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))?.payload.apiKey
     if (!apiKey && this.browserLoginGood(agent, id)) {
       // Signed in in the browser: the agent runs on that login, as the service's own client does, and so spends the account's own plan.
+      const cli = this.cliSignIn(agent, id)
+      if (cli) return cli.env(this.home(agent, id)!)
       const session = sessionOf(this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload ?? {})
       const flow = this.deps.browserSignIn?.[agent]
       if (accounts.loginToken && flow) // The CLI names the user `anonymous` unless told: the service counts the use to the id the login was made as.
@@ -473,6 +490,7 @@ export class AgentAccountStore {
           home: this.home(agent, account.id),
           site: this.find(agent, account.id)?.site ?? null,
           signedIn: account.authState === 'checking' ? null : account.signedIn,
+          ...(this.readsOnDemand(agent, account.id) ? { onDemand: true } : {}),
           identify: (readToken) => this.usageIdentity(agent, account.id, readToken)
         }))
       : [{ agent, id: DEFAULT_ACCOUNT, home: undefined, site: null, signedIn: null }])
@@ -556,7 +574,9 @@ export class AgentAccountStore {
     if (!agentDescriptor(agent).accountCredits) return null
     const origin = adapterOf(agent).accounts?.credits?.origin(this.find(agent, id)?.edition) ?? null
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
-    if (!origin || !payload?.token || !payload.userId) return null
+    if (!origin || !payload?.token || !payload.userId || this.outgrown(agent, id)) return null
+    const cli = payload.source === 'browser' ? this.cliSignIn(agent, id) : null
+    if (cli) return { origin, token: payload.token, userId: payload.userId, client: cli.headers() }
     const edition = this.find(agent, id)?.edition
     const session = payload.source === 'browser' ? sessionOf(payload) : null
     const flow = this.deps.browserSignIn?.[agent]
@@ -567,16 +587,42 @@ export class AgentAccountStore {
   // sign-in (a token the user gave by hand has no client headers and is not renewed, so it is not used to spend credits). Null where
   // the account has none.
   async drawAuth(agent: AgentKind, id: string): Promise<CreditsAuth | null> {
-    if (!agentDescriptor(agent).accountCredits || this.creditsFrom(agent, id) !== 'browser') return null
+    if (!agentDescriptor(agent).accountCredits || this.creditsFrom(agent, id) !== 'browser' || this.cliSignIn(agent, id)) return null
     await this.renewCredits(agent, id)
     return this.creditsAuth(agent, id)
   }
 
   // Whether an account holds a browser sign-in that can still be used: not said to be gone, and not run out with nothing to renew it.
   private browserLoginGood(agent: AgentKind, id: string): boolean {
-    if (this.creditsFrom(agent, id) !== 'browser' || this.ended.has(key(agent, id))) return false
+    if (this.creditsFrom(agent, id) !== 'browser' || this.ended.has(key(agent, id)) || this.outgrown(agent, id)) return false
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
+    if (payload?.holder === CLI_HELD) {
+      const end = sessionOf(payload).refreshExpiresAt
+      return end === 0 || Date.now() < end
+    }
     return !payload || !sessionEnded(sessionOf(payload), Date.now())
+  }
+
+  // The CLI's own sign-in, where the account's edition has it.
+  private cliSignIn(agent: AgentKind, id: string): CliSignIn | null {
+    const cli = this.deps.cliSignIn?.[agent]
+    return cli?.editions.includes(this.find(agent, id)?.edition ?? '') ? cli : null
+  }
+
+  // A login Antumi made before the CLI kept its own for this edition: not used again, the user signs in once more.
+  private outgrown(agent: AgentKind, id: string): boolean {
+    const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
+    return this.cliSignIn(agent, id) !== null && payload?.source === 'browser' && payload.holder !== CLI_HELD
+  }
+
+  // Whether an account's usage is read only when asked for or used: its reads go out on the login its CLI chats on.
+  readsOnDemand(agent: AgentKind, id: string): boolean {
+    return this.cliSignIn(agent, id) !== null && this.creditsFrom(agent, id) === 'browser'
+  }
+
+  // Whether the conversation's CLI makes pictures and videos itself, so Antumi's tools for them are not offered.
+  makesMediaItself(agent: AgentKind, id: string): boolean {
+    return this.cliSignIn(agent, id) !== null
   }
 
   private creditsUpdatedAt(agent: AgentKind, id: string): number | undefined {
@@ -603,7 +649,12 @@ export class AgentAccountStore {
 
   // What is wrong with an account's browser sign-in, for its row: 'ended' when WorkBuddy said it is gone, else why the last renewal failed.
   private loginNote(agent: AgentKind, id: string): string | null {
-    return this.ended.has(key(agent, id)) ? 'ended' : this.renewalErrors.get(key(agent, id)) ?? null
+    return this.ended.has(key(agent, id)) ? 'ended' : this.outgrown(agent, id) ? 'moved' : this.renewalErrors.get(key(agent, id)) ?? null
+  }
+
+  // Whether the service said an account's browser sign-in is gone: nothing is asked on it until the user signs in again.
+  loginEnded(agent: AgentKind, id: string): boolean {
+    return this.ended.has(key(agent, id))
   }
 
   // Why the last renewal of an account's browser sign-in failed, null when it did not (or none was tried).
@@ -619,16 +670,25 @@ export class AgentAccountStore {
     const edition = this.find(agent, id)?.edition
     if (!edition) throw new Rejection('account-credits-unsupported', `${agentDescriptor(agent).label} 的这个账号不能在浏览器里登录`)
     if (!flow || !signsInInBrowser(agent, edition) || !this.deps.credentials) throw new Rejection('account-credits-unsupported', '这个版本不能在浏览器里登录')
-    const started = await flow.begin(edition)
+    // Taken before the service answers: two begun together may be answered out of order, and the page shown is the later one's.
+    const before = this.browserSignIns.get(key(agent, id))
     const mine: BrowserSignInState = { state: 'waiting', error: null }
     this.browserSignIns.set(key(agent, id), mine)
-    void flow.complete(edition, started.state).then(
+    const cli = this.cliSignIn(agent, id)
+    const started = await (cli ? this.beginCliSignIn(agent, id, cli, () => this.browserSignIns.get(key(agent, id)) === mine) : flow.begin(edition).then(({ url, state }) => ({ url, done: () => flow.complete(edition, state) }))).catch((error: unknown) => {
+      if (this.browserSignIns.get(key(agent, id)) === mine) {
+        if (before) this.browserSignIns.set(key(agent, id), before)
+        else this.browserSignIns.delete(key(agent, id))
+      }
+      throw error
+    })
+    void started.done().then(
       async (session) => {
         if (this.browserSignIns.get(key(agent, id)) !== mine) return
         if (!session.uid) throw new Error(`${agentDescriptor(agent).label} 没有给出账号 ID，登录没有保存`)
         const saved = await this.serially(async () => {
           if (this.browserSignIns.get(key(agent, id)) !== mine) return false
-          await this.keepSession(agent, id, session)
+          await this.keepSession(agent, id, session, cli !== null)
           this.forcedRenewalAfter.delete(key(agent, id))
           this.forcedTokens.delete(key(agent, id))
           return true
@@ -640,9 +700,40 @@ export class AgentAccountStore {
         if (this.browserSignIns.get(key(agent, id)) === mine) this.browserSignIns.set(key(agent, id), { state: 'done', error: null })
       }
     ).catch((error: unknown) => {
-      if (this.browserSignIns.get(key(agent, id)) === mine) this.browserSignIns.set(key(agent, id), { state: 'failed', error: error instanceof Error ? error.message : String(error) })
+      if (this.browserSignIns.get(key(agent, id)) !== mine) return
+      const said = error instanceof Error ? error.message : String(error)
+      console.error(`[antumi-core] ${agent} browser sign-in failed: ${said}`)
+      this.browserSignIns.set(key(agent, id), { state: 'failed', error: said })
     })
     return { url: started.url }
+  }
+
+  // One at a time for an account: a newer one stops the one still waiting, once each has its page.
+  private async beginCliSignIn(agent: AgentKind, id: string, cli: CliSignIn, newest: () => boolean): Promise<{ url: string; done: () => Promise<Session> }> {
+    const home = this.home(agent, id)!
+    const accounts = support(agent)
+    await accounts.prepare(home, this.prepared(agent, id))
+    const attempt = await cli.begin(home, accounts.env(home))
+    const slot = key(agent, id)
+    if (!newest()) attempt.cancel()
+    else {
+      this.cliAttempts.get(slot)?.()
+      this.cliAttempts.set(slot, attempt.cancel)
+    }
+    return { url: attempt.url, done: () => attempt.done.finally(() => { if (this.cliAttempts.get(slot) === attempt.cancel) this.cliAttempts.delete(slot) }) }
+  }
+
+  // Takes over what the CLI did with the login it keeps: renewed, or signed out. A file that cannot be read now changes nothing.
+  private async followCli(agent: AgentKind, id: string, cli: CliSignIn): Promise<void> {
+    const found = await cli.read(this.home(agent, id)!)
+    if (found === 'unreadable') return
+    await this.serially(async () => {
+      const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
+      if (payload?.holder !== CLI_HELD || this.cliSignIn(agent, id) !== cli) return
+      if (found === 'none') {
+        if (!this.ended.has(key(agent, id))) this.endLogin(key(agent, id))
+      } else if (found.access !== payload.token) await this.keepSession(agent, id, found, true)
+    })
   }
 
   // Shares a refresh between callers and commits its result only to the sign-in that started it.
@@ -651,6 +742,8 @@ export class AgentAccountStore {
     const flow = this.deps.browserSignIn?.[agent]
     const edition = this.find(agent, id)?.edition
     const record = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))
+    const cli = this.cliSignIn(agent, id)
+    if (cli && record?.payload.source === 'browser') return record.payload.holder === CLI_HELD ? this.followCli(agent, id, cli) : undefined
     if (!flow || !edition || record?.payload.source !== 'browser' || this.ended.has(account)) return
     const session = sessionOf(record.payload)
     if (refusedToken !== undefined && refusedToken !== session.access) return
@@ -721,7 +814,13 @@ export class AgentAccountStore {
   // sign-in either way.
   async chatRefused(agent: AgentKind, id: string): Promise<void> {
     const token = this.creditsAuth(agent, id)?.token
-    if (token) await this.accessRefused(agent, id, token)
+    if (!token) return
+    await this.accessRefused(agent, id, token)
+    // The CLI renews its own login before it says it was refused: the same token after that is one the service took back.
+    if (this.readsOnDemand(agent, id)) await this.serially(async () => {
+      const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
+      if (payload?.token === token && this.sessionStillGood(sessionOf(payload), Date.now())) this.endLogin(key(agent, id))
+    })
   }
 
   private sessionStillGood(session: Session, now: number): boolean {
@@ -729,9 +828,9 @@ export class AgentAccountStore {
   }
 
   // Called inside the accounts write queue.
-  private async keepSession(agent: AgentKind, id: string, session: Session): Promise<void> {
+  private async keepSession(agent: AgentKind, id: string, session: Session, byCli = false): Promise<void> {
     this.checkTokens.delete(key(agent, id))
-    await this.deps.credentials?.set(CREDITS_CREDENTIAL, keyInstance(agent, id), { kind: 'credits-token', payload: payloadOf(session), account: null, updatedAt: this.creditsStamp(agent, id) })
+    await this.deps.credentials?.set(CREDITS_CREDENTIAL, keyInstance(agent, id), { kind: 'credits-token', payload: { ...payloadOf(session), ...(byCli ? { holder: CLI_HELD } : {}) }, account: null, updatedAt: this.creditsStamp(agent, id) })
     this.ended.delete(key(agent, id))
     this.renewalErrors.delete(key(agent, id))
     this.checkins.delete(key(agent, id))
@@ -820,6 +919,9 @@ export class AgentAccountStore {
       // Taking the token is a sign-out: a check that read the old one must not sign it back in.
       this.checkTokens.delete(key(agent, id))
       this.lastCreditsStamp = Math.max(this.lastCreditsStamp, this.creditsUpdatedAt(agent, id) ?? 0)
+      const cli = this.readsOnDemand(agent, id) ? this.cliSignIn(agent, id) : null
+      this.cliAttempts.get(key(agent, id))?.()
+      await cli?.forget(this.home(agent, id)!)
       await this.deps.credentials?.delete(CREDITS_CREDENTIAL, keyInstance(agent, id))
       this.browserSignIns.delete(key(agent, id))
       this.renewalErrors.delete(key(agent, id))
@@ -1182,6 +1284,7 @@ export class AgentAccountStore {
       if (this.find(agent, id)?.edition) {
         await this.deps.credentials?.delete(KEY_CREDENTIAL, keyInstance(agent, id))
         await this.deps.credentials?.delete(CREDITS_CREDENTIAL, keyInstance(agent, id))
+        this.cliAttempts.get(key(agent, id))?.()
         this.browserSignIns.delete(key(agent, id))
         this.renewalErrors.delete(key(agent, id))
         this.ended.delete(key(agent, id))
@@ -1222,6 +1325,7 @@ export class AgentAccountStore {
   async activate(agent: AgentKind, id: string): Promise<AgentAccounts> {
     support(agent)
     this.require(agent, id)
+    this.resting.delete(key(agent, id))
     await this.setActive(agent, id)
     return this.list()
   }
@@ -1250,17 +1354,25 @@ export class AgentAccountStore {
   }
 
   // An account ran out: with auto-switch on, the agent moves to the next with quota, unless it has
-  // moved off that account already. The account it is on afterwards, or null where it stays.
-  switchFrom(agent: AgentKind, spent: string, usage: readonly AgentUsage[], now: number): string | null {
+  // moved off that account already. The account it is on afterwards, or null where it stays. hit: the
+  // limit a chat ran into, and when that lifts.
+  switchFrom(agent: AgentKind, spent: string, usage: readonly AgentUsage[], now: number, hit?: { resetsAt: number | null }): string | null {
     if (!this.autoSwitch || !accountsSupported(agent)) return null
     const current = this.activeOf(agent)
-    if (current !== spent && quotaVerdict(accountUsage(usage, agent, current), now).state !== 'exhausted') {
+    const unread = hit !== undefined && support(agent).limitsUnread === true
+    if (unread) this.resting.set(key(agent, spent), { until: hit.resetsAt ?? now + UNTOLD_REST_MS, told: hit.resetsAt !== null })
+    if (current !== spent && !this.rests(agent, current, now) && quotaVerdict(accountUsage(usage, agent, current), now).state !== 'exhausted') {
       const pending = this.pendingSwitchFrom.get(agent)
       if (pending && pending.spent !== current) this.pendingSwitchFrom.delete(agent)
       return current
     }
     this.spentAt.set(key(agent, spent), now)
-    const longestRested = this.list().accounts.slice().sort((a, b) => (this.spentAt.get(key(a.agent, a.id)) ?? 0) - (this.spentAt.get(key(b.agent, b.id)) ?? 0))
+    // Lifting soon: waiting costs less than every chat of the agent moving.
+    if (unread && hit.resetsAt !== null && hit.resetsAt - now <= SHORT_REST_MS) {
+      this.awaitFirstRested(agent, usage, now)
+      return null
+    }
+    const longestRested = this.list().accounts.filter((account) => !this.rests(account.agent, account.id, now)).sort((a, b) => (this.spentAt.get(key(a.agent, a.id)) ?? 0) - (this.spentAt.get(key(b.agent, b.id)) ?? 0))
     const next = pickAccount(longestRested, usage, agent, spent, now)
     if (!next) {
       // Remember the limit event if other slots are still verifying so observeUsage() can switch
@@ -1272,11 +1384,31 @@ export class AgentAccountStore {
         else if (this.pendingSwitchFrom.get(agent)?.spent !== current) this.pendingSwitchFrom.delete(agent)
       } else {
         this.pendingSwitchFrom.delete(agent)
+        if (unread) this.awaitFirstRested(agent, usage, now)
       }
       return null
     }
     this.setActive(agent, next.id).catch((error: unknown) => console.error('[antumi-core] cannot save the active account', error))
     return next.id
+  }
+
+  private rests(agent: AgentKind, id: string, now: number): boolean {
+    return (this.resting.get(key(agent, id))?.until ?? 0) > now
+  }
+
+  // No account can go on now: the agent waits on the one whose limit lifts first.
+  private awaitFirstRested(agent: AgentKind, usage: readonly AgentUsage[], now: number): void {
+    const first = this.list().accounts
+      .filter((account) => account.agent === agent && account.signedIn && quotaVerdict(accountUsage(usage, agent, account.id), now).state !== 'exhausted')
+      .flatMap((account) => { const rest = this.resting.get(key(agent, account.id)); return rest?.told && rest.until > now ? [{ id: account.id, until: rest.until }] : [] })
+      .sort((a, b) => a.until - b.until)[0]
+    if (first) this.setActive(agent, first.id).catch((error: unknown) => console.error('[antumi-core] cannot save the active account', error))
+  }
+
+  // When the limit a chat ran into on the agent's active account lifts, where the service said.
+  restsUntil(agent: AgentKind, now: number): number | null {
+    const rest = this.autoSwitch ? this.resting.get(key(agent, this.activeOf(agent))) : undefined
+    return rest?.told && rest.until > now ? rest.until : null
   }
 
   // A reading came in: an active account found spent moves its agent on, as a limit hit would.

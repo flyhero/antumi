@@ -1,8 +1,8 @@
 import { editAgentProfile, openAgentProfile } from '../agent-profile-editor-state'
 import type { MouseEvent } from 'react'
 import { t } from '../i18n'
-import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, conversationLink, holdsPullRequests, isHelper, isLocked, MAX_TASK_REPOS, shortTaskId, withoutAddedContext, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcConnection, type RpcResult, type Terminal } from '@antumi/protocol'
-import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showView, stopTerminals, useConversationArchiveSupported, useConversationPinSupported, useCore, useHostKey } from '../core-store'
+import { agentCallOpen, agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, conversationLink, holdsPullRequests, isHelper, isLocked, MAX_TASK_REPOS, shortTaskId, withoutAddedContext, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcConnection, type RpcResult, type Terminal } from '@antumi/protocol'
+import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showView, stopTerminals, useConversationArchiveSupported, useConversationPinSupported, useCore, useHostKey, useMemberArchiveSupported } from '../core-store'
 import { showError, useWindow } from '../window-store'
 import { performStart } from '../start-report'
 import { proposeHandoff } from '../chat-handoff'
@@ -22,6 +22,7 @@ import { type WorktreeOffer, cleanAway, worktreesToOffer, worktreesToOfferByOwne
 import { refreshWorktrees } from '../worktree-store'
 import { useHostPreferences } from '../host-preferences'
 import { pinAgent } from '../pinned-agents'
+import { useAgentCalls } from '../agent-calls'
 import { useConversationPullRequestsSupported } from '../pull-requests'
 import { openAddPullRequest } from './AddPullRequestDialog'
 import { sourceProject } from '../project-choices'
@@ -384,11 +385,12 @@ export async function deleteConversation(conversation: Conversation): Promise<bo
 
 // What a conversation may be put to, whatever its host supports: pinned while not put away, and put
 // away unless it goes with its task, its group chat or its caller; not while its agent is at it.
-export function conversationPlacing(conversation: Conversation): { pin: boolean; archive: boolean; archived: boolean; busy: boolean } {
+// memberArchive: its host puts a delegated member away apart from its caller.
+export function conversationPlacing(conversation: Conversation, memberArchive = false): { pin: boolean; archive: boolean; archived: boolean; busy: boolean } {
   const archived = conversation.archivedAt != null
   return {
     pin: !archived && !conversation.taskId && !isLocked(conversation),
-    archive: !conversation.taskId && !conversation.discussionId && !conversation.parentConversationId,
+    archive: !conversation.taskId && !conversation.discussionId && (!conversation.parentConversationId || (memberArchive && !conversation.squadRunId && !isHelper(conversation))),
     archived,
     busy: conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
   }
@@ -416,11 +418,14 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
   // A chat-platform conversation is changed from its agent, and a helper's title is fixed: core refuses both.
   const locked = isLocked(conversation)
   const helper = isHelper(conversation)
-  const { archived, busy, ...may } = conversationPlacing(conversation)
+  const { archived, busy, ...may } = conversationPlacing(conversation, useMemberArchiveSupported())
   const pinnable = useConversationPinSupported() && may.pin
   const pinned = conversation.pinnedAt != null
-  // A delegated agent's conversation goes with its caller's: it is neither put away nor handed off alone.
+  // A delegated agent's conversation goes with its caller's: it is neither handed off nor deleted alone,
+  // and put away alone only once its work is over, which includes a question to its caller.
   const member = Boolean(conversation.parentConversationId)
+  const call = useAgentCalls(conversation.agentCallId ? conversation.parentConversationId ?? null : null, conversation.agentCallId).calls?.find((each) => each.id === conversation.agentCallId)
+  const working = call !== undefined && agentCallOpen(call)
   const archivable = useConversationArchiveSupported() && may.archive
   const profilesSupported = useCore((state) => state.rpc?.features.includes('agent-profiles') ?? false)
   const learnedSupported = useCore((state) => state.rpc?.features.includes('skills-learned') ?? false)
@@ -468,8 +473,8 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
         <MenuItem
           label={archived ? t('ArchivedBar.unarchive') : t('ConversationActions.archive')}
           icon={<ArchiveIcon />}
-          hint={!archived && busy ? t('ConversationActions.waitUntilTheAgentFinishesThisTurn') : null}
-          disabled={!archived && busy}
+          hint={archived ? null : working ? t('ConversationActions.waitUntilDelegatedWorkEnds') : busy ? t('ConversationActions.waitUntilTheAgentFinishesThisTurn') : null}
+          disabled={!archived && (busy || working)}
           onSelect={pick(() => void archiveConversation(conversation.id, !archived))}
         />
       )}

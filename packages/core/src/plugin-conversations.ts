@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import {
   agentDescriptor, agentSupportsReadOnly, cleanableOnceAway, parseHandoffMessage, pluginJsonBytes, resolveDefaultPermissionMode, workspaceReadOnlyFor,
   PLUGIN_ITEMS_PAGE_BYTES, PLUGIN_TEXT_LIMIT, PLUGIN_TOOL_EXCERPT,
-  type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type ManagedWorktree, type PluginChatItem,
+  type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type ManagedWorktree, type ModelTokens, type PluginChatItem,
   type PluginConversation, type PluginConversationState, type PluginManifest, type PluginRefusal, type PluginTurnState, type Terminal
 } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
@@ -50,6 +50,14 @@ export function pluginConversation(conversation: Conversation): PluginConversati
   }
 }
 
+// How much of the turn's input came from the prompt cache, null where unknown. Metering may also count
+// subagents and requests the agent made for itself: its reads stand in only where it covers that same input.
+function ownCacheRead(usage: { input: number; cacheRead?: number | undefined }, models: readonly ModelTokens[]): number | null {
+  if (usage.cacheRead !== undefined) return usage.cacheRead
+  if (!models.length || models.reduce((sum, model) => sum + model.input, 0) !== usage.input) return null
+  return models.reduce<number | null>((sum, model) => (sum === null || model.cacheRead === null ? null : sum + model.cacheRead), 0)
+}
+
 // The one place a chat item becomes what a plugin reads; null for what it never gets (reasoning,
 // approvals, questions, notices and the rest). plugin: who sent a user item, by its ref.
 export function pluginChatItem(item: ChatItem, plugin: (ref: string) => string | null): PluginChatItem | null {
@@ -73,7 +81,7 @@ export function pluginChatItem(item: ChatItem, plugin: (ref: string) => string |
       }
     }
     case 'turn': {
-      const usage = item.usage ? ('total' in item.usage ? { input: null, output: null, total: item.usage.total } : { input: item.usage.input, output: item.usage.output, total: item.usage.input + item.usage.output }) : null
+      const usage = item.usage ? ('total' in item.usage ? { input: null, output: null, total: item.usage.total, cacheRead: null } : { input: item.usage.input, output: item.usage.output, total: item.usage.input + item.usage.output, cacheRead: ownCacheRead(item.usage, item.metering?.models ?? []) }) : null
       return { ...base, kind: 'turn', state: TURN[item.state], durationMs: item.durationMs, failure: item.failureReason ?? (item.state === 'failed' ? 'failed' : null), usage }
     }
     default:

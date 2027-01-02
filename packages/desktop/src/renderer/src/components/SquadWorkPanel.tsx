@@ -4,10 +4,11 @@ import { localized, t, tr } from '../i18n'
 import { holdsSquadResult } from '../attention'
 import { askConfirm } from '../confirm-dialog'
 import { useState } from 'react'
-import { ChatPermissionMode, headline, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { agentDescriptor, ChatPermissionMode, headline, keptServiceTier, restorePermissionMode, squadModes, squadReaderMode, type ChatModel, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { perform, useCore, usePerform, useHostKey } from '../core-store'
-import { agentDefaultModelChoice, resolveEffectiveModelChoice, useProviderCatalogState, type ModelChoice } from '../agent-models'
-import { rememberSquadMode, squadModeLabel } from '../squads'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalogState, type ModelChoice } from '../agent-models'
+import { agentLabel } from '../labels'
+import { rememberSquadMode, savedMemberSettings, squadModeLabel } from '../squads'
 import { clockText, memberProgress, membersOffMode, orderedWorks, type MemberProgress, type MemberState } from '../squad-progress'
 import { durationText } from '../stat-format'
 import { useNow } from '../usage-format'
@@ -49,21 +50,42 @@ export function StateMark({ state, since, now }: { state: MemberState | SquadWor
   }
 }
 
-function MemberModel({ runId, progress }: { runId: string; progress: MemberProgress }) {
+// The speed a member starts its next work at: none to tell apart where its model offers one only.
+function speedLabel(model: ChatModel | undefined, tier: string | undefined): string | null {
+  if (!model?.serviceTiers?.length) return null
+  if (!tier) return t('SquadWorkPanel.defaultSpeed')
+  return tier === 'default' ? t('ModelRoutePicker.standard') : model.serviceTiers.find((each) => each.id === tier)?.name ?? tier
+}
+
+function MemberModel({ run, progress }: { run: SquadRun; progress: MemberProgress }) {
   const perform = usePerform()
   const { member, leader, state } = progress
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const busy = state !== 'idle' && state !== 'queued'
+  const speeds = useCore((s) => s.rpc?.features.includes('squad-member-speed') ?? false) && agentDescriptor(member.agent).capabilities.serviceTiers
   const providerId = member.modelProvider ?? member.profile?.modelProvider
-  const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(member.agent, providerId, open && !busy)
+  const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(member.agent, providerId, speeds || (open && !busy))
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const agentDefault = agentDefaultModelChoice(member.agent, providerId, agentDefaultModels, catalog)
-  const shown = resolveEffectiveModelChoice({ model: member.model ?? undefined, effort: member.effort ?? undefined }, agentDefault)
-  const label = [shown.model ?? t('ChatPicker.defaultModel'), shown.effort && effortLabel(shown.effort)].filter(Boolean).join(' · ')
-  const change = async ({ model, effort }: ModelChoice) => {
+  const squad = useCore((s) => s.squads[run.squad.id])
+  const profiles = useCore((s) => s.agentProfiles)
+  const newer = savedMemberSettings(member, squad, profiles)
+  const modelOf = (choice: ModelChoice) => resolveModel(catalog, resolveEffectiveModelChoice(choice, agentDefault)).model
+  const settings = (choice: ModelChoice, speed?: string | null) => {
+    const shown = resolveEffectiveModelChoice(choice, agentDefault)
+    return [shown.model ?? t('ChatPicker.defaultModel'), shown.effort && effortLabel(shown.effort), speed].filter(Boolean).join(' · ')
+  }
+  const own = memberChoice(member)
+  const label = settings(own, speeds ? speedLabel(modelOf(own), member.serviceTier) : null)
+  // tier: absent, the member keeps its speed where the model picked offers it.
+  const change = async (choice: ModelChoice, tier?: string | null) => {
     setSaving(true)
-    await perform((rpc) => rpc.call('squads.setMemberModel', { id: runId, memberId: member.id, model: model ?? null, effort: effort ?? null }))
+    const serviceTier = tier === undefined && catalog ? keptServiceTier(modelOf(choice), member.serviceTier) ?? null : tier
+    await perform((rpc) => rpc.call('squads.setMemberModel', {
+      id: run.id, memberId: member.id, model: choice.model ?? null, effort: choice.effort ?? null,
+      ...(speeds && serviceTier !== undefined ? { serviceTier } : {})
+    }))
     setSaving(false)
   }
   return (
@@ -75,16 +97,25 @@ function MemberModel({ runId, progress }: { runId: string; progress: MemberProgr
           onClick={() => setOpen(!open)}>{t(open ? 'ChatPlan.collapse' : 'SquadWorkPanel.changeModel')}</button>
       </div>
       {open && <>
-        {!busy && <AgentRoutePicker size="field" agent={member.agent} catalog={catalog} choice={{ model: member.model ?? undefined, effort: member.effort ?? undefined }}
-          defaultSelection={agentDefault}
+        {!busy && <AgentRoutePicker size="field" agent={member.agent} catalog={catalog} choice={own}
+          defaultSelection={agentDefault} serviceTier={member.serviceTier ?? null} tierFollowsAgent onServiceTier={speeds ? (tier) => void change(own, tier) : undefined}
           onRefresh={refresh} refreshing={refreshing} refreshFailed={refreshFailed} disabled={saving} onChange={(choice) => void change(choice)} />}
         <p className="squad-run-note muted">{t(busy ? 'SquadWorkPanel.modelBusy' : leader ? 'SquadWorkPanel.leaderModelHint' : 'SquadWorkPanel.memberModelHint')}</p>
       </>}
+      {newer && (
+        <div>
+          <span>{t('SquadWorkPanel.teamSettings', { settings: newer.applies ? settings(memberChoice(newer.saved)) : [agentLabel(newer.saved.agent), newer.saved.model, newer.saved.effort && effortLabel(newer.saved.effort)].filter(Boolean).join(' · ') })}</span>
+          {newer.applies && <button type="button" className="link-button" disabled={busy || saving} title={busy ? t('SquadWorkPanel.modelBusy') : undefined}
+            aria-label={t('SquadWorkPanel.useMemberTeamSettings', { name: member.name })} onClick={() => void change(memberChoice(newer.saved))}>{t('SquadWorkPanel.useTeamSettings')}</button>}
+        </div>
+      )}
     </div>
   )
 }
 
-function MemberRow({ progress, modelRunId, now, onConversation }: { progress: MemberProgress; modelRunId: string | null; now: number; onConversation(id: string): void }) {
+const memberChoice = (member: Pick<SquadMember, 'model' | 'effort'>): ModelChoice => ({ model: member.model ?? undefined, effort: member.effort ?? undefined })
+
+function MemberRow({ progress, modelRun, now, onConversation }: { progress: MemberProgress; modelRun: SquadRun | null; now: number; onConversation(id: string): void }) {
   const { member, leader, state, detail, conversationId, since } = progress
   const open = conversationId
   return (
@@ -102,7 +133,7 @@ function MemberRow({ progress, modelRunId, now, onConversation }: { progress: Me
           </span>
         )}
       </button>
-      {modelRunId && <MemberModel runId={modelRunId} progress={progress} />}
+      {modelRun && <MemberModel run={modelRun} progress={progress} />}
     </li>
   )
 }
@@ -214,7 +245,7 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
       {offMode.map(({ member, mode }) => <p key={member.id} className="squad-run-note muted">{t('SquadWorkPanel.memberKeepsMode', { value1: member.name, value2: modeLabel(member.agent, restorePermissionMode(member.agent, mode)) })}</p>)}
       {current && (
         <ul className="squad-members" aria-label={t('DiscussionDraft.members')}>
-          {members.map((progress) => <MemberRow key={progress.member.id} progress={progress} modelRunId={live && !run.summary && memberModels ? run.id : null} now={now} onConversation={onConversation} />)}
+          {members.map((progress) => <MemberRow key={progress.member.id} progress={progress} modelRun={live && !run.summary && memberModels ? run : null} now={now} onConversation={onConversation} />)}
         </ul>
       )}
       {run.works.length > 0 && (

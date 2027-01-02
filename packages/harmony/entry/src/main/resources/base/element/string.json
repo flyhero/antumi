@@ -3122,11 +3122,15 @@
     },
     {
       "name": "archive_conversation",
-      "value": "归档会话"
+      "value": "归档"
     },
     {
       "name": "delete_conversation",
       "value": "删除会话"
+    },
+    {
+      "name": "delete_action",
+      "value": "删除"
     },
     {
       "name": "delete_conversation_confirm",

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { channelPlatform, shortTaskId, type ChannelTaskReport, type ChannelTaskStage, type SourceReport, type Task, type TaskStatus } from '@antumi/protocol'
 import type { ChannelStore } from './channel-store'
 import type { ChannelTaskCards } from './channel-task-cards'
+import { channelTexts, type ChannelTexts } from './channel-texts'
 import type { TaskWriteLink } from './task-store'
 
 // A task collected from a chat platform, followed back in the thread it came from
@@ -42,9 +43,6 @@ export function stageOf(from: TaskStatus, to: TaskStatus): ChannelTaskStage | nu
 
 // The posts the asker is named in: what waits on them, and how it ended.
 const NOTIFIES: ReadonlySet<ChannelTaskStage> = new Set(['review', 'done', 'abandoned'])
-const HEADLINE: Record<ChannelTaskStage, string> = {
-  created: '已收下', start: '已开始执行', rework: '已开始返工', review: '已提交验收', done: '已完成', closed: '主人已关闭这个任务', abandoned: '主人取消了这个任务'
-}
 
 export class ChannelTaskReports {
   private draining = false
@@ -150,7 +148,8 @@ export class ChannelTaskReports {
     if (this.hooks.ready && !this.hooks.ready()) return
     const cards = this.hooks.cards?.active(channel) ? this.hooks.cards : null
     if (report.stage === 'created' && !cards) return this.settle(report, 'skipped', 'cards-off')
-    const { headline, summary, links } = await this.compose(report.stage, task, channelPlatform(channel.platform).label)
+    const texts = channelTexts(channel.platform, source.text)
+    const { headline, summary, links } = await this.compose(report.stage, task, channelPlatform(channel.platform).label, texts)
     if (this.store.report(report.id)?.state !== 'pending') return
     // Cards first: where the asker sees the move on one, no plain post repeats it.
     const onCards = cards ? await cards.deliver(report, task, channel, report.stage === 'review' ? { summary, links } : null) : { replaced: false, sent: 0 }
@@ -160,7 +159,7 @@ export class ChannelTaskReports {
       const direct = source.direct ?? this.store.request(source.requestId)?.direct ?? false
       const mention = direct || NOTIFIES.has(report.stage) ? source.asker : null
       const thread = source.thread !== undefined ? source.thread : direct ? null : source.messageId
-      const text = [headline, ...summary, ...(links.length ? [`PR：${links.join(' ')}`] : [])].join('\n\n')
+      const text = [headline, ...summary, ...(links.length ? [texts.pullRequests(links.join(' '))] : [])].join('\n\n')
       if (await this.hooks.post({ channelId: channel.id, reportId: report.id, place: source.place, thread, text, mention, task })) sent += 1
     }
     if (sent === 0) return this.settle(report, 'skipped', 'nothing-to-post')
@@ -169,9 +168,8 @@ export class ChannelTaskReports {
     this.posted(report.id)
   }
 
-  private async compose(stage: ChannelTaskStage, task: Task, platform: string): Promise<{ headline: string; summary: string[]; links: string[] }> {
-    // Antumi's, said outright: the platform may have tasks of its own.
-    const headline = `${HEADLINE[stage]}：Antumi 任务 #${shortTaskId(task.id)} ${task.title}`
+  private async compose(stage: ChannelTaskStage, task: Task, platform: string, texts: ChannelTexts): Promise<{ headline: string; summary: string[]; links: string[] }> {
+    const headline = texts.task(stage, shortTaskId(task.id), task.title)
     if (stage !== 'review') return { headline, summary: [], links: [] }
     return { headline, summary: await this.summary(task, platform), links: this.hooks.pullRequests(task.id).map((link) => link.url) }
   }

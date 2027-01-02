@@ -49,6 +49,8 @@ const FALLBACK_DANGEROUS = new Set([
   'chmod', 'chown', 'chgrp', 'curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat',
   'kill', 'killall', 'pkill', 'eval', 'exec', 'env', 'cross-env', 'cross-env-shell', 'dotenv', 'dotenvx', 'xargs',
   'timeout', 'gtimeout', 'nice', 'gnice', 'nohup', 'gnohup', 'setsid', 'stdbuf', 'gstdbuf', 'busybox', 'flock',
+  'arch', 'direnv', 'doppler', 'op', 'sshpass', 'tmux', 'screen', 'aws-vault', 'watchexec', 'fakeroot',
+  'find', 'gfind', 'fd', 'fdfind', 'awk', 'gawk', 'mawk', 'nawk',
   'sh', 'bash', 'zsh', 'fish', 'dash', 'ash', 'ksh', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'wsl'
 ])
 // What may do anything, or anything to the machine: asked about every time.
@@ -60,10 +62,16 @@ const NEVER = new Set([
   'xargs', 'parallel', 'env', 'genv', 'cross-env', 'cross-env-shell', 'dotenv', 'dotenvx', 'nohup', 'gnohup', 'time', 'gtime', 'watch',
   'timeout', 'gtimeout', 'nice', 'gnice', 'stdbuf', 'gstdbuf', 'unbuffer', 'setsid',
   'ionice', 'chrt', 'taskset', 'numactl', 'setarch', 'caffeinate', 'flock', 'chroot', 'unshare',
+  'arch', 'noglob', 'nocorrect', 'direnv', 'doppler', 'op', 'sshpass', 'tmux', 'screen', 'hyperfine', 'entr',
+  'aws-vault', 'watchexec', 'fakeroot',
+  // Searches and filters that also run, delete or write: the agent keeps the prefix, and goes by it alone.
+  'find', 'gfind', 'fd', 'fdfind', 'awk', 'gawk', 'mawk', 'nawk',
   'systemd-run', 'busybox', 'script', 'strace', 'ltrace', 'truss', 'osascript', 'open',
   'sh', 'bash', 'zsh', 'fish', 'dash', 'ash', 'ksh', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'wsl',
   'crontab', 'security', 'defaults'
 ])
+// Words of the shell's own grammar: what runs is what follows them, so 'then' remembered would let anything through.
+const KEYWORDS = new Set(['!', '-', '{', '}', 'if', 'then', 'elif', 'else', 'fi', 'for', 'foreach', 'while', 'until', 'select', 'repeat', 'do', 'done', 'case', 'esac', 'function'])
 // Subcommands that rewrite history, publish, or tear down: asked about every time.
 const NEVER_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
   git: new Set(['push', 'reset', 'clean', 'rebase', 'filter-branch', 'filter-repo', 'update-ref', 'reflog', 'gc', 'prune']),
@@ -277,7 +285,7 @@ function prefixOfWords(words: readonly Token[], allowEnv: boolean, depth = 0): s
     const flag = args[0]
     return flag && !flag.dynamic && (flag.word === '-v' || flag.word === '-V') ? [tool.word, flag.word] : null
   }
-  if (NEVER.has(base)) return null
+  if (NEVER.has(base) || KEYWORDS.has(tool.word) || /[()]/.test(tool.word)) return null
   if (EXEC_TOOLS.has(base)) {
     const inner = prefixOfWords(args, false, depth + 1)
     return inner ? [tool.word, ...inner] : null

@@ -31,6 +31,7 @@ import { ConversationLinks } from './conversation-links'
 import { popupWindowOptions, RequestPopup } from './request-popup'
 import { defaultIslandMode, islandDisplay } from './popup-placement'
 import { keepActualSize } from './fixed-zoom'
+import { keepPlacement, readPlacement, restoredBounds } from './main-window-placement'
 import { trafficLights } from './traffic-lights'
 import { PanelWindows, parseDockPayload, parseHandoff, parsePanelCommands, parsePanelKind } from './panel-windows'
 import { panelWindowBounds, panelWindowHash, type PanelKind } from '../shared/panel-window'
@@ -104,6 +105,7 @@ let mainWindowInitialized = false
 const traySupported = supportsSystemTray(process.platform)
 const isTrayActive = (): boolean => tray !== null && !tray.isDestroyed()
 const closeBehaviorFile = join(app.getPath('userData'), 'window-close.json')
+const placementFile = join(app.getPath('userData'), 'window-placement.json')
 let closeBehavior: CloseBehavior = DEFAULT_CLOSE_BEHAVIOR
 let closeBehaviorWrite = Promise.resolve()
 function saveCloseBehavior(behavior: CloseBehavior): Promise<void> {
@@ -262,10 +264,11 @@ function createWindow(): void {
   // On macOS the sidebar and pane headers take the title bar's place; the renderer
   // mirrors this check (desktop-bridge applyTitleBar) to lay out around the lights.
   const insetTitleBar = process.platform === 'darwin'
+  const placement = readPlacement(placementFile)
+  const restored = placement && restoredBounds(placement.bounds, screen.getAllDisplays().map((display) => display.workArea), screen.getPrimaryDisplay().workArea)
   const win = new BrowserWindow({
     icon: windowIcon(),
-    width: 1280,
-    height: 820,
+    ...(restored ?? { width: 1280, height: 820 }),
     minWidth: 900,
     minHeight: 600,
     title: 'Antumi',
@@ -282,6 +285,8 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+  // Windows can get the constructor's bounds wrong on a display scaled unlike the primary one.
+  if (restored) win.setBounds(restored)
   mainWindow = win
   mainRendererReady = false
   win.on('close', (event) => { void closeController.handleClose(event).catch((error: unknown) => console.error('[antumi] window close failed', error)) })
@@ -294,7 +299,13 @@ function createWindow(): void {
       closeController.cancelPrompt()
     }
   })
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    // Not earlier: maximizing shows the window, and there is nothing to see until now.
+    if (placement?.maximized) win.maximize()
+    win.show()
+    if (placement?.fullScreen) win.setFullScreen(true)
+    keepPlacement(win, placementFile)
+  })
   if (insetTitleBar) {
     // Fullscreen hides the traffic lights, so the renderer drops the space kept for them.
     // Resent on every load so a reload while fullscreen keeps the right layout.

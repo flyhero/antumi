@@ -180,7 +180,7 @@ describe('ProjectContextMenu', () => {
   })
 })
 
-const ALL_SUPPORT = { pin: true, archive: true, discussionArchive: true, taskRows: true }
+const ALL_SUPPORT = { memberArchive: false, pin: true, archive: true, discussionArchive: true, taskRows: true }
 
 function sampleConversation(patch: Partial<Conversation> = {}): Conversation {
   return Conversation.parse({
@@ -257,6 +257,14 @@ describe('itemQuickActions & RowQuickActions', () => {
 
     const delegated = itemQuickActions(conversationItem(sampleConversation({ parentConversationId: '44444444-4444-4444-8444-444444444444' })), ALL_SUPPORT)
     expect(delegated.map((a) => a.kind)).toEqual(['pin'])
+  })
+
+  it('offers archive for a delegated member where core takes it, but not for a team\'s', () => {
+    const support = { ...ALL_SUPPORT, memberArchive: true }
+    const member = { parentConversationId: '44444444-4444-4444-8444-444444444444' }
+    expect(itemQuickActions(conversationItem(sampleConversation(member)), support).map((a) => [a.kind, a.disabled])).toEqual([['pin', undefined], ['archive', false]])
+    expect(itemQuickActions(conversationItem(sampleConversation({ ...member, chat: { turn: 'running' } })), support)[1]?.disabled).toBe(true)
+    expect(itemQuickActions(conversationItem(sampleConversation({ ...member, squadRunId: '55555555-5555-4555-8555-555555555555' })), support).map((a) => a.kind)).toEqual(['pin'])
   })
 
   it('supports discussions and active tasks consistently with context menus', () => {

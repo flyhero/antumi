@@ -1,7 +1,5 @@
 .first-things { display: grid; gap: 12px; }
-/* On the overview, clear of what is above and below, and of the box floating at its foot. */
 .overview-page > .first-things { margin: 12px 0 16px; }
-.overview-page:not(:has(> .overview-lanes)) > .first-things { margin-bottom: var(--dock-room); }
 .first-things-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .first-things-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .first-things-head > .button { margin-left: auto; }

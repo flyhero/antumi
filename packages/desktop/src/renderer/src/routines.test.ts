@@ -53,10 +53,10 @@ describe('scheduleText', () => {
 describe('nextRunText', () => {
   it('says when the next run is, or why there is none', () => {
     const now = at(2026, 10, 4, 12)
-    expect(nextRunText(routine({}), now)).toBe('下次 明天 09:00')
-    expect(nextRunText(routine({ nextRunAt: at(2026, 10, 4, 18) }), now)).toBe('下次 18:00')
+    expect(nextRunText(routine({}), now)).toBe('明天 09:00')
+    expect(nextRunText(routine({ nextRunAt: at(2026, 10, 4, 18) }), now)).toBe('18:00')
     expect(nextRunText(routine({ enabled: false }), now)).toBe('已暂停')
-    expect(nextRunText(routine({ schedule: { kind: 'manual' }, nextRunAt: null }), now)).toBe('只在手动开始时运行')
+    expect(nextRunText(routine({ schedule: { kind: 'manual' }, nextRunAt: null }), now)).toBe('仅手动')
   })
 })
 

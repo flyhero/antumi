@@ -4,7 +4,7 @@ import { t } from '../i18n'
 import { selectConversation, useCore, useHostKey } from '../core-store'
 import { useAgentIdentity } from '../agent-identity'
 import { timeAgo } from '../conversation-state'
-import { archivedByProject, type ArchivedGroup } from '../archived-conversations'
+import { archivedByProject, deletableApart, type ArchivedGroup } from '../archived-conversations'
 import { deleteConversations } from './ConversationActions'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon, ChevronRightIcon } from './icons'
@@ -34,7 +34,8 @@ export function ArchivedConversationSettings() {
     : groups
   const all = groups.flatMap((group) => group.conversations)
   const picked = all.filter((conversation) => chosen.has(conversation.id))
-  const shown = visible.flatMap((group) => group.conversations.map((conversation) => conversation.id))
+  const listed = visible.reduce((count, group) => count + group.conversations.length, 0)
+  const shown = visible.flatMap((group) => group.conversations.filter(deletableApart).map((conversation) => conversation.id))
   const shownPicked = shown.filter((id) => chosen.has(id)).length
   const isExpanded = (key: string) => expanded.get(key) ?? (Boolean(needle) || groups.length === 1)
 
@@ -69,7 +70,7 @@ export function ArchivedConversationSettings() {
         <input type="checkbox" checked={shown.length > 0 && shownPicked === shown.length} disabled={!shown.length || busy}
           ref={(input) => { if (input) input.indeterminate = shownPicked > 0 && shownPicked < shown.length }}
           onChange={(event) => toggle(shown, event.target.checked)} aria-label={t('ArchivedConversationSettings.selectAll')} />
-        <span className="session-import-summary">{t('ArchivedConversationSettings.summary', { projects: visible.length, count: shown.length })}</span>
+        <span className="session-import-summary">{t('ArchivedConversationSettings.summary', { projects: visible.length, count: listed })}</span>
         <button type="button" className="button ghost" disabled={visible.every((group) => isExpanded(group.key))} onClick={() => setExpanded(new Map(visible.map((group) => [group.key, true])))}>{t('SessionImportSettings.expandAll')}</button>
         <button type="button" className="button ghost" disabled={visible.every((group) => !isExpanded(group.key))} onClick={() => setExpanded(new Map(visible.map((group) => [group.key, false])))}>{t('SessionImportSettings.collapseAll')}</button>
       </div>
@@ -102,21 +103,21 @@ function ArchivedGroupRows({ group, chosen, busy, expanded, toggle, onExpand }: 
 }) {
   const host = useHostKey()
   const listId = useId()
-  const ids = group.conversations.map((conversation) => conversation.id)
+  const ids = group.conversations.filter(deletableApart).map((conversation) => conversation.id)
   const selected = ids.filter((id) => chosen.has(id)).length
-  const all = selected === ids.length
+  const all = ids.length > 0 && selected === ids.length
   const name = group.project ? projectName(host, group.project) : t('ArchivedConversationSettings.noProject')
   return (
     <section className="session-import-group">
       <div className="session-import-folder">
-        <input type="checkbox" checked={all} disabled={busy} onChange={(event) => toggle(ids, event.target.checked)}
+        <input type="checkbox" checked={all} disabled={busy || ids.length === 0} onChange={(event) => toggle(ids, event.target.checked)}
           ref={(input) => { if (input) input.indeterminate = selected > 0 && !all }}
           aria-label={t('ArchivedConversationSettings.selectProject', { value1: name })} />
         <button type="button" className="session-import-folder-toggle" aria-expanded={expanded} aria-controls={listId} onClick={onExpand}>
           <ChevronRightIcon />
           <span className="settings-project-name">{name}</span>
           {group.project && <span className="settings-project-path mono" title={group.project}>{group.project}</span>}
-          <span className="session-import-count">{t('ArchivedConversationSettings.count', { count: ids.length })}</span>
+          <span className="session-import-count">{t('ArchivedConversationSettings.count', { count: group.conversations.length })}</span>
           {selected > 0 && <span className="session-import-selected">{t('SessionImportSettings.selectedCount', { count: selected })}</span>}
         </button>
       </div>
@@ -131,7 +132,8 @@ function ArchivedRow({ conversation, checked, busy, toggle }: { conversation: Co
   const { label, icon } = useAgentIdentity(conversation)
   return (
     <li className="settings-project session-import-row">
-      <input type="checkbox" checked={checked} disabled={busy} onChange={(event) => toggle([conversation.id], event.target.checked)}
+      <input type="checkbox" checked={checked} disabled={busy || !deletableApart(conversation)} onChange={(event) => toggle([conversation.id], event.target.checked)}
+        title={deletableApart(conversation) ? undefined : t('ArchivedConversationSettings.goesWithCaller')}
         aria-label={t('SessionImportSettings.select', { value1: conversation.title })} />
       <span className="session-import-agent" title={conversation.profile?.name ?? label}>{conversation.profile ? <ProfileAvatar profile={conversation.profile} /> : <AgentIcon agent={conversation.agent} icon={icon} />}</span>
       <span className="session-import-title" title={conversation.title}>{conversation.title}</span>

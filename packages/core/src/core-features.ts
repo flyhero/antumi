@@ -24,6 +24,7 @@ export type CoreFeatureGates = {
   pluginParts?: PluginRpcParts
   skills: boolean
   mcpServers: boolean
+  mcpRegistry: boolean
   smallModels: boolean
   modelProviders: boolean
   accounts: boolean
@@ -34,6 +35,7 @@ export type CoreFeatureGates = {
   wechat: boolean
   channels: boolean
   attachmentSweeper: boolean
+  avatarImages: boolean
   discussionPresets: boolean
   codingRules: boolean
   configTransfer: boolean
@@ -53,6 +55,7 @@ export function enabledCoreFeatures(gates: CoreFeatureGates): CoreFeature[] {
   requireAll(gates.web, ['web-access', 'web-scan-sign-in', 'web-lan-http'])
   requireAll(gates.devices, ['devices'])
   requireAll(gates.milestones, ['milestones'])
+  requireAll(gates.avatarImages, ['avatar-images'])
   requireAll(gates.analytics, ['annual-review'])
   requireAll(gates.profiles, [
     'agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-call-pages', 'agent-groups',
@@ -77,6 +80,7 @@ export function enabledCoreFeatures(gates: CoreFeatureGates): CoreFeature[] {
   requireAll(gates.taskCalls, ['task-calls'])
   requireAll(gates.skills, ['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder', 'skills-learned'])
   requireAll(gates.mcpServers, ['mcp-servers'])
+  requireAll(gates.mcpRegistry, ['mcp-registry'])
   requireAll(gates.smallModels, ['small-model-stats'])
   requireAll(gates.modelProviders, [
     'model-providers', 'model-provider-models', 'model-provider-gemini',

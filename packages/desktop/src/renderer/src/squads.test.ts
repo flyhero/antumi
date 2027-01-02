@@ -4,7 +4,7 @@ import { AgentProfile, Squad, SquadFields, SquadRun, Task, createRpcClient, squa
 import { actionableItems, attentionCount, noticesBetween } from './attention'
 import { openAttentionItem, openConversationTarget } from './core-store'
 import { selectSquad, useWindow } from './window-store'
-import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, reorderSquadMembers, resolveSquadMembers, saveSquad, squadFormMode, squadMemberModeLabel, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
+import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, reorderSquadMembers, resolveSquadMembers, savedMemberSettings, saveSquad, squadFormMode, squadMemberModeLabel, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
 import { getLocale, setLocale } from './i18n'
 import { reasonText } from './labels'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
@@ -365,6 +365,23 @@ describe('development squad user paths', () => {
     const html = renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, squad: routedSquad }], onConversation: () => {} }))
     expect(html).toContain('opus · 高')
     expect(html).not.toContain('gpt-6.3-astra')
+  })
+  it('says what the saved team has once a run no longer goes by it, and offers it where the run can take it', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads', 'squad-member-model-switch'], close: () => {}, closed: new Promise(() => {}) }
+    const saved = (change: Partial<Squad['members'][number]>) => Squad.parse({ ...run.squad, members: run.squad.members.map((member) => member.id === id(2) ? { ...member, ...change } : member) })
+    const panel = (team: Squad) => {
+      testCore.setState({ rpc, squads: { [team.id]: team }, agentProfiles: {} })
+      return renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, works: [] }], onConversation: () => {} }))
+    }
+    expect(panel(saved({}))).not.toContain('团队设置')
+    const changed = panel(saved({ model: 'opus', effort: 'high' }))
+    expect(changed).toContain('团队设置：opus · 高')
+    expect(changed).toContain('本次任务的「Build」改用团队设置')
+    const other = saved({ agent: 'gemini', model: 'flash' })
+    expect(panel(other)).toContain('· flash')
+    expect(panel(other)).not.toContain('用到本次任务')
+    // A linked agent that is gone says nothing of what the team would use.
+    expect(savedMemberSettings(run.squad.members[1]!, saved({ profileId: id(9), model: 'opus' }), {})).toBeNull()
   })
   it('routes member approvals to the task and opens the exact member conversation', () => {
     const snapshot = { tasks: { [task.id]: task }, conversations: { [conversation.id]: conversation }, squadRuns: { [run.id]: run }, unseen: {} }

@@ -427,7 +427,16 @@ function DingtalkMark() {
   )
 }
 
-const CHANNEL_MARKS = { slack: SlackMark, feishu: FeishuMark, lark: FeishuMark, dingtalk: DingtalkMark, wecom: ChatIcon } satisfies Record<ChannelPlatform, () => ReactElement>
+// Discord's mark, from the gilbarbara/logos set (CC0, via Iconify), centred; the logo is Discord's trademark.
+function DiscordMark() {
+  return (
+    <svg className="channel-mark" viewBox="0 -28.5 256 256" aria-hidden="true">
+      <path fill="#5865F2" d="M216.856 16.597A208.5 208.5 0 0 0 164.042 0c-2.275 4.113-4.933 9.645-6.766 14.046q-29.538-4.442-58.533 0c-1.832-4.4-4.55-9.933-6.846-14.046a207.8 207.8 0 0 0-52.855 16.638C5.618 67.147-3.443 116.4 1.087 164.956c22.169 16.555 43.653 26.612 64.775 33.193A161 161 0 0 0 79.735 175.3a136.4 136.4 0 0 1-21.846-10.632a109 109 0 0 0 5.356-4.237c42.122 19.702 87.89 19.702 129.51 0a132 132 0 0 0 5.355 4.237a136 136 0 0 1-21.886 10.653c4.006 8.02 8.638 15.67 13.873 22.848c21.142-6.58 42.646-16.637 64.815-33.213c5.316-56.288-9.08-105.09-38.056-148.36M85.474 135.095c-12.645 0-23.015-11.805-23.015-26.18s10.149-26.2 23.015-26.2s23.236 11.804 23.015 26.2c.02 14.375-10.148 26.18-23.015 26.18m85.051 0c-12.645 0-23.014-11.805-23.014-26.18s10.148-26.2 23.014-26.2c12.867 0 23.236 11.804 23.015 26.2c0 14.375-10.148 26.18-23.015 26.18" />
+    </svg>
+  )
+}
+
+const CHANNEL_MARKS = { slack: SlackMark, feishu: FeishuMark, lark: FeishuMark, dingtalk: DingtalkMark, wecom: ChatIcon, discord: DiscordMark } satisfies Record<ChannelPlatform, () => ReactElement>
 
 // A chat platform an agent answers on, by its own logo.
 export function ChannelPlatformIcon({ platform }: { platform: ChannelPlatform }) {
@@ -1595,6 +1604,14 @@ export function IssueIcon() {
   )
 }
 
+// Filled, so it reads as a badge at text size.
+export function OfficialBadgeIcon() {
+  return <svg viewBox="0 0 20 20" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path fill="currentColor" d="M7.21 3.26A3.1 3.1 0 0 1 12.79 3.26A3.1 3.1 0 0 1 16.74 7.21A3.1 3.1 0 0 1 16.74 12.79A3.1 3.1 0 0 1 12.79 16.74A3.1 3.1 0 0 1 7.21 16.74A3.1 3.1 0 0 1 3.26 12.79A3.1 3.1 0 0 1 3.26 7.21A3.1 3.1 0 0 1 7.21 3.26Z" />
+    <path stroke="var(--accent-text)" strokeWidth="1.9" d="m6.9 10.2 2.1 2.1 4.1-4.4" />
+  </svg>
+}
+
 export function ShieldCheckIcon() {
   return (
     <svg {...solarStroked}>
@@ -1706,10 +1723,23 @@ export function PowerIcon() {
   )
 }
 
+export function StorefrontIcon() {
+  return (
+    <svg {...stroked}>
+      <path className="nav-solid" d="M3.5 9.3v6.4a1.8 1.8 0 0 0 1.8 1.8h9.4a1.8 1.8 0 0 0 1.8-1.8V9.3" />
+      <path className="nav-hole" strokeLinecap="butt" d="M8 18.3v-4.1a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v4.1" />
+      <g className="nav-motion-lead">
+        <path className="nav-gap" d="M3.33 9.61A2.67 2.67 0 0 0 7.33 7.3a2.67 2.67 0 0 0 5.34 0 2.67 2.67 0 0 0 4 2.31" />
+        <path className="nav-solid" d="M2 7.3 3.5 3.6a1.7 1.7 0 0 1 1.6-1.1h9.8a1.7 1.7 0 0 1 1.6 1.1L18 7.3a2.67 2.67 0 0 1-5.33 0 2.67 2.67 0 0 1-5.34 0A2.67 2.67 0 0 1 2 7.3z" />
+      </g>
+    </svg>
+  )
+}
+
 // Lucide's (ISC), on its own 24 grid with the stroke scaled as the puzzle piece's is.
 const lucideStroked = { ...stroked, viewBox: '0 0 24 24', strokeWidth: 1.9 } as const
 
-// Blocks: the plugin market.
+// Blocks: plugins.
 export function BlocksIcon() {
   return (
     <svg {...lucideStroked}>

@@ -43,7 +43,7 @@ export type ChatRecord =
   // An item as another record showed it: a session run outside Antumi, imported.
   | { dir: 'item'; at: number; item: ChatItem }
   // Antumi asked the user something mid-chat (the site its browser may open), and what they answered.
-  | { dir: 'ask'; at: number; requestId: string; ask: { kind: 'browser-host'; host: string; url: string } | { kind: 'browser-upload'; site: string; files: string[] } | { kind: 'terminal-run'; command: string; cwd: string } | { kind: 'pull-request' | 'device-app'; title: string; detail: string } }
+  | { dir: 'ask'; at: number; requestId: string; ask: { kind: 'browser-host'; host: string; url: string } | { kind: 'browser-upload'; site: string; files: string[] } | { kind: 'terminal-run'; command: string; cwd: string } | { kind: 'task-repositories'; repositories: string[] } | { kind: 'pull-request' | 'device-app'; title: string; detail: string } }
   | { dir: 'answer'; at: number; requestId: string; resolution: 'allowed' | 'allowedForSession' | 'denied' | 'cancelled'; message?: string; chosen?: string }
   // The user answered a question the agent asked in passing (answers null: put it aside); what
   // they chose goes to the agent as a message of its own.
@@ -101,6 +101,8 @@ export type ChatStageOptions = {
   instructions?: string
   cwd: string
   mcp?: McpServer
+  // The CLI's own config for this session alone, as the launch prepared it (PreparedLaunch).
+  sessionConfig?: Record<string, unknown>
   // The user's MCP servers, for a driver that gives MCP servers over its protocol.
   userMcp?: readonly AgentMcpServer[]
   // The conversation's other projects, which the agent may also write to.
@@ -163,6 +165,8 @@ export interface ChatDriver {
   replayed?(): void
   // Frames owed to the agent now: the handshake, answers to requests Antumi does not handle.
   due(): unknown[]
+  // A refused handshake step safe to repeat. Stable until its outgoing record is applied.
+  startRetry?(): { delayMs: number; frame: unknown } | null
   // The handshake is done and a message may be sent.
   ready(): boolean
   // Whether a catalog probe has received its complete model list (even when empty).

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fileCandidates, fileReference, isImagePath, linkTarget, previewUrl } from './file-links'
+import { fileCandidates, fileReference, isImagePath, linkTarget, previewUrl, replyFolders } from './file-links'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -24,6 +24,33 @@ describe('fileReference', () => {
     for (const text of ['module.exports', 'v1.2.3', 'origin/main', 'hello()', 'git status', 'https://example.com/a.js']) {
       expect(fileReference(text)).toBeNull()
     }
+  })
+})
+
+describe('a folder written with its closing slash', () => {
+  it('is read by its whole path, without the slash', () => {
+    expect(fileReference('/Users/me/Downloads/菜单-20261231/')).toEqual({ path: '/Users/me/Downloads/菜单-20261231', line: null })
+    expect(fileReference('~/Downloads/out/')).toEqual({ path: '~/Downloads/out', line: null })
+    expect(fileReference('C:\\Users\\me\\out\\')).toEqual({ path: 'C:\\Users\\me\\out', line: null })
+  })
+
+  it('is left alone when relative, bare or given a line', () => {
+    for (const text of ['src/components/', './', '../', '~/', '/', '//', '/a/b:12/']) expect(fileReference(text)).toBeNull()
+  })
+})
+
+describe('replyFolders', () => {
+  it('takes the folders a reply names, and those of the files it names, by whole path', () => {
+    const text = '- **`2-原文.md`**\n\n文件在 `/Users/me/Downloads/菜单/`\n另见 `~/notes/a.md:3`、[图](/tmp/shots/a.png) 和 [夹](</Users/me/My Files/>)。'
+    expect(replyFolders(text)).toEqual(['/Users/me/Downloads/菜单', '~/notes', '/tmp/shots', '/Users/me/My Files'])
+  })
+
+  it('takes nothing relative, on the web or outside code and links', () => {
+    expect(replyFolders('`src/a.ts` `docs/` [x](https://example.com/a/) /Users/me/plain/')).toEqual([])
+  })
+
+  it('stops at a handful', () => {
+    expect(replyFolders(Array.from({ length: 20 }, (_, i) => `\`/tmp/${i}/\``).join(' '))).toHaveLength(8)
   })
 })
 

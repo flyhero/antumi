@@ -1036,6 +1036,18 @@ describe('ClaudeStream commands', () => {
   })
 })
 
+it('keeps a turn\'s own cache reads apart from those of its subagents', () => {
+  const driver = replay([
+    { dir: 'out', at: 1, frame: { type: 'user', message: { role: 'user', content: 'go' } }, ref: 'ref-1' },
+    { dir: 'in', at: 2, frame: {
+      type: 'result', subtype: 'success', is_error: false, num_turns: 2, duration_ms: 5, result: 'done', total_cost_usd: 1,
+      usage: { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10, output_tokens: 5 },
+      modelUsage: { 'claude-test': { inputTokens: 20, outputTokens: 9, cacheReadInputTokens: 900, cacheCreationInputTokens: 20, costUSD: 1 } }
+    } }
+  ])
+  expect(ofKind(driver.items.list(), 'turn').at(-1)?.usage).toEqual({ input: 100, output: 5, cacheRead: 80 })
+})
+
 describe('ClaudeStream usage limits', () => {
   const at = 1_790_000_000_000
   const turn = (frames: unknown[]): ChatRecord[] => [

@@ -19,6 +19,12 @@ export const withoutInvisible = (text: string): string => text.replace(INVISIBLE
 // Text someone else wrote, to stand inside <untrusted-source>: nothing in it ends that.
 export const insideFence = (text: string): string => withoutInvisible(text).replace(CLOSING_TAG, '<\\/untrusted-source')
 
+// What the user takes from a page of the built-in browser into a message: the page's words, not theirs.
+// about: says so to the agent, in the user's language.
+export const PAGE_FENCE = '<untrusted-source source="browser">'
+export const fencedPage = (about: string, text: string): string => `${about}\n${PAGE_FENCE}\n${insideFence(text).trim()}\n</untrusted-source>`
+export const bringsPage = (message: string): boolean => message.includes(PAGE_FENCE)
+
 function imageList(images: readonly SnapshotImagePath[]): string | null {
   if (images.length === 0) {
     return null

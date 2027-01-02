@@ -363,7 +363,7 @@ export class ScheduleService {
     // The limit may land before the resume that ran into it has even been marked started.
     const relimited = this.rows("WHERE status = 'starting' OR (status = 'started' AND settled_at > ?)", this.now() - RELIMIT_MS)
       .some((run) => run.target.kind === 'resume' && run.target.conversationId === conversationId)
-    const notBefore = switchedTo ? null : relimited ? this.now() + UNKNOWN_RESET_MS : resetsAt === null ? null : resetsAt + GRACE_MS
+    const notBefore = switchedTo ? null : relimited ? Math.max(this.now() + UNKNOWN_RESET_MS, resetsAt === null ? 0 : resetsAt + GRACE_MS) : resetsAt === null ? null : resetsAt + GRACE_MS
     const first = this.db.prepare(`SELECT MIN(position) AS position FROM scheduled_runs WHERE ${OPEN}`).get()
     const id = this.insert(target, title, agent, notBefore, Number(first?.position ?? 1) - 1, resetsAt)
     if (stopped) {

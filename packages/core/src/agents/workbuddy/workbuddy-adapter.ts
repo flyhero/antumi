@@ -15,6 +15,7 @@ import { workbuddyHomes, workbuddyTranscripts } from './workbuddy-transcripts'
 import { workbuddyDialect, workbuddyLoginRefused } from './workbuddy-dialect'
 import { checkinStatus, claimCheckin, workbuddyOrigin } from './workbuddy-credits'
 import { workbuddyBrowserSignIn } from './workbuddy-signin'
+import { workbuddyCliSignIn } from './workbuddy-cli-signin'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from '../../provider-launch'
 import { prepareWorkbuddyProvider, workbuddyProviderModels } from './workbuddy-provider'
 import { withOpenHarmonyUserInfoEnv } from '../openharmony-user-info'
@@ -58,6 +59,7 @@ export const workbuddyAccounts: AccountSupport = {
   own: false,
   credits: { origin: workbuddyOrigin },
   browserSignIn: workbuddyBrowserSignIn,
+  cliSignIn: workbuddyCliSignIn,
   loginRefused: workbuddyLoginRefused,
   // Its day's check-in, read and claimed with the same token: the service counts its day in Shanghai.
   checkin: { timezone: 'Asia/Shanghai', status: checkinStatus, claim: claimCheckin },

@@ -12,6 +12,7 @@
 .poster[data-shape='story'] { --floor: 750px; --words: 88px; height: 960px; }
 
 .poster-face { position: absolute; }
+.poster-face[data-picture] { border-radius: 50%; object-fit: cover; }
 .poster-words { position: absolute; top: var(--words); right: 40px; left: 40px; }
 .poster-words h3 { display: -webkit-box; overflow: hidden; font-size: 50px; font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .poster-words h3[data-long] { font-size: 34px; }

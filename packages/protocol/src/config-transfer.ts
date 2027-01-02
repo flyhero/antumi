@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AgentProfileFields } from './agent-profile'
+import { AvatarImageData } from './avatar-image'
 import { ChatCommandFields } from './chat-commands'
 import { DiscussionPresetFields } from './discussion-preset'
 import { McpServer } from './mcp'
@@ -40,11 +41,14 @@ export type ConfigTransferAgentFields = z.infer<typeof ConfigTransferAgentFields
 export const ConfigTransferAgent = z.object({
   sourceId: z.string().uuid(),
   groupName: z.string().trim().min(1).max(60).nullable().default(null),
-  fields: ConfigTransferAgentFields
+  fields: ConfigTransferAgentFields,
+  // The picture fields.avatarImage names. Beside the fields, not in the bundle's strict root, so an
+  // app from before pictures still imports the file.
+  avatarImageData: AvatarImageData.optional()
 })
 export type ConfigTransferAgent = z.infer<typeof ConfigTransferAgent>
 
-export const ConfigTransferSquad = z.object({ sourceId: z.string().uuid(), fields: SquadFields })
+export const ConfigTransferSquad = z.object({ sourceId: z.string().uuid(), fields: SquadFields, avatarImageData: AvatarImageData.optional() })
 export type ConfigTransferSquad = z.infer<typeof ConfigTransferSquad>
 
 export const ConfigTransferDiscussionPreset = z.object({ sourceId: z.string().uuid(), fields: DiscussionPresetFields })

@@ -20,7 +20,7 @@ import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { TaskStore } from './task-store'
 import { createHash } from 'node:crypto'
-import { PetManifest, PLUGIN_INTERFACE_VERSION, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginAccess } from '@antumi/protocol'
+import { isPinnedPluginEntry, marketReach, PetManifest, PLUGIN_INTERFACE_VERSION, PLUGIN_MARKET_INDEX_URL, PLUGIN_MARKET_STATS_URL, PluginAccess } from '@antumi/protocol'
 import clayManifest from '../../desktop/src/renderer/src/assets/pets/clay-manifest.json'
 import { PetLibrary } from './pet-library'
 import { PluginPets } from './plugin-pets'
@@ -999,9 +999,9 @@ describe('plugin installation and activation', () => {
 
   // A release the market pins: the ZIP, its address and the index entry naming its hash.
   // access null: the manifest declares none.
-  const marketRelease = async (version: string, access: Record<string, unknown> | null = { network: ['https://api.github.com'] }) => {
+  const marketRelease = async (version: string, access: Record<string, unknown> | null = { network: ['https://api.github.com'] }, more: Record<string, unknown> = {}) => {
     const directory = path.join(root, `market-${version}-${Math.random()}`)
-    await pluginFixture(directory, { id: 'antumi.github', source: 'github', version, extra: access ? { access } : {} })
+    await pluginFixture(directory, { id: 'antumi.github', source: 'github', version, extra: { ...(access ? { access } : {}), ...more } })
     const files: Record<string, string> = {}
     for (const name of ['main.mjs', 'manifest.json', 'behavior.json']) files[name] = await readFile(path.join(directory, name), 'utf8')
     const archive = pluginZip(files)
@@ -1014,7 +1014,7 @@ describe('plugin installation and activation', () => {
   }
   type MarketRelease = Awaited<ReturnType<typeof marketRelease>>
   // The index and the ZIPs it names; anything else (the GitHub API above all) fails the test.
-  const serveMarket = (entries: (MarketRelease['entry'] & { platforms?: string[]; env?: string[] })[], releases: MarketRelease[], flagged: unknown[] = [], other: (input: string) => Response | undefined = () => undefined) => {
+  const serveMarket = (entries: (MarketRelease['entry'] & { platforms?: string[]; env?: string[]; members?: true })[], releases: MarketRelease[], flagged: unknown[] = [], other: (input: string) => Response | undefined = () => undefined) => {
     const fetch = vi.fn(async (input: string) => {
       if (input === PLUGIN_MARKET_INDEX_URL) return new Response(JSON.stringify({ version: 1, plugins: entries, flagged }))
       if (input === PLUGIN_MARKET_STATS_URL) return new Response('', { status: 404 })
@@ -1216,6 +1216,23 @@ describe('plugin installation and activation', () => {
     expect((await plugins.rollback('antumi.github', '1.0.0')).scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
     // The newer one is kept on disk: the version menu switches to it, so no update offers it again.
     expect((await plugins.checkUpdates(true))[0]?.update).toMatchObject({ availability: 'current' })
+  })
+
+  it('installs what a market entry names in full without asking again, and asks about what an entry leaves out', async () => {
+    await plugins.close()
+    plugins = createService('0.27.0')
+    await plugins.load()
+    const beforeTool = { label: 'Guard', match: { kinds: ['command'] }, members: true }
+    const release = await marketRelease('1.0.0', { antumi: [{ scope: 'conversations:content' }, { scope: 'tools:refuse' }] }, { engines: { antumi: '>=0.27.0 <1.0.0' }, contributes: { beforeTool, background: { label: 'Inbox' } } })
+    const approval = { id: 'antumi.github', version: '1.0.0', sha256: release.entry.sha256 }
+    serveMarket([release.entry], [release])
+    await plugins.market(true)
+    await expect(plugins.installMarket('antumi.github', false, approval)).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { added: { ...none, background: true, members: true } } })
+    serveMarket([{ ...release.entry, contributes: ['background', 'beforeTool', 'sources'], members: true }], [release])
+    const entry = (await plugins.market(true)).entries.find((each) => each.id === 'antumi.github')
+    if (!entry || !isPinnedPluginEntry(entry)) throw new Error('not listed')
+    const { background, members } = marketReach(entry)
+    expect(await plugins.installMarket('antumi.github', false, { ...approval, background, members })).toMatchObject({ version: '1.0.0' })
   })
 
   it('refuses a listed package that reads other variables than the index says', async () => {

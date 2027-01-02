@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { AgentProfile, DERIVED_COLOURS, DERIVED_MASCOTS, MASCOTS, PALETTE, agentAvatar, agentAvatarSvg, agentAvatarUri, rerolledAvatar } from '@antumi/protocol'
 import { AgentAvatar, MascotAvatar, ProfileAvatar } from './AgentAvatar'
 import { renderToStaticMarkup } from '../test-host'
+import { rememberAvatarImage } from '../avatar-image'
 
 const profile = AgentProfile.parse({ id: '44444444-4444-4444-8444-444444444444', name: '审查员', agent: 'codex', archivedAt: null, createdAt: 0, updatedAt: 0 })
 const ids = Array.from({ length: 400 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
@@ -96,5 +97,16 @@ describe('an agent\'s face', () => {
 
   it('leaves a direct call\'s stand-in profile, saved nowhere, its agent\'s logo', () => {
     expect(renderToStaticMarkup(createElement(ProfileAvatar, { profile }))).toMatch(/^<svg class="agent-mark agent-mark-codex"/)
+  })
+})
+
+describe('an uploaded picture', () => {
+  it('shows instead of the face once it is there, and the face until then', () => {
+    const image = 'b'.repeat(64)
+    const face = () => renderToStaticMarkup(createElement(MascotAvatar, { id: profile.id, avatar: undefined, image }))
+    expect(face()).toContain('data:image/svg+xml')
+    rememberAvatarImage(image, 'data:image/webp;base64,AAAA')
+    expect(face()).toContain('src="data:image/webp;base64,AAAA"')
+    expect(face()).toContain('data-picture')
   })
 })

@@ -14,6 +14,8 @@ import {
   type ModelProvider,
   type Squad as Team
 } from '@antumi/protocol'
+import { AvatarImageStore } from './avatar-image-store'
+import { webpBytes } from './image-fixtures'
 import { ConfigImportStore, ConfigTransferService } from './config-transfer'
 import { AgentProfileStore } from './agent-profile-store'
 import { ChatCommandStore } from './chat-commands'
@@ -71,6 +73,7 @@ function harness(version = 'test') {
   }
   const service = new ConfigTransferService({
     profiles, squads: team, presets: presetService, chatCommands: commandStore, providers, mcp, registry,
+    avatarImages: new AvatarImageStore(path.join(dir, 'avatars')),
     version, platform: 'test', now, isDirectory: (candidate) => {
       checkedPaths.push(candidate)
       return knownPaths.has(candidate)
@@ -83,7 +86,8 @@ function harness(version = 'test') {
     get squads() { return squadStore.list() },
     get presets() { return presetStore.list() },
     get commands() { return commandStore.list() },
-    credentials, providers, mcp, profiles, team, presetService, commandStore, service
+    credentials, providers, mcp, profiles, team, presetService, commandStore, service,
+    avatars: new AvatarImageStore(path.join(dir, 'avatars'))
   }
   harnesses.push(harness)
   return harness
@@ -676,5 +680,25 @@ describe('portable config transfer', () => {
 
     expect(source.service.export(['chatCommands']).chatCommands).toHaveLength(140)
     expect(() => source.service.export(['agents', 'chatCommands'])).toThrow(expect.objectContaining({ reason: 'config-transfer-too-large' }))
+  })
+
+  it('carries the pictures of agents and teams to the other home', async () => {
+    const source = harness()
+    const picture = source.avatars.put(Buffer.from(webpBytes(32, 32)).toString('base64'))
+    const agent = source.profiles.save({ name: 'Painter', agent: 'claude', avatarImage: picture })
+    await source.team.create({
+      name: 'Studio', avatarImage: picture, leaderId: LEAD,
+      members: [{ id: LEAD, name: 'Lead', agent: 'claude' }, { id: DEV, name: 'Developer', agent: 'claude' }]
+    })
+    const content = JSON.stringify(source.service.export(['agents', 'squads']))
+
+    const target = harness()
+    const preview = target.service.preview(content)
+    expect(target.avatars.data(picture)).toBeNull()
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(target.avatars.data(picture)).toBe(source.avatars.data(picture))
+    expect(target.profiles.saved(agent.id)?.avatarImage).toBe(picture)
+    expect(target.squads[0]?.avatarImage).toBe(picture)
   })
 })

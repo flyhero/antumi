@@ -3,7 +3,7 @@ import { agentDefaultModelChoice, resolveEffectiveModelChoice } from './agent-mo
 
 // A picture to introduce an agent or a team with. It leads with who they are: most have finished
 // little inside Antumi, so what they finished is shown only where there is some.
-export type PosterFace = { id: string; avatar?: AgentProfileAvatar | undefined }
+export type PosterFace = { id: string; avatar?: AgentProfileAvatar | undefined; image?: string | null | undefined }
 // What one runs on, as picked; a model left out is the default.
 export type PosterRun = { agent: AgentKind; modelProvider: string | null; model: string | null }
 export type PosterMember = { id: string; name: string; run: PosterRun; face: PosterFace; finished: number }
@@ -34,7 +34,7 @@ export function posterModel({ agent, modelProvider, model }: PosterRun, catalog:
 }
 
 export const agentPoster = (profile: AgentProfile, finished: number): Poster => ({
-  kind: 'agent', name: profile.name, description: profile.description, run: posterRun(profile), face: { id: profile.id, avatar: profile.avatar }, finished
+  kind: 'agent', name: profile.name, description: profile.description, run: posterRun(profile), face: { id: profile.id, avatar: profile.avatar, image: profile.avatarImage }, finished
 })
 
 // members: the roster as resolved from the saved agents. One that is no saved agent has only its
@@ -45,7 +45,7 @@ export function squadPoster(squad: Pick<Squad, 'name' | 'description' | 'leaderI
     kind: 'squad', name: squad.name, description: squad.description ?? '',
     members: ordered.map((member) => ({
       id: member.id, name: member.name, run: posterRun(member), finished: finished[member.id] ?? 0,
-      face: { id: member.profileId ?? member.id, avatar: member.profileId ? profiles[member.profileId]?.avatar : undefined }
+      face: { id: member.profileId ?? member.id, avatar: member.profileId ? profiles[member.profileId]?.avatar : undefined, image: member.profileId ? profiles[member.profileId]?.avatarImage : undefined }
     }))
   }
 }

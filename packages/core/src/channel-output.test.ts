@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_CHANNEL_ANSWER_CHARS } from '@antumi/protocol'
-import { buildFeishuReplyCard, channelMessages, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
+import { buildFeishuReplyCard, channelMessages, inPieces, redact, toDingtalk, toDiscord, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
 
 describe('what is posted for an agent', () => {
   it('hides what looks like a secret, and the values it is told to', () => {
+    // The Discord one is in parts: whole, GitHub takes it for a real token and refuses the push.
     const cases = [
       'xoxb-1234567890-abcdefghij', 'xapp-1-A0B1C2D3E4-5566778899', 'sk-ant-api03-abcdefghijklmnopqrstuvwx', 'ghp_abcdefghijklmnopqrstuvwxyz0123', 'github_pat_11ABCDEFG0abcdefghijkl',
-      'AKIAIOSFODNN7EXAMPLE', 'AIzaSyA-abcdefghijklmnopqrstuvwxyz012', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N'
+      'AKIAIOSFODNN7EXAMPLE', 'AIzaSyA-abcdefghijklmnopqrstuvwxyz012', ['MTIzNDU2Nzg5MDEyMzQ1Njc4', 'GaBcDe', 'abcdefghijklmnopqrstuvwxyz0123456789AB'].join('.'), 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N'
     ]
     for (const secret of cases) expect(redact(`token: ${secret} end`), secret).toEqual({ text: 'token: [已隐藏] end', redacted: true })
     expect(redact('-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nafter').text).toBe('[已隐藏]\nafter')
@@ -55,6 +56,18 @@ describe('what is posted for an agent', () => {
   it('links only to the web for DingTalk, and loads no picture of its own', () => {
     expect(toDingtalk('[run](dtmd://dingtalkclient/sendMessage?content=x) [ok](https://example.com) ![pic](https://example.com/a.png) `[x](javascript:1)`')).toBe(
       'run (dtmd://dingtalkclient/sendMessage?content=x) [ok](https://example.com) [pic](https://example.com/a.png) `[x](javascript:1)`')
+  })
+
+  it('leaves nothing Discord would read as a mention, and links only to the web', () => {
+    expect(toDiscord('@everyone <@123> <@&9> me@here.com')).toBe('@\u200beveryone <\u200b@123> <\u200b@&9> me@here.com')
+    expect(toDiscord('[run](javascript:alert) ![a](https://example.com/a.png) [docs](https://example.com)')).toBe('run (javascript:alert) [a](https://example.com/a.png) [docs](https://example.com)')
+    expect(toDiscord('`@everyone` and\n```ts\n@everyone\n```')).toBe('`@everyone` and\n```ts\n@everyone\n```')
+  })
+
+  it('keeps Markdown for Discord, a table as typed and deep headings in bold', () => {
+    expect(toDiscord('## Title\n#### **Deep** one\n- one\n> quote')).toBe('## Title\n**Deep one**\n- one\n> quote')
+    expect(toDiscord('| a | b |\n|---|---|\n| 1 | 2 |\nafter')).toBe('```\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nafter')
+    expect(toDiscord('```ts\nconst a = **b**')).toBe('```ts\nconst a = **b**\n```')
   })
 
   it('cuts a long answer between paragraphs and keeps a code block whole in each piece', () => {

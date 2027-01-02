@@ -1,4 +1,4 @@
-import { RpcError, PluginKeptDataRefusal, PluginWidenedRefusal, type PluginKeptDataChoice, type PinnedPluginEntry, type PluginApproval, type PluginInfo, type PluginInspection } from '@antumi/protocol'
+import { marketReach, RpcError, PluginKeptDataRefusal, PluginWidenedRefusal, type PluginKeptDataChoice, type PinnedPluginEntry, type PluginApproval, type PluginInfo, type PluginInspection } from '@antumi/protocol'
 
 const WIDENED = 'plugin-access-widened'
 const KEPT_DATA = 'plugin-kept-data'
@@ -13,13 +13,15 @@ export function inspectionApproval(inspection: PluginInspection): PluginApproval
     ...(inspection.env ? { env: inspection.env } : {}),
     ...(inspection.sha256 ? { sha256: inspection.sha256 } : {}),
     ...(inspection.background ? { background: true } : {}),
+    ...(inspection.members ? { members: true } : {}),
     ...(inspection.added ? { added: inspection.added } : {})
   }
 }
 
 // A scanned release: its hash holds every byte to what the market showed.
 export function marketApproval(entry: PinnedPluginEntry): PluginApproval {
-  return { id: entry.id, version: entry.version, sha256: entry.sha256, access: entry.access, code: entry.code, ...(entry.env ? { env: entry.env } : {}) }
+  const { env, background, members } = marketReach(entry)
+  return { id: entry.id, version: entry.version, sha256: entry.sha256, access: entry.access, code: entry.code, ...(env ? { env } : {}), ...(background ? { background } : {}), ...(members ? { members } : {}) }
 }
 
 // The update the row shows, with what it was said to add; none when no version is known yet.
@@ -38,19 +40,26 @@ export async function withApproval(
   call: (approval: PluginApproval | undefined, acceptAccess: boolean) => Promise<PluginInfo>,
   ask: (refusal: PluginWidenedRefusal | null) => Promise<boolean>
 ): Promise<PluginInfo | null> {
+  return approving(id, approval, ask)(call)
+}
+
+// The same for several calls in a row, each going on from what the ones before it were agreed to.
+export function approving(id: string, approval: PluginApproval | undefined, ask: (refusal: PluginWidenedRefusal | null) => Promise<boolean>) {
   let shown = approval
   let accepted = Boolean(approval?.added)
-  // A package that changed again is asked about again, a few times at most.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await call(shown, accepted)
-    } catch (error) {
-      if (!(error instanceof RpcError) || error.reason !== WIDENED || attempt >= 2) throw error
-      const parsed = PluginWidenedRefusal.safeParse(error.payload)
-      const refusal = parsed.success ? parsed.data : null
-      if (!await ask(refusal)) return null
-      if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added }
-      accepted = true
+  return async (call: (approval: PluginApproval | undefined, acceptAccess: boolean) => Promise<PluginInfo>): Promise<PluginInfo | null> => {
+    // A package that changed again is asked about again, a few times at most.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await call(shown, accepted)
+      } catch (error) {
+        if (!(error instanceof RpcError) || error.reason !== WIDENED || attempt >= 2) throw error
+        const parsed = PluginWidenedRefusal.safeParse(error.payload)
+        const refusal = parsed.success ? parsed.data : null
+        if (!await ask(refusal)) return null
+        if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added }
+        accepted = true
+      }
     }
   }
 }

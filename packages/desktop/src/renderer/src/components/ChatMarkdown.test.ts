@@ -98,6 +98,18 @@ describe('HTML and math in replies', () => {
   })
 })
 
+it('lets a bare file name be looked for in the folder the same reply names', () => {
+  const { antumi } = window
+  Object.assign(window, { antumi: { revealFile: vi.fn() } })
+  try {
+    const html = renderToStaticMarkup(createElement(ChatRoots.Provider, { value: ['/code/app'] }, createElement(ChatMarkdown, { text: '`原文.md`\n\n文件在 `/Users/me/Downloads/菜单/`', highlight: false })))
+    expect(html).toContain('data-file-path="原文.md" data-file-fallbacks="/Users/me/Downloads/菜单/原文.md"')
+    expect(html).toContain('data-file-path="/Users/me/Downloads/菜单"')
+  } finally {
+    Object.assign(window, { antumi })
+  }
+})
+
 describe('inline visualization replies', () => {
   const text = '\uE200visualize\uE202{"path":"/work/status-preview.html"}\uE201'
   it('leaves the marker as text outside an opted-in assistant reply', () => {

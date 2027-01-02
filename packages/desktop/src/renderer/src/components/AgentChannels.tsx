@@ -4,7 +4,7 @@ import {
   CHANNEL_DEFAULTS, CHANNEL_LIMITS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelOpenings, channelPlatform, checkChannelProfile, groupsMayAsk, othersMayAsk, translatedText,
   type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelProfileBlocker, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
 } from '@antumi/protocol'
-import { setChannels, useChannelFollowUpsSupported, useChannelGroupMembersSupported, useChannelOpenSupported, useChannelOwnerSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
+import { setChannels, useChannelDiscordSupported, useChannelFollowUpsSupported, useChannelGroupMembersSupported, useChannelOpenSupported, useChannelOwnerSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
 import { askConfirm } from '../confirm-dialog'
 import { CHANNEL_LIMIT_LABELS, refusedLimit, type ChannelLimit } from '../channel-limits'
 import { timeAgo } from '../conversation-state'
@@ -57,6 +57,7 @@ export function AgentChannels({ profileId, connects, onUse, agent, capability, h
   const supported = useChannelsSupported()
   const openSupported = useChannelOpenSupported()
   const ownerSupported = useChannelOwnerSupported()
+  const discordSupported = useChannelDiscordSupported()
   const all = useChannels()
   const readiness = useChannelReadiness()
   const [open, setOpen] = useState<{ id: string | null; platform: ChannelPlatform; view: 'edit' | 'requests' } | null>(null)
@@ -76,7 +77,7 @@ export function AgentChannels({ profileId, connects, onUse, agent, capability, h
     const saved = await perform((rpc) => rpc.call('channels.save', { id, profileId: owner, platform, enabled, projectPaths, allowedUsers, allowedPlaces, ...(allowGroupMembers ? { allowGroupMembers } : {}), allowDirect, allowTaskCreation, dailyPerUser, dailyTotal, maxConcurrent, turnTimeoutSec }))
     if (saved) setChannels(host, all.map((each) => (each.id === saved.id ? saved : each)))
   }
-  const missing = CHANNEL_PLATFORMS.filter((platform) => !channels.some((each) => each.platform === platform))
+  const missing = CHANNEL_PLATFORMS.filter((platform) => (platform !== 'discord' || discordSupported) && !channels.some((each) => each.platform === platform))
   return <section className="agent-card agent-channels" aria-label={t('ProfileEditor.channels')}>
     <header className="agent-card-head">
       <span className="agent-card-icon"><ChatIcon /></span>
@@ -85,7 +86,7 @@ export function AgentChannels({ profileId, connects, onUse, agent, capability, h
         {openSupported && able && <p>{t(ownerSupported ? 'AgentChannels.eachLineOwner' : 'AgentChannels.eachLine', { how })}</p>}
       </div>
     </header>
-    {/* A row of their own: beside the heading, five platforms squeeze it to a column. */}
+    {/* A row of their own: beside the heading, the platforms squeeze it to a column. */}
     {able && profileId && missing.length > 0 && <div className="agent-channel-adds">{missing.map((platform) =>
       <button key={platform} type="button" className="button" onClick={() => setOpen({ id: null, platform, view: 'edit' })}><PlusIcon />{t('AgentChannels.add', { platform: channelPlatform(platform).label })}</button>)}</div>}
     {blocker && <p className="agent-channel-warning" role="alert">{channelBlockerText(blocker, openSupported)}</p>}

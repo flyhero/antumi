@@ -16,12 +16,17 @@ const EXTENSIONS = new Set([
   'docx', 'doc', 'xlsx', 'xls', 'xlsm', 'pptx', 'ppt', 'pdf', 'csv'
 ])
 
-export type FileReference = { path: string; line: number | null }
+// `fallbacks`: whole paths to try, in order, when `path` leads nowhere.
+export type FileReference = { path: string; line: number | null; fallbacks?: readonly string[] }
 
 export function fileReference(text: string): FileReference | null {
-  const match = /^((?:[a-zA-Z]:[\\/]|[\\/]{2}|(?:~|\.{1,2})?[\\/]?)?(?:[\p{L}\p{N}_.@+ -]+[\\/])*[\p{L}\p{N}_.@+ -]+)(?::(\d+)(?::\d+)?)?$/u.exec(text.trim())
+  const written = text.trim()
+  // A folder is written with its closing slash, and counts only by its whole path.
+  const folder = /[\\/]$/.test(written)
+  const match = /^((?:[a-zA-Z]:[\\/]|[\\/]{2}|(?:~|\.{1,2})?[\\/]?)?(?:[\p{L}\p{N}_.@+ -]+[\\/])*[\p{L}\p{N}_.@+ -]+)(?::(\d+)(?::\d+)?)?$/u.exec(folder ? written.slice(0, -1) : written)
   const path = match?.[1]
   if (!path) return null
+  if (folder) return isWholePath(path) && !match[2] ? { path, line: null } : null
   const extension = path.includes('.') ? path.split('.').at(-1)?.toLowerCase() : undefined
   // An absolute path names a file whatever it ends in.
   if (!(extension && EXTENSIONS.has(extension)) && !isAbsolutePath(path)) return null
@@ -30,6 +35,11 @@ export function fileReference(text: string): FileReference | null {
 
 export function isAbsolutePath(path: string): boolean {
   return path.startsWith('/') || isWindowsPath(path)
+}
+
+// Leads to the same place whatever folder it is read from.
+function isWholePath(path: string): boolean {
+  return isAbsolutePath(path) || /^~[\\/]/.test(path)
 }
 
 // Joins a relative path onto a folder, resolving . and .. as a shell would, in the folder's style.
@@ -47,8 +57,27 @@ function joined(root: string, relative: string): string {
 // Where a named file may be: as written when absolute or under home, else under each of the
 // conversation's folders, the primary one first.
 export function fileCandidates(path: string, roots: readonly string[]): string[] {
-  if (isAbsolutePath(path) || path === '~' || /^~[\\/]/.test(path)) return [path]
+  if (isWholePath(path) || path === '~') return [path]
   return [...new Set(roots.map((root) => joined(root, path)))]
+}
+
+// Enough for any reply, and a bound on the lookups one click makes.
+const MAX_REPLY_FOLDERS = 8
+
+// The folders a reply names by their whole path, itself or as where a file it names is: a file it
+// lists by name alone is likely in one of them.
+export function replyFolders(text: string): string[] {
+  const folders = new Set<string>()
+  for (const [, code, href] of text.matchAll(/`([^`\n]+)`|\]\(<?([^)>\n]+)>?\)/g)) {
+    const target = href === undefined ? null : linkTarget(href)
+    const path = code !== undefined ? fileReference(code)?.path : target?.kind === 'file' ? target.path : undefined
+    if (!path || !isWholePath(path)) continue
+    const extension = /\.([^.\\/]+)$/.exec(path)?.[1]?.toLowerCase()
+    const file = extension !== undefined && (EXTENSIONS.has(extension) || IMAGE_EXTENSIONS.has(extension))
+    const folder = path.replace(file ? /[\\/][^\\/]*$/ : /[\\/]+$/, '')
+    if (folder) folders.add(folder)
+  }
+  return [...folders].slice(0, MAX_REPLY_FOLDERS)
 }
 
 // What a link in a reply leads to: a page for the browser, a file on this machine, or a note in

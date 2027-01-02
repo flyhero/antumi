@@ -123,6 +123,16 @@ describe('channel task reports', () => {
     })
   })
 
+  it('says it in English on Discord', async () => {
+    const discord = '55555555-5555-4555-8555-555555555555'
+    store.saveChannel(channel({ id: discord, platform: 'discord' }))
+    const task = move(tasks.create('Add export', { channelSource: source({ channelId: discord, platform: 'discord', text: 'add an export button' }) }), 'running')
+    pullRequests = [{ url: 'https://github.com/acme/app/pull/12' }]
+    move(task, 'review')
+    await reports.drain()
+    expect(posts.at(-1)?.text).toBe(`Submitted for review: Antumi task #${shortTaskId(task.id)} Add export\n\nPR: https://github.com/acme/app/pull/12`)
+  })
+
   it('shortens the last reply when the agent drafted nothing, and says only that it was handed in when that fails', async () => {
     const task = tasks.create('加导出', { channelSource: source() })
     conversationId = 'chat-1'

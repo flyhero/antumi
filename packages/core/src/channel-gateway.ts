@@ -2,12 +2,13 @@ import type { ChannelPlatform } from '@antumi/protocol'
 import { deliveryFailed, type ChannelConnector, type ConnectorEmit, type ConnectorFactory } from './channel-connector'
 import type { CoreToChannelGateway, GatewayChannel } from './channel-gateway-ipc'
 import { dingtalkConnector } from './channel-dingtalk'
+import { discordConnector } from './channel-discord'
 import { feishuConnector, larkConnector } from './channel-feishu'
 import { slackConnector } from './channel-slack'
 import { wecomConnector } from './channel-wecom'
 
 // How each platform is reached. A platform is added by its connector here; a missing one fails typecheck.
-export const CONNECTORS = { slack: slackConnector, feishu: feishuConnector, lark: larkConnector, dingtalk: dingtalkConnector, wecom: wecomConnector } satisfies Record<ChannelPlatform, ConnectorFactory>
+export const CONNECTORS = { slack: slackConnector, feishu: feishuConnector, lark: larkConnector, dingtalk: dingtalkConnector, wecom: wecomConnector, discord: discordConnector } satisfies Record<ChannelPlatform, ConnectorFactory>
 
 type Connection = { config: string; connector?: ChannelConnector; downloads: Map<string, Set<string>> }
 

@@ -1524,7 +1524,7 @@ export class ClaudeStream implements ChatDriver {
     // Input counts what the model read, cached or not; the dock's context ring uses the same sum.
     const used = result.usage
     const usage = used
-      ? { input: (used.input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0), output: used.output_tokens ?? 0 }
+      ? { input: (used.input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0), output: used.output_tokens ?? 0, ...(used.cache_read_input_tokens === undefined ? {} : { cacheRead: used.cache_read_input_tokens }) }
       : null
     // A subagent's report starts a turn the model answers, then the CLI starts another for the same
     // notification and ends it at once, the report already taken: no request, nothing said. That
@@ -1569,7 +1569,7 @@ export class ClaudeStream implements ChatDriver {
     error: string | null,
     durationMs: number | null,
     at: number,
-    usage: { input: number; output: number } | null = null,
+    usage: { input: number; output: number; cacheRead?: number } | null = null,
     limit: UsageLimitHit | null = null,
     unseen = false
   ): void {

@@ -1,20 +1,21 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useOccludesBrowser } from '../browser-occlusion'
-import type { DueLetter } from '../due-letter'
+import type { DueLetter, RegularLetter, SpringLetter } from '../due-letter'
 import { getLanguage, t } from '../i18n'
 import { dayOfUse } from '../letters'
 import { ArrowRightIcon } from './icons'
 
 const AUTHOR = 'flyhero'
+const papers = { 7: 'classic', 30: 'airmail', 100: 'plum' } as const
 
 export function LetterDialog({ due, onClose, onReview }: { due: DueLetter; onClose: () => void; onReview?: (year: number) => void }) {
-  useOccludesBrowser()
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
+  if (due.letter === 'spring') {
+    return (
+      <LetterFrame paper="spring" label={t('Letters.springOpen')} onClose={onClose}>
+        <SpringSheet due={due} />
+      </LetterFrame>
+    )
+  }
   const { letter, use, today } = due
   const day = dayOfUse(use.startedAt, today)
   const year = typeof letter === 'number' ? null : letter.year
@@ -24,10 +25,15 @@ export function LetterDialog({ due, onClose, onReview }: { due: DueLetter; onClo
   const language = getLanguage()
   const date = new Date(`${today}T12:00:00`)
   const stampDay = t('Letters.stampDay', { day })
+  const paper = typeof letter === 'number' ? papers[letter] : 'sunrise'
+  const footer = (
+    <>
+      {year !== null && onReview && <button type="button" className="letter-review" onClick={() => onReview(year)}>{t('Letters.yearReview', { year: String(year) })}<ArrowRightIcon /></button>}
+      {counted && <span>{t('Letters.countedHere')}</span>}
+    </>
+  )
   return (
-    <dialog ref={dialog} className="letter" aria-label={stampDay}
-      onCancel={(event) => { event.preventDefault(); onClose() }}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <LetterFrame paper={paper} label={stampDay} footer={footer} onClose={onClose}>
       <article className="letter-sheet">
         <Postmark day={stampDay} date={today.split('-').map(Number).join('.')} />
         <div className="letter-lines" data-indent={language.startsWith('zh') || undefined}>
@@ -44,16 +50,58 @@ export function LetterDialog({ due, onClose, onReview }: { due: DueLetter; onClo
           <p className="letter-end">{date.toLocaleDateString(language, { dateStyle: 'long' })}</p>
         </div>
       </article>
+    </LetterFrame>
+  )
+}
+
+function LetterFrame({ paper, label, children, footer, onClose }: {
+  paper: string; label: string; children: ReactNode; footer?: ReactNode; onClose: () => void
+}) {
+  useOccludesBrowser()
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    element.showModal()
+    // Focusing the first button can scroll a tall letter past its greeting.
+    element.scrollTop = 0
+    return () => element.close()
+  }, [])
+  return (
+    <dialog ref={dialog} className="letter" data-paper={paper} aria-label={label}
+      onCancel={(event) => { event.preventDefault(); onClose() }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      {children}
       <footer className="letter-under">
-        {year !== null && onReview && <button type="button" className="letter-review" onClick={() => onReview(year)}>{t('Letters.yearReview', { year: String(year) })}<ArrowRightIcon /></button>}
-        {counted && <span>{t('Letters.countedHere')}</span>}
+        {footer}
         <button type="button" onClick={onClose}>{t('Letters.putAway')}</button>
       </footer>
     </dialog>
   )
 }
 
-function sinceThen({ use }: DueLetter, language: string): string {
+function SpringSheet({ due }: { due: SpringLetter }) {
+  const year = String(due.year)
+  return (
+    <article className="letter-sheet spring-sheet" data-year={year}>
+      <header className="spring-heading">
+        <b>ANTUMI</b>
+        {t('Letters.springYear', { year })}
+      </header>
+      <h2>{t('Letters.springHello')}</h2>
+      <p>{t('Letters.springVisit')}</p>
+      <p>{t('Letters.springToast')}</p>
+      <p>{t('Letters.springWish')}</p>
+      <footer className="spring-sign">
+        <span>{t('Letters.springDate', { year, day: String(due.day) })}</span>
+        {t('Letters.springAuthor', { author: AUTHOR })}
+        <span className="spring-seal" aria-hidden="true">{t('Letters.springSeal')}</span>
+      </footer>
+    </article>
+  )
+}
+
+function sinceThen({ use }: RegularLetter, language: string): string {
   const did = t('Letters.did', { turns: use.turns, tasks: use.tasksDone })
   if (use.latestNightTurnAt === null) return did
   const at = new Date(use.latestNightTurnAt)

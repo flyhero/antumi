@@ -54,11 +54,11 @@ it('localizes the MCP connection warning as the chat language changes and leaves
   useChat.setState({ [conversation.id]: { items: [warning], before: null } }, true)
   const previous = getLanguage()
   try {
-    for (const [language, settings] of [['en', 'Settings'], ['zh-CN', '设置'], ['pt-BR', 'Configurações']] as const) {
+    for (const [language, market] of [['en', 'Market'], ['zh-CN', '市场'], ['pt-BR', 'Mercado']] as const) {
       await setLanguage(language)
       const html = render()
       expect(html).toContain(server)
-      expect(html).toContain(`${settings} → MCP`)
+      expect(html).toContain(`${market} → MCP`)
     }
     useChat.setState({ [conversation.id]: { items: [{ ...warning, id: 'n:1' }], before: null } }, true)
     expect(render()).toContain(text)

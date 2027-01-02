@@ -67,7 +67,7 @@ TRAE 的规划（Plan）只是提示模型不要改动，本身不拦写操作�
 
 会话绑定原工作目录，恢复使用 `session/load`，历史重放不会重复进入聊天。它在 ACP 里声明了 `session/fork`，没有验证过，分叉通过交接创建新会话。额外项目通过 ACP `additionalDirectories` 传入。
 
-Antumi 的 MCP 和用户选择的 MCP 随会话传入，不改写 TRAE 配置。它自己的 MCP 服务器写在 `~/.trae/traecli.toml` 的 `[mcp_servers.*]` 里，设置 → MCP 暂不导入。暂不注入 Antumi 技能库、不使用 Antumi 托管的模型服务商，也不支持外部历史导入；额度查询见下「多账号」；TRAE 自己配置的技能、插件和模型照常生效。它返回每轮 token 用量和上下文占用。会话标题、翻译回复、分支名和提交说明这类小活用 `traecli exec` 一次性完成：只读沙箱、不留会话、关掉它自带的记忆，默认用它最快的 Doubao Seed Turbo（没有时用 Flash 模型），可在设置的「轻量任务用的模型」里改。
+Antumi 的 MCP 和用户选择的 MCP 随会话传入，不改写 TRAE 配置。它自己的 MCP 服务器写在 `~/.trae/traecli.toml` 的 `[mcp_servers.*]` 里，市场 → MCP 服务器 暂不导入。暂不注入 Antumi 技能库、不使用 Antumi 托管的模型服务商，也不支持外部历史导入；额度查询见下「多账号」；TRAE 自己配置的技能、插件和模型照常生效。它返回每轮 token 用量和上下文占用。会话标题、翻译回复、分支名和提交说明这类小活用 `traecli exec` 一次性完成：只读沙箱、不留会话、关掉它自带的记忆，默认用它最快的 Doubao Seed Turbo（没有时用 Flash 模型），可在设置的「轻量任务用的模型」里改。
 
 ## 参考与验证
 

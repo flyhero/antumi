@@ -1,5 +1,5 @@
 import { getLocale, t } from './i18n'
-import { antigravityProviderError, CONTEXT_COMPACTED, cursorProviderError, formatTokens } from '@antumi/protocol'
+import { antigravityProviderError, CONTEXT_COMPACTED, cursorProviderError, formatTokens, RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
 
 export function isCompaction(text: string): boolean {
   return text === CONTEXT_COMPACTED
@@ -29,6 +29,7 @@ export function compactionTitle(item: { text: string; compaction?: { before?: nu
 export function readableNotice(text: string, noticeId?: string): string {
   // ChatItems.mcpUnreachable keeps the server name in the id, including on replay.
   const server = noticeId?.startsWith('mcp:') ? noticeId.slice(4) : ''
+  if (server === RESERVED_MCP_SERVER_NAME) return t('chatNotices.antumiMcpUnreachable')
   if (server) return t('chatNotices.mcpUnreachable', { server })
   const trimmed = text.trim()
   const provider = cursorProviderError(trimmed, getLocale()) ?? antigravityProviderError(trimmed, getLocale())

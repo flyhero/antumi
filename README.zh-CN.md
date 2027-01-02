@@ -69,7 +69,7 @@ Agent 仍在电脑上运行，手机断开也会继续。保持电脑开机且�
 
 - **新 Bug 到了，先查原因。** 通过插件把 GitHub、Jira、Linear 或禅道接入收件箱。用[事项自动化](docs/SOURCE-AUTO-INVESTIGATION.md)安排分析，按需创建修复任务、写回原事项。
 - **每天早上看一份审查报告。** 设置[定时任务](docs/GETTING-STARTED.md#定时任务)，让智能体在工作日检查前一天的提交，列出风险和缺少的测试，再把后续工作移交给另一个智能体或团队。
-- **在群里回答项目问题。** 接入[飞书、Lark、钉钉、企业微信或 Slack](docs/CHANNELS.md)，同事在群里 @ 智能体，它默认只读你指定的项目，在原处回答。
+- **在群里回答项目问题。** 接入[飞书、Lark、钉钉、企业微信、Slack 或 Discord](docs/CHANNELS.md)，同事在群里 @ 智能体，它默认只读你指定的项目，在原处回答。
 - **额度用完，接着跑。** 支持[多账号](docs/GETTING-STARTED.md#多个账号)的 Agent 检测到额度耗尽后，可以自动切到有额度的账号。也可以把当前会话[移交给其他 Agent](docs/GETTING-STARTED.md#无缝移交)。
 
 ## 支持的 Agent

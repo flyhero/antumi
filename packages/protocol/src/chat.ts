@@ -128,6 +128,9 @@ export const ChatSettings = z.object({
   // Null leaves the user's config.toml in charge. Older cores omit both.
   codexContextWindow: z.number().int().min(CODEX_CONTEXT_MIN).max(CODEX_CONTEXT_MAX).nullable().optional(),
   codexAutoCompactLimit: z.number().int().min(CODEX_CONTEXT_MIN).max(CODEX_CONTEXT_MAX).nullable().optional(),
+  // Whether plain Codex conversations run on Codex alone, without Antumi's instructions, knowledge
+  // base, skills, tools, next-message predictions or automatic titles. Older cores omit it.
+  codexMinimalMode: z.boolean().optional(),
   // Whether an agent that can may drive the user's own browser, signed in as they are (Claude Code
   // through Claude in Chrome), from its next start. Older cores omit it.
   userBrowser: z.boolean().optional(),
@@ -518,8 +521,9 @@ export const ChatItem = z.discriminatedUnion('kind', [
     metering: ModelMetering.optional(),
     smallModelCost: SmallModelCost.optional(),
     // Tokens the turn sent and received, where the agent reports them; older cores leave it out.
+    // cacheRead: how much of input came from the prompt cache, said where metering counts more than the turn.
     usage: z.union([
-      z.object({ input: z.number(), output: z.number() }),
+      z.object({ input: z.number(), output: z.number(), cacheRead: z.number().optional() }),
       z.object({ total: z.number() })
     ]).nullable().optional(),
     // The turn began on its own, not from a message: something the agent left working in the
@@ -568,6 +572,9 @@ export const ChatItem = z.discriminatedUnion('kind', [
     kind: z.literal('usageLimit'),
     message: z.string().nullable(),
     rateLimited: z.boolean().optional(),
+    // The account was used too often rather than used up: it goes on as any limit does, and the agent's other
+    // models may still work. Older cores leave it out.
+    throttled: z.boolean().optional(),
     // When the limit lifts, as the agent said or core's usage reading tells; null when neither can.
     resetsAt: z.number().nullable(),
     // Whether core sends the continue message itself once the limit lifts.

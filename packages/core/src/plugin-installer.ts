@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginEntryAuthor, pluginHasCode, pluginRunsOn, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginSwitched, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, notableEnv, PluginId, PluginVersion, pluginAccessAdded, pluginEntryAuthor, pluginHasCode, pluginRunsOn, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginKeptDataChoice, type PluginKeptDataRefusal, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginSwitched, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
 import { renameWhenFree } from './patient-rename'
 import type { PluginData } from './plugin-data'
 import { PluginAuthorAvatars } from './plugin-author-avatars'
@@ -507,13 +507,14 @@ export class PluginInstaller {
 
   // A version that adds to what the running one reaches (its access list, code, MCP servers, environment variables) waits
   // for the user to accept exactly that difference. A first install has nothing to compare with: the
-  // client shows the whole list (plugins.inspect), which checkApproved holds the package to. Only a
-  // process that stays is asked about then too: a market entry, being scanned before there were any, does not name it.
+  // client shows the whole list (plugins.inspect), which checkApproved holds the package to. Only what
+  // a market entry may not name is asked about then too (unseenAtInstall).
   private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
     const added = current ? pluginAccessAdded(current.manifest, next) : null
-    if (!current && next.contributes.background && consent.approval && !consent.approval.background && !consent.approval.added?.background && !consent.acceptAccess) {
-      const payload: PluginWidenedRefusal = { version: next.version, added: { antumi: [], network: [], files: [], processes: [], background: true } }
-      throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 会一直在后台运行，请确认后再安装`, undefined, payload)
+    if (!current && consent.approval && !consent.acceptAccess) {
+      const unseen = unseenAtInstall(next, consent.approval)
+      const payload: PluginWidenedRefusal | null = unseen && { version: next.version, added: unseen }
+      if (payload) throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 还有安装前没有列出的访问，请确认后再安装`, undefined, payload)
     }
     if (!current || !added) return
     const offered = this.updateOf(current)
@@ -581,3 +582,14 @@ async function sameFiles(a: string, b: string): Promise<boolean> {
 }
 
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+
+// What a first install reaches that its approval was not shown: a market entry scanned before the
+// index had a word for it leaves it out. Null for nothing.
+function unseenAtInstall(next: PluginManifest, approval: PluginApproval): PluginAccessAdded | null {
+  const seen = approval.added
+  const background = next.contributes.background && !approval.background && !seen?.background
+  const members = next.contributes.beforeTool?.members && !approval.members && !seen?.members
+  const env = approval.env ? [] : notableEnv(next.env ?? []).filter((name) => !seen?.env?.includes(name))
+  if (!background && !members && env.length === 0) return null
+  return { antumi: [], network: [], files: [], processes: [], ...(background ? { background: true } : {}), ...(members ? { members: true } : {}), ...(env.length > 0 ? { env } : {}) }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayOfUse, LetterState, letterYear, planLetter, unreadYear, yearLetterDue } from './letters'
+import { dayOfUse, LetterState, letterYear, planLetter, unreadSpring, unreadYear, yearLetterDue } from './letters'
 
 const startedAt = new Date(2026, 8, 28, 23, 30).getTime()
 const plan = (today: string, activeDays = 50, read = 0, openedOn = '') => planLetter({ startedAt, activeDays }, { read, openedOn }, today)
@@ -66,5 +66,35 @@ describe('the letter at the end of a year', () => {
     expect(unreadYear({ yearRead: 0, openedOn: '2027-01-12' }, '2027-01-12')).toBe(2026)
     expect(plan('2027-01-18', 50, 30, '2027-01-17').due).toBe(100)
     expect(unreadYear({ yearRead: 0, openedOn: '2027-06-01' }, '2027-01-05')).toBe(2026)
+  })
+})
+
+describe('Spring Festival letter', () => {
+  const saved = LetterState.parse({ read: 100, yearRead: 2026, askOn: '9999-12-31' })
+  const spring = (today: string, openedOn = '') => unreadSpring({ ...saved, openedOn }, today, 'zh-CN')
+
+  it('reaches Chinese readers from New Year’s Eve through the Lantern Festival even after the last milestone', () => {
+    expect(spring('2027-02-04')).toBeNull()
+    expect(spring('2027-02-05')).toEqual({ letter: 'spring', year: 2027, day: 0 })
+    expect(spring('2027-02-06')?.day).toBe(1)
+    expect(spring('2027-02-20')?.day).toBe(15)
+    expect(spring('2027-02-21')).toBeNull()
+    expect(unreadSpring(saved, '2027-02-06', 'en')).toBeNull()
+  })
+
+  it('comes back next year, and keeps the usual gap unless the letter would expire', () => {
+    const read = { ...saved, springRead: 2027 }
+    expect(unreadSpring(read, '2027-02-20', 'zh-CN')).toBeNull()
+    expect(unreadSpring(read, '2028-01-26', 'zh-CN')?.year).toBe(2028)
+    expect(spring('2027-02-06', '2027-02-05')).toBeNull()
+    expect(spring('2027-02-08', '2027-02-05')?.day).toBe(3)
+    expect(spring('2027-02-20', '2027-02-19')?.day).toBe(15)
+  })
+
+  it('keeps a milestone that coincides with the greeting', () => {
+    const use = { startedAt: new Date(2027, 0, 31).getTime(), activeDays: 5 }
+    const state = { read: 0, openedOn: '2027-02-06' }
+    expect(planLetter(use, state, '2027-02-06')).toEqual({ due: null, askOn: '2027-02-09' })
+    expect(planLetter(use, state, '2027-02-09').due).toBe(7)
   })
 })

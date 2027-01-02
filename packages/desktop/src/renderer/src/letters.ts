@@ -1,5 +1,6 @@
 import type { Milestones } from '@antumi/protocol'
 import { z } from 'zod'
+import { springDay } from './festivals'
 import { addDays, dayKey, daysBetween } from './day-key'
 
 // The letters from Antumi's author: on which day of use each comes, and on how many days an agent
@@ -21,6 +22,7 @@ export const LetterState = z.object({
   read: z.number(),
   // The latest year whose letter at its end was opened; 0 for none.
   yearRead: z.number().default(0),
+  springRead: z.number().optional(),
   // The day a letter was last opened; empty where that is not known.
   openedOn: z.string().default('')
 }).catch({ askOn: '', read: 0, yearRead: 0, openedOn: '' })
@@ -44,6 +46,15 @@ export function planLetter(use: Pick<Milestones, 'startedAt' | 'activeDays'>, { 
     return use.activeDays >= active ? { due: day, askOn: today } : { due: null, askOn: addDays(today, 1) }
   }
   return { due: null, askOn: NEVER }
+}
+
+export function unreadSpring({ springRead = 0, openedOn }: LetterState, today: string, language: string) {
+  if (!language.startsWith('zh')) return null
+  const year = Number(today.slice(0, 4))
+  if (springRead >= year) return null
+  const day = springDay(today)
+  if (day === null || tooSoon(openedOn, today, addDays(today, 15 - day))) return null
+  return { letter: 'spring' as const, year, day }
 }
 
 // The year whose letter may be out today: from the last days of December to two weeks into January.

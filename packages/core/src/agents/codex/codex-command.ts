@@ -8,17 +8,20 @@ import { LEFT_COMMANDS_NOTE } from './codex-left-commands'
 import { lockedCodexCommand } from './codex-lockdown'
 import { NO_CODEX_SUBAGENT_FEATURES } from './codex-subagents'
 
-// The ChatGPT app's own browser, which its unified-computer-use plugin gives every Codex as the
-// cua_repl MCP server: beside Antumi's browser tools Codex reached for it first, and its policy,
-// kept in that app, refuses a Codex that Antumi runs. A whole entry, disabled, overrides the
-// plugin's; enabled=false alone is an incomplete server that Codex refuses to start with, and a
-// whole one is harmless where the plugin is not installed.
+// The ChatGPT app's own browser off (codex-computer-use.ts, which gives the desktop's apps back). A
+// whole entry, disabled, overrides the plugin's; enabled=false alone is an incomplete server that
+// Codex refuses to start with, and a whole one is harmless where the plugin is not installed.
 const HIDDEN_CODEX_BROWSERS: readonly string[] = ['-c', 'mcp_servers.cua_repl={command="/usr/bin/true",enabled=false}']
 
 // Codex's memories off (AgentLaunch.nativeMemory): neither read into the thread nor written from
 // it, whatever the user's config.toml turned on. The locked command already has the feature off,
 // in a home of its own.
 const NO_CODEX_MEMORIES: readonly string[] = ['-c', 'features.memories=false', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false']
+
+// A team lead cannot hand work out until Antumi's own MCP server is up: Codex then waits for it
+// before opening the thread, so the first tool search finds the team tools. Other chats leave the
+// default so a failed server there does not keep them from starting.
+const REQUIRED_CODEX_MCP: readonly string[] = ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.required=true`]
 
 // Codex loads a project's .codex/config.toml, and starts the MCP servers it names, where the user
 // trusts the folder or, for a worktree, its repository. An entry for the folder itself comes first
@@ -56,7 +59,7 @@ export function codexCommand(launch: AgentLaunch): AgentCommand {
   const env = { ...codexThreadEnv(), ...(onProvider ? onProvider.env : (account?.env ?? {})) }
   return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), args: [
     'app-server',
-    ...(mcp ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.args=${JSON.stringify(mcp.args)}`, ...(mcp.env ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.env=${tomlTable(mcp.env)}`] : []), ...HIDDEN_CODEX_BROWSERS] : []),
+    ...(mcp ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.args=${JSON.stringify(mcp.args)}`, ...(mcp.env ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.env=${tomlTable(mcp.env)}`] : []), ...(launch.nativeSubagents === 'off' ? REQUIRED_CODEX_MCP : []), ...HIDDEN_CODEX_BROWSERS] : []),
     ...userMcp.flatMap((server) => ['-c', `mcp_servers.${server.name}=${codexServer(server)}`]),
     ...(note ? ['-c', `developer_instructions=${JSON.stringify(note)}`] : []),
     ...(launch.nativeMemory === 'off' ? NO_CODEX_MEMORIES : []),

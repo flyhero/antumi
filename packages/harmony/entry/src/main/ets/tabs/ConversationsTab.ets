@@ -302,19 +302,19 @@ export struct ConversationsTab {
   // Asked first, as on Android: it takes the chat and its delegations, and cannot be undone.
   private remove(conversation: Conversation): void {
     const id = conversation.id;
-    this.askToDelete(say('delete_conversation'), say('delete_conversation_confirm', this.titleOf(conversation)), () => {
+    this.askToDelete(say('delete_conversation'), say('delete_conversation_confirm', this.titleOf(conversation)), say('delete_action'), () => {
       this.live().deleteConversation(id);
     });
   }
 
   private removeGroup(group: Discussion): void {
     const id = group.id;
-    this.askToDelete(say('delete_discussion'), say('delete_discussion_confirm', this.named(group.title)), () => {
+    this.askToDelete(say('delete_discussion'), say('delete_discussion_confirm', this.named(group.title)), say('delete_discussion'), () => {
       this.live().discussions.remove(id);
     });
   }
 
-  private askToDelete(title: string, message: string, confirmed: () => void): void {
+  private askToDelete(title: string, message: string, button: string, confirmed: () => void): void {
     const computer = this.live().current;
     this.selectedId = '';
     this.getUIContext().showAlertDialog({
@@ -322,7 +322,7 @@ export struct ConversationsTab {
       message: message,
       primaryButton: { value: $r('app.string.close'), action: () => {} },
       secondaryButton: {
-        value: title,
+        value: button,
         fontColor: this.colors.danger,
         action: () => {
           // Not on another computer the phone switched to meanwhile.
@@ -587,7 +587,7 @@ export struct ConversationsTab {
             .padding({ left: Space.xs })
         }
         ActionButton({
-          label: say('delete_conversation'),
+          label: say('delete_action'),
           kind: 'danger',
           disabled: this.acting,
           onTap: () => this.remove(this.selected()!)

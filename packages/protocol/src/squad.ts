@@ -4,7 +4,8 @@ import { AgentProfile, AgentCallWorkspace, AgentCallWorktree } from './agent-pro
 import { AgentKind } from './agent'
 import { agentMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
-import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
+import { AvatarImageId } from './avatar-image'
+import { ChatPermissionMode, ChatServiceTierId, COMMON_PERMISSION_MODES } from './chat'
 import { handedOutMode, modeWithin, workingMode } from './delegation-policy'
 import { agentBypassMode, defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
@@ -19,6 +20,8 @@ export const SquadMember = z.object({
   modelProvider: ModelProviderId.nullable().optional(),
   model: z.string().trim().min(1).max(200).nullable().default(null),
   effort: z.string().trim().min(1).max(200).nullable().default(null),
+  // The speed picked for one run (squads.setMemberModel); absent follows its agent's default.
+  serviceTier: ChatServiceTierId.optional(),
   role: z.string().trim().max(2000).default(''),
   // Not read for the leader, who works in the team's mode.
   capability: z.enum(['readOnly', 'develop']).default('readOnly'),
@@ -46,6 +49,9 @@ export type SquadBadge = z.infer<typeof SquadBadge>
 
 export const SquadFields = z.object({
   badge: SquadBadge.optional(),
+  // A picture shown instead of the badge (feature avatar-images): left out keeps what the team has,
+  // null takes it away.
+  avatarImage: AvatarImageId.nullable().optional(),
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).default(''),
   instructions: z.string().trim().max(10000).default(''),

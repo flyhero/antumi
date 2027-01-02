@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { AcpDialect } from '../acp/acp-dialect'
+import { codebuddyUsageLimit } from './codebuddy-limits'
 
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/
 // Its plan review is the ExitPlanMode call's permission request; the plan is the file it wrote.
@@ -28,6 +29,7 @@ export const codebuddyDialect: AcpDialect = {
   idPrefix: 'codebuddy',
   modes: { ask: 'default', acceptEdits: 'acceptEdits', plan: 'plan', auto: 'auto', dontAsk: 'dontAsk', bypass: 'bypassPermissions', fullAccess: 'fullAccess' },
   modelMeta: codebuddyModelMeta,
+  usageLimit: codebuddyUsageLimit,
   toolName: (_input, _name, title) => {
     const mcp = title?.match(MCP_TOOL)
     // Antumi knows an MCP tool as <server>.<tool>, as it does Codex's and Cursor's.

@@ -58,6 +58,18 @@ describe('conversation titles', () => {
     expect(store.get(conversation.id)?.title).toBe('新会话')
   })
 
+  it('counts a quiet conversation\'s rounds without asking for a title', async () => {
+    titles.setQuiet((each) => each.id === conversation.id)
+    titles.setMode('latest')
+    round()
+    await settle()
+    expect(generate).not.toHaveBeenCalled()
+    titles.setQuiet(() => false)
+    round('继续分析')
+    await settle()
+    expect(generate).toHaveBeenCalledOnce()
+  })
+
   it('generates once from the first completed round without reordering or locking it', async () => {
     titles.setMode('first')
     const at = store.get(conversation.id)?.updatedAt

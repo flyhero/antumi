@@ -7,7 +7,7 @@ import { sameItem, taskArchived, type ListItem } from '../conversation-list-item
 import { familySummary, relationLabel } from '../conversation-list-lineage'
 import { canSplit } from '../conversation-split'
 import { conversationGlyph, conversationState, shortTimeAgo } from '../conversation-state'
-import { selectTask, useConversationArchiveSupported, useConversationPinSupported, useCore, useDiscussionArchiveSupported, useTaskRowsSupported } from '../core-store'
+import { selectTask, useConversationArchiveSupported, useConversationPinSupported, useCore, useDiscussionArchiveSupported, useMemberArchiveSupported, useTaskRowsSupported } from '../core-store'
 import { archiveDiscussion, discussionProgress, renameDiscussion, setDiscussionPinned } from '../discussions'
 import { useHostPreferences } from '../host-preferences'
 import type { RowMark } from '../host-marks'
@@ -254,12 +254,12 @@ function DiscussionMeta({ discussion, heading = 'none' }: { discussion: Discussi
 // What a row offers under the pointer: its menu's pin and archive, on the same terms.
 export function itemQuickActions(
   item: ListItem,
-  support: { pin: boolean; archive: boolean; discussionArchive: boolean; taskRows: boolean }
+  support: { pin: boolean; archive: boolean; memberArchive: boolean; discussionArchive: boolean; taskRows: boolean }
 ): RowQuickAction[] {
   const actions: RowQuickAction[] = []
   if (item.kind === 'conversation') {
     const { conversation } = item
-    const { archived, busy, ...may } = conversationPlacing(conversation)
+    const { archived, busy, ...may } = conversationPlacing(conversation, support.memberArchive)
     const pinned = conversation.pinnedAt != null
     if (support.pin && may.pin) {
       actions.push({
@@ -319,9 +319,10 @@ export function itemQuickActions(
 export function ItemQuickActions({ item, withFold, onMenu }: { item: ListItem; withFold?: boolean; onMenu: (event: MouseEvent<HTMLElement>) => void }) {
   const pin = useConversationPinSupported()
   const archive = useConversationArchiveSupported()
+  const memberArchive = useMemberArchiveSupported()
   const discussionArchive = useDiscussionArchiveSupported()
   const taskRows = useTaskRowsSupported()
-  return <RowQuickActions actions={itemQuickActions(item, { pin, archive, discussionArchive, taskRows })} withFold={withFold} onContextMenu={onMenu} />
+  return <RowQuickActions actions={itemQuickActions(item, { pin, archive, memberArchive, discussionArchive, taskRows })} withFold={withFold} onContextMenu={onMenu} />
 }
 
 // A row stands for itself: it is drawn again only as something it shows changes, however many there

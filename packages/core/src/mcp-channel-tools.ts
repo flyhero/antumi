@@ -1,3 +1,4 @@
+import { watchedRpc } from './mcp-request-watch'
 import readline from 'node:readline'
 import { z } from 'zod'
 import { connectRpc, coreUrl, type ChannelToolSpec } from '@antumi/protocol'
@@ -69,7 +70,7 @@ export async function serveChannelMcp(home: string | undefined, conversationId: 
   const withCore = async <T>(fallback: T, act: (rpc: Awaited<ReturnType<typeof connectRpc>>) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
     if (!endpoint) return fallback
-    const rpc = await connectRpc(coreUrl(endpoint), { kind: 'channel-tools', conversationId })
+    const rpc = watchedRpc(await connectRpc(coreUrl(endpoint), { kind: 'channel-tools', conversationId }))
     try {
       return await act(rpc)
     } finally {

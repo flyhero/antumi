@@ -14,7 +14,7 @@
 
 市场背后是 `flyhero/antumi-plugins` 仓库里的一份索引（`market/plugins.json`）。core 只在你打开市场或点「检查更新」时读取它，启动时不读，读到后缓存在本机，一小时内不重复读；读取失败时显示上次保存的列表，没有保存过就显示应用自带的列表，并告诉你是哪一种。
 
-读索引时 core 会一并读同一仓库 `market-stats` 分支上的统计文件，里面是每个插件的下载量和当前版本的发布日期，每天更新一次；Antumi 自己不上报安装。下载量是 GitHub 对所有版本 ZIP 的计数，含更新和重装，所以写「下载」而不是「安装」：详情里始终显示，卡片上满 100 次才显示。读不到时沿用上次的数字，从没读到过就不显示。详情里的「反馈问题」打开插件仓库的 Issues。
+读索引时 core 会一并读同一仓库 `market-stats` 分支上的统计文件，里面是每个插件的下载量和当前版本的发布日期，每天更新一次；Antumi 自己不上报安装。下载量是 GitHub 对所有版本 ZIP 的计数，含更新和重装，在卡片和详情里都显示为下载量。读不到时沿用上次的数字，从没读到过就不显示。详情里的「反馈问题」打开插件仓库的 Issues。
 
 作者名前的头像是仓库所有者的 GitHub 头像，由 core 在显示到该作者时向 GitHub 读取，只读市场列出的作者，缓存一周；读不到时显示名字的首字母。
 
@@ -158,7 +158,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 
 从来没有声明过 `access` 的插件，第一次补上清单时整份清单都要确认，自述的站点、路径、程序也算新增：以前没有清单，你没看过它会碰什么。
 
-客户端把你确认过的新增项交回 core，core 只放行这些；版本对不上就拒绝（`plugin-package-changed`），多出来的就再拒绝一次（`plugin-access-widened`），并在拒绝里附上实际新增的项，客户端照着列出来再问。早于这套确认的客户端不传这些：新装照旧不检查；它们发来的 `acceptAccess` 只放行 core 上次报给客户端的、同一个版本的新增项（切换到保留的旧版本例外，本机的文件不会变）。
+客户端把你确认过的新增项交回 core，core 只放行这些；版本对不上就拒绝（`plugin-package-changed`），多出来的就再拒绝一次（`plugin-access-widened`），并在拒绝里附上实际新增的项，客户端照着列出来再问。从插件市场新装时，市场条目没列出的常驻后台、会读的环境变量、对团队成员和委派成员的询问（`members`）也这样再问一次；没有扫描过的市场条目一项都列不出，安装时只提示「未经扫描」。早于 `members` 的客户端看不到这一项，更新到新加了它的版本会一直被拒绝，要先升级 Antumi。早于这套确认的客户端不传这些：新装照旧不检查；它们发来的 `acceptAccess` 只放行 core 上次报给客户端的、同一个版本的新增项（切换到保留的旧版本例外，本机的文件不会变）。
 
 ## 数据贡献
 
@@ -188,7 +188,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 |---|---|---|
 | `skills` | `{ "path": "包内的技能目录" }`。目录里要有 `SKILL.md`，开头的 frontmatter 里 `name` 与目录名一致（小写字母、数字、连字符），`description` 不超过 1024 字符；目录最多 512 个文件，总大小有上限 | 技能库里多一个以 `plugin-` 开头、后接插件 ID（点换成连字符）的条目，来自这个插件。它和仓库来源的技能一样，由你按 Agent 选择启用，新装时一个都不启用；更新、回滚、检查更新和删除只能随插件进行 |
 | `chatCommands` | `{ "name", "description", "prompt" }`：名称最多 40 字符，字母数字开头，可含 `_`、`:`、`-`；说明最多 200 字符；提示词最多 20,000 字符，其中的 `$ARGUMENTS` 替换成用户在命令名后输入的内容 | 输入框里多一条斜杠命令，设置里标明来自哪个插件、只读；你可以把它固定到输入框上方，这个选择在插件更新后保留 |
-| `mcpServers` | 二选一：`{ "name", "main": "包内的 JS 文件" }` 或 `{ "name", "url": "https://…" }`。名称小写字母、数字、`_`、`-`，最多 32 字符，不能叫 `antumi`；`main` 必须是 `.js`、`.mjs` 或 `.cjs`；`url` 只接受 https，最多 2048 字符 | 「设置 → MCP 工具」里多一个服务，标明来自哪个插件。默认启用并交给支持的 Agent，你可以关掉它或改选 Agent，这些选择在更新后保留；编辑和删除只能随插件进行 |
+| `mcpServers` | 二选一：`{ "name", "main": "包内的 JS 文件" }` 或 `{ "name", "url": "https://…" }`。名称小写字母、数字、`_`、`-`，最多 32 字符，不能叫 `antumi`；`main` 必须是 `.js`、`.mjs` 或 `.cjs`；`url` 只接受 https，最多 2048 字符 | 「市场 → MCP 服务器」里多一个服务，标明来自哪个插件。默认启用并交给支持的 Agent，你可以关掉它或改选 Agent，这些选择在更新后保留；编辑和删除只能随插件进行 |
 | `pets` | `{ "path": "包内的宠物目录" }`，目录内容和导入的宠物一样（`manifest.json` 加图片） | 宠物库里多一只，标明来自哪个插件；是否选用由你决定，删除和替换只能随插件进行 |
 
 `main` 脚本不由插件启动，而是由 Agent 像启动你自己添加的 MCP 服务那样启动，用的是运行插件后台的同一个 Node（每次启动时查找，应用或插件更新后不会留下失效路径）；它拿不到环境变量，也没有插件的设置、密钥和宿主（工具需要这些时用[`contributes.tools`](#给智能体的工具)），远程服务也不带请求头。所以带 `main` 的包在界面上显示「含代码」，市场索引的 `code` 也为 true：脚本会在 Agent 用到这个服务时运行，安装前要像对待带代码的插件一样看它。只含数据和远程服务地址的包才是「不含代码」。
@@ -254,7 +254,7 @@ npm run check
 
 `normalizeSettings` 负责校验和规范化地址，包括平台是否支持自定义域名、端口或部署子目录。`bindsCredential: true` 会在地址变更时退出登录；Token 等密钥通过登录问答获取，不做成设置字段。需要环境变量时，同时写进 manifest 的 `env` 白名单和 `envCredential` 实现。
 
-`engines.antumi` 写的是**插件接口版本**的范围，不是 Antumi 自己的版本号：0.23.4 及以前两者相同，从 Antumi 0.24.0 起，接口版本单独编号（`packages/protocol/src/plugin-engines.ts` 的 `PLUGIN_INTERFACE_VERSION`，现在是 0.27.0），Antumi 换编号方式不影响已有插件。插件能用的东西有新增时升第二位，有不兼容的改动时升到 1.0.0，所以上限写 `<1.0.0`。已有的范围照常有效，不用改。下限按实际验证过的接口版本填写，不要直接沿用模板范围。协议都是 v1，也可能只有较新的宿主支持图片等可选能力。
+`engines.antumi` 写的是**插件接口版本**的范围，不是 Antumi 自己的版本号：0.23.4 及以前两者相同，从 Antumi 0.24.0 起，接口版本单独编号（`packages/protocol/src/plugin-engines.ts` 的 `PLUGIN_INTERFACE_VERSION`，现在是 0.28.0），Antumi 换编号方式不影响已有插件。插件能用的东西有新增时升第二位，有不兼容的改动时升到 1.0.0，所以上限写 `<1.0.0`。已有的范围照常有效，不用改。下限按实际验证过的接口版本填写，不要直接沿用模板范围。协议都是 v1，也可能只有较新的宿主支持图片等可选能力。
 
 ### 3. 实现来源接口
 
@@ -816,7 +816,7 @@ if (host.has('conversations.archive')) await host.call('conversations.archive', 
 
 - `PluginTask`：`id`、`title`、`details`、`status`（`pending`、`running`、`review`、`done`、`abandoned`）、`agent`、`profileName`、`projects`（`path`、`branch`、`worktreePath`、`reference`，第一个是主项目）、`dependsOn`、`source`（来源事项）、`conversationId`、`awaitingInput`、`plugin`、`createdAt`、`updatedAt`。
 - `PluginConversation`：`id`、`title`、`agent`、`profileName`、`projects`、`taskId`、`routineId`、`state`（`stopped`、`starting`、`idle`、`running`、`waiting`）、`lastTurn`（`completed`、`interrupted`、`failed`）、`archived`、`pinned`、`source`、`plugin`、`readOnly`、`model`（下一轮用的模型，`null` 是智能体自己的默认）、`createdAt`、`updatedAt`。
-- `PluginChatItem`，按 `kind` 分：`user` 和 `assistant`（`text`、`truncated`，用户的还有 `images` 张数和 `plugin`，助手的有 `streaming`）、`tool`（`name`、`summary`、`status`、`excerpt`）、`turn`（`state`、`durationMs`、`failure`、`usage`）。
+- `PluginChatItem`，按 `kind` 分：`user` 和 `assistant`（`text`、`truncated`，用户的还有 `images` 张数和 `plugin`，助手的有 `streaming`）、`tool`（`name`、`summary`、`status`、`excerpt`）、`turn`（`state`、`durationMs`、`failure`、`usage`，含 `input`、`output`、`total`、`cacheRead`）。`cacheRead` 是 `input` 里从提示缓存读取的部分，两者相除就是缓存命中率；不知道时是 `null`，`0` 是确实没有命中。需要插件接口 0.28.0，旧 Antumi 没有这个字段。
 - `PluginPullRequest`：`project`、`number`、`url`、`headBranch`、`base`、`state`、`draft`、`title`、`mergeable`、`checks`、`fetchedAt`；还没读过的字段是 `null`。
 - `PluginPullRequestDetail`（`pullRequests.get` 的 `pullRequest`）：`host`（`github`、`gitlab`、`cnb`，以后可能有别的）、`repository`（`owner/name`）、`number`、`url`、`state`（`open`、`merged`、`closed`）、`draft`、`title`、`headBranch`、`headSha`、`base`、`mergeable`（`mergeable`、`conflicting`、`unknown`）、`mergedAt`、`updatedAt`。
 - `PluginPullRequestCheck`：`id`、`name`、`state`（`queued`、`running`、`success`、`failure`、`skipped`、`neutral`）、`conclusion`（平台自己的说法）、`url`、`completedAt`。
@@ -968,7 +968,7 @@ runPlugin({
 | `task.statusChanged` | 任务状态变了 | `taskId`、`before`、`after` | `tasks:read` |
 | `conversation.created` | 会话建好 | `conversationId`、`taskId` | `conversations:read` |
 | `conversation.archived` | 会话被归档 | `conversationId`、`taskId` | `conversations:read` |
-| `turn.ended` | 一轮对话结束 | `conversationId`、`taskId`、`outcome`（`completed`、`interrupted`、`failed`）、`failure`、`durationMs`、`usage`（`input`、`output`、`total`） | `conversations:read` |
+| `turn.ended` | 一轮对话结束 | `conversationId`、`taskId`、`outcome`（`completed`、`interrupted`、`failed`）、`failure`、`durationMs`、`usage`（`input`、`output`、`total`、`cacheRead`，含义同 `PluginChatItem`） | `conversations:read` |
 | `request.waiting` | 智能体在等用户批准或回答 | `conversationId`、`taskId`、`kind`（`approval` 或 `question`） | `conversations:read` |
 | `pullRequest.changed` | 任务的 PR 状态变了 | `taskId`、`pullRequests`（`number`、`state`、`draft`） | `workspace:read` |
 | `source.itemArrived` | 任务来源同步到新事项 | `provider`、`instance`、`key` | `sources:read` |
@@ -1260,7 +1260,7 @@ manifest 里每一项：
 - **上下文**多一个 `conversationId`，是智能体所在的会话，插件有 `conversations:read` 并且看得到这个会话时才有，否则是 `undefined`。
 - **限制**：一个插件最多 16 个工具，同时运行 2 个调用，再多 8 个排队，其余拒绝。一次调用连同排队最多 60 秒，`signal` 在运行 55 秒时触发。智能体停下或会话结束，它正在等的调用一起取消。
 
-**用户在哪里管。** 每个带工具的插件在「设置 → MCP 工具」里是一个服务，名字是插件 ID（点换成 `_`，太长时取最后一段加一个短标记），默认启用并交给支持的智能体，可以关掉或改选智能体，和插件带来的 MCP 服务一样。智能体的配置里也按这个名字选。名字已经被占用时工具不生效，原因写在插件条目里；插件自己的 `mcpServers` 不能用这个名字，有工具时最多带 15 个。
+**用户在哪里管。** 每个带工具的插件在「市场 → MCP 服务器」里是一个服务，名字是插件 ID（点换成 `_`，太长时取最后一段加一个短标记），默认启用并交给支持的智能体，可以关掉或改选智能体，和插件带来的 MCP 服务一样。智能体的配置里也按这个名字选。名字已经被占用时工具不生效，原因写在插件条目里；插件自己的 `mcpServers` 不能用这个名字，有工具时最多带 15 个。
 
 **智能体看到什么。** 所有插件的工具合在一个叫 `antumiPlugins` 的 MCP 服务里，工具名是「插件名-工具名」，如 `acme_tracker-find_ticket`；插件 ID 较长时前半段会缩短。所以不管装了多少带工具的插件，一个会话最多多一个进程，没有可用的工具时一个也没有；插件进程只在工具被调用时启动。
 
@@ -1311,7 +1311,7 @@ runPlugin({
 
 `keywords` 和 `pattern` 可以不写，不写就是这几类操作每次都问；写了则只在内容里找到时才问，写法和限制同[发送前补充上下文](#发送前补充上下文)。比对只看前 16,000 个字符。尽量写窄：每问一次就要启动一个进程，智能体也可能要多等一会儿。
 
-**团队成员和委派出去的成员**默认不问。在 `beforeTool` 里加上 `"members": true`，它们运行匹配的操作前也会问；聊天平台锁定的会话、小助手和群聊仍不问。插件还是读不到成员的会话，只收到这次操作，拒绝和提示显示在那个成员的会话里。用了它，`engines.antumi` 必须从 `>=0.27.0` 或更高写起，否则拒绝安装。
+**团队成员和委派出去的成员**默认不问。在 `beforeTool` 里加上 `"members": true`，它们运行匹配的操作前也会问，安装时和更新新加上它时都会告诉用户；聊天平台锁定的会话、小助手和群聊仍不问。插件还是读不到成员的会话，只收到这次操作，拒绝和提示显示在那个成员的会话里。用了它，`engines.antumi` 必须从 `>=0.27.0` 或更高写起，否则拒绝安装。
 
 **收到什么**：`{ conversationId, kind, tool, title, command?, paths?, truncated? }`。`tool` 是智能体自己的叫法（`Bash`、`commandExecution`、`mcp__github__create_issue`），各家不同，判断时优先用 `kind`。`command` 最多 16,000 个字符，`paths` 最多 200 个、按智能体写的原样给，可能是相对路径；被截短时 `truncated` 为 `true`。要写进文件的内容不给。
 
@@ -1324,7 +1324,7 @@ runPlugin({
 
 **没拦住的情况**。超时、出错、返回无效都当没问过，操作照常进行，所以它是提醒和约束智能体的手段，**不是安全边界**，不能代替权限模式。连续 5 次失败后 Antumi 不再问这个插件，「设置 → 插件」里写明原因，点「恢复」后继续。每个插件每小时最多问 1800 次（平均两秒一次），超过的不再问，操作照常进行。
 
-**不问的**：智能体的提问、计划确认、Antumi 自己发出的确认（浏览器打开新网站等）、Antumi 自动放行的自家工具（委派、浏览器操作等；在终端里运行命令、建 PR、安装技能仍然会问），以及插件看不到的会话：聊天平台锁定的会话、小助手、群聊，以及没有声明 `members: true` 的插件的团队成员和委派出去的成员。
+**不问的**：智能体的提问、计划确认、Antumi 自己发出的确认（浏览器打开新网站等）、Antumi 自动放行的自家工具（委派、浏览器操作等；在终端里运行命令、建 PR、安装技能，以及 Claude Code、Cursor 等自己会询问的智能体向网页上传文件，仍然会问），以及插件看不到的会话：聊天平台锁定的会话、小助手、群聊，以及没有声明 `members: true` 的插件的团队成员和委派出去的成员。
 
 **能拦到哪些智能体**。前提是这次操作会经过 Antumi：
 

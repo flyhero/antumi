@@ -8,8 +8,9 @@ import { useHostPreferences } from '../host-preferences'
 import { usePreferences } from '../preferences'
 import { translate, translationKey, useTranslations } from '../translation'
 import { canRevealFile } from '../desktop-bridge'
-import { copyFileText, filePreviewSupported, showChatFile, type ChatFileScope } from '../file-actions'
+import { copyFileText, filePreviewSupported, resolveNamed, showChatFile, type ChatFileScope } from '../file-actions'
 import { linkTarget, type FileReference } from '../file-links'
+import { fileScopeParams } from '../file-tabs'
 import { copyRegionText } from './ChatCopyRegion'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { FileMenuItems } from './FileMenu'
@@ -45,7 +46,8 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
   const openMenu = (target: Element, at: MenuPoint) => {
     if (!list.current) return
     const path = target.closest<HTMLElement>('[data-file-path]')?.dataset.filePath
-    const reference = path ? { path, line: Number(target.closest<HTMLElement>('[data-file-line]')?.dataset.fileLine) || null } : null
+    const fallbacks = target.closest<HTMLElement>('[data-file-path]')?.dataset.fileFallbacks?.split('\n')
+    const reference = path ? { path, line: Number(target.closest<HTMLElement>('[data-file-line]')?.dataset.fileLine) || null, fallbacks } : null
     const href = target.closest<HTMLAnchorElement>('a[href]')?.getAttribute('href') ?? null
     const code = target.closest('.chat-code pre')
     const state: Menu = {
@@ -57,7 +59,7 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
     const current = ++sequence.current
     setMenu(state)
     const rpc = coreOf(host).getState().rpc
-    if (reference && state.resolving && rpc) void rpc.call('files.resolve', { conversationId: scope.conversationId, path: reference.path }).then((file) => {
+    if (reference && state.resolving && rpc) void resolveNamed(rpc, fileScopeParams(scope), reference).then((file) => {
       if (sequence.current === current) setMenu({ ...state, file, resolving: false, error: file ? null : t('ChatContextMenu.fileNotFound') })
     }, () => { if (sequence.current === current) setMenu({ ...state, resolving: false, error: t('ChatContextMenu.cannotAccessFile') }) })
   }

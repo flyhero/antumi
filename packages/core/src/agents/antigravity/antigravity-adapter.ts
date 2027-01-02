@@ -4,7 +4,8 @@ import path from 'node:path'
 import { antigravityTranscripts } from './antigravity-transcripts'
 import type { ChatCatalog } from '@antumi/protocol'
 import { probeChatCatalog } from '../../chat-catalog'
-import type { AgentAdapter, AgentLaunch } from '../agent-adapter'
+import type { AgentAdapter, AgentLaunch, AgentStage } from '../agent-adapter'
+import { clearMcpReadyFile, mcpUnavailable, mcpReadyFile, mcpReadyWithin, mcpServerReporting } from '../mcp-ready-file'
 import { antigravityAccounts, antigravityAccountSignedIn } from './antigravity-account'
 import { AcpDriver } from '../acp/acp-driver'
 import { antigravityAgyCliDialect, antigravityDialect, antigravityProviderDialect, dialectForBackend } from './antigravity-dialect'
@@ -18,6 +19,9 @@ import { antigravitySessionFolder, antigravityProviderCommand, prepareAntigravit
 import { readAntigravityTurnRequests } from './antigravity-turn-metrics'
 
 const CATALOG_TIMEOUT_MS = 60_000
+// As long as OpenCode and Pi get: on a slow machine a late server is not a missing one.
+const MCP_WAIT_MS = 20_000
+const readyFile = (stage: AgentStage) => mcpReadyFile(stage, 'antigravity')
 const AGY_COLD_START_RETRY_DELAYS_MS = [500, 1000, 2000] as const
 
 // The registry's Linux launch: started as root without it, the server drops to nobody.
@@ -124,9 +128,12 @@ export const antigravity: AgentAdapter = {
   maintenance: { managedRuntime: true },
   installWithoutApplication: true,
   launch: {
-    mcp: (server) => server,
+    // agy can finish session/resume before it has loaded the server. Its ACP handshake
+    // alone cannot tell us whether the first prompt will have the Antumi tools.
+    mcp: (server, stage) => stage.backend === 'agy-cli' ? mcpServerReporting({ ...server, args: [...server.args, '--watch-probes'] }, readyFile(stage), stage.planOnly, true) : server,
     // Catalog probes are passive and must not opt in to the Windows browser.
-    prepare: async (stage, _mcp, launch) => {
+    prepare: async (stage, mcp, launch) => {
+      if (mcp && stage.backend === 'agy-cli') await clearMcpReadyFile(readyFile(stage))
       if (launch.provider) return prepareAntigravityProvider({ stage, launch, requireCli: requireAgyCliInfo })
       const backend: AntigravityBackend = launch.backend === 'agy-cli' ? 'agy-cli' : 'managed-acp'
       const home = launch.account?.env.GEMINI_HOME
@@ -142,7 +149,18 @@ export const antigravity: AgentAdapter = {
       }
       return { command: await requireAntigravity(), env: antigravityBrowserEnv() }
     },
-    ready: async () => {},
+    ready: async (stage, signal, mcp) => {
+      if (!mcp || stage.backend !== 'agy-cli') return
+      const file = readyFile(stage)
+      if (!await mcpReadyWithin(file, MCP_WAIT_MS, signal) || await mcpUnavailable(file, signal)) {
+        throw new Rejection('antigravity-mcp-unavailable', 'Antigravity 未能加载 Antumi MCP 工具，消息尚未发送。请稍后重试。')
+      }
+    },
+    recovery: {
+      reason: 'antigravity-mcp-unavailable',
+      notice: 'Antigravity 已重新连接 Antumi MCP，原会话和历史记录已保留。'
+    },
+    mcpDisconnected: async (stage) => stage.backend === 'agy-cli' && mcpUnavailable(readyFile(stage)),
     startRetry: {
       delaysMs: (launch, error) => {
         if (launch.backend !== 'agy-cli' && !launch.provider) return undefined

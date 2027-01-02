@@ -402,6 +402,8 @@ export const PluginInspection = z.object({
   mcpServers: PluginAccessAdded.shape.mcpServers,
   // The process it keeps running, installed or not.
   background: PluginBackgroundDeclaration.optional().catch(undefined),
+  // It is asked about what team members and delegated members do too, installed or not.
+  members: PluginAccessAdded.shape.members,
   // The environment variables its backend is given, installed or not: a version that adds nothing is
   // reviewed whole. Empty for none, so that an install can be held to that too.
   env: PluginEnvNames.optional()
@@ -417,9 +419,11 @@ export const PluginApproval = z.object({
   id: PluginId, version: PluginVersion,
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   access: PluginAccess.nullable().optional(), code: z.boolean().optional(), env: PluginEnvNames.optional(),
-  // It was shown to keep a process running. A first install that would, without this or added saying
-  // so, is refused with 'plugin-access-widened' too: the market's index does not name it.
+  // It was shown to keep a process running, and to be asked about what members do. A first install
+  // that would, without these or added saying so, is refused with 'plugin-access-widened' too, as is
+  // one reading variables where env is left out: the market's index may not name them.
   background: z.literal(true).optional(),
+  members: z.literal(true).optional(),
   added: PluginAccessAdded.optional()
 })
 export type PluginApproval = z.infer<typeof PluginApproval>

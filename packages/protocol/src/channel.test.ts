@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CHANNEL_PLATFORMS, Channel, ChannelFields, ChannelInput, ConversationChannel, TaskChannelSource, channelTurnTimeoutSec, isLocked } from './channel'
-import { CHANNEL_PLATFORM_DESCRIPTORS, channelPlatform } from './channel-platforms'
+import { CHANNEL_PLATFORM_DESCRIPTORS, CHANNEL_READS, channelPlatform } from './channel-platforms'
 import { mobileMayCall } from './mobile-access'
 import { rpcSchemas, type RpcMethod } from './rpc'
 
@@ -86,6 +86,13 @@ describe('a conversation opened for an asker', () => {
   it('reads one saved before open was known as locked', () => {
     const parsed = ConversationChannel.parse(channel)
     expect(parsed.open).toBeUndefined()
+    expect(parsed.direct).toBeUndefined()
+    expect(isLocked({ channel: parsed })).toBe(true)
+  })
+
+  it.each([true, false])('keeps the chat type independent of access (direct: %s)', (direct) => {
+    const parsed = ConversationChannel.parse({ ...channel, direct })
+    expect(parsed.direct).toBe(direct)
     expect(isLocked({ channel: parsed })).toBe(true)
   })
 })
@@ -114,6 +121,11 @@ describe('chat platforms', () => {
     expect(CHANNEL_PLATFORMS.filter((platform) => channelPlatform(platform).features.followUps)).toEqual(['feishu', 'lark'])
     expect(channelPlatform('feishu').followUpScopes).toEqual(['im:message.group_msg'])
     expect(ChannelFields.parse({ profileId: PROFILE, platform: 'feishu' }).followUps).toBeUndefined()
+  })
+
+  it('names what a client reads for each platform added since clients began to say so', () => {
+    expect(CHANNEL_READS).toEqual(['channel-discord'])
+    expect(CHANNEL_PLATFORMS.filter((platform) => !channelPlatform(platform).clientRead)).toEqual(['slack', 'feishu', 'lark', 'dingtalk', 'wecom'])
   })
 
   it('gives Slack a manifest asking for no more than it uses', () => {

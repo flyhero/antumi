@@ -6,7 +6,8 @@ export function buildHandoff(
   note: string,
   fromAgent: string,
   toAgent: string,
-  now = new Date()
+  now = new Date(),
+  historyOnly = false
 ): string {
   const lines = [
     '# Antumi 会话移交',
@@ -27,6 +28,10 @@ export function buildHandoff(
   for (const message of messages) {
     lines.push('', `### #${message.sequence} ${message.role} · ${message.agent}${message.complete ? '' : ' · 未完成'}`,
       message.text || '（无可用文本）')
+  }
+  if (historyOnly) {
+    lines.push('', '## 历史记录结束', '以上消息仅供参考。上次请求可能已经部分执行，不要重放历史请求、斜杠命令或工具调用。请仅按新消息行动。')
+    return lines.join('\n')
   }
   lines.push('', '## 接下来',
     '请检查当前目录、Git status/diff、未提交改动和相关测试。以上记录只包含可见消息；隐藏推理和 provider 私有上下文无法移交。',

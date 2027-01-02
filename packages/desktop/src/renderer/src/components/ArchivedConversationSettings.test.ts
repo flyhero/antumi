@@ -30,11 +30,12 @@ describe('archivedByProject', () => {
       chat(3, '新的', 20, ['/p/zeta', '/p/alpha']),
       chat(4, '无项目', 30),
       chat(5, '阿尔法', 5, ['/p/alpha']),
-      chat(6, '委派', 40, ['/p/alpha'], { parentConversationId: id(5) })
+      chat(6, '跟着归档的委派', 40, ['/p/alpha'], { parentConversationId: id(5) }),
+      chat(7, '单独归档的委派', 15, ['/p/zeta'], { parentConversationId: id(1) })
     ], (path) => projectName(null, path))
     expect(groups.map((group) => [group.project, group.conversations.map((each) => each.title)])).toEqual([
       ['/p/alpha', ['阿尔法']],
-      ['/p/zeta', ['新的', '旧的']],
+      ['/p/zeta', ['新的', '单独归档的委派', '旧的']],
       [null, ['无项目']]
     ])
   })

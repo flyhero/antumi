@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { UsageAutomationPolicy, agentDescriptor, type AgentAccount, type UsageAutomationState } from '@antumi/protocol'
+import { DEFAULT_EXPIRING_RESET_HOURS, UsageAutomationPolicy, agentDescriptor, type AgentAccount, type UsageAutomationState } from '@antumi/protocol'
 import { accountName } from '../agent-accounts'
 import { useAccountsSupported, useCore, usePerform } from '../core-store'
 import { setSettingsOpen } from '../window-store'
@@ -17,13 +17,16 @@ function PolicyForm({ account, policy, saved }: { account: AgentAccount; policy?
   const [reset, setReset] = useState(policy?.afterReset ?? false)
   const [week, setWeek] = useState(policy?.weekReset ?? false)
   const [expiring, setExpiring] = useState(policy?.expiringReset ?? false)
+  const supportsHours = useCore((state) => state.rpc?.features.includes('expiring-reset-hours'))
+  const [hours, setHours] = useState(String(policy?.expiringResetHours ?? DEFAULT_EXPIRING_RESET_HOURS))
   const [busy, setBusy] = useState(false)
   const [invalid, setInvalid] = useState(false)
   const manual = useCore((state) => state.chatSettings?.quotaReads?.[account.agent] === 'manual')
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const parsed = UsageAutomationPolicy.safeParse({ agent: account.agent, account: account.id, daily: [...new Set(daily.split(',').map((time) => time.trim()).filter(Boolean))],
-      timeZone: zone.trim(), afterReset: reset, weekReset: week, expiringReset: expiring })
+      timeZone: zone.trim(), afterReset: reset, weekReset: week, expiringReset: expiring,
+      expiringResetHours: supportsHours && expiring ? Number(hours) : policy?.expiringResetHours })
     setInvalid(!parsed.success)
     if (!parsed.success) return
     setBusy(true)
@@ -38,7 +41,9 @@ function PolicyForm({ account, policy, saved }: { account: AgentAccount; policy?
     <SettingsRow label={t('UsageAnalytics.afterReset')} control={(id) => <Toggle labelId={id} checked={reset} onChange={setReset} />} />
     {agentDescriptor(account.agent).quotaAutomation?.resetCredits && <>
       <SettingsRow label={t('UsageAnalytics.weekReset')} description={t('UsageAnalytics.weekHint')} control={(id) => <Toggle labelId={id} checked={week} onChange={setWeek} />} />
-      <SettingsRow label={t('UsageAnalytics.expiringReset')} description={t('UsageAnalytics.expiringHint')} control={(id) => <Toggle labelId={id} checked={expiring} onChange={setExpiring} />} />
+      <SettingsRow label={t('UsageAnalytics.expiringReset')} description={t('UsageAnalytics.expiringHint', { hours: supportsHours && Number(hours) >= 0.1 ? Number(hours) : DEFAULT_EXPIRING_RESET_HOURS })} control={(id) => <Toggle labelId={id} checked={expiring} onChange={setExpiring} />} />
+      {expiring && supportsHours && <SettingsRow label={t('UsageAnalytics.expiringHours')} description={t('UsageAnalytics.expiringHoursHint')}
+        control={(id) => <input className="input" aria-labelledby={id} type="number" min="0.1" step="0.1" required value={hours} onChange={(event) => setHours(event.target.value)} />} />}
     </>}
     {invalid && <p role="alert" className="settings-note">{t('UsageAnalytics.invalidPolicy')}</p>}
     <p className="settings-note">{t('UsageAnalytics.warmupNote')}</p>

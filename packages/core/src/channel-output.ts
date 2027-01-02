@@ -1,15 +1,17 @@
 import { MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChatContextUse, type ChatItem, type ModelMetering } from '@antumi/protocol'
+import { CHANNEL_TEXTS, type ChannelTexts } from './channel-texts'
 
 // What an agent answered, made fit to post where a stranger reads it: nothing that looks like a
 // secret, no path that tells of the machine, nothing the platform would read as a mention or a
 // link of its own, and in pieces a message can hold. How long it runs is the agent's instructions'
 // to say; here is only the ceiling (MAX_CHANNEL_ANSWER_CHARS).
 
-const HIDDEN = '[已隐藏]'
 const SECRETS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   /\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g,
   /\bxapp-[A-Za-z0-9-]{10,}/g,
+  // A Discord bot token: its bot's ID, a timestamp and a signature.
+  /\b[MNO][A-Za-z0-9_-]{22,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}/g,
   /\bsk-[A-Za-z0-9_-]{20,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
@@ -21,10 +23,10 @@ const SECRETS = [
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // also: values to hide wherever they appear, such as the account the agent runs on.
-export function redact(text: string, also: readonly string[] = []): { text: string; redacted: boolean } {
+export function redact(text: string, also: readonly string[] = [], hidden = CHANNEL_TEXTS.zh.hidden): { text: string; redacted: boolean } {
   let out = text
-  for (const pattern of SECRETS) out = out.replace(pattern, HIDDEN)
-  for (const value of also) if (value.length >= 4) out = out.replace(new RegExp(literal(value), 'gi'), HIDDEN)
+  for (const pattern of SECRETS) out = out.replace(pattern, hidden)
+  for (const value of also) if (value.length >= 4) out = out.replace(new RegExp(literal(value), 'gi'), hidden)
   return { text: out, redacted: out !== text }
 }
 
@@ -157,8 +159,52 @@ export function toDingtalk(markdown: string): string {
   return out.join('\n')
 }
 
+// Markdown outside code, as Discord reads it: a link only to an http(s) address, a picture as a link,
+// and nothing that names everyone or a member. The connector allows no mention either way.
+function discordInline(text: string): string {
+  return text
+    .replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (_all, label: string, url: string) => (/^https?:\/\//i.test(url) ? `[${label || url}](${url})` : label))
+    .replace(/(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)/g, (all, label: string, url: string) => (/^https?:\/\//i.test(url) ? all : `${label} (${url})`))
+    .replace(/(?<!\w)@(everyone|here)\b/gi, '@\u200b$1')
+    .replace(/<@/g, '<\u200b@')
+}
+
+// Discord's Markdown has headings to the third level, lists, quotes and code blocks, but no table:
+// one is kept as typed, in a block that lines its columns up.
+export function toDiscord(markdown: string): string {
+  const out: string[] = []
+  let fenced = false
+  let table: string[] = []
+  const flush = () => {
+    if (table.length) out.push('```', ...table, '```')
+    table = []
+  }
+  for (const raw of markdown.split('\n')) {
+    if (!fenced && TABLE_ROW.test(raw)) {
+      table.push(raw.trim())
+      continue
+    }
+    flush()
+    if (/^\s*```/.test(raw)) {
+      fenced = !fenced
+      out.push(raw)
+      continue
+    }
+    if (fenced) {
+      out.push(raw)
+      continue
+    }
+    const deep = /^\s{0,3}#{4,6}\s+(.*)$/.exec(raw)
+    const line = deep ? `**${(deep[1] ?? '').replaceAll('**', '')}**` : raw
+    out.push(line.split(/(`[^`\n]*`)/).map((part, index) => (index % 2 ? part : discordInline(part))).join(''))
+  }
+  if (fenced) out.push('```')
+  flush()
+  return out.join('\n')
+}
+
 // As the platform writes text: its escaping and its marks for bold, links and code.
-const FORMATTERS = { slack: toSlack, feishu: toFeishu, lark: toFeishu, dingtalk: toDingtalk, wecom: (text) => toFeishu(text)
+const FORMATTERS = { slack: toSlack, feishu: toFeishu, lark: toFeishu, dingtalk: toDingtalk, discord: toDiscord, wecom: (text) => toFeishu(text)
   .replace(/@(all|everyone)\b/gi, '@\u200b$1')
   .replace(/<@/g, '<\u200b@') } satisfies Record<ChannelPlatform, (markdown: string) => string>
 
@@ -187,17 +233,18 @@ export function inPieces(text: string, limit: number, bytes = false): string[] {
   return pieces
 }
 
-export const TOO_LONG = '\n\n（回答过长，已截断）'
+type AnswerContext = { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[]; texts?: ChannelTexts }
 
 // An agent's answer formatted for a platform, before splitting into messages.
-export function formatChannelAnswer(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { text: string; redacted: boolean } {
-  const cut = answer.length > MAX_CHANNEL_ANSWER_CHARS ? answer.slice(0, MAX_CHANNEL_ANSWER_CHARS).replace(/[\uD800-\uDBFF]$/, '') + TOO_LONG : answer
-  const safe = redact(withoutMachinePaths(cut, context.home, context.roots), context.hide)
+export function formatChannelAnswer(platform: ChannelPlatform, answer: string, context: AnswerContext): { text: string; redacted: boolean } {
+  const texts = context.texts ?? CHANNEL_TEXTS.zh
+  const cut = answer.length > MAX_CHANNEL_ANSWER_CHARS ? answer.slice(0, MAX_CHANNEL_ANSWER_CHARS).replace(/[\uD800-\uDBFF]$/, '') + `\n\n${texts.tooLong}` : answer
+  const safe = redact(withoutMachinePaths(cut, context.home, context.roots), context.hide, texts.hidden)
   return { text: FORMATTERS[platform](safe.text), redacted: safe.redacted }
 }
 
 // An agent's answer as the messages to post for it.
-export function channelMessages(platform: ChannelPlatform, answer: string, context: { home: string; roots: readonly { name: string; root: string }[]; hide: readonly string[] }): { messages: string[]; redacted: boolean } {
+export function channelMessages(platform: ChannelPlatform, answer: string, context: AnswerContext): { messages: string[]; redacted: boolean } {
   const { text, redacted } = formatChannelAnswer(platform, answer, context)
   return { messages: inPieces(text, channelPlatform(platform).textLimit, channelPlatform(platform).textBytes), redacted }
 }

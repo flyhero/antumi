@@ -5,6 +5,7 @@ import { randomUUID } from 'expo-crypto'
 import { create } from 'zustand'
 import {
   AGENT_READS,
+  CHANNEL_READS,
   ATTACHMENT_CHUNK_BYTES,
   AgentKind,
   ChatItem,
@@ -367,7 +368,7 @@ function refreshNetwork(current = () => true): void {
 
 function hello(): MobileHello {
   return {
-    reads: AGENT_READS,
+    reads: [...AGENT_READS, ...CHANNEL_READS],
     name: Device.deviceName ?? Device.modelName ?? 'Phone',
     platform: Platform.OS === 'android' ? 'android' : Platform.OS === 'ios' ? 'ios' : 'other',
     app: Application.nativeApplicationVersion ?? ''
@@ -695,6 +696,10 @@ export async function setAppearance(appearance: AppearanceChoice): Promise<void>
 
 export async function setHideNavigationBar(hideNavigationBar: boolean): Promise<void> {
   await updateSettings({ hideNavigationBar }).catch(() => say(t('settingsSaveFailed')))
+}
+
+export async function setApkMirror(apkMirror: string | undefined): Promise<void> {
+  await updateSettings({ apkMirror }).catch(() => say(t('settingsSaveFailed')))
 }
 
 async function updateSettings(change: Partial<Settings>): Promise<void> {
@@ -1837,6 +1842,13 @@ export async function composerLookup<M extends ComposerMethod>(method: M, params
     console.info('[antumi] composer lookup failed', method, failure(error))
     return null
   }
+}
+
+// A saved agent's uploaded picture as a data URL; null where the computer keeps none or is out of reach.
+export function fetchAvatarImage(id: string): Promise<string | null> {
+  const link = connection
+  if (!link?.welcome.features.includes('avatar-images')) return Promise.resolve(null)
+  return link.call('avatarImages.get', { id }).then(({ image }) => image, () => null)
 }
 
 export async function searchConversations(query: string): Promise<RpcResult<'conversations.search'> | null> {

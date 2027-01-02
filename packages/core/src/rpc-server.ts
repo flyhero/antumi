@@ -5,7 +5,10 @@ import { WebSocketServer, WebSocket } from 'ws'
 import type { ZodError } from 'zod'
 import {
   agentDescriptor,
+  channelPlatform,
   type AgentKind,
+  type ChannelPlatform,
+  type Conversation,
   type Task,
   LEGACY_USAGE_WINDOW_KINDS,
   MOBILE_NOTIFICATIONS,
@@ -66,8 +69,17 @@ export function readsAgent(connection: Connection, agent: AgentKind | null | und
   return !required || connection.reads?.has(required) === true
 }
 
-export function readsTask(connection: Connection, task: Pick<Task, 'agent' | 'plan'>): boolean {
-  return readsAgent(connection, task.agent) && readsAgent(connection, task.plan?.agent)
+export function readsTask(connection: Connection, task: Pick<Task, 'agent' | 'plan' | 'channelSource'>): boolean {
+  return readsAgent(connection, task.agent) && readsAgent(connection, task.plan?.agent) && readsPlatform(connection, task.channelSource?.platform)
+}
+
+export function readsPlatform(connection: Connection, platform: ChannelPlatform | null | undefined): boolean {
+  const required = platform && channelPlatform(platform).clientRead
+  return !required || connection.reads?.has(required) === true
+}
+
+export function readsConversation(connection: Connection, conversation: Pick<Conversation, 'agent' | 'channel'>): boolean {
+  return readsAgent(connection, conversation.agent) && readsPlatform(connection, conversation.channel?.platform)
 }
 
 // Holds a connection, for good, to the tools of one conversation opened for a chat platform's

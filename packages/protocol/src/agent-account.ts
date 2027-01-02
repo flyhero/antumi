@@ -49,8 +49,10 @@ export const AgentAccount = z.object({
   // When the token it reads credits with was last changed (its credential's update time): a page drops a reading of the token it
   // replaced. Not the token, and older cores leave it out.
   creditsUpdatedAt: z.number().optional(),
-  // Of a browser sign-in: 'ended' when the service says it is gone (sign in again), else why its last renewal failed. Absent when well.
+  // Of a browser sign-in: 'ended' when the service says it is gone, 'moved' when this version signs in anew (sign in again), else why its last renewal failed. Absent when well.
   loginNote: z.string().max(300).optional(),
+  // Set where the agent's own CLI signs in, keeps and renews the login (WorkBuddy's China site), rather than Antumi.
+  signInByCli: z.boolean().optional(),
   // Whether it claims the day's check-in by itself: with its token (accountCredits), or with its own sign-in (accountCheckin).
   checkin: z.boolean().optional()
 })

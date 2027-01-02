@@ -1328,10 +1328,6 @@ exports[`lists the sections as before 1`] = `
 <div class="settings-group">
 <p class="settings-group-title">Extensions</p>
 <button type="button" class="settings-nav-item">
-<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Skills</button>
-<button type="button" class="settings-nav-item">
-<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">MCP</button>
-<button type="button" class="settings-nav-item">
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Transfer settings</button>
 </div>
 <div class="settings-group">

@@ -58,10 +58,39 @@
   position: relative;
   padding: 58px 62px 50px;
   border-radius: 1px;
-  background: var(--letter-paper);
+  background: var(--letter-paper) var(--letter-art, none) left bottom / var(--letter-art-width, 100%) auto no-repeat;
   box-shadow: 0 1px 1px rgb(60 40 10 / 22%), 0 10px 20px -6px rgb(30 18 0 / 40%);
   font: 19px/36px 'Kaiti SC', STKaiti, KaiTi, '楷体', Georgia, serif;
 }
+
+.letter[data-paper="sunrise"] {
+  --letter-paper: #eef4f2;
+  --letter-ink: #243f46;
+  --letter-ink-soft: #526970;
+  --letter-rule: transparent;
+  --letter-art: url('../assets/occasions/sunrise.svg');
+}
+.letter[data-paper="plum"] {
+  --letter-paper: #fff9ed;
+  --letter-rule: rgb(172 68 35 / 9%);
+  --letter-art: url('../assets/occasions/plum.svg');
+  --letter-art-width: 88%;
+}
+.letter[data-paper="plum"] .letter-sheet {
+  outline: 1px solid color-mix(in srgb, var(--letter-stamp) 33%, transparent);
+  outline-offset: -14px;
+}
+.letter[data-paper="airmail"] {
+  --letter-paper: #fffdf6;
+  --letter-rule: rgb(70 107 151 / 19%);
+  --letter-stamp: #36587a;
+  --letter-art: url('../assets/occasions/airmail.svg');
+}
+.letter[data-paper="airmail"] .letter-sheet {
+  border: 7px solid;
+  border-image: repeating-linear-gradient(125deg, #ba493c 0 13px, var(--letter-paper) 13px 24px, var(--letter-stamp) 24px 37px, var(--letter-paper) 37px 48px) 7;
+}
+
 .letter-sheet:lang(en), .letter-sheet:lang(pt) { font-family: Georgia, 'Times New Roman', serif; font-size: 17px; }
 .letter-sheet::before, .letter-sheet::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
 /* Folded in three to fit the envelope: two soft creases, and edges a little darker. */
@@ -104,11 +133,151 @@
 /* A low window: less margin, so what is under the letter stays in sight. */
 @media (max-height: 840px) {
   .letter { padding-top: 12px; }
+  .letter[data-paper="sunrise"] .letter-sheet { padding-bottom: 50px; }
+  .letter[data-paper="plum"] { --letter-art-width: 74%; }
   .letter-sheet { padding-top: 36px; padding-bottom: 24px; }
   .letter-under { padding-top: 12px; }
 }
 
 @media (max-width: 640px) { .letter { padding-inline: 16px; } .letter-sheet { padding-inline: 32px; } }
+
+@media (max-width: 440px) { .letter[data-paper="airmail"] { --letter-art-width: 70%; } }
+
+/* The red packet peeks over the composer in the same space as the envelope. */
+.spring-packet {
+  --spring-red: radial-gradient(ellipse at 40% 0%, #be3726, #9f1f18 68%, #821414);
+  --spring-gold: #ffda8a;
+  display: grid;
+  justify-items: center;
+  position: relative;
+  overflow: hidden;
+  width: 51px;
+  height: 76px;
+  margin: 5px 24px 0 12px;
+  border-radius: 5px;
+  background: url('../assets/occasions/gold-flecks.svg') center / 90px, var(--spring-red);
+  box-shadow: 0 2px 5px rgb(65 16 8 / 32%);
+  transform: rotate(-6deg);
+}
+.spring-packet::before {
+  content: '';
+  position: absolute;
+  width: 110%;
+  height: 25px;
+  background: linear-gradient(145deg, #e55439, #ae2519);
+  border-bottom: 1px solid var(--spring-gold);
+  border-radius: 0 0 50% 50%;
+}
+.spring-packet span {
+  position: relative;
+  margin-top: 16px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font: bold 15px/22px 'Kaiti SC', STKaiti, KaiTi, serif;
+  text-align: center;
+  color: #9f2314;
+  background: linear-gradient(130deg, #ffe3a6, #e2a444);
+  box-shadow: 0 1px 3px rgb(86 21 11 / 45%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spring-packet { transition: transform 0.2s ease; }
+  .occasion-letter:is(:hover, :focus-visible) .spring-packet { transform: translateY(-4px) rotate(-3deg); }
+}
+
+.letter[data-paper="spring"] {
+  --letter-paper: #fcf5e8;
+  --letter-ink: #38271e;
+  --letter-ink-soft: #79553b;
+  --letter-stamp: #ad3023;
+  --spring-rule: #dcc6a5;
+  max-width: 100vw;
+  width: min(620px, 100vw);
+}
+.letter[data-paper="spring"] .spring-sheet {
+  container-type: inline-size;
+  padding: 0;
+  border-radius: 4px;
+}
+.spring-sheet::before { content: none; }
+.spring-sheet::after { opacity: 0.32; }
+.spring-heading, .spring-sign {
+  display: flex;
+  align-items: center;
+  gap: 2.5cqw;
+  margin-inline: 8.6cqw;
+}
+.spring-heading {
+  padding-top: 7.5cqw;
+  font: 600 max(12px, 2.8cqw) var(--font-reading-serif);
+  letter-spacing: 0.16em;
+  color: var(--letter-ink-soft);
+}
+.spring-heading b { order: -2; font: 800 max(11px, 2.65cqw) Helvetica, sans-serif; letter-spacing: 0.2em; }
+.spring-heading::before { content: ''; order: -1; flex: 1; height: 1px; background: var(--spring-rule); }
+.spring-sheet h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6.6cqw 8.6cqw 5.4cqw;
+  font: inherit;
+  font-family: 'Xingkai SC', 'Kaiti SC', STKaiti, KaiTi, serif;
+  font-size: 12cqw;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  color: var(--letter-stamp);
+}
+.spring-sheet h2::after {
+  content: '';
+  width: 29cqw;
+  aspect-ratio: 480 / 340;
+  background: url('../assets/occasions/spring-festival.svg') center / contain no-repeat;
+}
+.spring-sheet[data-year="2027"] h2::after { background-image: url('../assets/occasions/spring-2027.svg'); }
+.spring-sheet p {
+  margin: 0 8.6cqw 4cqw;
+  font-size: max(16px, 4.05cqw);
+  line-height: 1.86;
+  letter-spacing: 0.035em;
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+.spring-sign {
+  margin-top: 7cqw;
+  padding: 4.6cqw 0 8cqw;
+  border-top: 1px solid var(--spring-rule);
+  font-size: max(13px, 4cqw);
+  line-height: 1.4;
+}
+.spring-sign span:first-child { margin-right: auto; color: var(--letter-ink-soft); font: max(12px, 3.2cqw) var(--font-reading-serif); letter-spacing: 0.08em; }
+.spring-seal {
+  background: var(--letter-stamp);
+  color: var(--letter-paper);
+  outline: 1px solid;
+  outline-offset: -0.65cqw;
+  transform: rotate(5deg);
+  border-radius: 0.8cqw;
+  font-size: 4.9cqw;
+  font-weight: bold;
+  line-height: 7cqw;
+  text-align: center;
+  width: 7cqw;
+}
+@container (max-width: 400px) {
+  .spring-sheet p { margin-inline: 7cqw; letter-spacing: 0.01em; }
+  .spring-heading, .spring-sign, .spring-sheet h2 { margin-inline: 7cqw; }
+}
+@container (max-width: 355px) {
+  .spring-sheet p { white-space: normal; text-wrap: balance; }
+}
+.letter[data-paper="spring"] .letter-under button {
+  padding: 7px 24px;
+  border: 1px solid rgb(235 208 161 / 48%);
+  border-radius: 24px;
+  text-decoration: none;
+  font-size: 14px;
+  color: var(--letter-paper);
+}
 
 /* Out of the envelope still folded, then opened. */
 @media (prefers-reduced-motion: no-preference) {

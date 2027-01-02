@@ -360,6 +360,14 @@ describe('lineage in the conversation list', () => {
     expect(listCandidate(conversationOf(chat(2, { parentConversationId: id(1), helperOf: id(1) })))).toBe(false)
   })
 
+  it('takes a member archived by itself, not one that went with its caller or is a team\'s', () => {
+    const put = conversationOf(chat(2, { parentConversationId: id(1), archivedAt: 1 }))
+    expect(listCandidate(put, conversationOf(caller))).toBe(true)
+    expect(listCandidate(put, conversationOf(chat(1, { archivedAt: 1 })))).toBe(false)
+    expect(listCandidate(conversationOf(chat(2, { parentConversationId: id(1), squadRunId: id(9), archivedAt: 1 })), conversationOf(caller))).toBe(false)
+    expect(ids(visibleItems([chat(2, { parentConversationId: id(1), archivedAt: 1 })], { by: 'none', selected: null, match: null }))).toEqual([id(2)])
+  })
+
   it("nests members, forks and investigated tasks under their source in a project's group, the heading counting top rows", () => {
     const fork = chat(3, { projectPaths: ['/code/app'], forkedFromId: id(1) })
     const drafted = task(4, { repos: [repo('/code/app')], sourceInvestigationConversationId: id(1) })

@@ -1,4 +1,4 @@
-import { isPreviewTool, validChatReferences, type ChatModelRequest, type ChatReference, type ChatItem } from '@antumi/protocol'
+import { isPreviewTool, RESERVED_MCP_SERVER_NAME, validChatReferences, type ChatModelRequest, type ChatReference, type ChatItem } from '@antumi/protocol'
 import { QUESTION_REPLY_PREFIX } from './chat-driver'
 
 // An item as a driver writes it; the book stamps the stage, revision and first-seen time.
@@ -12,7 +12,7 @@ export type ChatChanges = { items: ChatItem[]; deltas: Array<{ itemId: string; a
 
 // A turn that failed because the account's usage limit was reached, as either agent says so:
 // its words, and when the limit lifts if it said.
-export type UsageLimitHit = Pick<Extract<ChatItem, { kind: 'usageLimit' }>, 'message' | 'resetsAt' | 'rateLimited'>
+export type UsageLimitHit = Pick<Extract<ChatItem, { kind: 'usageLimit' }>, 'message' | 'resetsAt' | 'rateLimited' | 'throttled'>
 
 const MAX_TEXT = 20_000
 
@@ -165,10 +165,14 @@ export class ChatItems {
     }
   }
 
-  // One of the user's MCP servers the agent could not start or reach: once per server, however
-  // often the agent says so.
+  // One of the user's MCP servers, or Antumi's own tool server, that the agent could not start or
+  // reach: once per server, however often the agent says so.
   mcpUnreachable(name: string, at: number): void {
-    this.notice('warning', `MCP 服务器 ${name} 没连上，这个会话用不了它的工具。可以在 设置 → MCP 里测试连接看原因。`, at, { id: `mcp:${name}` })
+    const own = name === RESERVED_MCP_SERVER_NAME
+    const text = own
+      ? 'Antumi 的工具服务没连上，这个会话用不了 Antumi 自带的工具。可以在会话菜单里停止会话，再重新启动。'
+      : `MCP 服务器 ${name} 没连上，这个会话用不了它的工具。可以在 设置 → MCP 里测试连接看原因。`
+    this.notice('warning', text, at, { id: `mcp:${name}` })
   }
 
   notice(

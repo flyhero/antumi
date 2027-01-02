@@ -46,7 +46,7 @@ import { condensedReport, condensePrompt } from './source-report-prompt'
 import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
-import { holdToChannelTools, ownsChannelTools, readsAgent, readsTask } from './rpc-server'
+import { holdToChannelTools, ownsChannelTools, readsAgent, readsConversation, readsPlatform, readsTask } from './rpc-server'
 import { fitMobileCalls, fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
 import type { TaskService } from './task-service'
@@ -94,6 +94,7 @@ import { chatItemsFor } from './plugin-chat-cards'
 import { MessageAdditions, withAsked } from './message-additions'
 import { withPromptAddition, type PromptAddition } from './plugin-prompt-context'
 import { enabledCoreFeatures } from './core-features'
+import type { AvatarImageStore } from './avatar-image-store'
 import { pluginRpcHandlers, type PluginRpcParts } from './plugin-rpc-handlers'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
@@ -107,6 +108,7 @@ import type { DanmakuCorpusStore } from './danmaku-corpus'
 import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
+import type { McpRegistry } from './mcp-registry'
 import { learnedSkillPrompt } from './learned-skill'
 import type { McpServerStore } from './mcp-servers'
 import { modelProvidersFor, type ModelProviderStore } from './model-providers'
@@ -204,7 +206,9 @@ export function createRpcHandlers(
   autostart = new BackendAutostartService(),
   hostId?: string,
   devices?: DeviceService,
-  milestones?: MilestoneStore
+  milestones?: MilestoneStore,
+  avatarImages?: AvatarImageStore,
+  mcpRegistry?: McpRegistry
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -296,6 +300,7 @@ export function createRpcHandlers(
       devices: Boolean(devices),
       milestones: Boolean(milestones),
       analytics: Boolean(analytics),
+      avatarImages: Boolean(avatarImages),
       profiles: Boolean(profiles),
       memories: Boolean(memories),
       projectStar: Boolean(projectStar),
@@ -310,6 +315,7 @@ export function createRpcHandlers(
       pluginParts,
       skills: Boolean(skills),
       mcpServers: Boolean(mcpServers),
+      mcpRegistry: Boolean(mcpRegistry),
       smallModels: Boolean(smallModels),
       modelProviders: Boolean(modelProviders),
       accounts: Boolean(accounts),
@@ -357,6 +363,10 @@ export function createRpcHandlers(
   const phoneProject = (folder: string, recent: readonly string[]) => recent.includes(folder) ? folder : mobileService().sharedProject(folder)
   const teamCalls = () => { if (!squadCalls) throw new Rejection('squad-calls-unavailable'); return squadCalls }
   const handedOutTasks = () => { if (!taskCalls) throw new Rejection('task-calls-unavailable'); return taskCalls }
+  const avatarImageStore = () => {
+    if (!avatarImages) throw new Rejection('avatar-images-unavailable', '这个后台不支持上传头像')
+    return avatarImages
+  }
   const profileService = () => {
     if (!profiles) throw new Rejection('profile-unavailable')
     return profiles
@@ -691,6 +701,10 @@ export function createRpcHandlers(
     if (!mcpServers) throw new Rejection('mcp-unavailable')
     return mcpServers
   }
+  const registry = () => {
+    if (!mcpRegistry) throw new Rejection('mcp-unavailable')
+    return mcpRegistry
+  }
   // Drawing with a conversation's own WorkBuddy account (workbuddy-drawing.ts).
   const drawing = workbuddyDrawing({
     conversations: { get: (id) => conversations.get(id), accountOf: (id, agent) => conversations.accountOf(id, agent) },
@@ -864,6 +878,8 @@ export function createRpcHandlers(
     'prompts.enhance': (ask) => promptEnhancer.enhance(ask),
     'agentProfiles.fetchMarkdown': ({ url }) => fetchAgentMarkdown(url),
     'agentProfiles.listMarkdown': ({ url }) => listAgentMarkdown(url),
+    'avatarImages.upload': ({ data }) => ({ id: avatarImageStore().put(data) }),
+    'avatarImages.get': ({ id }) => ({ image: avatarImageStore().dataUrl(id) }),
     'agentProfiles.list': (_params, connection) => profileService().list().filter((profile) => readsAgent(connection, profile.agent)),
     'agentProfiles.save': ({ id, groupId, ...fields }) => profileService().save(fields, id, groupId),
     'agentProfiles.setGroup': ({ ids, groupId }) => profileService().setGroup(ids, groupId),
@@ -875,7 +891,7 @@ export function createRpcHandlers(
     'agentProfiles.delete': ({ id }) => profileService().delete(id, profileDeletionDependencies(id)),
     'agentProfiles.openHome': ({ id }) => profileService().openHome(id),
     'agentProfiles.resetHome': ({ id }) => profileService().resetHome(id),
-    'agentProfiles.work': ({ id }) => {
+    'agentProfiles.work': ({ id }, connection) => {
       if (!profileService().saved(id)) throw new Rejection('profile-not-found', '智能体不存在')
       const connections = channels?.list(id) ?? []
       return agentWork(id, {
@@ -883,7 +899,7 @@ export function createRpcHandlers(
         title: (conversationId) => { try { return conversations.get(conversationId).title } catch { return '' } },
         routines: routines.list(), runs: (routineId, limit) => routines.runs(routineId, null, limit),
         // Its open threads and its own conversations are among the listed ones.
-        conversations: conversations.list(),
+        conversations: conversations.list().filter((chat) => readsPlatform(connection, chat.channel?.platform)),
         handedOut: (conversationId) => ({
           calls: profileService().calls(conversationId), teams: squadCalls?.list(conversationId) ?? [], tasks: taskCalls?.list(conversationId) ?? []
         }),
@@ -977,7 +993,7 @@ export function createRpcHandlers(
     'squads.control': ({ id, action }) => squadService().control(id, action),
     'squads.grantBypass': ({ id }) => squadService().grantBypass(id),
     'squads.setPermissionMode': ({ id, permissionMode }) => squadService().setPermissionMode(id, permissionMode),
-    'squads.setMemberModel': ({ id, memberId, model, effort }) => squadService().setMemberModel(id, memberId, { model, effort }),
+    'squads.setMemberModel': ({ id, memberId, model, effort, serviceTier }) => squadService().setMemberModel(id, memberId, { model, effort, serviceTier }),
     'squads.retry': ({ id, workId }) => squadService().retry(id, workId),
     'squads.handoffMember': ({ id, agent, note, model, effort, permissionMode, modelProvider }) => squadService().handoffMember(id, agent, { model, effort, permissionMode, modelProvider }, note),
     'squads.roster': ({ id }) => squadService().roster(id),
@@ -1042,14 +1058,14 @@ export function createRpcHandlers(
       }
       return hello()
     },
-    'channels.list': ({ profileId }) => channelService().list(profileId),
+    'channels.list': ({ profileId }, connection) => channelService().list(profileId).filter((each) => readsPlatform(connection, each.platform)),
     'channels.save': async (input) => {
       // Saving credentials can yield before the connection's profile references are on disk.
       savingChannels.add(input)
       try { return await channelService().save(input) }
       finally { savingChannels.delete(input) }
     },
-    'channels.remove': ({ id }) => channelService().remove(id),
+    'channels.remove': async ({ id }, connection) => (await channelService().remove(id)).filter((each) => readsPlatform(connection, each.platform)),
     'channels.pairOwner': ({ id }) => channelService().pairOwner(id),
     'channels.unpairOwner': ({ id }) => channelService().unpairOwner(id),
     'channels.requests': ({ channelId, before, limit }) => channelService().requests(channelId, before ?? null, limit),
@@ -1227,6 +1243,8 @@ export function createRpcHandlers(
     'mcpServers.signIn': ({ name }) => mcpServerStore().signIn(name),
     'mcpServers.signInState': ({ name }) => mcpServerStore().signInState(name),
     'mcpServers.signOut': async ({ name }) => { await mcpServerStore().signOut(name); return OK },
+    'mcpServers.discover': () => registry().discover(),
+    'mcpServers.search': ({ query, cursor }) => registry().search(query, cursor),
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
     'sessionImports.list': async ({ discoverOnly, range, cursor }) => {
@@ -1254,6 +1272,7 @@ export function createRpcHandlers(
     'accounts.add': ({ agent, label, key, site, browserEdition }) => accountStore().add(agent, label, key, site, browserEdition),
     'accounts.setKey': ({ agent, id, key }) => accountStore().setKey(agent, id, key),
     'accounts.setCredits': ({ agent, id, credits }) => accountStore().setCredits(agent, id, credits),
+    'workbuddy.mediaTools': async ({ conversationId }) => ({ offered: !accounts?.makesMediaItself('workbuddy', conversations.accountOf(conversationId, 'workbuddy')) }),
     'workbuddy.imageModels': ({ conversationId }) => drawing.models(conversationId),
     'workbuddy.drawImage': (request) => drawing.draw(request),
     'workbuddy.plugins': async () => ({ plugins: await workbuddyPluginStore().list() }),
@@ -1367,7 +1386,7 @@ export function createRpcHandlers(
     'tasks.changes': ({ id }) => service.changes(id),
     'tasks.diff': ({ id, repo, file }) => service.diff(id, repo, file),
     'conversations.list': ({ includeTasks, includeSquads, includeDelegates, includeWaitingMembers, membersOnly }, connection) =>
-      conversations.list(includeTasks, includeSquads, includeDelegates, includeWaitingMembers, membersOnly).filter((chat) => readsAgent(connection, chat.agent)),
+      conversations.list(includeTasks, includeSquads, includeDelegates, includeWaitingMembers, membersOnly).filter((chat) => readsConversation(connection, chat)),
     'conversations.get': ({ id }) => conversations.get(id),
     'conversations.startReport': ({ id }) => conversations.startReport(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),

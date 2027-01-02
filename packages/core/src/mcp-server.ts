@@ -1,3 +1,4 @@
+import { watchedRpc } from './mcp-request-watch'
 import { teamToolsOverCore } from './mcp-team-tools'
 import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
 import { askUserToolOverCore } from './mcp-ask-user-tool'
@@ -23,7 +24,7 @@ import readline from 'node:readline'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { AgentKind, workspaceReadOnlyFor, agentDescriptor, connectRpc, MANAGEMENT_TOOL_GROUPS, managementToolsOff, proposableKinds, type AntumiToolGroup, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
+import { AgentKind, workspaceReadOnlyFor, agentDescriptor, connectRpc, RpcError, MANAGEMENT_TOOL_GROUPS, managementToolsOff, proposableKinds, type AntumiToolGroup, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
 import { readCoreEndpoint, antumiPaths } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { BROWSER_ARGUMENTS, BROWSER_TOOL_SPECS, browserToolsOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
@@ -422,20 +423,39 @@ export function needsStepChecklist(scope: { agent: string; discussion?: boolean 
   return agent.success && Boolean(agentDescriptor(agent.data).mcpStepChecklist)
 }
 
-// off: the groups of tools the user turned off, neither listed nor built.
-export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>, off: readonly AntumiToolGroup[] = [], fast = false): Promise<void> {
-  const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
-    const endpoint = await readCoreEndpoint(home)
-    if (!endpoint) {
-      throw new Error('Antumi core 没有运行')
+const reconnectDelays = [100, 250, 500, 1000]
+
+// Core may still be publishing its new endpoint when an agent starts or calls a tool. Retry
+// only the handshake. Once work starts, a lost reply may already have changed the conversation.
+export function mcpCore(home: string | undefined, read = readCoreEndpoint, connect = async (url: string) => watchedRpc(await connectRpc(url))): WithCore {
+  const open = async (): Promise<RpcConnection> => {
+    for (let attempt = 0; ; attempt++) {
+      const delay = reconnectDelays[attempt]
+      const endpoint = await read(home)
+      if (endpoint) {
+        try {
+          return await connect(coreUrl(endpoint))
+        } catch (error) {
+          if (delay === undefined || !(error instanceof Error) || error instanceof RpcError
+            || (error.message !== 'cannot connect to Antumi core' && error.message !== 'connection closed')) throw error
+        }
+      } else if (delay === undefined) throw new Error('Antumi core 没有运行')
+      await new Promise((resolve) => setTimeout(resolve, delay))
     }
-    const rpc = await connectRpc(coreUrl(endpoint))
+  }
+  return async (work) => {
+    const rpc = await open()
     try {
       return await work(rpc)
     } finally {
       rpc.close()
     }
   }
+}
+
+// off: the groups of tools the user turned off, neither listed nor built.
+export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>, off: readonly AntumiToolGroup[] = [], fast = false): Promise<void> {
+  const withCore = mcpCore(home)
   const scope = conversationId ? await withCore(async (rpc) => {
     const conversation = await rpc.call('conversations.get', { id: conversationId })
     const run = rpc.features.includes('squads') ? await rpc.call('squads.roster', { id: conversationId }) : null
@@ -449,6 +469,9 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     const writeback = (view?.supported === true && (view.comments || rpc.features.includes('source-auto-fix'))) || chat || (!!conversation.autoInvestigationId && rpc.features.includes('source-auto-fix'))
     return { ...conversationToolLimits(conversation), discussion: Boolean(conversation.discussionId), agent: conversation.agent, run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && !conversation.taskId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), asks: rpc.features.includes('agent-call-questions') && (Boolean(conversation.agentCallId) || (Boolean(conversation.taskId) && rpc.features.includes('task-calls') && await rpc.call('taskCalls.ofConversation', { id: conversationId }).then((call) => call !== null, () => false))), asksUser: rpc.features.includes('ask-user') && (await rpc.call('conversations.mayAskUser', { id: conversationId })).allowed, wakes: rpc.features.includes('agent-wake') && (await rpc.call('conversations.mayWake', { id: conversationId })).allowed, memory: conversation.discussionId ? null : await conversationMemory(rpc, conversationId) }
   }) : null
+  const media = conversationId && (drawsWithWorkbuddy(scope) || filmsWithWorkbuddy(scope))
+    ? await withCore((rpc) => rpc.call('workbuddy.mediaTools', { conversationId })).then(({ offered }) => offered, () => true)
+    : false
   const attachments = new AttachmentStore(antumiPaths(home).attachments)
   const previewDirectory = conversationId && scope?.features.includes('scoped-agent-previews')
     ? await withCore((rpc) => rpc.call('previews.directory', { conversationId }))
@@ -484,8 +507,8 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       // Bookmarks are addresses for the browser, so they go with it.
       ...(off.includes('browser') ? {} : { browser: browserToolsOverCore(withCore, conversationId, attachments), bookmarks: bookmarkToolsOverCore(withCore) }),
       ...(emulators ? { devices: deviceToolsOverCore(withCore, conversationId) } : {}),
-      ...(drawsWithWorkbuddy(scope) ? { images: imageToolsOverCore(withCore, conversationId, attachments) } : {}),
-      ...(filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),
+      ...(media && drawsWithWorkbuddy(scope) ? { images: imageToolsOverCore(withCore, conversationId, attachments) } : {}),
+      ...(media && filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),
       ...(off.includes('terminal') ? {} : { terminal: terminalToolsOverCore(withCore, conversationId) }),
       ...(needsStepChecklist(scope) ? { stepProgress: stepProgressTools() } : {}),
       ...(todos && scope?.todos !== false ? { todo: todoToolsOverCore(withCore, conversationId) } : {}),

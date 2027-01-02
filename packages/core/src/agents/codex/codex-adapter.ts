@@ -5,10 +5,11 @@ import { probeChatCatalog } from '../../chat-catalog'
 import { parseCodexQuick } from '../../model-metering'
 import { codexWarmupArgs } from './codex-warmup'
 import type { AgentAdapter } from '../agent-adapter'
-import { CODEX_MODES, CodexAppServer } from './codex-app-server'
+import { CODEX_MODES, CodexAppServer, isInvalidEncryptedContent } from './codex-app-server'
 import { codexAccounts, codexDefaultHome } from './codex-account'
 import { codexCommand, withUntrustedProject } from './codex-command'
 import { codexExecutable, detectCodex, findCodexCli } from './codex-cli'
+import { prepareCodexComputerUse } from './codex-computer-use'
 import { prepareCodexLockdown } from './codex-lockdown'
 import { prepareCodexHistory } from './codex-history'
 import { prepareCodexProviderCatalog } from './codex-model-catalog'
@@ -20,6 +21,9 @@ import { codexAuthentication, hasCodexCredentials, readCodexUsage, useCodexReset
 
 export const codex: AgentAdapter = {
   skipsProjectConfig: true,
+  // A team lead's start waits for Antumi's MCP server (REQUIRED_CODEX_MCP), which Codex tries twice
+  // for 30 s each: past that, so its own reason is what the user reads.
+  startTimeoutMs: 75_000,
   warmup: {
     // A desktop-only CLI is not on the daemon's PATH, and its folder moves with every update.
     probe: async () => {
@@ -31,6 +35,7 @@ export const codex: AgentAdapter = {
   usageTranscripts: { format: 'codex', home: (home) => home ?? codexDefaultHome() },
   ccSwitch: { app: 'codex', inputIncludesCache: true },
   kind: 'codex',
+  invalidSessionError: isInvalidEncryptedContent,
   maintenance: { packageName: '@openai/codex', brew: { name: 'codex', cask: true }, native: { roots: { darwin: ['.local/share/codex', '.codex/packages/standalone'], linux: ['.local/share/codex', '.codex/packages/standalone'], win32: ['AppData/Local/OpenAI/Codex'] }, args: ['update'], latestUrl: 'https://api.github.com/repos/openai/codex/releases/latest', tagPrefix: 'rust-v' } },
   createDriver: (stageId, options) => new CodexAppServer(stageId, options),
   tiersOnEveryModel: true,
@@ -54,13 +59,15 @@ export const codex: AgentAdapter = {
       const catalog = launch.provider ? await prepareCodexProviderCatalog(stage, launch.provider, { command: cli?.path ?? await codexExecutable() }) : {}
       // The locked command has them off already.
       const subagents = launch.nativeSubagents === 'off' && !launch.lockdown ? await prepareCodexSubagents(cli?.path ?? await codexExecutable()) : []
+      const sessionConfig = await prepareCodexComputerUse(cli?.path ?? await codexExecutable(), launch, { ...launch.account?.env, ...prepared.env })
       const args = [...(prepared.args ?? []), ...(catalog.args ?? []), ...subagents]
-      const complete = args.length ? { ...prepared, args } : prepared
+      const complete = { ...prepared, ...(args.length ? { args } : {}), ...(sessionConfig ? { sessionConfig } : {}) }
       return cli && (cli.desktop || launch.lockdown) ? { ...complete, command: cli.path } : complete
     },
     ready: async () => {}
   },
   providerModels: codexProviderModels,
+  nativeProviderEfforts: true,
   permissionModes: Object.keys(CODEX_MODES),
   // A thread is Codex's own, wherever the conversation's folder moved. A resumed thread keeps its
   // first developer instructions: neither -c developer_instructions, thread/resume's

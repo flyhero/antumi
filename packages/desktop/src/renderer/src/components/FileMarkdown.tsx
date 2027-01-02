@@ -5,7 +5,7 @@ import Markdown, { type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
-import type { ResolvedFile } from '@antumi/protocol'
+import { conversationLinkId, type ResolvedFile } from '@antumi/protocol'
 import { rehypeMath, remarkFileGenerics, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
 import { codeBlockOf } from '../markdown-code-block'
 import { findMarkdownAnchor, rehypeHeadingAnchors } from '../markdown-anchors'
@@ -16,6 +16,7 @@ import type { FileScope } from '../file-tabs'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { ChatBoxDiagram } from './ChatBoxDiagram'
 import { ChatDiagram } from './ChatDiagram'
+import { useOpenConversationLink } from './ChatReference'
 import { CopyButton } from './CopyButton'
 import { ImageViewer } from './ImageViewer'
 import { MarkdownSurface } from './MarkdownSurface'
@@ -195,6 +196,7 @@ const components: Components = {
   a: ({ node, href, id, children, title, 'aria-label': ariaLabel, 'aria-describedby': ariaDescribedBy }) => {
     const context = useContext(FileMarkdownContext)
     const host = useHostKey()
+    const openConversation = useOpenConversationLink()
     const fileHref = typeof node?.properties.dataFileHref === 'string' ? node.properties.dataFileHref : undefined
     const legacyName = typeof node?.properties.name === 'string' ? node.properties.name : undefined
     const footnoteRef = node?.properties.dataFootnoteRef !== undefined ? '' : undefined
@@ -221,6 +223,8 @@ const components: Components = {
     if (!href) {
       return <a id={anchorId} title={title}>{restricted(children)}</a>
     }
+    const linked = conversationLinkId(href)
+    if (linked) return <a href={href} id={anchorId} title={title} onClick={(event) => { event.preventDefault(); openConversation(linked) }}>{restricted(children)}</a>
     return <a href={href} id={anchorId} title={title} target="_blank" rel="noreferrer">{restricted(children)}</a>
   },
   summary: ({ node: _node, children, ...props }) => <summary {...props}>{restricted(children)}</summary>,

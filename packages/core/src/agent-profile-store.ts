@@ -39,6 +39,10 @@ export class AgentProfileStore {
     if (!profile) throw new Rejection('profile-not-found', '智能体不存在')
     return profile
   }
+  // Read from the rows themselves: one that no longer parses keeps its picture.
+  pictures(): string[] {
+    return this.db.prepare("SELECT json_extract(data, '$.avatarImage') AS id FROM agent_profiles").all().flatMap((row) => typeof row.id === 'string' ? [row.id] : [])
+  }
   // groupId: where a new profile goes. Fields hold no group, so saving one keeps whatever it is in.
   // createWithId: the id is the one the caller wants for a profile nothing was saved under.
   save(fields: AgentProfileFields, id?: string, groupId: string | null = null, options: { createWithId?: boolean; link?: MadeLink } = {}): AgentProfile {

@@ -23,6 +23,7 @@ import { isGit, parseCatalog, readyAgents } from '../model/start'
 import { parseTask } from '../model/task'
 import { parseAgentProfile, parseAgentProfiles } from '../model/agents'
 import type { AgentProfile } from '../model/agents'
+import { keepAgentPicture, setAgentPictures } from '../model/agent-pictures'
 import { parseAgentWork } from '../model/agent-work'
 import type { AgentWork } from '../model/agent-work'
 import { parseMemoryList, parsePendingCounts } from '../model/memories'
@@ -275,6 +276,9 @@ export class Session {
   // Bumped by each notification of agents, routines and chat defaults: a list read before one
   // arrived is older than what it said, and is not kept.
   private agentsRevision: number = 0
+  // The list the pictures were last read for, and the pictures on their way.
+  private picturedAgents: AgentProfile[] | null = null
+  private askedPictures: Set<string> = new Set<string>()
   private routinesRevision: number = 0
   private defaultsRevision: number = 0
   // Routines asked to run once and not yet answered: a second tap meanwhile asks nothing.
@@ -299,7 +303,37 @@ export class Session {
     }
   }
 
+  private readPictures(): void {
+    this.picturedAgents = this.agents
+    const missing = setAgentPictures(this.agents)
+    const rpc = this.rpc
+    if (rpc === null || !this.hasFeature('avatar-images')) return
+    missing.forEach((image: string) => {
+      this.readPicture(rpc, image)
+    })
+  }
+
+  private async readPicture(rpc: RpcClient, image: string): Promise<void> {
+    if (this.askedPictures.has(image)) return
+    this.askedPictures.add(image)
+    try {
+      const params: JsonRecord = { 'id': image }
+      const answer = await rpc.call('avatarImages.get', params)
+      const url = isRecord(answer) ? textOrNull(answer['image']) : null
+      if (url !== null) {
+        keepAgentPicture(image, url)
+        this.changed()
+      }
+    } catch (error) {
+      console.error(`[antumi] an agent's picture not read: ${asError(error).message}`)
+    } finally {
+      this.askedPictures.delete(image)
+    }
+  }
+
   private changed(): void {
+    // Whatever changed the agents, their pictures follow.
+    if (this.agents !== this.picturedAgents) this.readPictures()
     this.version += 1
     if (this.status === 'online') this.saveCacheSoon()
     this.listeners.forEach((listener: () => void) => {

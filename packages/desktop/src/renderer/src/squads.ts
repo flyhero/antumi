@@ -19,6 +19,16 @@ export function resolveSquadMembers(members: readonly SquadMember[], profiles: R
   })
 }
 
+// What the saved team has for a run's member, once it is no longer what the run goes by: the run keeps
+// its own until the user applies the team's. applies: on the same agent and provider, which a run keeps.
+export function savedMemberSettings(member: SquadMember, squad: Pick<Squad, 'members'> | undefined, profiles: Readonly<Record<string, AgentProfile>>): { saved: SquadMember; applies: boolean } | null {
+  const seat = squad?.members.find((each) => each.id === member.id)
+  if (!seat || (seat.profileId && !profiles[seat.profileId])) return null
+  const [saved = seat] = resolveSquadMembers([seat], profiles)
+  const applies = saved.agent === member.agent && (saved.modelProvider ?? null) === (member.modelProvider ?? member.profile?.modelProvider ?? null)
+  return applies && saved.model === member.model && saved.effort === member.effort ? null : { saved, applies }
+}
+
 export function resolveSquadRoster(squad: Pick<Squad, 'members' | 'leaderId'>, profiles: Readonly<Record<string, AgentProfile>>): SquadMember[] {
   return resolveSquadMembers(squad.members, profiles)
 }

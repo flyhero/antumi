@@ -214,6 +214,21 @@ describe('a channel conversation', () => {
     expect(openChannelNote(channel)).not.toContain(handed)
   })
 
+  it('only identifies a private conversation with the owner when the platform says so', () => {
+    const owner = { ...channel, owner: true }
+    const direct = openChannelNote({ ...owner, direct: true })
+    expect(direct).toContain('一对一私聊')
+    expect(direct).not.toContain('如果是在群里')
+    expect(direct).toContain('不能批准你的操作')
+    expect(direct).toContain('不要输出密钥')
+    const group = openChannelNote({ ...owner, direct: false })
+    expect(group).toContain('这是群聊')
+    expect(group).toContain('不要写进主人的私人资料')
+    expect(group).not.toContain('一对一私聊')
+    expect(openChannelNote(owner)).toContain('如果是在群里')
+    expect(openChannelNote({ ...channel, direct: true })).toBe(openChannelNote(channel))
+  })
+
   it('names the thread it is in, to the owner too', () => {
     expect(openChannelNote({ ...channel, thread: 'om_root' })).toContain('话题根消息 ID 是 `om_root`')
     expect(openChannelNote({ ...channel, owner: true, thread: 'om_root' })).toContain('话题根消息 ID 是 `om_root`')

@@ -30,7 +30,7 @@ omp 的批准方式（`--approval-mode`）对整个进程生效，ACP 里不能�
 
 ## MCP、技能和启动说明
 
-- Antumi 的 MCP 和设置 → MCP 里给 omp 选的服务器随 `session/new` 交给它。omp 默认把 MCP 工具挂成它 bash 里的命令，Antumi 用 `--config` 叠加一份 `tools: { commands: false }`（写在会话自己的目录里，不改用户的配置），让它们成为模型直接调用的工具，名字是 `mcp__<服务器>_<工具>`。
+- Antumi 的 MCP 和市场 → MCP 服务器 里给 omp 选的服务器随 `session/new` 交给它。omp 默认把 MCP 工具挂成它 bash 里的命令，Antumi 用 `--config` 叠加一份 `tools: { commands: false }`（写在会话自己的目录里，不改用户的配置），让它们成为模型直接调用的工具，名字是 `mcp__<服务器>_<工具>`。
 - omp 的 ACP 不读它自己的 `mcp.json`，Antumi 按它终端的规则读出来一起交：项目的 `.omp/mcp.json`、`.omp/.mcp.json` 在前，用户的 `mcp.json`、`.mcp.json` 在后，同名的先到先得；遵守 `enabled`、`disabledServers` / `enabledServers` 和 `config.yml` 里的 `disabledProviders`、`disabledExtensions`、`mcp.enableProjectConfig`；带自己工作目录的条目跳过（ACP 没法给）。和 Antumi 里选的服务器同名时用 Antumi 的。omp 本身对项目里的配置和扩展不做信任检查，这一点和在终端里用 omp 一样。
 - Antumi 的技能库以 `--plugin-dir` 交给它；它自己的技能在 `<数据目录>/skills`，设置里和技能库并列显示。
 - 启动说明、额外项目和只读文件夹写成文件，经 `--append-system-prompt` 进它的系统提示词，不放在第一条消息前面。
@@ -53,4 +53,4 @@ omp 的 ACP 提问表单用 `__other` 字段接收自填答案，字段名被占
 
 `packages/core/src/agents/omp/fixtures/` 保存官方 19.4.0 二进制（macOS arm64，GitHub Release 下载并核对 SHA256SUMS）经 Antumi 的 ACP driver 和真实扩展对本地模拟模型的通信记录：在独立的 HOME 里用 `~/.omp/agent/models.yml` 加一个指向本地 OpenAI 兼容服务的模型服务商，不需要账号或网络。测试覆盖模式切换、默认模式的允许和拒绝、表单提问、规划和按计划执行、插话和取消、会话恢复与丢失、没有模型的提示、CLI 检测和扩展在各模式下的拦截。录制方式见 `omp-recordings.md`。
 
-另外用同样的模拟模型经 Antumi 的 daemon 和 core 实际跑过：设置 → 外部智能体的检测和模型列表、默认模式审批、Antumi 的 `show_preview`、设置 → MCP 里的服务器和项目 `.omp/mcp.json` 里的服务器各作为独立工具调用、只读和自动模式的拦截、停止后继续、会话丢失后交接、规划后按计划执行、无人值守的例程（当时还有「稳妥」一档，用的是自动模式）。
+另外用同样的模拟模型经 Antumi 的 daemon 和 core 实际跑过：设置 → 外部智能体的检测和模型列表、默认模式审批、Antumi 的 `show_preview`、市场 → MCP 服务器 里的服务器和项目 `.omp/mcp.json` 里的服务器各作为独立工具调用、只读和自动模式的拦截、停止后继续、会话丢失后交接、规划后按计划执行、无人值守的例程（当时还有「稳妥」一档，用的是自动模式）。

@@ -5,7 +5,7 @@ import { MAX_TASK_REPOS } from './task-limits'
 // from the projects it is given, locked down unless the user opens the connection. What core and the
 // desktop share about it.
 
-export const CHANNEL_PLATFORMS = ['slack', 'feishu', 'lark', 'dingtalk', 'wecom'] as const
+export const CHANNEL_PLATFORMS = ['slack', 'feishu', 'lark', 'dingtalk', 'wecom', 'discord'] as const
 export const ChannelPlatform = z.enum(CHANNEL_PLATFORMS)
 export type ChannelPlatform = z.infer<typeof ChannelPlatform>
 
@@ -115,7 +115,7 @@ export function channelTurnTimeoutSec(channel: Pick<ChannelFields, 'turnTimeoutS
 }
 
 // A credential's name on its platform's descriptor (channel-platforms.ts).
-export const ChannelCredentialKey = z.enum(['appToken', 'botToken', 'appId', 'appSecret', 'botId', 'secret'])
+export const ChannelCredentialKey = z.enum(['appToken', 'botToken', 'appId', 'appSecret', 'botId', 'secret', 'guildId'])
 export type ChannelCredentialKey = z.infer<typeof ChannelCredentialKey>
 
 // The owner's account on the platform, known by the code they sent the bot (channels.pairOwner),
@@ -206,8 +206,12 @@ export type ChannelToolCall = z.infer<typeof ChannelToolCall>
 // open: set by core when the conversation is opened, from what its channel sets for that asker at
 // that moment, and never changed after: once that differs, the asker's next question opens another.
 // Absent, it is locked down and only core speaks in it. owner: the asker was the paired owner then.
-// thread: the message its thread hangs from, in a group chat.
-export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(), thread: z.string().optional(), open: z.boolean().optional(), owner: z.boolean().optional() })
+// direct: the platform says this is a one-to-one chat. Older conversations leave it unknown.
+// thread: the message its thread hangs from, in a group chat. Not every group has one.
+export const ConversationChannel = z.object({
+  channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(),
+  direct: z.boolean().optional(), thread: z.string().optional(), open: z.boolean().optional(), owner: z.boolean().optional()
+})
 export type ConversationChannel = z.infer<typeof ConversationChannel>
 
 // Whether a conversation runs locked down for a platform's asker: no tools but core's, nothing of

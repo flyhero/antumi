@@ -413,6 +413,11 @@ export function useConversationArchiveSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-archive') ?? false)
 }
 
+// Whether core puts a delegated member away apart from its caller.
+export function useMemberArchiveSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('delegation-archive') ?? false)
+}
+
 export function useDiscussionArchiveSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-archive') ?? false)
 }
@@ -663,6 +668,10 @@ export function useWorkbenchImportSupported(): boolean {
 
 export function useSessionImportSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('session-import') ?? false)
+}
+
+export function useMcpRegistrySupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('mcp-registry') ?? false)
 }
 
 export function useMcpServersSupported(): boolean {

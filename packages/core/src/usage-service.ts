@@ -27,6 +27,8 @@ export type UsageAccount = {
   home: string | undefined
   site?: string | null
   signedIn?: boolean | null
+  // Read once at start, then only when asked for or used, never by the poll.
+  onDemand?: boolean
   identify?: (readToken?: object) => Promise<UsageIdentity>
 }
 
@@ -81,7 +83,7 @@ export class UsageService {
   start(): void {
     this.stopped = false
     void this.refresh()
-    this.timer = setInterval(() => void this.refresh(), POLL_MS)
+    this.timer = setInterval(() => void this.refresh(false, undefined, true), POLL_MS)
     this.timer.unref()
   }
 
@@ -152,13 +154,13 @@ export class UsageService {
   // An account read within MIN_REFRESH_MS answers with the numbers already held.
   // manual: the user asked for it, so sources may bypass a signed-out cooldown.
   // agents: whose accounts to read; all of them without it.
-  async refresh(manual = false, agents?: ReadonlySet<AgentKind>): Promise<AgentUsage[]> {
+  async refresh(manual = false, agents?: ReadonlySet<AgentKind>, polling = false): Promise<AgentUsage[]> {
     if (this.stopped) return this.list()
     const accounts = this.polled()
     // An account no longer kept is no longer shown, and a read already under way for it is dropped.
     const kept = new Set(accounts.map((account) => keyOf(account.agent, account.id)))
     for (const key of new Set([...this.usage.keys(), ...this.tokens.keys(), ...this.identities.keys()])) if (!kept.has(key)) this.dropSlot(key)
-    await Promise.all(accounts.filter((account) => !agents || agents.has(account.agent)).map((account) => this.refreshDue(account, manual)))
+    await Promise.all(accounts.filter((account) => (!agents || agents.has(account.agent)) && !(polling && account.onDemand && this.readAt.has(keyOf(account.agent, account.id)))).map((account) => this.refreshDue(account, manual)))
     return this.list()
   }
 

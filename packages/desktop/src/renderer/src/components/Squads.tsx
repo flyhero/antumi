@@ -14,6 +14,7 @@ import { agentLabel, reasonText } from '../labels'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, reorderSquadMembers, resolveSquadRoster, saveSquad, squadFormMode, squadMemberModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
 import { AgentIcon, AgentsIcon, BoardIcon, CopyIcon, ImageIcon, ArchiveIcon, RevertIcon, PlusIcon, SlidersIcon, SquadIcon, GearIcon } from './icons'
 import { SquadBadgePicker } from './SquadBadgePicker'
+import { useAvatarImagesSupported } from '../avatar-image'
 import { badgeStyle, TeamBadge } from './TeamBadge'
 import { defaultBadge, randomBadge, teamBadge } from '../squad-badge'
 import { SquadPosterDialog } from './PosterDialog'
@@ -188,7 +189,7 @@ function SquadCard({ squad }: { squad: Squad }) {
         <button type="button" className="squad-team-body" onClick={() => selectSquad(squad.id)}>
           <span className="squad-team-cap">
             <span className="squad-card-top">
-              <TeamBadge badge={badge} />
+              <TeamBadge badge={badge} image={squad.avatarImage} />
               <strong className="squad-card-name" title={squad.name}>{squad.name}</strong>
               <span className="squad-team-total">{t('Squads.totalPeople', { count: resolved.members.length })}</span>
             </span>
@@ -445,6 +446,8 @@ function SquadEditor({ squad, seed, onCopy, onDone }: SquadEditorProps) {
   const crests = useLastReached(useCore((state) => state.rpc?.features.includes('squad-crests') ?? false))
   const [initialBadge] = useState(() => squad ? defaultBadge(squad.id) : baseline?.badge ?? randomBadge(undefined, crests))
   const [badge, setBadge] = useState(baseline?.badge ?? initialBadge)
+  const [avatarImage, setAvatarImage] = useState(baseline?.avatarImage)
+  const pictures = useLastReached(useAvatarImagesSupported())
   const [name, setName] = useState(baseline?.name ?? '')
   const [description, setDescription] = useState(baseline?.description ?? '')
   const [instructions, setInstructions] = useState(baseline?.instructions ?? '')
@@ -537,8 +540,8 @@ function SquadEditor({ squad, seed, onCopy, onDone }: SquadEditorProps) {
   // one is created on purpose.
   const autosave = squad !== null
   const [status, setStatus] = useState<{ state: 'saved' | 'saving' } | { state: 'error'; message: string }>({ state: 'saved' })
-  const latest = useRef({ name, description, instructions, members, leaderId, badge })
-  latest.current = { name, description, instructions, members, leaderId, badge }
+  const latest = useRef({ name, description, instructions, members, leaderId, badge, avatarImage })
+  latest.current = { name, description, instructions, members, leaderId, badge, avatarImage }
   const lastSaved = useRef(kept?.saved ?? JSON.stringify(latest.current))
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const changed = () => JSON.stringify(latest.current) !== lastSaved.current
@@ -589,7 +592,7 @@ function SquadEditor({ squad, seed, onCopy, onDone }: SquadEditorProps) {
     if (away) return
     setStatus({ state: 'saving' })
     timer.current = setTimeout(() => void persistRef.current(), 600)
-  }, [name, description, instructions, members, leaderId, badge, away])
+  }, [name, description, instructions, members, leaderId, badge, avatarImage, away])
   // Leaving the page keeps what was typed last; with its computer out of reach that takes asking.
   const leaving = useRef(() => {})
   leaving.current = () => {
@@ -614,7 +617,7 @@ function SquadEditor({ squad, seed, onCopy, onDone }: SquadEditorProps) {
       showSaveError(squadReadOnlyIssueText(readOnlyIssue))
       return
     }
-    const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId, badge })
+    const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId, badge, avatarImage })
     if (!parsed.success) {
       const first = parsed.error.issues[0]
       const member = first?.path[0] === 'members' && typeof first.path[1] === 'number' ? members[first.path[1]] : undefined
@@ -637,7 +640,8 @@ function SquadEditor({ squad, seed, onCopy, onDone }: SquadEditorProps) {
   const descriptionField = <input aria-label={t('Squads.shortDescription', { value1: '' })} className="squad-inline" form={formId} disabled={busy} value={description} maxLength={2000} placeholder={t('Squads.whatThisSquadDoesShownInTheSquad')} onChange={(event) => setDescription(event.target.value)} />
   return (
     <div className="squad-detail" aria-label={squad ? undefined : t('Squads.newDevelopmentSquad')} role="group">
-      <AgentsPageHeader mark={<SquadBadgePicker crests={crests} badge={badge} initial={initialBadge} disabled={busy} onChange={setBadge} />}
+      <AgentsPageHeader mark={<SquadBadgePicker crests={crests} badge={badge} initial={initialBadge} disabled={busy} onChange={setBadge}
+        image={avatarImage} onImage={pictures ? setAvatarImage : undefined} />}
         title={nameField} description={descriptionField} hosted="named" closeDisabled={busy}
         back={squad ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) }
           : { label: t('ChatCommandSettings.cancel'), disabled: busy, onClick: () => onDone(false) }}
@@ -725,7 +729,7 @@ export function SquadsView() {
       ) : squad ? (
         squad.archivedAt === null ? <SquadEditor key={squad.id} squad={squad} onCopy={onCopy} /> : (
           <div className="squad-detail" key={squad.id}>
-            <PageHeader mark={<TeamBadge badge={teamBadge(squad)} />} title={squad.name} description={squad.description} back actions={<SquadActions squad={squad} onCopy={onCopy} />} />
+            <PageHeader mark={<TeamBadge badge={teamBadge(squad)} image={squad.avatarImage} />} title={squad.name} description={squad.description} back actions={<SquadActions squad={squad} onCopy={onCopy} />} />
             <ArchivedSquad squad={squad} />
           </div>
         )

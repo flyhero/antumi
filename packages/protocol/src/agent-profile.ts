@@ -6,6 +6,7 @@ import { MAX_TASK_REPOS } from './task'
 import { UsageWindow } from './usage'
 import { CallerQuestion, CallerQuestionAnswerer, MAX_CALLER_QUESTIONS } from './caller-question'
 import { ChatServiceTierId } from './chat'
+import { AvatarImageId } from './avatar-image'
 
 // The modes a developing profile may be set to work in when delegated to, least to most left to it.
 export const DELEGATION_MODES = ['ask', 'acceptEdits', 'auto', 'bypass'] as const
@@ -68,6 +69,10 @@ export const AgentProfileFields = z.object({
   // its face comes from its id. Only the desktop sets it, Antumi's MCP tools don't; a writer that
   // does not know the field keeps what the agent has.
   avatar: AgentProfileAvatar.optional(),
+  // A picture shown instead of that face (feature avatar-images). Only the desktop sets it; a writer
+  // that does not know the field keeps what the agent has, and null takes it away. The face stays
+  // for clients that do not show pictures.
+  avatarImage: AvatarImageId.nullable().optional(),
   // Whether conversations running as this saved agent inherit platform coding rules when enabled
   // globally (feature coding-rules); left out means true. A writer that does not know the field
   // keeps what the agent has.

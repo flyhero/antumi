@@ -6,8 +6,11 @@ import { workbuddyServices } from './workbuddy-services'
 
 // The balance read per account, served by a local stand-in that takes only the tokens it is told to: no account, no network to Tencent.
 let server: Server | null = null
+let asked = 0
 async function serve(takes: ReadonlySet<string>): Promise<string> {
+  asked = 0
   server = createServer((request, response) => {
+    asked++
     const token = (request.headers.authorization ?? '').replace(/^Bearer /, '')
     if (token === 'forbidden') return void response.writeHead(403, { 'Content-Type': 'text/html' }).end('<html>403</html>')
     if (!takes.has(token)) return void response.writeHead(401, { 'Content-Type': 'text/html' }).end('<html>401 Authorization Required</html>')
@@ -19,18 +22,20 @@ async function serve(takes: ReadonlySet<string>): Promise<string> {
 afterEach(async () => { await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve())); server = null })
 
 function services(origin: string, renewed: string | null, token = 'old') {
+  const state = { ended: false, signedIn: true }
   let auth: CreditsAuth = { origin, token, userId: 'u' }
   const accessRefused = vi.fn(async (_agent: string, _id: string, token: string) => { if (renewed && token === auth.token) auth = { ...auth, token: renewed } })
   const accounts = {
-    homes: () => [{ agent: 'workbuddy' as const, id: 'a1', home: '/homes/a1', site: 'china', signedIn: true }],
+    homes: () => [{ agent: 'workbuddy' as const, id: 'a1', home: '/homes/a1', site: 'china', signedIn: state.signedIn }],
     list: () => ({ accounts: [], active: {}, autoSwitch: false, checkinAgents: [] }),
     creditsAuth: () => auth,
     renewCredits: async () => {},
     claimsCheckin: () => false,
-    accessRefused
+    accessRefused,
+    loginEnded: () => state.ended
   }
   const wb = workbuddyServices({ pluginStore: '/nowhere', accounts: () => accounts, balanceChanged: () => {} })
-  return { wb, accessRefused }
+  return { wb, accessRefused, state }
 }
 
 describe('WorkBuddy balance per account', () => {
@@ -57,5 +62,18 @@ describe('WorkBuddy balance per account', () => {
     const { wb, accessRefused } = services(await serve(new Set()), 'new', 'forbidden')
     await expect(wb.usage('/homes/a1')).rejects.toMatchObject({ code: 'auth-expired' })
     expect(accessRefused).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing on a sign-in that has ended, until the user signs in again', async () => {
+    const { wb, state } = services(await serve(new Set(['old'])), null)
+    Object.assign(state, { ended: true, signedIn: false })
+    expect(await wb.usage('/homes/a1')).toEqual({ signedIn: false })
+    // One that still has its key is signed in, with no balance to show.
+    state.signedIn = true
+    expect(await wb.usage('/homes/a1')).toEqual({ signedIn: true, windows: [], plan: null })
+    expect(asked).toBe(0)
+    state.ended = false
+    expect(await wb.usage('/homes/a1')).toMatchObject({ signedIn: true, wallet: { balance: '40' } })
+    expect(asked).toBeGreaterThan(0)
   })
 })

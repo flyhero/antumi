@@ -22,7 +22,7 @@ type DeletionDependencies = (conversations: readonly Conversation[]) => AgentPro
 type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer' | 'followCallerMode'>
 // What the user set an agent up as, apart from when they last saved it and the face it shows,
 // which its agent never sees.
-const configured = ({ updatedAt: _at, avatar: _face, ...profile }: AgentProfile) => JSON.stringify(profile)
+const configured = ({ updatedAt: _at, avatar: _face, avatarImage: _picture, ...profile }: AgentProfile) => JSON.stringify(profile)
 // The message each go of a call is sent as: a call taken up again is sent anew, and its turn is the
 // one after that message, not one of an earlier go.
 const refOf = (call: Pick<AgentCall, 'id' | 'attempt'>) => call.attempt > 0 ? `agent-call:${call.id}#${call.attempt}` : `agent-call:${call.id}`
@@ -700,7 +700,9 @@ export class AgentProfileService {
   private resumeBlocker(call: AgentCall, parent: Conversation | null): AgentCallResumeCheck['blocker'] {
     const blocked = checkResumeAgentCall(call, parent && parent.archivedAt == null ? { readOnly: callerReadOnly(parent) } : null)
     if (blocked) return blocked
-    if (!this.lookup(call.conversationId)) return 'gone'
+    // One archived by itself is read-only until the user takes it out.
+    const member = this.lookup(call.conversationId)
+    if (!member || member.archivedAt != null) return 'gone'
     return this.quota(call.profile.agent, call.profile.model, call.profile.modelProvider).state === 'exhausted' ? 'quota' : null
   }
 
@@ -1224,7 +1226,7 @@ const RESUME_BLOCKED: Record<NonNullable<AgentCallResumeCheck['blocker']>, strin
   'read-only': '主会话现在只读，不能继续会修改文件的委派',
   'parent-gone': '主会话已不在或已归档',
   quota: '这个智能体的额度已用完，请等额度恢复后再继续',
-  gone: '这项委派的子会话已不在，请重新委派'
+  gone: '这项委派的子会话已删除或归档；已归档的可以请用户取消归档后再继续，否则重新委派'
 }
 
 const ASK_BLOCKED: Record<AskCallerBlocker, string> = {
@@ -1262,7 +1264,7 @@ const FOLLOW_UP_BLOCKED: Record<AgentCallFollowUpBlocker, string> = {
   undelivered: `这项委派刚完成，结果还没交给你；先用 ${AGENT_CALL_TOOLS.status} 看它的结果，再把后续要求发给它`,
   'parent-gone': '主会话已不在或已归档',
   'cannot-delegate': '当前会话不能委派子任务',
-  'member-gone': '这项委派的子会话已删除或归档，请重新委派',
+  'member-gone': '这项委派的子会话已删除或归档；已归档的可以请用户取消归档后再继续，否则重新委派',
   'agent-gone': `做这项委派的智能体已删除，用 ${AGENT_CALL_TOOLS.list} 另选一个重新委派`,
   'not-callable': `现在不能调用做这项委派的智能体（已归档、停用或不在允许名单里），用 ${AGENT_CALL_TOOLS.list} 另选一个重新委派`,
   'read-only': '当前会话现在只读，不能让会修改文件的成员接着做；只需要看的话，重新派一个只读委派',

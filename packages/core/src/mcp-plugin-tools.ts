@@ -1,3 +1,4 @@
+import { watchedRpc } from './mcp-request-watch'
 import readline from 'node:readline'
 import { connectRpc, coreUrl, type PluginToolSpec, type RpcConnection } from '@antumi/protocol'
 import { readCoreEndpoint } from '@antumi/protocol/node'
@@ -13,7 +14,7 @@ export async function servePluginTools(home: string | undefined, conversationId:
   const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
     if (!endpoint) throw new Error('Antumi core 没有运行')
-    const rpc = await connectRpc(coreUrl(endpoint))
+    const rpc = watchedRpc(await connectRpc(coreUrl(endpoint)))
     try { return await work(rpc) } finally { rpc.close() }
   }
   let known: readonly PluginToolSpec[] = []

@@ -3821,7 +3821,9 @@
     "weekReset": "Use a reset when weekly quota runs out",
     "weekHint": "Switch accounts first; use a card only when none is left.",
     "expiringReset": "Use expiring reset credits",
-    "expiringHint": "Use the earliest-expiring card when one is about to expire.",
+    "expiringHint": "Within {hours} {hours, plural, one {hour} other {hours}} of expiry, use the earliest-expiring card if an eligible quota window has usage.",
+    "expiringHours": "Hours before expiry",
+    "expiringHoursHint": "Minimum 0.1 hours (6 minutes), in 0.1-hour increments.",
     "invalidPolicy": "Enter HH:mm times and a valid IANA time zone.",
     "warmupNote": "Warmup uses a little quota and runs only while Antumi core is running.",
     "recentActions": "Recent actions",
@@ -3971,6 +3973,7 @@
   },
   "chatNotices": {
     "mcpUnreachable": "Couldn’t connect to MCP server {server}. Its tools aren’t available in this chat. Test the connection in Market → MCP to find out why.",
+    "antumiMcpUnreachable": "Couldn’t connect to Antumi’s own tool server. Its tools aren’t available in this chat. Stop the conversation from its menu, then restart it.",
     "claudeSUsageLimitWasReachedResets": "Claude's usage limit was reached. Resets {value1}{time}",
     "resetDate": "{value1}/{value2} "
   },

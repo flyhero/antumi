@@ -21,6 +21,9 @@ import { codexAuthentication, hasCodexCredentials, readCodexUsage, useCodexReset
 
 export const codex: AgentAdapter = {
   skipsProjectConfig: true,
+  // A team lead's start waits for Antumi's MCP server (REQUIRED_CODEX_MCP), which Codex tries twice
+  // for 30 s each: past that, so its own reason is what the user reads.
+  startTimeoutMs: 75_000,
   warmup: {
     // A desktop-only CLI is not on the daemon's PATH, and its folder moves with every update.
     probe: async () => {

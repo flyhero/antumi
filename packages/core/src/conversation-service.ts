@@ -205,7 +205,7 @@ function noServiceTier(agent: AgentKind): Rejection {
 }
 
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
-type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void>; cancel?: Rejection; cancelRetry?: () => void }
+type PendingLaunch = { agent: AgentKind; byUser?: boolean; opening: OpeningChat | null; finished: Promise<void>; cancel?: Rejection; cancelRetry?: () => void }
 type CatalogCacheEntry = {
   promise: Promise<ChatCatalog | null>
   // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
@@ -2595,7 +2595,7 @@ export class ConversationService {
     if (!room) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
     let finish = () => {}
     const finished = new Promise<void>((resolve) => { finish = resolve })
-    this.launching.set(id, { agent, opening: null, finished })
+    this.launching.set(id, { agent, byUser: launch.byUser, opening: null, finished })
     try {
       this.changed(this.get(id))
       if (room.evict.length) await this.evict(room.evict, agent)
@@ -3134,7 +3134,7 @@ export class ConversationService {
       if (sessionConfig) opened.options.sessionConfig = sessionConfig
       if (pending) pending.opening = opening
       try {
-        await this.chats.open(opened, sessionId, 0, true)
+        await this.chats.open(opened, sessionId, 0, true, pending?.byUser)
         checkingReady = true
         await launch?.ready(agentStage, opening.abort.signal, options.mcp)
         checkingReady = false

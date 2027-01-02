@@ -3,7 +3,7 @@ import { stripAnsi } from '../../ansi-text'
 import type { ChatModelRequest, ModelTokens, WorkFailureReason } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { z } from 'zod'
-import { browserToolKind, MAX_WAKE_RELAYS, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, imageMarker, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { browserToolKind, MAX_WAKE_RELAYS, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, imageMarker, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
 import { wrappedShellScript } from '../../command-rules'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
@@ -358,8 +358,9 @@ function mcpApprovalOutcome(
   })
   return { resolution, chosen: choice?.id ?? null }
 }
-// userMcp: Antumi's mark, in the log, that the server was one of the user's it handed Codex.
-const McpStartup = z.looseObject({ name: z.string(), status: z.string(), userMcp: z.boolean().optional() })
+// userMcp: Antumi's mark, in the log, that the server was one of the user's it handed Codex;
+// antumiMcp: the same for Antumi's own tool server.
+const McpStartup = z.looseObject({ name: z.string(), status: z.string(), userMcp: z.boolean().optional(), antumiMcp: z.boolean().optional() })
 const Answers = z.looseObject({ answers: z.array(z.string()).catch([]) })
 
 type Pending = {
@@ -586,6 +587,8 @@ function replyText(questions: readonly ChatQuestion[], answers: Readonly<Record<
 // Codex's refusal to open a thread another process is writing.
 const WRITER_CONFLICT = /already has an active writer/i
 const WRITER_CONFLICT_TEXT = '这条会话的 Codex 线程正被别处占用：Codex 应用（ChatGPT 桌面版）或另一个 codex 进程正开着它，Codex 同一时间只允许一处写入。在 Codex 应用里切到别的对话或退出它，再回来重新发送。'
+// How thread/start and thread/resume fail when a team lead's required server does (REQUIRED_CODEX_MCP).
+const REQUIRED_MCP_FAILED = new RegExp(`required MCP servers failed to initialize: (${RESERVED_MCP_SERVER_NAME}: .+)`, 's')
 
 export class CodexAppServer implements ChatDriver {
   readonly items: ChatItems
@@ -596,6 +599,8 @@ export class CodexAppServer implements ChatDriver {
   private initialized = false
   private initializedSent = false
   private threadRequested = false
+  private writerConflicts = 0
+  private writerRetry: { delayMs: number; frame: unknown } | null = null
   private threadId: string | null = null
   // The subagents this thread sent off, by their own thread, to the call that spawned each.
   private readonly agents = new Map<string, string>()
@@ -871,6 +876,14 @@ export class CodexAppServer implements ChatDriver {
     })
   }
 
+  startRetry(): { delayMs: number; frame: unknown } | null {
+    return this.exited || this.threadId || this.startError ? null : this.writerRetry
+  }
+
+  startWaitsFor(): string | null {
+    return this.writerRetry ? WRITER_CONFLICT_TEXT : null
+  }
+
   ready(): boolean {
     // A draft may already name a skill before this stage's own list arrives.
     return this.threadId !== null && !this.exited && (!this.skillsRequested || this.skills !== null)
@@ -899,7 +912,7 @@ export class CodexAppServer implements ChatDriver {
   }
 
   sessionLost(): boolean {
-    return this.options.resume !== null && /\bno rollout found for thread id\b/i.test(this.startError ?? '')
+    return !this.writerConflicts && this.options.resume !== null && /\bno rollout found for thread id\b/i.test(this.startError ?? '')
   }
 
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
@@ -1132,16 +1145,27 @@ export class CodexAppServer implements ChatDriver {
     }
     if (method === 'mcpServer/startupStatus/updated') {
       const startup = McpStartup.safeParse(parsed.data.params)
-      return startup.success && this.unreachableUserMcp(startup.data) ? { method, params: { name: startup.data.name, status: startup.data.status, userMcp: true } } : null
+      if (!startup.success || !this.unreachableMcp(startup.data)) return null
+      return {
+        method,
+        params: {
+          name: startup.data.name, status: startup.data.status,
+          ...(startup.data.name === RESERVED_MCP_SERVER_NAME ? { antumiMcp: true } : { userMcp: true })
+        }
+      }
     }
     const kept = ['thread/started', 'turn/started', 'turn/completed', 'turn/plan/updated', 'item/started', 'item/completed', 'serverRequest/resolved', 'error']
     return kept.includes(method) ? stripImageBytes(this.loggedTool(withoutDrawnBytes(parsed.data))) : null
   }
 
   // Codex reports every server it starts, its own config's too; only the user's that Antumi handed
-  // it are Antumi's to point out, which a stage rebuilt from its log knows by the mark.
-  private unreachableUserMcp(startup: z.infer<typeof McpStartup>): boolean {
-    return startup.status === 'failed' && (startup.userMcp === true || (this.options.userMcp ?? []).some((server) => server.name === startup.name))
+  // it, and Antumi's own server, are Antumi's to point out. A stage rebuilt from its log knows both
+  // by the mark; a live one by the manifest options.
+  private unreachableMcp(startup: z.infer<typeof McpStartup>): boolean {
+    if (startup.status !== 'failed') return false
+    if (startup.userMcp || startup.antumiMcp) return true
+    if (startup.name === RESERVED_MCP_SERVER_NAME) return this.options.mcp !== undefined
+    return (this.options.userMcp ?? []).some((server) => server.name === startup.name)
   }
 
   // Stores the pictures an MCP result carries in its bytes (a screenshot), for the card to show.
@@ -1335,14 +1359,14 @@ export class CodexAppServer implements ChatDriver {
 
   // A fork takes the thread over through one turn into a new thread of its own (thread/fork with
   // lastTurnId, inclusive); the thread forked from stays as it was.
-  private openThread(): unknown {
+  private openThread(id = 'antumi-thread'): unknown {
     const { cwd, resume, fork } = this.options
     const { approvalPolicy, sandbox } = this.mode()
     const serviceTier = this.options.preferred?.serviceTier
     const common = { cwd, approvalPolicy, sandbox, ...(this.options.sessionConfig ? { config: this.options.sessionConfig } : {}), ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(serviceTier ? { serviceTier } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}) }
     if (resume && fork) return { id: 'antumi-thread', method: 'thread/fork', params: { threadId: resume, lastTurnId: fork, ...common, excludeTurns: true } }
     return resume
-      ? { id: 'antumi-thread', method: 'thread/resume', params: { threadId: resume, ...common, excludeTurns: true } }
+      ? { id, method: 'thread/resume', params: { threadId: resume, ...common, excludeTurns: true } }
       : { id: 'antumi-thread', method: 'thread/start', params: { ...common, ...(this.options.lockdown ? { environments: [] } : {}) } }
   }
 
@@ -1386,6 +1410,24 @@ export class CodexAppServer implements ChatDriver {
       }
     } else if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
       const thread = ThreadOpened.safeParse(frame.result)
+      if (method === 'thread/resume' && !this.threadId && !this.startError && this.options.resume) {
+        // Only an explicit refusal of this resume is safe to retry. Never infer one from
+        // stderr, a missing answer, or a turn that might already have run.
+        if (frame.error?.code === -32600 && error === `thread ${this.options.resume} already has an active writer` && frame.result === undefined) {
+          this.requests.delete(String(frame.id))
+          if (!this.writerConflicts) this.items.notice('info', '另一处正在使用这条 Codex 会话。请在那边切到其他对话或关闭会话，Antumi 会自动继续，无需重发。', at, { id: 'codex-writer' })
+          const delayMs = Math.min(500 * 2 ** this.writerConflicts, 5000)
+          this.writerRetry = { delayMs, frame: this.openThread(`antumi-resume-${++this.writerConflicts}`) }
+          return
+        }
+        if (this.writerConflicts && thread.success) {
+          if (thread.data.thread.id !== this.options.resume) {
+            this.startError = 'Codex 返回了另一条线程，已停止恢复。'
+            return
+          }
+          this.items.notice('info', '占用已解除，已恢复原 Codex 会话。', at, { id: 'codex-writer' })
+        }
+      }
       // The stage's thread is the first one opened: another would take its turns for a subagent's.
       if (thread.success && !this.threadId) {
         this.threadId = thread.data.thread.id
@@ -1529,12 +1571,12 @@ export class CodexAppServer implements ChatDriver {
         return
       case 'thread/started': {
         const thread = ThreadEvent.safeParse(params)
-        if (thread.success && !this.threadId) this.threadId = thread.data.thread.id
+        if (thread.success && !this.threadId && !this.writerConflicts) this.threadId = thread.data.thread.id
         return
       }
       case 'mcpServer/startupStatus/updated': {
         const startup = McpStartup.safeParse(params)
-        if (startup.success && this.unreachableUserMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
+        if (startup.success && this.unreachableMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
         return
       }
       case 'turn/started': {
@@ -2116,6 +2158,7 @@ export class CodexAppServer implements ChatDriver {
     }
     if (frame.method !== undefined && frame.id !== undefined) {
       this.requests.set(String(frame.id), frame.method)
+      if (frame.method === 'thread/resume') this.writerRetry = null
       if (frame.method === 'initialize') this.initSent = true
       if (frame.method === 'thread/start' || frame.method === 'thread/resume' || frame.method === 'thread/fork') this.threadRequested = true
       if (frame.method === 'model/list') this.modelsRequested = true
@@ -2324,7 +2367,11 @@ export class CodexAppServer implements ChatDriver {
   // Codex lets one process write a thread at a time: one the Codex app (or another codex) has open
   // cannot be resumed here until it lets go.
   explainFailure(stderr: string): string | null {
-    return WRITER_CONFLICT.test(stderr) || WRITER_CONFLICT.test(this.startError ?? '') ? WRITER_CONFLICT_TEXT : null
+    // Once a refused resume has gone on to fail for another reason, stderr still tells of the writer.
+    const logged = !(this.writerConflicts && this.startError) && WRITER_CONFLICT.test(stderr)
+    if (logged || WRITER_CONFLICT.test(this.startError ?? '')) return WRITER_CONFLICT_TEXT
+    const required = REQUIRED_MCP_FAILED.exec(this.startError ?? '')
+    return required ? `Antumi 的工具服务没能启动，团队队长没有它就不能派活，所以没有开始。请重新启动这个会话再试。\n${required[1]}` : null
   }
 
   private ended(stderr: string, at: number): void {

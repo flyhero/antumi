@@ -2179,6 +2179,117 @@ describe('ConversationService', () => {
     expect(service.stages(created.id).at(-1)?.endedAt).not.toBeNull()
   })
 
+  describe('Codex writer contention', () => {
+    const session = 'pipe-2'
+    const busy = { code: -32600, message: 'thread thread-1 already has an active writer' }
+    const resumes = () => daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"thread/resume"'))
+
+    async function opening(byUser = true) {
+      const { id } = await codexOpens(service.create('codex', []))
+      say(id, 'user', 'already done')
+      say(id, 'assistant', 'previous answer')
+      await service.stop(id)
+      const history = service.messages(id)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const started = service.continue(id, undefined, undefined, false, byUser)
+      await vi.waitFor(() => expect(daemon.written(session)).toContainEqual(expect.objectContaining({ method: 'initialize' })))
+      daemon.emit(session, { id: 'antumi-init', result: {} })
+      await vi.waitFor(() => expect(resumes()).toHaveLength(1))
+      daemon.emit(session, { id: 'antumi-thread', error: busy })
+      return { id, started, history }
+    }
+
+    // Codex refuses at once, so each attempt is answered as it goes out.
+    async function refuseFor(ms: number) {
+      for (let elapsed = 0; elapsed < ms; elapsed += 500) {
+        const last = resumes().at(-1)
+        if (last && Reflect.get(last, 'id') !== refused) {
+          refused = Reflect.get(last, 'id')
+          daemon.emit(session, { id: refused, error: busy })
+        }
+        await vi.advanceTimersByTimeAsync(500)
+      }
+    }
+    let refused: unknown
+
+    beforeEach(() => { refused = 'antumi-thread' })
+    afterEach(() => vi.useRealTimers())
+
+    it('waits past the default deadline on the same pipe, then delivers the pending message once', async () => {
+      const { id, started, history } = await opening()
+      await expect(service.continue(id)).rejects.toMatchObject({ reason: 'conversation-running' })
+      const ref = randomUUID()
+      const send = () => service.send(id, 'once', [], false, false, ref)
+      const sending = started.then(send)
+      const turns = () => daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"turn/start"'))
+      // 77.5 s in all: past Codex's own startTimeoutMs.
+      const attempts = 18
+      for (const [i, delay] of [500, 1000, 2000, 4000, ...Array<number>(attempts - 4).fill(5000)].entries()) {
+        daemon.emit(session, { id: 'antumi-thread', error: busy })
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(resumes()).toHaveLength(i + 1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(resumes().at(-1)).toMatchObject({ id: `antumi-resume-${i + 1}`, params: { threadId: 'thread-1' } })
+        if (i < attempts - 1) daemon.emit(session, { id: `antumi-resume-${i + 1}`, error: busy })
+      }
+      expect(turns()).toEqual([])
+      expect(service.messages(id)).toEqual(history)
+      expect(service.get(id).starting).toBe(true)
+      const answer = { id: `antumi-resume-${attempts}`, result: { thread: { id: 'thread-1' } } }
+      daemon.emit(session, answer)
+      daemon.emit(session, answer)
+      await sending
+      await send()
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(turns()).toHaveLength(1)
+      expect(resumes()).toHaveLength(attempts + 1)
+      expect(daemon.spawns).toHaveLength(2)
+      expect(service.stages(id).map((stage) => stage.providerSessionId)).toEqual(['thread-1', 'thread-1'])
+      expect(service.messages(id).slice(0, history.length)).toEqual(history)
+      expect(service.chatPage(id).items.filter((item) => item.id === 'codex-writer')).toMatchObject([{ text: expect.stringContaining('已恢复') }])
+    })
+
+    it('cancels the pending resume without a late write or a replacement thread', async () => {
+      const { id, started, history } = await opening()
+      const cancelled = expect(started).rejects.toMatchObject({ reason: 'chat-start-cancelled' })
+      await service.cancelStart(id)
+      await cancelled
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(resumes()).toHaveLength(1)
+      expect(service.get(id).sessionId).toBeNull()
+      expect(service.messages(id)).toEqual(history)
+    })
+
+    it('gives up on a writer that never lets go, saying who has the thread', async () => {
+      const { started } = await opening()
+      let settled = false
+      const failed = expect(started.finally(() => { settled = true })).rejects.toMatchObject({ reason: 'chat-start-failed', message: expect.stringContaining('正被别处占用') })
+      await refuseFor(80_000)
+      expect(settled).toBe(false)
+      // The host holds on to Date.now itself, so its clock is set there.
+      Reflect.set(Reflect.get(service, 'chats'), 'now', () => Date.now() + 10 * 60_000)
+      await refuseFor(81_000)
+      await failed
+    })
+
+    it.each(['explicit', 'unattended', 'silent'])('respects the %s startup deadline', async (kind) => {
+      if (kind === 'explicit') service.setAgentStartTimeoutSeconds({ codex: 10 })
+      const { started } = await opening(kind !== 'unattended')
+      const failed = expect(started).rejects.toMatchObject(kind === 'silent'
+        ? { reason: 'chat-start-timeout' }
+        : { reason: 'chat-start-failed', message: expect.stringContaining('正被别处占用') })
+      await vi.advanceTimersByTimeAsync(500)
+      if (kind === 'silent') {
+        await vi.advanceTimersByTimeAsync(75_000)
+        expect(resumes()).toHaveLength(2)
+      } else {
+        const deadline = kind === 'explicit' ? 10_000 : 75_000
+        await refuseFor(deadline)
+      }
+      await failed
+    })
+  })
+
   describe('Codex encrypted context recovery', () => {
     const rejected = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: 'invalid_encrypted_content' }, status: 400 })
 

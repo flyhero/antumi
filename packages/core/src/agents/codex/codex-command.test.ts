@@ -45,6 +45,20 @@ describe('withUntrustedProject', () => {
   })
 })
 
+describe('Codex team leads', () => {
+  const mcp = { command: 'node', args: ['mcp.mjs'] }
+
+  it('waits for Antumi\'s own tool server before opening a team lead\'s thread', () => {
+    const lead = codexCommand({ ...launch, mcp, nativeSubagents: 'off' }).args
+    expect(lead).toEqual(expect.arrayContaining(['-c', 'mcp_servers.antumi.required=true']))
+    // Other chats keep Codex's default, so a failed server does not keep them from starting.
+    expect(codexCommand({ ...launch, mcp }).args).not.toContain('mcp_servers.antumi.required=true')
+    // Without Antumi's server there is nothing to wait for; a locked-down launch has its own config.
+    expect(codexCommand({ ...launch, nativeSubagents: 'off' }).args).not.toContain('mcp_servers.antumi.required=true')
+    expect(codexCommand({ ...launch, mcp, nativeSubagents: 'off', lockdown: { tools: ['project_read'] } }).args.join(' ')).not.toContain('required=true')
+  })
+})
+
 describe('Codex context settings', () => {
   const codexContext = { window: 872_000, compactLimit: 400_000 }
   const account = { id: 'work', env: { CODEX_HOME: '/accounts/work' } }

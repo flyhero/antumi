@@ -165,6 +165,8 @@ export interface ChatDriver {
   replayed?(): void
   // Frames owed to the agent now: the handshake, answers to requests Antumi does not handle.
   due(): unknown[]
+  // A refused handshake step safe to repeat. Stable until its outgoing record is applied.
+  startRetry?(): { delayMs: number; frame: unknown } | null
   // The handshake is done and a message may be sent.
   ready(): boolean
   // Whether a catalog probe has received its complete model list (even when empty).

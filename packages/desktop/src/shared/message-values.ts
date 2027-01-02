@@ -3636,7 +3636,9 @@ export interface MessageValues {
   "UsageAnalytics.weekReset": NoValues
   "UsageAnalytics.weekHint": NoValues
   "UsageAnalytics.expiringReset": NoValues
-  "UsageAnalytics.expiringHint": NoValues
+  "UsageAnalytics.expiringHint": { hours: number | string }
+  "UsageAnalytics.expiringHours": NoValues
+  "UsageAnalytics.expiringHoursHint": NoValues
   "UsageAnalytics.invalidPolicy": NoValues
   "UsageAnalytics.warmupNote": NoValues
   "UsageAnalytics.recentActions": NoValues
@@ -3762,6 +3764,7 @@ export interface MessageValues {
   "browserActivity.usingBrowser": NoValues
   "chatCommands.arguments": NoValues
   "chatNotices.mcpUnreachable": { server: unknown }
+  "chatNotices.antumiMcpUnreachable": NoValues
   "chatNotices.claudeSUsageLimitWasReachedResets": { value1: unknown; time: unknown }
   "chatNotices.resetDate": { value1: unknown; value2: unknown }
   "chatState.listedToDos": { value1: unknown }

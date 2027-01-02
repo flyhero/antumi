@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { StorageCounts, verifyCheckout } from './storage-count'
 import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { checkCleanWorktree, type StorageUpdate, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeBranchKeep, type WorktreeCleanResult } from '@antumi/protocol'
+import { checkCleanWorktree, type OutputPreview, type StorageUpdate, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeBranchKeep, type WorktreeCleanResult } from '@antumi/protocol'
 import { gitOrNull } from './git-changes'
 import { directoryIdentity } from './directory-identity'
 import type { AgentTemps, TempPage } from './agent-temp'
 import { Rejection } from './rejection'
 import { originDefault } from './task-start'
+import { inspectOutput, removeOutput } from './worktree-outputs'
 import { keptLeftovers } from './worktree-leftovers'
 import { gitWorkspaces, removeGitWorktree } from './git-workspaces'
 import { externalWorktrees, systemTempDirs, type ExternalWorktree } from './external-worktrees'
@@ -60,6 +61,7 @@ export type CallWorktree = { dir: string; id: string; parentId: string; conversa
 // The projects whose repositories are looked through for worktrees Antumi did not lay out.
 export type WorktreeProjects = { recent(): readonly string[]; tempDirs?: readonly string[]; active?: () => readonly string[] }
 
+type Page = { pageSize: number; after?: string }
 type Snapshot = { identity: string; key: string; afterDelete?: string; repo: string | null; ticket: string; external: boolean; folder: Folder }
 type Inspected = ManagedWorktree & { identity?: string; oid?: string; gitDir?: string }
 const keyOf = (row: Inspected) => JSON.stringify([row.identity, row.gitDir, row.repo, row.branch, row.oid, row.taskId, row.conversationId, row.agentCall?.id, row.place])
@@ -122,6 +124,7 @@ async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<bo
 
 export class WorktreeService {
   private readonly listing = new Map<string, { rows: Promise<ManagedWorktree[]>; next?: Promise<ManagedWorktree[]> }>()
+  private readonly confirmations = new Map<string, { snapshot: Snapshot; relative: string; fingerprint: string; expires: number }>()
   private readonly counts: StorageCounts
   private readonly seen = new Map<string, Snapshot>()
   private readonly idleCandidates = new Map<string, string>()
@@ -164,7 +167,7 @@ export class WorktreeService {
     for (const entry of result.entries) {
       entry.counting = false
       if (entry.size !== null || entry.blocker === 'changed' || entry.blocker === 'unavailable') {
-        this.counts.forget(entry.path)
+        if (entry.agent) this.counts.forget(entry.path)
         continue
       }
       const identity = this.temps.identity(entry.id) ?? ''
@@ -178,14 +181,14 @@ export class WorktreeService {
   // counted in the background, which says when it is done. With `conversationIds`, only theirs,
   // and no count is started: that is a quick look before archiving or deleting them. With
   // `external`, those of the user's projects that Antumi did not lay out as well.
-  async list(conversationIds?: readonly string[], external = false, project?: string, refresh = false, paths?: readonly string[]): Promise<ManagedWorktree[]> {
+  async list(conversationIds?: readonly string[], external = false, project?: string, refresh = false, paths?: readonly string[], page?: Page): Promise<ManagedWorktree[]> {
     if (conversationIds || paths) return this.readList(conversationIds, external, project, refresh, paths)
-    const key = JSON.stringify([external, project, refresh])
+    const key = JSON.stringify([external, project, refresh, page?.after, page?.pageSize])
     const current = this.listing.get(key)
-    const again = () => this.list(undefined, external, project, refresh)
+    const again = () => this.list(undefined, external, project, refresh, undefined, page)
     // All callers arriving mid-read share one fresh follow-up for this scope.
     if (current) return current.next ??= current.rows.then(again, again)
-    const listing = { rows: this.readList(undefined, external, project, refresh)
+    const listing = { rows: this.readList(undefined, external, project, refresh, undefined, page)
       .then((rows): ManagedWorktree[] | Promise<ManagedWorktree[]> =>
         this.listing.get(key) === listing ? rows : this.listing.get(key)?.rows ?? again())
       .finally(() => {
@@ -195,18 +198,25 @@ export class WorktreeService {
     return listing.rows
   }
 
-  private async readList(conversationIds: readonly string[] | undefined, external: boolean, project: string | undefined, refresh: boolean, paths?: readonly string[]): Promise<ManagedWorktree[]> {
+  private async readList(conversationIds: readonly string[] | undefined, external: boolean, project: string | undefined, refresh: boolean, paths?: readonly string[], page?: Page): Promise<ManagedWorktree[]> {
     const recheck = refresh && paths?.length === 1
     const prior = recheck ? this.seen.get(paths[0]!) : undefined
     const own = prior ? [] : await this.allFolders()
     if (project && !await directoryIdentity(project)) throw new Rejection('worktree-root-not-directory', project)
     const selected = project && !recheck ? await gitOrNull(project, ['rev-parse', '--path-format=absolute', '--git-common-dir']) : null
     const folders = prior ? [prior.folder] : external ? [...own, ...await this.externalFolders(own, project ? [project] : undefined)] : own
-    const byPath = new Map(folders.map((folder) => [folder.dir, folder]))
+    // Git lists paths cheaply. Inspect status, refs and disk usage only for the loaded page.
+    const ordered = page ? folders.filter(({ dir }) => !page.after || dir > page.after)
+      .sort((a, b) => a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0) : folders
+    const selectedFolders = page ? ordered.slice(0, page.pageSize) : ordered
+    const byPath = new Map(selectedFolders.map((folder) => [folder.dir, folder]))
     const worktrees = await this.inspectAll(({ dir, conversationId }) =>
-      (!paths || paths.includes(dir)) && (!conversationIds || (conversationId !== null && conversationIds.includes(conversationId))), folders)
+      (!paths || paths.includes(dir)) && (!conversationIds || (conversationId !== null && conversationIds.includes(conversationId))), selectedFolders)
+    const last = worktrees.at(-1)
+    if (page && last && ordered.length > page.pageSize) last.nextPath = last.path
     // A squash changes commit IDs. Compare snapshots only for display, once per repo per list.
     const batch = new Set<string>()
+    const checks = { left: this.sizeBudget }
     const histories = new Map<string, Promise<string | null>>()
     for (const worktree of worktrees) {
       if (conversationIds || paths) break
@@ -243,7 +253,10 @@ export class WorktreeService {
       this.seen.set(dir, { identity, repo, key, ticket, external: !!place, afterDelete, folder: byPath.get(dir)! })
       if (!recheck && (conversationIds || paths)) {
         if (!worktree.protected && !worktree.changes) {
-          await verifyCheckout(dir, identity).catch(() => { worktree.protected = 'worktree-unsafe' })
+          await verifyCheckout(dir, identity, checks).catch((error) => {
+            if (error instanceof Rejection && error.reason === 'worktree-unmeasured') worktree.measurementDeferred = true
+            else worktree.protected = 'worktree-unsafe'
+          })
         }
         continue
       }
@@ -256,6 +269,77 @@ export class WorktreeService {
       if (update) this.counts.apply(worktrees[0], update)
     }
     return worktrees.map(({ identity: _identity, oid: _oid, gitDir: _gitDir, ...row }) => row)
+  }
+
+  private async outputOwner(snapshot: Snapshot) {
+    const { folder, identity, key, ticket, repo } = snapshot
+    if (!repo || this.seen.get(folder.dir)?.ticket !== ticket || await directoryIdentity(folder.dir) !== identity) throw new Rejection('worktree-unsafe')
+    const [row] = await this.inspectAll(undefined, [folder])
+    if (!row || keyOf(row) !== key || row.protected !== 'worktree-ignored') throw new Rejection('worktree-unsafe')
+    const task = this.tasks.list().find((each) => each.id === row.taskId) ?? null
+    const blocker = checkCleanWorktree({ ...row, protected: undefined }, task)
+    if (blocker) throw new Rejection(blocker)
+    if (row.agentCall) await this.conversations.confirmCallClosed?.(row.agentCall.id)
+    return row
+  }
+
+  async previewOutputs(ticket: string): Promise<OutputPreview[]> {
+    const snapshot = [...this.seen.values()].find((entry) => entry.ticket === ticket)
+    if (!snapshot?.repo) throw new Rejection('worktree-not-found')
+    const row = await this.outputOwner(snapshot)
+    const ignored = await keptLeftovers(row.path, snapshot.repo)
+    if (!ignored) throw new Rejection('worktree-unsafe')
+    const results: OutputPreview[] = []
+    const budget = { left: 50000 }
+    for (const relative of ignored.slice(0, 128)) {
+      try {
+        const output = await inspectOutput(row.path, snapshot.repo, relative, budget)
+        const confirmation = randomUUID()
+        if (this.confirmations.size >= 256) this.confirmations.delete(this.confirmations.keys().next().value!)
+        this.confirmations.set(confirmation, { snapshot, relative, fingerprint: output.fingerprint, expires: this.now() + 300000 })
+        results.push({ path: output.path, source: output.source, files: output.files, confirmation })
+      } catch (error) {
+        results.push({ path: path.resolve(row.path, relative), blocked: error instanceof Rejection ? error.message : relative,
+          reason: error instanceof Rejection ? error.reason : 'worktree-unsafe' })
+      }
+    }
+    if (ignored.length > 128) results.push({ path: row.path, reason: 'output-limit' })
+    return results
+  }
+
+  async cleanOutput(confirmation: string): Promise<WorktreeCleanResult> {
+    const saved = this.confirmations.get(confirmation)
+    this.confirmations.delete(confirmation)
+    if (!saved || saved.expires < this.now()) return { path: '', removed: false, reason: 'worktree-unsafe' }
+    const { snapshot, relative, fingerprint } = saved
+    const dir = snapshot.folder.dir
+    const run = async () => {
+      await this.outputOwner(snapshot)
+      await verifyCheckout(dir, snapshot.identity)
+      const ignored = await keptLeftovers(dir, snapshot.repo)
+      if (!snapshot.repo || !ignored?.includes(relative)) throw new Rejection('worktree-unsafe')
+      const output = await inspectOutput(dir, snapshot.repo, relative, { left: 50000 })
+      if (output.fingerprint !== fingerprint) throw new Rejection('worktree-unsafe')
+      const fresh = await this.outputOwner(snapshot)
+      if (!(await keptLeftovers(dir, snapshot.repo))?.includes(relative)) throw new Rejection('worktree-unsafe')
+      const [last] = await this.owners([snapshot.folder], snapshot.identity)
+      const task = this.tasks.list().find((entry) => entry.id === last?.taskId) ?? null
+      if (!last || last.taskId !== fresh.taskId || last.owner.conversationId !== fresh.conversationId ||
+          last.owner.agentCall?.id !== fresh.agentCall?.id) throw new Rejection('worktree-unsafe')
+      const blocked = checkCleanWorktree({ ...fresh, ...last.owner, protected: undefined }, task)
+      if (blocked) throw new Rejection(blocked)
+      await removeOutput(output)
+      return { path: output.path, removed: true, reason: null }
+    }
+    try {
+      return this.gitRemoval ? await this.gitRemoval([dir], run) : await run()
+    } catch (error) {
+      return { path: path.resolve(dir, relative), removed: false, reason: error instanceof Rejection ? error.reason : 'worktree-unsafe' }
+    } finally {
+      this.listing.clear()
+      this.counts.forget(dir)
+      this.changed()
+    }
   }
 
   cleanIdle(paths: readonly string[], cutoff: () => number | null): Promise<WorktreeCleanResult[]> {
@@ -362,7 +446,7 @@ export class WorktreeService {
       }
       // The repository lock, releasing an agent and proving a branch can all take time.
       if (await directoryIdentity(worktree.path) !== identity || !await isWorktree(worktree.path)) throw new Rejection('worktree-unsafe')
-      await verifyCheckout(worktree.path, identity)
+      await verifyCheckout(worktree.path, identity, cutoff || folder.endingPlan ? { left: WORKTREE_LIMIT } : undefined)
       const [fresh] = await this.inspectAll(undefined, [folder])
       if (!fresh || !repo || !fresh.oid || keyOf(fresh) !== keyOf(worktree)) throw new Rejection('worktree-unsafe')
       const latest = this.tasks.list().find((each) => each.id === fresh.taskId) ?? null
@@ -624,6 +708,7 @@ export class WorktreeService {
     return {
       path: dir, oid, gitDir: gitDir ? path.normalize(gitDir) : undefined,
       ...(external ? { place: external.place } : {}),
+      ignoredPath: leftovers?.[0],
       protected: !oid || !registered || leftovers === null ? 'worktree-unsafe' : leftovers.length ? 'worktree-ignored' : undefined,
       repo,
       branch,

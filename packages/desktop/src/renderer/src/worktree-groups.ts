@@ -40,7 +40,7 @@ export function groupWorktrees(rows: readonly WorktreeRow[]): WorktreeGroup[] {
   return GROUP_ORDER.map((id) => ({ id, rows: sorted.filter((row) => groupOf(row) === id) })).filter((group) => group.rows.length > 0)
 }
 
-export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number; unknown?: boolean }
+export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number; unknown?: boolean; unfinished?: number }
 
 // Interpret paths on the host that owns them, including a Windows core used from macOS.
 export function inventoryPath(value: string): string {
@@ -50,23 +50,27 @@ export function inventoryPath(value: string): string {
 
 // A nested checkout is a separate item, but its parent already includes its bytes.
 export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly AgentTemp[] = []): WorktreeSummary {
-  const items = new Map<string, { size: number | null; cleanable: boolean; counting: boolean }>()
+  const items = new Map<string, { size: number | null; cleanable: boolean; counting: boolean; deferred: boolean }>()
   const add = (item: AgentTemp | ManagedWorktree, cleanable: boolean) => {
     const key = inventoryPath(item.path)
     const previous = items.get(key)
+    if (previous && 'agent' in item && item.agent === null) return
     items.set(key, {
-      size: item.size ?? previous?.size ?? null,
+      size: item.measurementDeferred ? null : item.size ?? previous?.size ?? null,
+      deferred: !!item.measurementDeferred,
       cleanable: !previous && cleanable,
       counting: !!previous?.counting || (item.counting ?? item.size === null)
     })
   }
   for (const row of rows) add(row.worktree, !row.blocker)
-  for (const temp of temps) add(temp, !temp.blocker)
+  for (const temp of temps) add(temp, !!temp.agent && !temp.blocker)
+  let unfinished = 0
   let bytes = 0
   let cleanable = 0
   let counting = false
   let unknown = false
   for (const [key, item] of items) {
+    if (item.deferred) unfinished++
     if (item.cleanable) cleanable++
     if (item.counting) counting = true
     if (item.size === null && !item.counting) unknown = true
@@ -76,7 +80,7 @@ export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly Ag
     }
     if (!nested) bytes += item.size ?? 0
   }
-  return { count: items.size, bytes, counting, cleanable, ...(unknown ? { unknown } : {}) }
+  return { count: items.size, bytes, counting, cleanable, ...(unknown ? { unknown } : {}), ...(unfinished ? { unfinished } : {}) }
 }
 
 export function summarySize(summary: WorktreeSummary): string {
@@ -84,7 +88,8 @@ export function summarySize(summary: WorktreeSummary): string {
   return summary.counting ? t('Storage.counting') : t('Storage.unknown')
 }
 
-export function sizeText(item: Pick<ManagedWorktree, 'size' | 'counting'>): string {
+export function sizeText(item: Pick<ManagedWorktree, 'size' | 'counting' | 'partialBytes' | 'measurementDeferred'>): string {
+  if (item.measurementDeferred && item.partialBytes !== undefined) return '≥' + formatBytes(item.partialBytes)
   if (item.counting ?? item.size === null) return t('Storage.counting')
   return item.size === null ? t('Storage.unknown') : formatBytes(item.size)
 }

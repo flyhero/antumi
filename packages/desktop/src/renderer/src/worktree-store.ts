@@ -1,4 +1,4 @@
-import type { AgentTemp, ManagedWorktree, WorktreeCleanResult } from '@antumi/protocol'
+import type { AgentTemp, ManagedWorktree, StorageUpdate, WorktreeCleanResult } from '@antumi/protocol'
 import { inventoryPath } from './worktree-groups'
 import { perform } from './core-store'
 import { useWindow } from './window-store'
@@ -15,12 +15,13 @@ type Inventory = {
   truncated: boolean
   project?: string
   scope?: string
+  after?: string
   next?: number
   full?: boolean
 }
-const empty = (): Inventory => ({ list: null, external: [], temps: [], scanning: false, stale: false, truncated: false, project: undefined, scope: undefined, next: undefined, full: false })
+const empty = (): Inventory => ({ list: null, external: [], temps: [], scanning: false, stale: false, truncated: false, project: undefined, scope: undefined, after: undefined, next: undefined, full: false })
 export const useWorktrees = createPerHostStore(empty)
-type Measurement = { size: number | null; unsafe?: boolean; deferred?: boolean }
+type Measurement = StorageUpdate
 type Reads = { legacyRefresh: boolean; cleaning: number; sizes: Map<string, Measurement>; pending: ReturnType<typeof setTimeout> | null }
 const readsOf = perHost((): Reads => ({
   legacyRefresh: false, cleaning: 0, sizes: new Map<string, Measurement>(), pending: null
@@ -29,19 +30,15 @@ const readsOf = perHost((): Reads => ({
 function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: ReadonlyMap<string, Measurement>): T[] {
   return list.map((row) => {
     const update = sizes.get(inventoryPath(row.path))
-    if (!update) return row
-    const result = { ...row, size: update.size, counting: false }
-    if ('repo' in result) {
-      result.measurementUnsafe = update.unsafe === true
-      result.measurementDeferred = update.deferred === true
-    }
-    return result
+    if (!update || (update.measurementId && update.measurementId !== row.measurementId)) return row
+    return { ...row, size: update.size, counting: false, measurementUnsafe: update.unsafe === true,
+      measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
   })
 }
 
 // A snapshot stays available in the status bar. Only opening the manager,
 // explicit discovery and a completed clean ask Git about other projects.
-export async function scanWorktrees(host: HostKey, options: { project?: string | null; scope?: string; recheck?: ManagedWorktree; resume?: boolean; before?: number; refresh?: boolean } = {}): Promise<void> {
+export async function scanWorktrees(host: HostKey, options: { project?: string | null; scope?: string; recheck?: ManagedWorktree; resume?: boolean; after?: string; before?: number; refresh?: boolean } = {}): Promise<void> {
   const { rpc } = coreOf(host).getState()
   const store = useWorktrees.of(host)
   const current = store.getState()
@@ -50,6 +47,7 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
   const external = rpc.features.includes('external-worktrees')
   const supported = rpc.features.includes('agent-temp')
   const safe = rpc.features.includes('worktree-safe-clean')
+  const paged = rpc.features.includes('storage-progress')
   const refresh = safe && (options.refresh || options.project !== undefined) ? { refresh: true } : {}
   const project = options.project === undefined ? current.project : options.project ?? undefined
   reads.sizes.clear()
@@ -64,24 +62,28 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
         const other = [...current.list, ...current.external].filter((item) => item.path !== row.path)
         return { list: [...other, ...checked.filter((item) => item.path === row.path)], temps: null }
       }
-      const list = (options.before || options.scope) && current.list ? [...current.list, ...current.external]
-        : await connection.call('worktrees.list', { ...(external ? { external } : {}), ...(supported && project ? { project } : {}), ...refresh })
+      const registryOnly = (options.before || options.scope) && current.list
+      const list = registryOnly ? [...(current.list ?? []), ...current.external]
+        : await connection.call('worktrees.list', { ...(external ? { external } : {}), ...(supported && project ? { project } : {}), ...refresh,
+          ...(paged ? { pageSize: 24, ...(options.after ? { after: options.after } : {}) } : {}) })
+      const after = registryOnly ? current.after : list.at(-1)?.nextPath
+      if (options.after) return { list: [...(current.list ?? []), ...current.external, ...list], temps: null, after }
       const temps = supported ? await connection.call('worktrees.temps', {
         ...(options.scope ? { scope: options.scope } : {}), ...(options.resume ? { resume: true } : {}),
         ...(options.before ? { before: options.before } : {}), ...(options.refresh && safe ? { refresh: true } : {})
       }) : null
-      return { list, temps }
+      return { list, temps, after }
     })
     if (coreOf(host).getState().rpc !== rpc) return
     if (!result) return store.setState({ stale: true })
     // The single-path RPC waited for its own count, superseding earlier notices.
     if (options.recheck) reads.sizes.delete(inventoryPath(options.recheck.path))
     // Append only explicitly requested pages. A fresh scan resets the snapshot.
-    const entries = new Map((options.before || options.resume || options.recheck ? current.temps : []).map((row) => [row.id, row]))
+    const entries = new Map((options.after || options.before || options.resume || options.recheck ? current.temps : []).map((row) => [row.id, row]))
     for (const row of result.temps?.entries ?? []) entries.set(row.id, row)
     const temps = measured([...entries.values()], reads.sizes)
     const byPath = new Map<string, ManagedWorktree>()
-    const registered = new Set(temps.map((row) => inventoryPath(row.path)))
+    const registered = new Set(temps.filter((row) => row.agent !== null).map((row) => inventoryPath(row.path)))
     for (const row of measured(result.list, reads.sizes)) {
       const key = inventoryPath(row.path)
       const previous = byPath.get(key)
@@ -98,21 +100,47 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
       }
       byPath.set(key, item)
     }
-    // Keep the registry row as well, so history can still be forgotten independently.
+    // Keep history in the store for pagination. Render its forget action on the Git row.
     for (const entry of temps) {
       if (!safe || byPath.has(inventoryPath(entry.path))) entry.blocker ??= 'unavailable'
     }
     const list = [...byPath.values()]
     store.setState({
       list: list.filter((each) => !each.place), external: list.filter((each) => each.place), temps,
-      project,
+      project, after: options.recheck ? current.after : result.after,
       // Registry pagination and discovery have independent cursors.
       ...(options.scope && result.temps ? { scope: options.scope, truncated: result.temps.truncated, full: result.temps.full } : {}),
-      ...(result.temps ? { next: result.temps.next } : {})
+      ...(result.temps ? { next: options.resume && current.list
+        ? current.next && result.temps.next && Math.min(current.next, result.temps.next) : result.temps.next } : {})
     })
   } finally {
     if (coreOf(host).getState().rpc === rpc) {
       reads.sizes.clear()
+      store.setState({ scanning: false })
+    }
+  }
+}
+
+export async function continueSizes(host: HostKey, item?: AgentTemp | ManagedWorktree): Promise<void> {
+  const store = useWorktrees.of(host)
+  const { rpc } = coreOf(host).getState()
+  const { list, external, temps, scanning } = store.getState()
+  if (scanning || readsOf(host).cleaning || !rpc?.features.includes('storage-progress')) return
+  const rows = item ? [item] : [...(list ?? []), ...external, ...temps]
+  const ids = [...new Set(rows.flatMap((row) =>
+    row.measurementDeferred && !row.counting && row.measurementId ? [row.measurementId] : []))].slice(0, 4096)
+  if (!ids.length) return
+  store.setState({ scanning: true })
+  try {
+    const result = await perform(host, (connection) => connection.call('worktrees.continue', { ids }))
+    if (coreOf(host).getState().rpc !== rpc || !result) return
+    const updates = new Map(result.map((entry) => [inventoryPath(entry.path), entry]))
+    const current = store.getState()
+    store.setState({ list: current.list && measured(current.list, updates), external: measured(current.external, updates),
+      temps: measured(current.temps, updates) })
+  } finally {
+    if (coreOf(host).getState().rpc === rpc) {
+      readsOf(host).sizes.clear()
       store.setState({ scanning: false })
     }
   }

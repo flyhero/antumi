@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { testCore, TEST_HOST } from './test-host'
-import { cleanWorktrees, forgetHistory, scanWorktrees, startWorktreeUpdates, useWorktrees } from './worktree-store'
+import { cleanWorktrees, continueSizes, forgetHistory, scanWorktrees, startWorktreeUpdates, useWorktrees } from './worktree-store'
 
 const outside = {
   externalId: '6dc5c83e-4e08-47b8-a75c-6b8b6aac76e0', path: 'C:\\tmp\\external', repo: 'C:\\project', branch: null, taskId: null, planning: false,
   changes: 0, unmerged: null, alone: false, locked: false, touchedAt: 1, size: null, place: 'elsewhere'
 }
+const measurementId = '8a11b441-6ea5-4511-b830-89f66af90901'
 const legacy = {
   id: 'id', path: 'C:\\tmp\\legacy', agent: null, owner: null, sessionId: null, createdAt: 1, endedAt: null,
   blocker: 'history', size: null, counting: false
@@ -17,7 +18,11 @@ function setup(features: string[], capped = false) {
   const client = createRpcClient((frame) => {
     const request = JSON.parse(frame)
     requests.push({ method: request.method, params: request.params })
-    const result = request.method === 'worktrees.list' ? [outside] : request.method === 'worktrees.forgetHistory' ? true : {
+    const result = request.method === 'worktrees.continue' ? [{ path: outside.path, size: 44, measurementId }] :
+      request.method === 'worktrees.list' ? [features.includes('storage-progress')
+        ? request.params.after ? { ...outside, path: 'D:/another', size: 4 }
+          : { ...outside, measurementId, measurementDeferred: true, counting: false, scanned: 4, nextPath: outside.path } : outside] : request.method === 'worktrees.forgetHistory' ? true : {
+      next: request.params.before ? 4 : 9,
       full: capped && !!request.params.scope && !request.params.resume,
       entries: [legacy, { ...legacy, id: 'duplicate', path: 'c:/tmp/external' }], truncated: true
     }
@@ -44,15 +49,40 @@ describe('worktree inventory', () => {
       expect(read().temps[0]).toMatchObject(legacy)
       expect(read().temps[1]?.blocker).toBe('history')
       rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, size: 20, unsafe: true }] } }))
-      expect(read().external[0]).toMatchObject({ size: 20, protected: 'worktree-unsafe' })
+      expect(read().external[0]).toMatchObject({ size: 20 })
       expect(read().external[0]?.measurementUnsafe).toBe(true)
       rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: 'c:/TMP/external', size: 22, unsafe: false }] } }))
-      expect(read().external[0]).toMatchObject({ size: 22, measurementUnsafe: false, protected: 'worktree-unsafe' })
+      expect(read().external[0]).toMatchObject({ size: 22, measurementUnsafe: false })
       expect(requests).toHaveLength(2)
       await scanWorktrees(TEST_HOST, { project: 'C:\\project' })
       expect(requests[2]?.params).toMatchObject({ project: 'C:\\project', refresh: true })
       await scanWorktrees(TEST_HOST, { before: 9 })
       expect(requests[4]).toEqual({ method: 'worktrees.temps', params: { before: 9 } })
+    } finally { stop() }
+  })
+
+  it('resumes just the loaded measurement without rewinding pagination or accepting a stale update', async () => {
+    const { requests, stop, rpc, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean', 'storage-progress'])
+    try {
+      const scope = 'C:\\tmp'
+      await scanWorktrees(TEST_HOST, { scope })
+      await scanWorktrees(TEST_HOST, { before: read().next })
+      await scanWorktrees(TEST_HOST, { scope, resume: true })
+      expect(read().next).toBe(4)
+      expect(read().after).toBe(outside.path)
+      await scanWorktrees(TEST_HOST, { after: read().after })
+      expect(requests.at(-1)?.params).toEqual({ external: true, pageSize: 24, after: outside.path })
+      expect(read().after).toBeUndefined()
+      expect(read().next).toBe(4)
+      expect(read().external).toHaveLength(2)
+      expect(read().temps).toHaveLength(2)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, size: 22, measurementId: outside.externalId }] } }))
+      expect(read().external[0]?.scanned).toBe(4)
+      await continueSizes(TEST_HOST)
+      expect(requests.at(-1)).toEqual({ method: 'worktrees.continue', params: { ids: [measurementId] } })
+      expect(requests.filter((entry) => entry.method === 'worktrees.list')).toHaveLength(2)
+      expect(read().external[0]).toMatchObject({ size: 44, measurementDeferred: false })
+      expect(read().external[0]?.protected).toBeUndefined()
     } finally { stop() }
   })
 
@@ -72,7 +102,7 @@ describe('worktree inventory', () => {
     } finally { stop() }
   })
 
-  it('rechecks just the skipped path without dropping registry or duplicate protection', async () => {
+  it('rechecks just the skipped path without letting history block a valid checkout', async () => {
     const { requests, stop, rpc, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean'])
     try {
       await scanWorktrees(TEST_HOST)
@@ -84,7 +114,7 @@ describe('worktree inventory', () => {
       expect(requests.slice(2)).toEqual([{ method: 'worktrees.list', params: { paths: [outside.path], project: outside.repo, external: true, refresh: true } }])
       expect(read().temps).toHaveLength(2)
       expect(read().external[0]?.measurementDeferred).not.toBe(true)
-      expect(read().external[0]?.protected).toBe('worktree-unsafe')
+      expect(read().external[0]?.protected).toBeUndefined()
     } finally { stop() }
   })
 

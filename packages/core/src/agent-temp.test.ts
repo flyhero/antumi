@@ -274,6 +274,24 @@ describe('agent temp ownership', () => {
     expect(existsSync(first.path)).toBe(true)
   })
 
+  it('resumes a managed folder after a single-entry budget and a page listing', async () => {
+    const launch = await temps.prepare('codex', {})
+    writeFileSync(path.join(launch.env.TEMP, 'one'), 'first')
+    writeFileSync(path.join(launch.env.TEMP, 'two'), 'second')
+    const notify = vi.fn()
+    const service = new WorktreeService(home, { list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {} },
+      notify, undefined, undefined, undefined, undefined, temps, 1)
+    try {
+      const [entry] = (await service.listTemps()).entries
+      await expect.poll(() => notify.mock.calls.length).toBe(1)
+      const ids = [entry!.measurementId!]
+      expect((await service.listTemps()).entries[0]).toMatchObject({ scanned: 1, counting: false, measurementDeferred: true })
+      expect((await service.continueSizes(ids))[0]?.scanned).toBe(2)
+      expect((await service.continueSizes(ids))[0]?.size).toBeGreaterThan(0)
+      expect((await service.listTemps()).entries[0]?.measurementDeferred).toBeUndefined()
+    } finally { await service.close() }
+  })
+
   it('caches unknown measurements across legacy list notifications and retries on refresh', async () => {
     const missing = path.join(home, 'absent')
     const launch = await temps.prepare('codex', {})

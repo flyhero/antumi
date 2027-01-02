@@ -1827,6 +1827,8 @@ export function createRpcHandlers(
       return projects.suggestions()
     },
     'projects.describe': ({ paths }) => projects.describe(paths),
+    'worktrees.previewOutputs': ({ ticket }) => worktrees.previewOutputs(ticket),
+    'worktrees.cleanOutput': ({ confirmation }) => worktrees.cleanOutput(confirmation),
     'worktrees.continue': ({ ids }) => worktrees.continueSizes(ids),
     'worktrees.temps': ({ scope, resume, before, refresh }) => worktrees.listTemps(scope, resume, before, refresh),
     'worktrees.forgetHistory': ({ id }) => worktrees.temps?.forgetHistory(id) ?? false,
@@ -1834,7 +1836,8 @@ export function createRpcHandlers(
       if (!worktrees.temps) throw new Rejection('worktree-root-unsupported')
       return worktrees.temps.clean(id)
     },
-    'worktrees.list': ({ conversationIds, external, project, refresh, paths }) => worktrees.list(conversationIds, external, project, refresh, paths),
+    'worktrees.list': ({ conversationIds, external, project, refresh, paths, pageSize, after }) =>
+      worktrees.list(conversationIds, external, project, refresh, paths, pageSize ? { pageSize, after } : undefined),
     'worktrees.clean': ({ paths, deleteBranch, externalId, cleanIds }) => worktrees.clean(paths, deleteBranch, externalId, cleanIds),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),

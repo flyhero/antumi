@@ -6173,6 +6173,18 @@ export interface MessageValues {
   "WireLogView.sentToAgentAgentOutputStderrCombinedStream": NoValues
   "WorkingSummary.membersWorking": { value1: number | string }
   "WorkingSummary.working": { value1: unknown }
+  "Storage.loaded": { count: unknown }
+  "Storage.unfinished": { count: unknown }
+  "Storage.scanned": { count: unknown }
+  "Storage.more": NoValues
+  "Storage.resume": NoValues
+  "Storage.nextTrees": NoValues
+  "Storage.resumeAll": NoValues
+  "Storage.review": NoValues
+  "Storage.verified": { files: unknown; source: unknown }
+  "Storage.confirmOutput": { files: unknown; path: unknown; source: unknown }
+  "Storage.outputUnknown": NoValues
+  "Storage.outputLimit": NoValues
   "Storage.title": NoValues
   "Storage.label": NoValues
   "Storage.description": NoValues

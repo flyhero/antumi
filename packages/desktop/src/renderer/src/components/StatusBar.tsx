@@ -469,13 +469,14 @@ const EMPTY_TASKS: Record<string, Task> = {}
 // The first scan is user-initiated even on a host with only external worktrees.
 function WorktreeButton() {
   const supported = useWorktreesSupported()
-  const { list, external, temps, scanning, stale } = useWorktrees()
+  const { list, external, temps, scanning, stale, after, next, truncated } = useWorktrees()
   const tasks = useCore((s) => (supported && (list?.length || external.length) ? s.tasks : EMPTY_TASKS))
   const open = useWindow((s) => s.worktreesOpen && !s.marketOpen)
   if (!supported) return null
-  const { count, bytes, cleanable, counting, unknown } = worktreeSummary(worktreeRows([...(list ?? []), ...external], tasks), temps)
+  const { count, bytes, cleanable, counting, unknown, unfinished } = worktreeSummary(worktreeRows([...(list ?? []), ...external], tasks), temps)
   const detail = [bytes || count && !counting && !unknown ? formatBytes(bytes) : '', counting && t('Storage.counting'),
-    unknown && t('Storage.unknown'), stale && t('Storage.stale')].filter(Boolean)
+    unfinished ? t('Storage.unfinished', { count: unfinished }) : unknown && t('Storage.unknown'),
+    (after || next || truncated) && t('Storage.more'), stale && t('Storage.stale')].filter(Boolean)
   const label = scanning ? t('Storage.scanning') : !list ? t('Storage.unscanned') :
     t('StatusBar.worktrees', { count, value2: detail.length ? ' · ' + detail.join(' · ') : '' })
   return (
@@ -484,7 +485,7 @@ function WorktreeButton() {
       className="tool-button statusbar-worktrees"
       aria-label={label}
       aria-pressed={open}
-      data-tooltip={t('StatusBar.manageAntumiWorktrees')}
+      data-tooltip={[t('StatusBar.manageAntumiWorktrees'), list && t('Storage.loaded', { count }), unfinished && t('Storage.resume')].filter(Boolean).join(' · ')}
       data-tooltip-side="top-end"
       onClick={() => setWorktreesOpen(!open)}
     >

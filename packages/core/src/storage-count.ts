@@ -98,10 +98,17 @@ class Cursor {
 
 // Never authorize removal with a cached count. The explicit single checkout
 // check yields between slices but must reach EOF before Git can remove it.
-export async function verifyCheckout(dir: string, identity: string): Promise<void> {
+export async function verifyCheckout(dir: string, identity: string, budget?: { left: number }): Promise<void> {
   const cursor = new Cursor(dir, identity)
   try {
-    while (!await cursor.advance(SLICE, true)) await new Promise<void>((resolve) => setImmediate(resolve))
+    for (;;) {
+      if (budget && budget.left <= 0) throw new Rejection('worktree-unmeasured')
+      const before = cursor.scanned
+      const done = await cursor.advance(Math.min(SLICE, budget?.left ?? SLICE), true)
+      if (budget) budget.left -= Math.max(1, cursor.scanned - before)
+      if (done) break
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
   } catch (error) {
     throw error instanceof Rejection ? error : new Rejection('worktree-unsafe')
   } finally { await cursor.close() }
@@ -110,7 +117,7 @@ export async function verifyCheckout(dir: string, identity: string): Promise<voi
 type Job = {
   identity: string
   update: StorageUpdate
-  at: number
+  at?: number
   cursor?: Cursor
   expiry?: NodeJS.Timeout
   pending?: boolean
@@ -162,10 +169,10 @@ export class StorageCounts {
         if (!first) { row.measurementDeferred = true; row.counting = false; return }
         this.forget(first[0])
       }
-      job = { identity, at: 0, update: { path: row.path, size: null, measurementId: randomUUID(), deferred: true } }
+      job = { identity, update: { path: row.path, size: null, measurementId: randomUUID(), deferred: true } }
       this.jobs.set(id, job)
     }
-    if (!job.pending && (refresh || job.at === 0 || this.now() - job.at > ttl)) {
+    if (!job.pending && (refresh || job.at === undefined || this.now() - job.at > ttl)) {
       job.pending = true
       batch.add(job.update.measurementId!)
     }
@@ -190,6 +197,15 @@ export class StorageCounts {
     const done = this.tail.then(async () => {
       const current = (job: Job) => this.jobs.get(key(job.update.path)) === job
       const notices: StorageUpdate[] = []
+      // A different project's paused cursors must not starve an explicit continuation.
+      if (resume && queue.length && this.active >= MAX_ACTIVE && !queue.some((job) => job.cursor)) {
+        const paused = [...this.jobs.values()].find((job) => job.cursor && !job.pending)
+        if (paused) {
+          this.release(paused)
+          paused.update = { ...paused.update, scanned: undefined, partialBytes: undefined }
+          notices.push(paused.update)
+        }
+      }
       const work = queue
       const offset = this.turn % (work.length || 1)
       const ready = work.slice(offset).concat(work.slice(0, offset))

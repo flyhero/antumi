@@ -1,0 +1,93 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { WorktreeService } from './worktree-service'
+
+describe('worktree outputs', () => {
+  let dir: string
+  let app: string
+  let busy = false
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'output-')))
+    app = path.join(dir, 'project')
+    mkdirSync(app)
+    git(app, 'init', '-q', '-b', 'main')
+    git(app, 'commit', '-q', '--allow-empty', '-m', 'init')
+  })
+  afterEach(() => rmSync(dir, { recursive: true }))
+
+  it('inspects one stable page at a time, keeping the unpaged client contract', async () => {
+    const names = ['c', 'a', 'b']
+    for (const name of names) git(app, 'worktree', 'add', '-q', '-b', name, path.join(dir, name))
+    const w = new WorktreeService(path.join(dir, 'managed'), {
+      list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {}
+    }, () => {}, undefined, Date.now, undefined, { recent: () => [app] }, undefined, 1)
+    try {
+      const page = (after?: string) => w.list(undefined, true, app, false, undefined, { pageSize: 2, after })
+      const first = await page()
+      expect(first.map((entry) => entry.branch)).toEqual(['a', 'b'])
+      expect(first[1]?.nextPath).toBe(path.join(dir, 'b'))
+      const second = await page(first[1]?.nextPath)
+      expect(second.map((entry) => entry.branch)).toEqual(['c'])
+      expect(second[0]?.nextPath).toBeUndefined()
+      expect(await w.list(undefined, true, app)).toHaveLength(3)
+    } finally { await w.close() }
+  }, 30000)
+
+  it('previews verified setup copies separately and refuses changed outputs and active owners', async () => {
+    const at = path.join(dir, 'external')
+    git(app, 'worktree', 'add', '-q', '-b', 'output-test', at)
+    mkdirSync(path.join(app, '.antumi'))
+    writeFileSync(path.join(app, '.antumi/project.json'), JSON.stringify({ copy: ['node_modules', 'dist'] }))
+    writeFileSync(path.join(app, '.git/info/exclude'), 'node_modules/\ndist/\n.env\n')
+    for (const root of [at, app]) {
+      for (const name of ['node_modules', 'dist']) {
+        mkdirSync(path.join(root, name))
+        writeFileSync(path.join(root, name, 'file'), 'known')
+      }
+    }
+    writeFileSync(path.join(at, '.env'), 'private')
+    const w = new WorktreeService(path.join(dir, 'managed'), {
+      list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {}
+    }, () => {}, undefined, Date.now, undefined, { recent: () => [app], active: () => busy ? [at] : [] })
+    const [row] = await w.list(undefined, true, undefined, false, [at])
+    expect(row?.protected).toBe('worktree-ignored')
+    const preview = await w.previewOutputs(row!.externalId!)
+    const output = (name: string) => preview.find((item) => item.path === path.join(at, name))!
+    expect(output('.env')).toMatchObject({ reason: 'output-unknown' })
+    const build = output('dist')
+    expect(build.files).toBe(1)
+    writeFileSync(path.join(at, 'dist/file'), 'other')
+    expect((await w.cleanOutput(build.confirmation!)).removed).toBe(false)
+    expect((await w.previewOutputs(row!.externalId!)).find((item) => item.path === build.path)?.blocked).toBe(path.join(at, 'dist/file'))
+    busy = true
+    expect((await w.cleanOutput(output('node_modules').confirmation!)).reason).toBe('worktree-in-use')
+    busy = false
+    const dirty = path.join(at, 'untracked')
+    writeFileSync(dirty, 'work')
+    await expect(w.previewOutputs(row!.externalId!)).rejects.toMatchObject({ reason: 'worktree-dirty' })
+    unlinkSync(dirty)
+    const link = path.join(at, 'node_modules', 'redirect')
+    symlinkSync(app, link, process.platform === 'win32' ? 'junction' : 'dir')
+    expect((await w.previewOutputs(row!.externalId!)).find((item) => item.path === output('node_modules').path)?.blocked).toBe(link)
+    rmSync(link, { recursive: true })
+    const verified = (await w.previewOutputs(row!.externalId!)).find((item) => item.confirmation)!
+    expect((await w.cleanOutput(verified.confirmation!)).removed).toBe(true)
+    expect((await w.cleanOutput(verified.confirmation!)).removed).toBe(false)
+    expect(existsSync(path.join(at, 'node_modules'))).toBe(false)
+    expect(existsSync(path.join(app, 'node_modules/file'))).toBe(true)
+    expect(existsSync(path.join(at, 'dist/file'))).toBe(true)
+    writeFileSync(path.join(at, 'dist/file'), 'known')
+    const restored = (await w.previewOutputs(row!.externalId!)).find((item) => item.path === build.path)!
+    expect((await w.cleanOutput(restored.confirmation!)).removed).toBe(true)
+    expect(existsSync(path.join(at, 'dist'))).toBe(false)
+    expect(existsSync(path.join(app, 'dist/file'))).toBe(true)
+    expect(existsSync(path.join(at, '.env'))).toBe(true)
+    expect(git(app, 'branch', '--list', 'output-test')).toContain('output-test')
+    await w.close()
+  }, 30000)
+})

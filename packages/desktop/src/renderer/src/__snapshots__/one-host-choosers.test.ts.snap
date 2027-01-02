@@ -1014,8 +1014,12 @@ exports[`a window on one host > draws the worktrees page as before 1`] = `
 "<section class="worktrees-page" aria-label="Worktrees and temporary folders">
 <header class="worktrees-header">
 <div class="worktrees-heading">
+<div class="worktree-manager-title">
 <h2>Worktrees and temporary folders</h2>
-<p class="muted">Actual space reclaimed may differ from the estimate. Manual registration lists immediate subfolders as read-only. Branches and commits are kept. Cleaning a worktree also removes installed dependencies and build output.</p>
+<span class="agent-profile-info info-tip" tabindex="0" aria-label="External worktrees are not selected by default or cleaned automatically. By default, cleanup deletes only worktree directories. Manually registered history is read-only. Branches and commits are kept. Worktrees containing files ignored by Git, such as installed dependencies, are kept too." data-tooltip="External worktrees are not selected by default or cleaned automatically. By default, cleanup deletes only worktree directories. Manually registered history is read-only. Branches and commits are kept. Worktrees containing files ignored by Git, such as installed dependencies, are kept too." data-tooltip-align="start">
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+</span>
+</div>
 </div>
 <button type="button" class="button primary worktrees-clean" disabled="">Clean selected (0)</button>
 <button type="button" class="tool-button" aria-label="Worktree settings" data-tooltip="Worktree settings">
@@ -1029,6 +1033,7 @@ exports[`a window on one host > draws the worktrees page as before 1`] = `
 <button type="button" class="button">Refresh recent projects</button>
 <span role="status">
 </span>
+<span>This core cannot clean folders safely. The list is read-only until you update core.</span>
 </div>
 <p class="worktrees-empty muted">Loading…</p>
 </section>"

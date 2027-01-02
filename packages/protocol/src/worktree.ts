@@ -79,6 +79,9 @@ export const ManagedWorktree = z.object({
   // When git last touched it (its index), else when its folder changed.
   touchedAt: z.number(),
   counting: z.boolean().optional(),
+  ignoredPath: z.string().optional(),
+  // Present on the final row only when the requested page has a successor.
+  nextPath: z.string().optional(),
   protected: z.enum(['worktree-ignored', 'worktree-unsafe']).optional(),
   // Bytes on disk; null until counted, which happens in the background.
   size: z.number().nullable()
@@ -98,6 +101,16 @@ export const WorktreeBranchResult = z.object({
   base: z.string().optional()
 })
 export type WorktreeBranchResult = z.infer<typeof WorktreeBranchResult>
+
+export const OutputPreview = z.object({
+  path: z.string(),
+  source: z.string().optional(),
+  files: z.number().optional(),
+  confirmation: z.string().uuid().optional(),
+  blocked: z.string().optional(),
+  reason: z.string().optional()
+})
+export type OutputPreview = z.infer<typeof OutputPreview>
 
 export const WorktreeCleanResult = z.object({
   path: z.string(), removed: z.boolean(), reason: z.string().nullable(),

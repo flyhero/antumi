@@ -133,7 +133,10 @@ describe('worktree groups', () => {
       worktree('d', { path: '//SERVER/share/folder\\x', size: 30, inUse: true })
     ], {})
     const temp: AgentTemp = { path: 'd:/root', id: 'a', agent: null, owner: null, sessionId: null, createdAt: 0, endedAt: null, blocker: 'history', size: 40 }
-    expect(worktreeSummary(items, [temp])).toEqual({ count: 4, bytes: 100, counting: true, cleanable: 1 })
+    expect(worktreeSummary(items, [temp])).toEqual({ count: 4, bytes: 100, counting: true, cleanable: 2 })
+    expect(worktreeSummary([], [temp])).toMatchObject({ bytes: 40, cleanable: 0 })
+    expect(worktreeSummary([], [{ ...temp, counting: false, measurementDeferred: true, partialBytes: 10 }]))
+      .toMatchObject({ unfinished: 1, bytes: 0, cleanable: 0, unknown: true })
     expect(pickedAtFirst(items[1]!)).toBe(false)
   })
 })

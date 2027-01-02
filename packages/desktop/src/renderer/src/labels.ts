@@ -240,6 +240,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'agent-call-follow-up-quota': t('labels.followUpQuota'),
   'agent-call-follow-up-full': t('labels.followUpFull'),
   'worktree-not-git': t('labels.eachProjectMustBeAGitRepositoryTo'),
+  'output-unknown': t('Storage.outputUnknown'),
+  'output-limit': t('Storage.outputLimit'),
   'worktree-ignored': t('Storage.ignored'),
   'worktree-unmeasured': t('Storage.deferred'),
   'worktree-unsafe': t('Storage.unsafe'),

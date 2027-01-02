@@ -1,7 +1,21 @@
 import { z } from 'zod'
 import type { Task } from './task'
 
+const measurement = {
+  measurementId: z.string().optional(),
+  measurementUnsafe: z.boolean().optional(),
+  measurementDeferred: z.boolean().optional(),
+  partialBytes: z.number().optional(),
+  scanned: z.number().optional()
+}
+export const StorageUpdate = z.object({
+  path: z.string(), size: z.number().nullable(), unsafe: z.boolean().optional(), deferred: z.boolean().optional(),
+  measurementId: z.string().optional(), partialBytes: z.number().optional(), scanned: z.number().optional()
+})
+export type StorageUpdate = z.infer<typeof StorageUpdate>
+
 export const AgentTemp = z.object({
+  ...measurement,
   id: z.string(),
   path: z.string(),
   agent: z.string().nullable(),
@@ -31,8 +45,7 @@ export const ManagedWorktree = z.object({
   place: WorktreePlace.optional(),
   externalId: z.string().uuid().optional(),
   cleanId: z.string().uuid().optional(),
-  measurementUnsafe: z.boolean().optional(),
-  measurementDeferred: z.boolean().optional(),
+  ...measurement,
   // The project it belongs to: the repo's main working tree; null when git cannot say.
   repo: z.string().nullable(),
   // Null when it has no branch checked out, as a planning checkout has not.

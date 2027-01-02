@@ -1827,6 +1827,7 @@ export function createRpcHandlers(
       return projects.suggestions()
     },
     'projects.describe': ({ paths }) => projects.describe(paths),
+    'worktrees.continue': ({ ids }) => worktrees.continueSizes(ids),
     'worktrees.temps': ({ scope, resume, before, refresh }) => worktrees.listTemps(scope, resume, before, refresh),
     'worktrees.forgetHistory': ({ id }) => worktrees.temps?.forgetHistory(id) ?? false,
     'worktrees.cleanTemp': ({ id }) => {

@@ -200,6 +200,11 @@ export class AgentTemps {
     return { path: row.path, removed: true, reason: null }
   }
 
+  identity(id: string): string | undefined {
+    const identity = this.db.prepare('SELECT identity FROM agent_temp WHERE id=?').get(id)?.identity
+    return typeof identity === 'string' ? identity : undefined
+  }
+
   forgetHistory(id: string): boolean {
     const removed = this.db.prepare('DELETE FROM agent_temp WHERE id=? AND agent IS NULL').run(id).changes !== 0
     if (removed) this.changed()

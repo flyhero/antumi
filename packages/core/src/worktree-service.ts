@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { BigIntStats } from 'node:fs'
-import { lstat, opendir, readdir, realpath, rmdir, stat } from 'node:fs/promises'
+import { StorageCounts, verifyCheckout } from './storage-count'
+import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { checkCleanWorktree, type AgentTemp, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeBranchKeep, type WorktreeCleanResult } from '@antumi/protocol'
+import { checkCleanWorktree, type StorageUpdate, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeBranchKeep, type WorktreeCleanResult } from '@antumi/protocol'
 import { gitOrNull } from './git-changes'
 import { directoryIdentity } from './directory-identity'
 import type { AgentTemps, TempPage } from './agent-temp'
@@ -22,8 +22,6 @@ import { SHORT_ID, worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } 
 const SIZE_TTL_MS = 10 * 60 * 1000
 // Ones Antumi did not lay out mostly lie untouched, and there may be dozens: hours will do.
 const EXTERNAL_SIZE_TTL_MS = 6 * 60 * 60 * 1000
-// How often a long count says what it has so far.
-const SIZE_NOTICE_MS = 10 * 1000
 const PLANNING = '.planning'
 
 // What cleaning needs of the tasks: who owns a worktree, and letting go of it.
@@ -113,95 +111,7 @@ async function mtime(file: string): Promise<number | null> {
   }
 }
 
-const WALK_CONCURRENCY = 6
-const WORKTREE_LIMIT = 500_000
-type Budget = { left: number }
-
-// A fresh walk before removal also catches other repositories inside ignored
-// build output. Stream even a single large directory within the entry budget.
-async function walk(root: string, limit: number, file?: (name: string) => Promise<void>, budget?: Budget): Promise<'worktree-unsafe' | 'worktree-nested' | 'worktree-unmeasured' | undefined> {
-  const pending = [root]
-  const device = (await lstat(root)).dev
-  let blocked: 'worktree-unsafe' | 'worktree-nested' | undefined
-  const batch: Promise<void>[] = []
-  while (pending.length) {
-    const dir = pending.pop()
-    if (!dir) break
-    const info = await lstat(dir)
-    if (!info.isDirectory() || info.isSymbolicLink() || info.dev !== device) throw new Rejection('worktree-unsafe')
-    for await (const entry of await opendir(dir)) {
-      if (--limit < 0 || (budget && --budget.left < 0)) {
-        await Promise.all(batch)
-        if (blocked) throw new Rejection(blocked)
-        return 'worktree-unmeasured'
-      }
-      if (entry.isSymbolicLink()) blocked = 'worktree-unsafe'
-      else if (dir !== root && entry.name.toLowerCase() === '.git') blocked = 'worktree-nested'
-      if (blocked && !file) return blocked
-      if (entry.isSymbolicLink()) continue
-      const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) pending.push(full)
-      else if (file) {
-        batch.push(file(full))
-        if (batch.length === WALK_CONCURRENCY) await Promise.all(batch.splice(0))
-      }
-    }
-  }
-  await Promise.all(batch)
-  return blocked
-}
-
-type Measurement = { size: number | null; unsafe?: boolean; deferred?: boolean }
-type SizeUpdate = Measurement & { path: string }
-const failedMeasurement = (error: unknown): Measurement => ({ size: null, unsafe: error instanceof Rejection })
-
-// Count hardlinked files only when every link is inside the folder. Use
-// bigint so 64-bit NTFS and APFS inode numbers keep their precision.
-async function diskUsage(root: string, limit: number, budget: Budget): Promise<Measurement> {
-  if (!await directoryIdentity(root)) return { size: null, unsafe: true }
-  let incomplete = false
-  let unsafe = false
-  let total = 0n
-  const linked = new Map<string, { size: bigint; nlink: bigint; seen: bigint }>()
-  const record = (st: BigIntStats) => {
-    if (!st.isFile()) return
-    // Blocks allocated, as du counts them; a file with none (resident in NTFS's MFT, or a file
-    // system that reports none) goes by its length.
-    const bytes = st.blocks > 0n ? st.blocks * 512n : st.size
-    if (st.nlink > 1n && !st.ino) incomplete = true
-    if (st.nlink <= 1n) {
-      total += bytes
-      return
-    }
-    const key = `${st.dev}:${st.ino}`
-    const prev = linked.get(key)
-    if (prev) {
-      prev.seen += 1n
-      // Track latest nlink in case external links change during the walk.
-      prev.nlink = st.nlink
-    } else {
-      linked.set(key, { size: bytes, nlink: st.nlink, seen: 1n })
-    }
-  }
-
-  const blocked = await walk(root, limit, async (name) => {
-    try {
-      const info = await lstat(name, { bigint: true })
-      if (info.isSymbolicLink()) unsafe = true
-      else if (info.isDirectory()) incomplete = true
-      else record(info)
-    } catch {
-      incomplete = true
-    }
-  }, budget)
-
-  if (unsafe) return { size: null, unsafe: true }
-  if (blocked === 'worktree-unmeasured') return { size: null, deferred: true }
-  for (const entry of linked.values()) {
-    if (entry.seen >= entry.nlink) total += entry.size
-  }
-  return { size: incomplete ? null : Number(total), unsafe: !!blocked }
-}
+const WORKTREE_LIMIT = 16_384
 
 // Whether a branch other than the worktree's own, here or on a remote, has the commit it has out:
 // the caller merged it, or there was nothing to merge.
@@ -211,11 +121,9 @@ async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<bo
 }
 
 export class WorktreeService {
-  private readonly sizes = new Map<string, Measurement & { at: number }>()
-  private readonly pending = new Map<string, { limit: number; budget: Budget }>()
+  private readonly counts: StorageCounts
   private readonly seen = new Map<string, Snapshot>()
   private readonly idleCandidates = new Map<string, string>()
-  private counting = false
   private gitRemoval: (<T>(dirs: readonly string[], run: () => Promise<T>) => Promise<T>) | null = null
   setGitRemoval(remove: <T>(dirs: readonly string[], run: () => Promise<T>) => Promise<T>): void { this.gitRemoval = remove }
 
@@ -224,7 +132,7 @@ export class WorktreeService {
   constructor(
     root: WorktreeRootsInput,
     private readonly tasks: WorktreeTasks,
-    private readonly changed: (sizes?: SizeUpdate[]) => void,
+    private readonly changed: (sizes?: StorageUpdate[]) => void,
     private readonly conversations: WorktreeConversations = { list: () => [] },
     private readonly now: () => number = Date.now,
     // The task's pull requests, for a worktree whose branch was merged on the host.
@@ -234,6 +142,13 @@ export class WorktreeService {
     private readonly sizeBudget = WORKTREE_LIMIT
   ) {
     this.roots = worktreeRoots(root)
+    this.counts = new StorageCounts(changed, now)
+  }
+
+  close(): Promise<void> { return this.counts.close() }
+
+  continueSizes(ids: string[]): Promise<StorageUpdate[]> {
+    return this.counts.run(new Set(ids), this.sizeBudget, true)
   }
 
   // Where worktrees go while the user has picked no folder.
@@ -244,13 +159,17 @@ export class WorktreeService {
   async listTemps(scope?: string, resume = false, before?: number, refresh = false): Promise<TempPage> {
     if (!this.temps) throw new Rejection('worktree-root-unsupported')
     const result = await this.temps.list(scope, resume, before)
-    const budget = { left: 100_000 }
+    const batch = new Set<string>()
     for (const entry of result.entries) {
       entry.counting = false
-      if (entry.size !== null || entry.blocker === 'changed' || entry.blocker === 'unavailable') continue
-      this.measure(entry, SIZE_TTL_MS, entry.agent ? 100_000 : 10_000, budget, refresh || (!!scope && path.dirname(entry.path) === scope))
+      if (entry.size !== null || entry.blocker === 'changed' || entry.blocker === 'unavailable') {
+        this.counts.forget(entry.path)
+        continue
+      }
+      const identity = this.temps.identity(entry.id) ?? ''
+      this.counts.request(entry, identity, SIZE_TTL_MS, refresh || (!!scope && path.dirname(entry.path) === scope), batch)
     }
-    this.countSizes()
+    void this.counts.run(batch, Math.min(this.sizeBudget, 100_000))
     return result
   }
 
@@ -269,7 +188,7 @@ export class WorktreeService {
     const worktrees = await this.inspectAll(({ dir, conversationId }) =>
       (!paths || paths.includes(dir)) && (!conversationIds || (conversationId !== null && conversationIds.includes(conversationId))), folders)
     // A squash changes commit IDs. Compare snapshots only for display, once per repo per list.
-    const budget = { left: recheck ? WORKTREE_LIMIT : this.sizeBudget }
+    const batch = new Set<string>()
     const histories = new Map<string, Promise<string | null>>()
     for (const worktree of worktrees) {
       if (conversationIds || paths) break
@@ -288,13 +207,14 @@ export class WorktreeService {
     for (const worktree of worktrees) {
       const { path: dir, repo, place, identity } = worktree
       if (!identity || await directoryIdentity(dir) !== identity) {
+        this.counts.forget(dir)
         worktree.counting = false
         worktree.protected = 'worktree-unsafe'
         continue
       }
       const previous = this.seen.get(dir)
       const key = keyOf(worktree)
-      if (previous && previous.identity !== identity) this.sizes.delete(dir)
+      if (previous && previous.identity !== identity) this.counts.forget(dir)
       const ticket = previous?.key === key ? previous.ticket : randomUUID()
       if (place) worktree.externalId = ticket
       else worktree.cleanId = ticket
@@ -303,27 +223,20 @@ export class WorktreeService {
       const afterDelete = conversationIds && worktree.conversationId && !place && !worktree.agentCall && !worktree.taskId
         ? keyOf({ ...worktree, conversationId: null, place: 'storage' }) : undefined
       this.seen.set(dir, { identity, repo, key, ticket, external: !!place, afterDelete, folder: byPath.get(dir)! })
-      if (recheck) {
-        this.pending.delete(dir)
-        const measured = await diskUsage(dir, WORKTREE_LIMIT, budget).catch(failedMeasurement)
-        this.cache(dir, measured)
-        worktree.counting = false
-        worktree.size = measured.size
-      } else if (conversationIds || paths) {
+      if (!recheck && (conversationIds || paths)) {
         if (!worktree.protected && !worktree.changes) {
-          const blocked = await walk(dir, WORKTREE_LIMIT, undefined, budget).catch(() => 'worktree-unsafe')
-          if (blocked === 'worktree-unmeasured') worktree.measurementDeferred = true
-          else if (blocked) worktree.protected = 'worktree-unsafe'
+          await verifyCheckout(dir, identity).catch(() => { worktree.protected = 'worktree-unsafe' })
         }
         continue
-      } else {
-        const recount = project ? !!selected && !!repo && (sameWorktreePath(selected, repo) || sameWorktreePath(selected, path.join(repo, '.git'))) : refresh
-        this.measure(worktree, place ? EXTERNAL_SIZE_TTL_MS : SIZE_TTL_MS, WORKTREE_LIMIT, budget, recount)
       }
-      worktree.measurementUnsafe = this.sizes.get(dir)?.unsafe
-      worktree.measurementDeferred = this.sizes.get(dir)?.deferred
+      const recount = recheck || (project ? !!selected && !!repo && (sameWorktreePath(selected, repo) || sameWorktreePath(selected, path.join(repo, '.git'))) : refresh)
+      this.counts.request(worktree, identity, place ? EXTERNAL_SIZE_TTL_MS : SIZE_TTL_MS, recount, batch)
     }
-    this.countSizes()
+    const counting = this.counts.run(batch, recheck ? WORKTREE_LIMIT : this.sizeBudget)
+    if (recheck && worktrees[0]) {
+      const [update] = await counting
+      if (update) this.counts.apply(worktrees[0], update)
+    }
     return worktrees.map(({ identity: _identity, oid: _oid, gitDir: _gitDir, ...row }) => row)
   }
 
@@ -431,8 +344,7 @@ export class WorktreeService {
       }
       // The repository lock, releasing an agent and proving a branch can all take time.
       if (await directoryIdentity(worktree.path) !== identity || !await isWorktree(worktree.path)) throw new Rejection('worktree-unsafe')
-      const unsafe = await walk(worktree.path, WORKTREE_LIMIT)
-      if (unsafe) throw new Rejection(unsafe)
+      await verifyCheckout(worktree.path, identity)
       const [fresh] = await this.inspectAll(undefined, [folder])
       if (!fresh || !repo || !fresh.oid || keyOf(fresh) !== keyOf(worktree)) throw new Rejection('worktree-unsafe')
       const latest = this.tasks.list().find((each) => each.id === fresh.taskId) ?? null
@@ -460,7 +372,7 @@ export class WorktreeService {
     if (worktree.agentCall) await this.conversations.worktreeRemoved?.(worktree.agentCall.id).catch(() => {})
     if (kept) this.conversations.worktreeCleaned?.(kept)
     this.seen.delete(worktree.path)
-    this.sizes.delete(worktree.path)
+    this.counts.forget(worktree.path)
     const receipt = this.roots.checkouts.get(worktree.path)
     if (receipt?.identity === identity) {
       this.roots.checkouts.forget(worktree.path)
@@ -704,51 +616,8 @@ export class WorktreeService {
       inUse: false,
       locked,
       touchedAt: Math.max(index ?? 0, folder ?? 0) || this.now(),
-      size: this.sizes.get(dir)?.size ?? null
+      size: null
     }
   }
 
-  private measure(row: ManagedWorktree | AgentTemp, ttl: number, limit: number, budget: Budget, refresh = false): void {
-    const known = this.sizes.get(row.path)
-    row.size = known?.size ?? null
-    row.counting = refresh || !known || this.pending.has(row.path) || this.now() - known.at > ttl
-    if (!row.counting || (!refresh && this.pending.has(row.path))) return
-    if (this.pending.size >= 512 && !this.pending.has(row.path)) {
-      row.size = null
-      row.counting = false
-      this.cache(row.path, { size: null, deferred: true })
-      return
-    }
-    this.pending.set(row.path, { limit, budget })
-  }
-
-  private cache(dir: string, measurement: Measurement): void {
-    if (this.sizes.size >= 4096) this.sizes.delete(this.sizes.keys().next().value ?? '')
-    this.sizes.set(dir, { ...measurement, at: this.now() })
-  }
-
-  // Send only changed sizes. A progress update must never trigger another Git scan.
-  private countSizes(): void {
-    if (this.counting || !this.pending.size) return
-    this.counting = true
-    void (async () => {
-      let told = Date.now()
-      const updates: SizeUpdate[] = []
-      for (const [dir, job] of this.pending) {
-        const measurement = job.budget.left <= 0 ? { size: null, deferred: true }
-          : await diskUsage(dir, job.limit, job.budget).catch(failedMeasurement)
-        if (this.pending.get(dir) !== job) continue
-        this.pending.delete(dir)
-        this.cache(dir, measurement)
-        updates.push({ path: dir, ...measurement })
-        if (Date.now() - told < SIZE_NOTICE_MS && this.pending.size && updates.length < 128) continue
-        told = Date.now()
-        this.changed(updates.splice(0))
-      }
-      if (updates.length) this.changed(updates)
-    })().finally(() => {
-      this.counting = false
-      if (this.pending.size) this.countSizes()
-    })
-  }
 }

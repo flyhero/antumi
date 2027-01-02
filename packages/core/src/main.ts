@@ -1912,6 +1912,7 @@ async function shutdown(): Promise<void> {
   cliMaintenance.close()
   sessionStream.clear()
   daemon.stop()
+  await worktrees.close()
   temps.close()
   mobile.stop()
   await web.stop()

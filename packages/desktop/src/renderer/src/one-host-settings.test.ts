@@ -3,12 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { DanmakuSettings } from './components/DanmakuSettings'
 import { SettingsPage } from './components/SettingsPage'
+import { WorktreeCleanSettings } from './components/WorktreeCleanSettings'
 import { hostKeys, removeHost } from './hosts'
-import { setLocale } from './i18n'
+import { setLocale, t } from './i18n'
 import { renderToStaticMarkup } from './test-host'
 import { tellHosts, told } from './test-hosts-told'
 import { connectedWithSettings } from './test-settings-core'
-import { BOX, HERE } from './test-two-hosts'
+import { BOX, connected, HERE } from './test-two-hosts'
 import { useWindow } from './window-store'
 
 // The settings page of a window on one computer, as it was before a page could be of another: these
@@ -60,6 +61,13 @@ it('lists the sections as before', () => {
 it.each(['usage', 'notifications', 'webhooks', 'general', 'agents', 'conversation', 'archived-conversations', 'projects', 'browser', 'about', 'debug'])('draws %s as before', (settingsSection) => {
   useWindow.setState({ settingsSection })
   expect(draw(createElement(SettingsPage)).split('<main')[1]).toMatchSnapshot()
+})
+
+it('shows the update hint instead of cleanup days on a core without safe cleanup', () => {
+  connected(HERE)
+  const settings = draw(createElement(WorktreeCleanSettings))
+  expect(settings).toContain(t('Storage.oldCore'))
+  expect(settings).not.toContain(t('WorktreeCleanSettings.after'))
 })
 
 it('draws danmaku as before', () => {

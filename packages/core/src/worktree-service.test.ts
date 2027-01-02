@@ -307,6 +307,21 @@ describe('WorktreeService', () => {
     expect(listed.get(done)?.inUse).toBe(false)
   })
 
+  it('filters managed checkouts by repository before taking the first page', async () => {
+    const { at } = await completed('aa')
+    const seed = path.join(dir, 'seed')
+    const other = path.join(dir, 'zz-other')
+    git(seed, 'worktree', 'add', '-q', '-b', 'other', other)
+    const w = service()
+    try {
+      const page = { pageSize: 1 }
+      const [own, found] = await Promise.all([app, seed].map((project) => w.list(undefined, true, project, false, undefined, page)))
+      expect(own).toMatchObject([{ path: at, cleanId: expect.any(String) }])
+      expect(found).toMatchObject([{ path: other, externalId: expect.any(String) }])
+      expect(found?.[0]?.nextPath).toBeUndefined()
+    } finally { await w.close() }
+  })
+
   it('shares a follow-up per project and invalidates reads that predate cleanup', async () => {
     const { at } = await completed('ac')
     const w = service()

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { isFinished, shortTaskId, type AgentCallWorktree, type RepoStartOptions, type Task, type TaskRepo, type TaskStart } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import { repoStartOptions, resolveStart } from './task-start'
+import { readSlot } from './git-changes'
 import { execFileAsync } from './hidden-exec'
 import { keptLeftovers } from './worktree-leftovers'
 import { checkoutRoot, type CheckoutRoot, type CheckoutStore, type Receipt, type Redo } from './checkout-store'
@@ -77,7 +78,7 @@ async function isDirectory(dir: string): Promise<boolean> {
 
 export async function gitTopLevel(dir: string): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', dir, 'rev-parse', '--show-toplevel'])
+    const { stdout } = await readSlot(() => execFileAsync('git', ['-C', dir, 'rev-parse', '--show-toplevel']))
     return path.normalize(stdout.trim())
   } catch {
     return null
@@ -106,7 +107,7 @@ const NOT_A_REPO: ProjectStatus = { branch: null, detached: false, upstream: nul
 export async function projectHeadDetails(dir: string): Promise<ProjectHeadDetails> {
   let stdout: string
   try {
-    ({ stdout } = await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '--branch']))
+    ({ stdout } = await readSlot(() => execFileAsync('git', ['--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '--branch'])))
   } catch {
     return { ...NOT_A_REPO, ok: false, head: null, hasConflicts: false }
   }
@@ -144,7 +145,7 @@ export async function projectHead(dir: string): Promise<ProjectStatus> {
 
 async function branchExists(repo: string, branch: string): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    await readSlot(() => execFileAsync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]))
     return true
   } catch {
     return false
@@ -470,7 +471,7 @@ export async function prepareConversationWorktrees(conversationId: string, proje
 
 async function worktreeOutput(dir: string, args: readonly string[]): Promise<string> {
   try {
-    return (await execFileAsync('git', ['--no-optional-locks', '-C', dir, ...args])).stdout.trim()
+    return (await readSlot(() => execFileAsync('git', ['--no-optional-locks', '-C', dir, ...args]))).stdout.trim()
   } catch (error) {
     const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
     throw new Rejection('worktree-failed', stderr || `git ${args.join(' ')} failed`)
@@ -493,7 +494,7 @@ async function saveAttemptWork(dir: string, attempt: number, verify: () => Promi
 
 async function gitConfig(dir: string, key: string): Promise<string | null> {
   try {
-    return (await execFileAsync('git', ['-C', dir, 'config', key])).stdout.trim() || null
+    return (await readSlot(() => execFileAsync('git', ['-C', dir, 'config', key]))).stdout.trim() || null
   } catch {
     return null
   }
@@ -641,7 +642,7 @@ function planningRoot(worktreesRoot: string, taskId: string): string {
 
 async function isAncestor(dir: string, branch: string): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', dir, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'])
+    await readSlot(() => execFileAsync('git', ['-C', dir, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD']))
     return true
   } catch {
     return false

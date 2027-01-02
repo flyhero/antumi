@@ -220,10 +220,11 @@ export class WorktreeService {
   private async readList(conversationIds: readonly string[] | undefined, external: boolean, project: string | undefined, refresh: boolean, paths?: readonly string[], page?: Page): Promise<ManagedWorktree[]> {
     const recheck = refresh && paths?.length === 1
     const prior = recheck ? this.seen.get(paths[0]!) : undefined
-    const own = prior ? [] : await this.allFolders()
+    const own = prior || project ? [] : await this.allFolders()
     if (project && !await directoryIdentity(project)) throw new Rejection('worktree-root-not-directory', project)
     const selected = project && !recheck ? await gitOrNull(project, ['rev-parse', '--path-format=absolute', '--git-common-dir']) : null
-    const folders = prior ? [prior.folder] : external ? [...own, ...await this.externalFolders(own, project ? [project] : undefined)] : own
+    const folders = prior ? [prior.folder] : project ? await this.projectFolders(project, external)
+      : external ? [...own, ...await this.externalFolders(own)] : own
     // Git lists paths cheaply. Inspect status, refs and disk usage only for the loaded page.
     const ordered = page ? folders.filter(({ dir }) => !page.after || dir > page.after)
       .sort((a, b) => a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0) : folders
@@ -571,7 +572,17 @@ export class WorktreeService {
   async idle(before: number): Promise<string[]> {
     this.idleCandidates.clear()
     const records = this.idleRecords()
-    for (const row of await this.inspectAll()) {
+    // Discard folders that cannot qualify before running any Git reads.
+    const candidates = (await this.allFolders()).filter(({ dir, planning }) => {
+      const receipt = this.roots.checkouts.get(dir)
+      if (!receipt || planning || receipt.cleanup === false) return false
+      if (receipt.kind === 'conversation') return (records.archived.get(receipt.owner) ?? Infinity) <= before
+      if (receipt.kind !== 'task') return receipt.kind === 'delegation'
+      const task = records.tasks.get(receipt.owner)
+      return task && (task.status === 'done' || task.status === 'abandoned') &&
+        task.updatedAt <= before && !records.dependedOn.has(task.id)
+    })
+    for (const row of await this.inspectAll(undefined, candidates)) {
       if (row.identity && await this.eligible(row, before, records)) this.idleCandidates.set(row.path, keyOf(row))
     }
     return [...this.idleCandidates.keys()]
@@ -687,6 +698,23 @@ export class WorktreeService {
       results.push({ ...worktree, ...(nested ? { nested } : {}), ...owner })
     }
     return results
+  }
+
+  // Filter before pagination. A project listing never needs to walk the
+  // storage roots of every other repository.
+  private async projectFolders(project: string, external: boolean): Promise<Folder[]> {
+    const found: Folder[] = []
+    for (const folder of await this.externalFolders([], [project])) {
+      const { dir } = folder
+      const local = this.roots.all().some((root) => {
+        const parts = path.relative(root, dir).split(path.sep)
+        return within(root, dir) && (!this.roots.strict(root) || SHORT_ID.test(parts[0]!)) &&
+          (parts.length <= 2 || (parts.length === 3 && parts[1] === PLANNING))
+      })
+      if (local) found.push({ dir, planning: path.basename(path.dirname(dir)) === PLANNING })
+      else if (external) found.push(folder)
+    }
+    return found
   }
 
   private async externalFolders(own: readonly Folder[], projects = this.projects.recent()): Promise<Folder[]> {

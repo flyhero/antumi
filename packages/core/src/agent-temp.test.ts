@@ -238,7 +238,7 @@ describe('agent temp ownership', () => {
   })
 
   it('defers exit cleanup until restored users include persisted projects, references and concurrent starts', async () => {
-    const launches = []
+    const launches: Awaited<ReturnType<AgentTemps['prepare']>>[] = []
     for (let i = 0; i < 6; i++) launches.push(await temps.prepare('codex', {}))
     const dirs = launches.map((launch) => launch.env.TEMP)
     temps.close()

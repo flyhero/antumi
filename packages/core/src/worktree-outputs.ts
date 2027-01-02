@@ -6,6 +6,7 @@ import { PROJECT_CONFIG_FILE } from '@antumi/protocol'
 import { directoryIdentity } from './directory-identity'
 import { within } from './delegation-scope'
 import { gitBytesOrNull } from './git-changes'
+import { copyResolver } from './worktree-setup'
 import { readProjectConfig } from './project-config'
 import { Rejection } from './rejection'
 
@@ -44,9 +45,17 @@ export async function inspectOutput(dir: string, repo: string, relative: string,
     throw new Rejection('output-unknown', relative)
   }
   const setup = await readProjectConfig(repo)
-  if (setup?.topLevel !== repo || !setup.config.copy?.some((item) => !path.isAbsolute(item) && path.resolve(repo, item) === source)) {
-    throw new Rejection('output-unknown', relative)
+  const resolve = await copyResolver(repo, dir)
+  let matched = false
+  for (const item of setup?.topLevel === repo ? setup.config.copy ?? [] : []) {
+    if (path.resolve(repo, item) !== source || path.resolve(dir, item) !== root) continue
+    const copy = await resolve(item)
+    if (copy?.from === source && copy.to === root && !(copy.worktrees && within(source, copy.worktrees))) {
+      matched = true
+      break
+    }
   }
+  if (!matched) throw new Rejection('output-unknown', root)
   const tracked = await gitBytesOrNull(dir, ['--literal-pathspecs', 'ls-files', '-z', '--', relative], 4096)
   if (!tracked || tracked.length) throw new Rejection('worktree-unsafe', relative)
   const device = (await lstat(dir, { bigint: true })).dev

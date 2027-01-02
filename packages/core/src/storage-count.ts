@@ -29,7 +29,7 @@ class Cursor {
 
   private async open(dir: string, info: BigIntStats): Promise<void> {
     this.device ??= info.dev
-    if (info.dev !== this.device || !info.isDirectory() || info.isSymbolicLink() || !info.ino || this.stack.length >= MAX_DEPTH) throw new Rejection('worktree-unsafe')
+    if (info.dev !== this.device || !info.isDirectory() || info.isSymbolicLink() || !info.ino || this.stack.length >= MAX_DEPTH) throw new Rejection('worktree-unsafe', dir)
     this.stack.push({ dir: await opendir(dir), stamp: stamp(info) })
   }
 
@@ -75,10 +75,10 @@ class Cursor {
       limit--
       const file = path.join(frame.dir.path, entry.name)
       const nested = this.stack.length > 1 && entry.name.toLowerCase() === '.git'
-      if (nested && verify) throw new Rejection('worktree-nested')
+      if (nested && verify) throw new Rejection('worktree-nested', file)
       const info = await lstat(file, { bigint: true })
       if (nested || entry.isSymbolicLink() || info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) {
-        if (verify) throw new Rejection('worktree-unsafe')
+        if (verify) throw new Rejection('worktree-unsafe', file)
         this.unsafe = true
         continue
       }

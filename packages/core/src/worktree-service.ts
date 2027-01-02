@@ -289,6 +289,13 @@ export class WorktreeService {
     const row = await this.outputOwner(snapshot)
     const ignored = await keptLeftovers(row.path, snapshot.repo)
     if (!ignored) throw new Rejection('worktree-unsafe')
+    try {
+      await verifyCheckout(row.path, snapshot.identity)
+    } catch (error) {
+      const reason = error instanceof Rejection ? error.reason : 'worktree-unsafe'
+      const blocked = error instanceof Rejection && path.isAbsolute(error.message) ? error.message : row.path
+      return ignored.slice(0, 128).map((item) => ({ path: path.resolve(row.path, item), reason, blocked }))
+    }
     const results: OutputPreview[] = []
     const budget = { left: 50000 }
     for (const relative of ignored.slice(0, 128)) {
@@ -299,7 +306,7 @@ export class WorktreeService {
         this.confirmations.set(confirmation, { snapshot, relative, fingerprint: output.fingerprint, expires: this.now() + 300000 })
         results.push({ path: output.path, source: output.source, files: output.files, confirmation })
       } catch (error) {
-        results.push({ path: path.resolve(row.path, relative), blocked: error instanceof Rejection ? error.message : relative,
+        results.push({ path: path.resolve(row.path, relative), blocked: error instanceof Rejection ? path.resolve(row.path, error.message) : path.resolve(row.path, relative),
           reason: error instanceof Rejection ? error.reason : 'worktree-unsafe' })
       }
     }

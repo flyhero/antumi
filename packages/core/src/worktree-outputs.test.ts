@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentTemps } from './agent-temp'
 import { TaskStore } from './task-store'
 import { WorktreeRoots } from './worktree-roots'
+import { copyListed } from './worktree-setup'
+import { inspectOutput } from './worktree-outputs'
 import { WorktreeService } from './worktree-service'
 
 describe('worktree outputs', () => {
@@ -69,6 +71,26 @@ describe('worktree outputs', () => {
     } finally { await w.close() }
   }, 30000)
 
+  it('requires a valid setup destination and excludes project-local checkout storage', async () => {
+    const at = path.join(dir, 'trees', 'external')
+    const inside = path.join(app, 'trees', 'a', 'checkout')
+    mkdirSync(path.join(app, '.antumi'))
+    for (const base of [app, at]) {
+      mkdirSync(path.join(base, 'dist'), { recursive: true })
+      writeFileSync(path.join(base, 'dist', 'file'), 'same')
+    }
+    const file = path.join(app, '.antumi/project.json')
+    writeFileSync(file, JSON.stringify({ copy: ['../project/dist'] }))
+    expect(await copyListed(app, at, ['../project/dist'])).toEqual([])
+    await expect(inspectOutput(at, app, 'dist/', { left: 8 })).rejects.toMatchObject({ reason: 'output-unknown' })
+    for (const base of [app, inside]) {
+      mkdirSync(path.join(base, 'trees/dist'), { recursive: true })
+      writeFileSync(path.join(base, 'trees/dist/file'), 'same')
+    }
+    writeFileSync(file, JSON.stringify({ copy: ['trees/dist'] }))
+    await expect(inspectOutput(inside, app, 'trees/dist/', { left: 8 })).rejects.toMatchObject({ reason: 'output-unknown' })
+  })
+
   it('previews verified setup copies separately and refuses changed outputs and active owners', async () => {
     const at = path.join(dir, 'external')
     git(app, 'worktree', 'add', '-q', '-b', 'output-test', at)
@@ -104,7 +126,13 @@ describe('worktree outputs', () => {
     unlinkSync(dirty)
     const link = path.join(at, 'node_modules', 'redirect')
     symlinkSync(app, link, process.platform === 'win32' ? 'junction' : 'dir')
-    expect((await w.previewOutputs(row!.externalId!)).find((item) => item.path === output('node_modules').path)?.blocked).toBe(link)
+    for (const item of await w.previewOutputs(row!.externalId!)) {
+      expect(item.blocked).toBe(link)
+      expect(item.confirmation).toBeUndefined()
+    }
+    rmSync(link, { recursive: true })
+    symlinkSync(path.join(at, 'dist'), link, process.platform === 'win32' ? 'junction' : 'dir')
+    expect((await w.previewOutputs(row!.externalId!)).every((item) => !item.confirmation && item.blocked === link)).toBe(true)
     rmSync(link, { recursive: true })
     const verified = (await w.previewOutputs(row!.externalId!)).find((item) => item.confirmation)!
     expect((await w.cleanOutput(verified.confirmation!)).removed).toBe(true)

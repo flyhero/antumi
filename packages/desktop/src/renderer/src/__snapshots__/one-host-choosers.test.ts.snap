@@ -1007,12 +1007,12 @@ exports[`a window on one host > draws the settings page webhooks as before 1`] =
 `;
 
 exports[`a window on one host > draws the worktrees page as before 1`] = `
-"<section class="worktrees-page" aria-label="Worktree">
+"<section class="worktrees-page" aria-label="Worktrees and temporary folders">
 <header class="worktrees-header">
 <div class="worktrees-heading">
 <div class="worktree-manager-title">
-<h2>Worktree</h2>
-<span class="agent-profile-info info-tip" tabindex="0" aria-label="External worktrees are not selected by default or cleaned automatically. By default, cleanup deletes only worktree directories. Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory." data-tooltip="External worktrees are not selected by default or cleaned automatically. By default, cleanup deletes only worktree directories. Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory." data-tooltip-align="start">
+<h2>Worktrees and temporary folders</h2>
+<span class="agent-profile-info info-tip" tabindex="0" aria-label="External worktrees are not selected by default or cleaned automatically. By default, cleanup deletes only worktree directories. Manually registered history is read-only. Branches and commits are kept. Worktrees containing files ignored by Git, such as installed dependencies, are kept too." data-tooltip="External worktrees are not selected by default or cleaned automatically. By default, cleanup deletes only worktree directories. Manually registered history is read-only. Branches and commits are kept. Worktrees containing files ignored by Git, such as installed dependencies, are kept too." data-tooltip-align="start">
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 </span>
 </div>
@@ -1025,6 +1025,12 @@ exports[`a window on one host > draws the worktrees page as before 1`] = `
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 </button>
 </header>
+<div class="worktrees-discovery">
+<button type="button" class="button">Refresh recent projects</button>
+<span role="status">
+</span>
+<span>This core cannot clean folders safely. The list is read-only until you update core.</span>
+</div>
 <p class="worktrees-empty muted">Loading…</p>
 </section>"
 `;

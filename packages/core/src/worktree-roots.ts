@@ -6,7 +6,9 @@ import { shortTaskId } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { linkedWorktree } from './delegation-scope'
 import { execFileAsync } from './hidden-exec'
+import { directoryIdentity } from './directory-identity'
 import { Rejection } from './rejection'
+import { checkoutRoot, type CheckoutRoot, type CheckoutStore } from './checkout-store'
 import { gitTopLevel } from './workspace'
 
 const Saved = z.object({ roots: z.array(z.string()).catch([]) }).catch({ roots: [] })
@@ -17,7 +19,7 @@ async function isDirectory(dir: string): Promise<boolean> {
 
 const inside = (dir: string, parent: string) => dir === parent || dir.startsWith(parent + path.sep)
 
-// Under a folder the user picked, which may hold more, only what is named by a short id is Antumi's.
+// Limit discovery under a custom root. The layout is not proof of ownership.
 export const SHORT_ID = /^[0-9a-f]{8}$/i
 
 // Whether Git ignores the directory at `relative` in `repo`. A pattern with a trailing slash
@@ -47,6 +49,8 @@ export class WorktreeRoots {
       projectRoots?: () => Readonly<Record<string, string>>
       file?: string
       home?: string
+      temporary?: boolean
+      checkouts?: CheckoutStore
     } = {}
   ) {
     this.known = [defaultRoot]
@@ -61,6 +65,14 @@ export class WorktreeRoots {
     }))
     for (const root of saved.roots) if (path.isAbsolute(root) && !this.known.includes(root)) this.known.push(root)
     await this.remember(this.current())
+  }
+
+  get checkouts(): CheckoutStore {
+    return this.options.checkouts ?? checkoutRoot(this.defaultRoot).checkouts
+  }
+
+  async forCheckout(...args: Parameters<WorktreeRoots['forId']>): Promise<CheckoutRoot> {
+    return { root: await this.forId(...args), checkouts: this.checkouts }
   }
 
   current(): string {
@@ -177,6 +189,7 @@ export class WorktreeRoots {
       if (parent === existing) break
       existing = parent
     }
+    if (this.options.temporary && (root === path.dirname(root) || !await directoryIdentity(existing))) throw new Rejection('temp-root-unavailable', root)
     const real = path.join(await realpath(existing).catch(() => existing), path.relative(existing, root))
     const realDefault = await realpath(this.defaultRoot).catch(() => this.defaultRoot)
     if (root === this.defaultRoot || real === realDefault) return project === undefined ? null : this.defaultRoot

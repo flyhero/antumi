@@ -19,7 +19,7 @@ export class AgentTerminals {
 
   constructor(
     private readonly target: (conversationId: string) => Target,
-    private readonly start: (conversationId: string, cwd: string, command: string) => Promise<Terminal>,
+    private readonly start: (conversationId: string, cwd: string, command: string, agent: AgentKind) => Promise<Terminal>,
     private readonly ask: (conversationId: string, command: string, cwd: string) => Promise<ChatDecision>,
     private readonly requireFolder: (cwd: string) => Promise<void>,
     private readonly waitMs = TERMINAL_DECISION_WAIT_MS
@@ -47,7 +47,7 @@ export class AgentTerminals {
       if (decision === 'deny') return { outcome: 'denied' }
       if (decision === 'allow') this.takeOnce(conversationId, key)
     }
-    return { outcome: 'started', terminal: await this.start(conversationId, folder, command) }
+    return { outcome: 'started', terminal: await this.start(conversationId, folder, command, target.agent) }
   }
 
   private remember(conversationId: string, key: string): void {

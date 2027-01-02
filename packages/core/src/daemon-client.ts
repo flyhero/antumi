@@ -8,6 +8,7 @@ import {
   type DaemonParams,
   type DaemonResult
 } from '@antumi/protocol/node'
+import type { AgentTemps } from './agent-temp'
 import { Rejection } from './rejection'
 
 export type SessionHost = {
@@ -43,7 +44,7 @@ export class DaemonClient implements SessionHost {
   private everConnected = false
   private warned = false
 
-  constructor(private readonly socketPath: string) {}
+  constructor(private readonly socketPath: string, private readonly temps?: AgentTemps) {}
 
   start(): void {
     this.connect()
@@ -69,6 +70,24 @@ export class DaemonClient implements SessionHost {
   }
 
   async request<M extends DaemonMethod>(method: M, params: DaemonParams<M>): Promise<DaemonResult<M>> {
+    if (!this.temps || !('env' in params)) return this.send(method, params)
+    const source = params.agent ?? params.tempSource
+    if (!source) return this.send(method, params)
+    this.assertConnected()
+    const temp = await this.temps.prepare(source, params.env, params.unsetEnv)
+    let result: DaemonResult<M>
+    try {
+      result = await this.send(method, { ...params, ...temp })
+    } catch (error) {
+      this.temps.started(temp.tempId, null, error instanceof Rejection &&
+        ['unknown-method', 'daemon-retiring', 'agent-cli-maintenance-running', 'agent-cli-active'].includes(error.reason))
+      throw error
+    }
+    if ('sessionId' in result) this.temps.started(temp.tempId, result.sessionId)
+    return result
+  }
+
+  private async send<M extends DaemonMethod>(method: M, params: DaemonParams<M>): Promise<DaemonResult<M>> {
     try {
       return daemonSchemas[method].result.parse(await this.requestRaw(method, params))
     } catch (error) {
@@ -135,6 +154,7 @@ export class DaemonClient implements SessionHost {
     socket.on('close', () => {
       if (this.socket === socket) {
         this.socket = null
+        this.temps?.disconnected()
       }
       this.pending.forEach((p) => p.reject(new Rejection('daemon-unavailable', 'daemon disconnected')))
       this.pending.clear()

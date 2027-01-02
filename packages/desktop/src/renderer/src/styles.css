@@ -11037,6 +11037,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .worktree-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 16px; }
 .worktrees-heading h2 { margin: 0 0 4px; font-size: 18px; }
 .worktrees-heading p { margin: 2px 0 0; font-size: 12px; line-height: 1.6; }
+.worktrees-discovery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .worktrees-empty { padding: 24px 0; }
 .worktree-group + .worktree-group { margin-top: 18px; }
 .worktree-group-title { display: flex; align-items: baseline; gap: 4px; margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--text); }
@@ -11055,6 +11056,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   .worktree-row { grid-template-columns: 20px minmax(0, 1fr) auto auto; grid-template-areas: 'check main size actions' 'check branch state state'; row-gap: 2px; }
   .worktree-state { justify-self: end; }
 }
+.worktree-row.worktree-output { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'main actions'; overflow-wrap: anywhere; }
 .worktree-row + .worktree-row { border-top: 1px solid var(--border); }
 .worktree-check input { margin: 0; }
 .worktree-main { display: flex; flex-direction: column; min-width: 0; }

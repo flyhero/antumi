@@ -10,29 +10,34 @@ import { coreOf } from '../hosts'
 // Where new worktrees go; those laid out before stay where they are. Hidden against a core that
 // would drop the pick without a word. A refusal shows here, by the row, rather than as a toast.
 export function WorktreeRootSettings() {
+  return <><RootSetting temp={false} /><RootSetting temp /></>
+}
+
+function RootSetting({ temp }: { temp: boolean }) {
   const host = useHostKey()
   const rpc = useCore((state) => state.rpc)
-  const root = useCore((state) => state.chatSettings?.worktreeRoot)
+  const root = useCore((state) => temp ? state.chatSettings?.tempRoot : state.chatSettings?.worktreeRoot)
   const [problem, setProblem] = useState<string | null>(null)
-  if (!rpc?.features.includes('worktree-root') || root === undefined) return null
+  if (!rpc?.features.includes(temp ? 'agent-temp' : 'worktree-root') || root === undefined) return null
+  const defaultRoot = temp ? rpc.tempDefault : rpc.worktreesDefault
   const set = async (worktreeRoot: string | null) => {
     setProblem(null)
     try {
-      coreOf(host).setState({ chatSettings: await rpc.call('system.setChatSettings', { worktreeRoot }) })
+      coreOf(host).setState({ chatSettings: await rpc.call('system.setChatSettings', temp ? { tempRoot: worktreeRoot } : { worktreeRoot }) })
     } catch (error) {
       setProblem(error instanceof RpcError && error.reason ? reasonText(error.reason, error.message) : error instanceof Error ? error.message : String(error))
     }
   }
   const browse = async () => {
-    const picked = await pickFolder(host, root ?? rpc.worktreesDefault, t('WorktreeRootSettings.choose'))
+    const picked = await pickFolder(host, root ?? defaultRoot, t('WorktreeRootSettings.choose'))
     if (picked) await set(picked)
   }
-  const shown = root ?? rpc.worktreesDefault
+  const shown = root ?? defaultRoot
   return <>
     <SettingsRow
-      label={t('WorktreeRootSettings.label')}
+      label={temp ? t('Storage.label') : t('WorktreeRootSettings.label')}
       description={<>
-        {t('WorktreeRootSettings.description')}
+        {temp ? t('Storage.description') : t('WorktreeRootSettings.description')}
         <span className="worktree-root-path mono" title={shown}>
           {shown ?? t('WorktreeRootSettings.default')}{root === null && shown ? t('WorktreeRootSettings.defaultSuffix') : ''}
         </span>

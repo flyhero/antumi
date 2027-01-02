@@ -15,6 +15,7 @@ import type { AgentCallWorktree } from '@antumi/protocol'
 import type { TrustedSetup } from './project-config'
 import type { DelegationWorkspaces, GitLock } from './agent-profile-service'
 import { worktreeRoots } from './worktree-roots'
+import { verifyDelegationCheckout } from './workspace'
 import { squadChangedFiles, squadOutOfScope } from './squad-changed-files'
 import { SquadStore } from './squad-store'
 import { deliveredResult } from './delivered-result'
@@ -88,6 +89,8 @@ export class SquadService {
   private readonly chains = new Map<string, Promise<unknown>>()
   // A start of the task's squad under way, by task, settled when it ends (see callOff).
   private readonly starting = new Map<string, Promise<void>>()
+  private starts = 0
+  get launchVersion(): number { return this.starts }
   // Runs whose projects' checks are running before review.
   private readonly checking = new Set<string>()
   // Tasks whose leader is being brought back for a follow-up: not waiting on the user meanwhile.
@@ -174,6 +177,8 @@ export class SquadService {
     return squad
   }
   archive(id: string, archived: boolean): Squad { const squad = this.store.archive(id, archived); this.events.squad(squad); return squad }
+  startingTaskIds(): string[] { return [...this.starting.keys()] }
+
   preparing(id: string): boolean { return this.starting.has(id) }
   agent(id: string, claimed?: Squad): AgentKind {
     const squad = claimed?.id === id ? claimed : this.store.get(id)
@@ -384,6 +389,11 @@ export class SquadService {
       if (changing) throw new Rejection('squad-managed')
       this.guardMember(conversation)
     }
+  }
+
+  private ownsWorktreeChild(runId: string, work: SquadWork, child: Conversation): boolean {
+    return child.id === work.conversationId && child.squadRunId === runId &&
+      child.workspacePath === work.worktree?.dir && child.projectPaths.length === 1 && child.projectPaths[0] === child.workspacePath
   }
 
   private async stopConversation(id: string): Promise<void> {
@@ -746,6 +756,7 @@ export class SquadService {
   }
 
   private begin(taskId: string): () => void {
+    this.starts++
     let end = () => {}
     this.starting.set(taskId, new Promise<void>((resolve) => { end = resolve }))
     return () => { this.starting.delete(taskId); end() }
@@ -1056,13 +1067,23 @@ export class SquadService {
       let conversation: Conversation
       try { conversation = this.chats.get(work.conversationId) } catch (error) {
         if (!(error instanceof Rejection && error.reason === 'conversation-not-found')) throw error
+        if (work.state === 'starting' && work.worktree && !work.worktree.removed && !work.handoff) {
+          this.announce(this.store.patchWork(id, work.id, { state: 'queued' }))
+          continue
+        }
         await this.failWork(run, work, '成员启动中断，请重试工作')
+        continue
+      }
+      if (work.worktree && !this.ownsWorktreeChild(id, work, conversation)) {
+        this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: '成员会话与工作树不匹配' }))
         continue
       }
       if (work.worktree?.stage === 'setup') {
         if (this.store.run(id).works.find((each) => each.id === work.id)?.state !== 'starting') continue
         const repo = this.tasks.get(run.taskId).repos.find((each) => !each.reference)
         try {
+          if (!this.workspaces) throw new Rejection('worktree-unsafe')
+          await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, conversation.id, work.worktree)
           const setups = repo && this.workspaces?.setup ? await this.workspaces.setup.requireTrusted([repo.path]) : []
           this.setupMember(id, work.id, conversation.id, work.worktree, setups)
         } catch (error) {
@@ -1080,6 +1101,10 @@ export class SquadService {
       if (this.chats.steerUnsettled(work.conversationId)) continue
       const items = this.chats.chatPage(work.conversationId).items
       const sent = items.some((item) => item.id === `u:${refOf(work)}`)
+      if (!sent && work.state === 'starting' && work.worktree && !conversation.sessionId && !conversation.starting) {
+        this.announce(this.store.patchWork(id, work.id, { state: 'queued' }))
+        continue
+      }
       if (!sent && conversation.sessionId) {
         const context = await this.tasks.squadContext(run.taskId, work.worktree)
         const member = run.squad.members.find((each) => each.id === work.memberId)!
@@ -1188,16 +1213,34 @@ export class SquadService {
         this.memberAllowed(member)
         const task = this.tasks.get(run.taskId)
         let prepared = work
-        if (!work.conversationId) {
+        let missing = !work.conversationId
+        if (work.worktree) {
+          try {
+            if (!this.workspaces || work.worktree.removed || work.workspace !== 'worktree') throw new Rejection('worktree-unsafe')
+            await verifyDelegationCheckout(worktreeRoots(this.workspaces.root).checkouts, conversationId, work.worktree)
+            let child: Conversation | undefined
+            try { child = this.chats.get(conversationId) } catch (error) {
+              if (!(error instanceof Rejection && error.reason === 'conversation-not-found') || work.handoff) throw error
+              missing = true
+            }
+            if (child && !this.ownsWorktreeChild(id, work, child)) throw new Rejection('worktree-unsafe')
+          } catch (error) {
+            // No verified child to stop or workspace to read a failure report from.
+            this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: failure(error) }))
+            continue
+          }
+        }
+        if (missing) {
           const writable = task.repos.filter((repo) => !repo.reference)
           let projects = writable.map((repo) => repo.worktreePath ?? repo.path)
           const setup = this.workspaces?.setup
           const repo = writable[0]
           const setups = work.workspace === 'worktree' && setup && repo ? await setup.requireTrusted([repo.path]) : []
-          if (work.workspace === 'worktree') {
+          if (work.worktree) projects = [work.worktree.dir]
+          else if (work.workspace === 'worktree') {
             const source = projects[0]
             if (!source || projects.length !== 1 || !this.workspaces) throw new Rejection('invalid-params', '独立 worktree 需要单个可写 Git 项目，请改用 scope')
-            const root = await worktreeRoots(this.workspaces.root).forId(conversationId, [], repo?.path)
+            const root = await worktreeRoots(this.workspaces.root).forCheckout(conversationId, [], repo?.path)
             const layout = await this.gitLock([source], () => layOutDelegationWorktree(conversationId, source, root))
             const worktree: AgentCallWorktree = { source, dir: layout.dir, branch: layout.branch, base: layout.base, stage: setups.length ? 'setup' : 'ready', setupFailures: [], outcome: null, removed: false }
             prepared = { ...work, conversationId, worktree }

@@ -32,4 +32,12 @@ describe('WorktreeAutoClean', () => {
       console.error = logged
     }
   })
+
+  it('stops when disabled while candidates are being collected', async () => {
+    let days: number | null = 1
+    let called = false
+    const auto = new WorktreeAutoClean(() => days, async () => { days = null; return ['/dir'] }, async () => { called = true; return [] })
+    expect(await auto.sweep()).toBe(0)
+    expect(called).toBe(false)
+  })
 })

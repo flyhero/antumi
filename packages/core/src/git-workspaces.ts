@@ -2,7 +2,7 @@ import { access, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { gte } from 'semver'
 import type { GitWorkspace } from '@antumi/protocol'
-import { git } from './git-changes'
+import { git, readSlot } from './git-changes'
 import { execFileAsync } from './hidden-exec'
 
 const WORKTREE_NUL_VERSION = '2.36.0'
@@ -17,7 +17,7 @@ function supportsWorktreeNul(): Promise<boolean> {
   const key = process.env.PATH ?? ''
   const cached = worktreeNulSupport.get(key)
   if (cached) return cached
-  const probe = execFileAsync('git', ['--version']).then(({ stdout }) => {
+  const probe = readSlot(() => execFileAsync('git', ['--version'])).then(({ stdout }) => {
     const version = /^git version (\d+\.\d+\.\d+)/.exec(stdout)?.[1]
     if (!version) throw new Error(`Unrecognized Git version: ${stdout.trim()}`)
     return gte(version, WORKTREE_NUL_VERSION)
@@ -75,7 +75,7 @@ export function gitMissing(error: unknown): boolean {
 export async function mainCheckout(directory: string): Promise<string | null> {
   if (!await access(directory).then(() => true, () => false)) return null
   try {
-    await execFileAsync('git', ['--no-optional-locks', '-C', directory, 'rev-parse', '--git-dir'], { env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' } })
+    await readSlot(() => execFileAsync('git', ['--no-optional-locks', '-C', directory, 'rev-parse', '--git-dir'], { env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' } }))
   } catch (error) {
     if (gitMissing(error) || (error instanceof Error && 'stderr' in error && NO_REPOSITORY.test(String(error.stderr)))) return null
     throw error
@@ -107,11 +107,12 @@ export async function projectGroupPaths(directories: Iterable<string>): Promise<
   return groups
 }
 
-export async function removeGitWorktree(checkout: string): Promise<void> {
+export async function removeGitWorktree(checkout: string, verify: () => Promise<void>): Promise<void> {
   const output = await git(checkout, ['rev-parse', '--git-common-dir'])
   const common = path.resolve(checkout, output.replace(/\r?\n$/, ''))
   // Git cannot remove its own working directory on Windows. The shared Git directory is outside
   // any linked worktree and still knows it; do not override Git's checks with --force.
+  await verify()
   await execFileAsync('git', ['-C', common, '--git-dir=.', 'worktree', 'remove', path.resolve(checkout)])
 }
 

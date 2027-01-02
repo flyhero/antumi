@@ -1,6 +1,6 @@
 import { t } from './i18n'
 import { reasonText } from './labels'
-import { checkCleanWorktree, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanBlocker, type WorktreePlace } from '@antumi/protocol'
+import { checkCleanWorktree, type AgentTemp, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanBlocker, type WorktreePlace } from '@antumi/protocol'
 
 export type WorktreeRow = { worktree: ManagedWorktree; task: Task | null; conversation: Conversation | null; blocker: WorktreeCleanBlocker | null }
 
@@ -40,15 +40,83 @@ export function groupWorktrees(rows: readonly WorktreeRow[]): WorktreeGroup[] {
   return GROUP_ORDER.map((id) => ({ id, rows: sorted.filter((row) => groupOf(row) === id) })).filter((group) => group.rows.length > 0)
 }
 
-export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number }
+export type WorktreeSummary = { count: number; bytes: number; sharedBytes?: number; lowerBound?: boolean; counting: boolean; cleanable: number; unknown?: boolean; unfinished?: number }
 
-export function worktreeSummary(rows: readonly WorktreeRow[]): WorktreeSummary {
-  return {
-    count: rows.length,
-    bytes: rows.reduce((sum, row) => sum + (row.worktree.size ?? 0), 0),
-    counting: rows.some((row) => row.worktree.size === null),
-    cleanable: rows.filter((row) => row.blocker === null).length
+// Interpret paths on the host that owns them, including a Windows core used from macOS.
+export function inventoryPath(value: string): string {
+  if (!/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(value)) return value.replace(/\/+$/, '') || '/'
+  return value.replaceAll('\\', '/').replace(/([^/])\/+/g, '$1/').replace(/\/+$/, '').toLowerCase()
+}
+
+// A nested checkout is a separate item, but its parent already includes its bytes.
+export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly AgentTemp[] = []): WorktreeSummary {
+  const items = new Map<string, Pick<ManagedWorktree, 'sharedBytes' | 'sharedLinks'> & {
+    size: number | null; cleanable: boolean; counting: boolean; deferred: boolean; incomplete: boolean
+  }>()
+  const add = (item: AgentTemp | ManagedWorktree, cleanable: boolean) => {
+    const key = inventoryPath(item.path)
+    const previous = items.get(key)
+    if (previous && 'agent' in item && item.agent === null) return
+    items.set(key, {
+      sharedBytes: item.sharedBytes, sharedLinks: item.sharedLinks,
+      size: item.measurementDeferred ? null : item.size ?? previous?.size ?? null,
+      deferred: !!item.measurementDeferred,
+      incomplete: item.measurementIncomplete ?? !!item.measurementUnsafe,
+      cleanable: !previous && cleanable,
+      counting: !!previous?.counting || (item.counting ?? item.size === null)
+    })
   }
+  for (const row of rows) add(row.worktree, !row.blocker)
+  for (const temp of temps) add(temp, !!temp.agent && !temp.blocker)
+  let unfinished = 0
+  let bytes = 0
+  const shared = new Map<string, number>()
+  let largest = 0
+  let lowerBound = false
+  let cleanable = 0
+  let counting = false
+  let unknown = false
+  for (const [key, item] of items) {
+    if (item.deferred) unfinished++
+    if (item.cleanable) cleanable++
+    if (item.counting) counting = true
+    if (item.size === null && !item.counting) unknown = true
+    let nested = false
+    for (let i = key.lastIndexOf('/'); i > 0; i = key.lastIndexOf('/', i - 1)) {
+      if (items.get(key.slice(0, i))?.size != null) { nested = true; break }
+    }
+    if (nested || item.size === null) continue
+    if (item.incomplete) lowerBound = true
+    bytes += item.size
+    if (item.sharedBytes) {
+      largest = Math.max(largest, item.sharedBytes)
+      let indexed = 0
+      for (const [id, amount] of item.sharedLinks ?? []) {
+        indexed += amount
+        shared.set(id, amount)
+      }
+      if (indexed < item.sharedBytes) lowerBound = true
+    }
+  }
+  // The largest shared set and the union of identified files are both
+  // lower bounds when a checkout exceeds the per-row wire budget.
+  const sharedBytes = Math.max(largest, [...shared.values()].reduce((sum, value) => sum + value, 0))
+  return { count: items.size, bytes: bytes + sharedBytes, counting, cleanable,
+    ...(sharedBytes ? { sharedBytes } : {}), ...(lowerBound ? { lowerBound } : {}), ...(unknown ? { unknown } : {}), ...(unfinished ? { unfinished } : {}) }
+}
+
+export function summarySize(summary: WorktreeSummary): string {
+  if (summary.bytes || (!summary.counting && !summary.unknown)) {
+    return (summary.lowerBound || summary.unknown || summary.counting ? '≥' : '') + formatBytes(summary.bytes)
+  }
+  return summary.counting ? t('Storage.counting') : t('Storage.unknown')
+}
+
+export function sizeText(item: Pick<ManagedWorktree, 'size' | 'sharedBytes' | 'counting' | 'partialBytes' | 'measurementDeferred' | 'measurementUnsafe' | 'measurementIncomplete'>): string {
+  if (item.measurementDeferred && item.partialBytes !== undefined) return '≥' + formatBytes(item.partialBytes)
+  if (item.counting ?? item.size === null) return t('Storage.counting')
+  const incomplete = item.measurementIncomplete ?? item.measurementUnsafe
+  return item.size === null ? t('Storage.unknown') : (incomplete ? '≥' : '') + formatBytes(item.size + (item.sharedBytes ?? 0))
 }
 
 // Whether cleaning takes it unless the user says otherwise. Not one Antumi did not lay out: an
@@ -84,6 +152,10 @@ export function worktreeState({ worktree, blocker }: Pick<WorktreeRow, 'worktree
   if (worktree.alone) return state(t('worktreeGroups.hasCommitsThatExistOnlyHere'), 'worktree-alone')
   if (worktree.locked) return state(t('labels.lockedWithGitWorktreeLock'), 'worktree-locked')
   if (worktree.nested) return state(t('worktreeGroups.holdsOtherWorktrees', { count: worktree.nested }), 'worktree-nested')
+  if (worktree.protected) return state(reasonText(worktree.protected, worktree.protected), worktree.protected)
+  if (worktree.counting) return { text: t('Storage.checking'), warn: false }
+  if (worktree.measurementDeferred) return state(t('Storage.deferred'), 'worktree-unmeasured')
+  if (worktree.measurementUnsafe) return state(t('Storage.unsafe'), 'worktree-unsafe')
   if (worktree.planning) return state(t('worktreeGroups.readOnlyPlanningCheckout'))
   // Merged on the host, by squash or rebase, its commits still read as unmerged below.
   if (worktree.pullRequest?.state === 'merged') return state(t('PullRequest.worktreeMerged', { number: worktree.pullRequest.number }))

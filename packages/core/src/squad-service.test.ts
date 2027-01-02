@@ -119,6 +119,7 @@ describe('squad execution', () => {
     await squads.close()
     store = new SquadStore(path.join(root, 'antumi.db'))
     squads = new SquadService(store, service, chats, { squad: () => {}, run: () => {} })
+    squads.setWorkspaces({ root: path.join(root, 'worktrees'), setup: null })
     service.setSquads(squads)
   }
 
@@ -186,7 +187,9 @@ describe('squad execution', () => {
     await trust()
     const send = vi.spyOn(chats, 'send')
 
+    const version = squads.launchVersion
     const starting = squads.start(taskId)
+    expect(squads.launchVersion).toBe(version + 1)
     await waitFor(() => terminals.waitForExit.mock.calls.length === 1)
     const run = current()
     expect(changed[0]).toMatchObject({ id: run.id, state: 'running', leaderConversationId: leaderId() })
@@ -1596,6 +1599,29 @@ describe('squad execution', () => {
     squads.tick()
     await waitFor(() => current().works[0]!.state === 'failed')
     vi.restoreAllMocks()
+  })
+
+  it('recreates a persisted worktree member conversation after restart', async () => {
+    initProject()
+    await start()
+    await isolated()
+    await releaseLeader()
+    const work = current().works[0]!
+    const conversationId = work.conversationId!
+    const tree = work.worktree!
+    await chats.stop(conversationId)
+    chatsStore.delete(conversationId)
+    store.patchWork(current().id, work.id, { state: 'starting' })
+
+    await restartSquads()
+    await squads.reconcile()
+    await waitFor(() => {
+      try { return chats.get(conversationId).projectPaths.includes(tree.dir) }
+      catch { return false }
+    })
+    await waitFor(() => current().works[0]?.state === 'running')
+    expect(current().works[0]).toMatchObject({ conversationId, worktree: tree })
+    expect(chats.get(conversationId).squadRunId).toBe(current().id)
   })
 
   it('runs developers on directories that do not overlap at once, telling each who else is editing where', async () => {

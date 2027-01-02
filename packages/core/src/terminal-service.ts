@@ -70,14 +70,16 @@ export function webAddressIn(raw: string): string | null {
 
 const DEFAULT_TAIL = 8000
 
-type Row = { id: string; sessionId: string; cwd: string; title: string; createdAt: number; conversationId: string | null; command: string | null; exited: number; exitCode: number | null; purpose: TerminalPurpose | typeof QUIET | null }
+type Row = { id: string; sessionId: string; cwd: string; title: string; createdAt: number; conversationId: string | null; command: string | null; exited: number; exitCode: number | null; purpose: TerminalPurpose | typeof QUIET | typeof CLOSED | null }
 
 type TerminalPurpose = NonNullable<Terminal['purpose']>
 
 // A command no tab shows (runQuietly). Its row is there for a core started again to find it by.
 const QUIET = 'quiet'
+// The tab is gone, but its session and cwd must survive a core restart.
+const CLOSED = 'closed'
 const StoredTerminal = Terminal.extend({ exited: Terminal.shape.createdAt })
-const StoredQuiet = StoredTerminal.extend({ purpose: z.literal(QUIET) })
+const StoredHidden = StoredTerminal.extend({ purpose: z.enum([QUIET, CLOSED]) })
 export type QuietRun = { exitCode: number | null; timedOut: boolean; output: string }
 // How long a command stopped has to go, then again once it is forced to.
 const QUIET_STOP_MS = 2000
@@ -85,7 +87,7 @@ const QUIET_STOP_MS = 2000
 const QUIET_READ = 16_000
 
 // A command Antumi runs for a project rather than for the agent: its own tab title and environment.
-export type RunOptions = { title?: string; env?: Record<string, string>; purpose?: TerminalPurpose }
+export type RunOptions = { agent?: AgentKind; title?: string; env?: Record<string, string>; purpose?: TerminalPurpose }
 
 // Rows live in `terminals`, which TaskStore's migrations create. They outlive a core restart
 // because the daemon keeps the shells running; reconcile drops the ones it no longer has.
@@ -94,7 +96,6 @@ export class TerminalService {
   private beforeCloseUpgrade: (() => Promise<void>) | null = null
   private readonly stopping = new Map<string, Promise<void>>()
   private readonly confirming = new Map<string, Promise<void>>()
-  private readonly closedCommands = new Map<string, string>()
   private readonly spawning = new Map<string, Set<Promise<Terminal>>>()
   // The sessions of the quiet commands this core waits on.
   private readonly quiet = new Set<string>()
@@ -121,14 +122,31 @@ export class TerminalService {
     return this.rows().flatMap(({ exited, ...row }) => row.purpose === QUIET ? [] : [Terminal.parse({ ...row, exited: exited === 1 })])
   }
 
-  private rows(): Row[] {
+  private readonly launching = new Map<symbol, string>()
+  private starts = 0
+  get launchVersion(): number { return this.starts }
+
+  private async startingIn<T>(cwd: string, run: () => Promise<T>): Promise<T> {
+    this.starts++
+    const key = Symbol()
+    this.launching.set(key, cwd)
+    try { return await run() } finally { this.launching.delete(key) }
+  }
+
+  // Include quiet commands and launches not yet written to the terminals table.
+  activeFolders(): string[] {
+    const running = this.db.prepare('SELECT DISTINCT cwd FROM terminals WHERE exited = 0').all().map((row) => String(row.cwd))
+    return [...new Set([...this.launching.values(), ...running])]
+  }
+
+  private rows(includeClosed = false): Row[] {
     const rows: unknown[] = this.db
       .prepare(`SELECT id, session_id AS sessionId, cwd, title, created_at AS createdAt, conversation_id AS conversationId,
         command, exited, exit_code AS exitCode, purpose FROM terminals ORDER BY created_at`)
       .all()
     return rows.flatMap((row) => {
-      const parsed = z.union([StoredTerminal, StoredQuiet]).safeParse(row)
-      return parsed.success ? [{ ...parsed.data, conversationId: parsed.data.conversationId ?? null, command: parsed.data.command ?? null, exitCode: parsed.data.exitCode ?? null, purpose: parsed.data.purpose ?? null }] : []
+      const parsed = z.union([StoredTerminal, StoredHidden]).safeParse(row)
+      return parsed.success && (includeClosed || parsed.data.purpose !== CLOSED) ? [{ ...parsed.data, conversationId: parsed.data.conversationId ?? null, command: parsed.data.command ?? null, exitCode: parsed.data.exitCode ?? null, purpose: parsed.data.purpose ?? null }] : []
     })
   }
 
@@ -140,12 +158,16 @@ export class TerminalService {
   }
 
   owns(sessionId: string): boolean {
-    return this.db.prepare('SELECT 1 FROM terminals WHERE session_id = ?').get(sessionId) !== undefined
+    return this.db.prepare('SELECT 1 FROM terminals WHERE session_id = ? AND purpose IS NOT ?').get(sessionId, CLOSED) !== undefined
   }
 
   // In the folder the user is looking at when there is one, else their home. colorPrompt: a shell
   // whose prompt the user never set gets one in colour (ShellPrompt).
   async open(cwd: string | undefined, colorPrompt = false): Promise<Terminal> {
+    return this.startingIn(cwd ?? os.homedir(), () => this.openShell(cwd, colorPrompt))
+  }
+
+  private async openShell(cwd: string | undefined, colorPrompt: boolean): Promise<Terminal> {
     const folder = cwd && path.isAbsolute(cwd) && (await stat(cwd).catch(() => null))?.isDirectory() ? cwd : os.homedir()
     const shell = userShell()
     // Without its files the shell still opens, only with the prompt it came with.
@@ -159,6 +181,8 @@ export class TerminalService {
     this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(terminal.id, terminal.sessionId, terminal.cwd, terminal.title, terminal.createdAt)
     this.changed()
+    const attached = await this.daemon.request('attach', { sessionId, maxChars: 0 }).catch(() => null)
+    if (attached?.exited) this.handleExit(sessionId, attached.exitCode)
     return terminal
   }
 
@@ -167,7 +191,7 @@ export class TerminalService {
   async run(conversationId: string, cwd: string, command: string, options: RunOptions = {}): Promise<Terminal> {
     const pending = this.spawning.get(conversationId) ?? new Set<Promise<Terminal>>()
     this.spawning.set(conversationId, pending)
-    const spawning = this.spawnCommand(conversationId, cwd, command, options)
+    const spawning = this.startingIn(cwd, () => this.spawnCommand(conversationId, cwd, command, options))
     pending.add(spawning)
     try {
       return await spawning
@@ -186,7 +210,11 @@ export class TerminalService {
     const shell = commandShell(command)
     // Owned by the conversation rather than the tab: a server it starts outlives a closed tab.
     const env = { ...terminalEnv(), ...options.env, ...ownedBy({ kind: 'conversation', id: conversationId }) }
-    const { sessionId } = await this.daemon.request('spawn', { command: shell.command, args: shell.args, cwd, env, cols: 120, rows: 32 })
+    const tempSource = options.purpose === 'setup' || options.purpose === 'check' ? options.purpose : undefined
+    const { sessionId } = await this.daemon.request('spawn', {
+      command: shell.command, args: shell.args, cwd, env, cols: 120, rows: 32,
+      ...(options.agent ? { agent: options.agent } : {}), ...(tempSource ? { tempSource } : {})
+    })
     const title = options.title ?? (command.length > 60 ? `${command.slice(0, 59)}…` : command)
     const purpose = options.purpose ?? null
     const terminal = { id: randomUUID(), sessionId, cwd, title, createdAt: this.now(), conversationId, command, purpose }
@@ -217,9 +245,13 @@ export class TerminalService {
   // (spawnCommand), but over pipes: it is given nothing to read, and no tab shows it. Resolves once it
   // ended, or was stopped with all it started for running over its time or by the signal; an exit code
   // of null where the daemon lost it. Rejects where it could not be started.
-  async runQuietly(cwd: string, command: string, { timeoutMs, tail = DEFAULT_TAIL, signal }: { timeoutMs: number; tail?: number; signal?: AbortSignal }): Promise<QuietRun> {
+  runQuietly(cwd: string, command: string, options: { timeoutMs: number; tail?: number; signal?: AbortSignal }): Promise<QuietRun> {
+    return this.startingIn(cwd, () => this.runPrecheck(cwd, command, options))
+  }
+
+  private async runPrecheck(cwd: string, command: string, { timeoutMs, tail = DEFAULT_TAIL, signal }: { timeoutMs: number; tail?: number; signal?: AbortSignal }): Promise<QuietRun> {
     const id = randomUUID()
-    const { sessionId } = await this.daemon.request('spawnPipe', { ...commandShell(command), cwd, env: { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id }) } })
+    const { sessionId } = await this.daemon.request('spawnPipe', { ...commandShell(command), tempSource: 'precheck', cwd, env: { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id }) } })
     this.quiet.add(sessionId)
     let timedOut = false
     let stopping: ReturnType<typeof setTimeout> | undefined
@@ -262,9 +294,16 @@ export class TerminalService {
   // A quiet command's row and the daemon's record of it go. One still running is forced to end, its
   // row kept for the exit to come back here by.
   private async forget(sessionId: string): Promise<void> {
-    const running = await this.daemon.request('release', { sessionId }).then(() => false, (error: unknown) => error instanceof Error && error.message === 'session-running')
-    if (running) await this.daemon.request('kill', { sessionId, force: true })
-    else this.db.prepare('DELETE FROM terminals WHERE session_id = ?').run(sessionId)
+    try {
+      await this.daemon.request('release', { sessionId })
+    } catch (error) {
+      if (error instanceof Error && error.message === 'session-running') {
+        await this.daemon.request('kill', { sessionId, force: true })
+        return
+      }
+      if (!(error instanceof Error && error.message === 'session-not-found')) throw error
+    }
+    this.db.prepare('DELETE FROM terminals WHERE session_id = ?').run(sessionId)
   }
 
   private settle(sessionId: string, exitCode: number | null): void {
@@ -275,6 +314,10 @@ export class TerminalService {
 
   // A user-started installer is a finite command, retained just like an agent's command.
   async installCli(installation: AgentCliInstallation): Promise<Terminal> {
+    return this.startingIn(os.homedir(), () => this.install(installation))
+  }
+
+  private async install(installation: AgentCliInstallation): Promise<Terminal> {
     const shell = installation.shell === 'powershell'
       ? { command: 'powershell.exe', args: ['-NoLogo', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; ${installation.command}`] }
       : { command: '/bin/bash', args: ['-o', 'pipefail', '-c', installation.command] }
@@ -285,10 +328,15 @@ export class TerminalService {
 
   // An agent's CLI signing in to an account: its own argv, no shell, pointed at the account's folder.
   signIn(argv: AccountAuthCommand, env: Record<string, string>, title: string, agent?: AgentKind, cwd?: string, unsetEnv?: readonly string[]): Promise<Terminal> {
-    return this.runFinite({ command: argv.command, args: [...argv.args] }, title, [argv.command, ...argv.args].join(' '), env, agent, cwd, unsetEnv, argv.io)
+    return this.startingIn(cwd ?? os.homedir(), () =>
+      this.runFinite({ command: argv.command, args: [...argv.args] }, title, [argv.command, ...argv.args].join(' '), env, agent, cwd, unsetEnv, argv.io))
   }
 
   async upgradeCli(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }): Promise<Terminal> {
+    return this.startingIn(os.homedir(), () => this.upgrade(agent, upgradeId, argv))
+  }
+
+  private async upgrade(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }): Promise<Terminal> {
     const cwd = os.homedir()
     await refreshActiveAgentProxy()
     let proxy = applyActiveAgentProxy(agent, { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id: upgradeId }) })
@@ -298,6 +346,7 @@ export class TerminalService {
   }
 
   async adoptUpgrade(agent: AgentKind, id: string, sessionId: string, command: string): Promise<Terminal> {
+    this.starts++
     this.db.prepare('INSERT OR IGNORE INTO terminals (id, session_id, cwd, title, created_at, command) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, sessionId, os.homedir(), `升级 ${agentDescriptor(agent).label} CLI`, this.now(), command)
     const attached = await this.daemon.request('attach', { sessionId })
@@ -360,7 +409,7 @@ export class TerminalService {
     if (close) {
       const current = this.rows().find((terminal) => terminal.id === id)
       if (current) this.closeTab(current)
-      await this.daemon.request('release', { sessionId: row.sessionId }).catch(() => {})
+      if (current?.exited === 1) await this.daemon.request('release', { sessionId: row.sessionId }).catch(() => {})
     }
   }
 
@@ -416,8 +465,7 @@ export class TerminalService {
     while (true) {
       const spawning = this.spawning.get(conversationId)
       if (spawning?.size) await Promise.allSettled(spawning)
-      const live = new Set(this.rows().flatMap((row) => row.conversationId === conversationId && row.exited !== 1 ? [row.sessionId] : []))
-      for (const [sessionId, owner] of this.closedCommands) if (owner === conversationId) live.add(sessionId)
+      const live = new Set(this.rows(true).flatMap((row) => row.conversationId === conversationId && row.exited !== 1 ? [row.sessionId] : []))
       if (!live.size && !this.spawning.has(conversationId)) return
       await Promise.all([...live].map(async (sessionId) => {
         await this.stopSession(sessionId)
@@ -440,8 +488,7 @@ export class TerminalService {
     }
   }
 
-  // Ends the shell; its row goes at once rather than waiting for the exit event. An agent's
-  // command that already ended leaves its output with the daemon until now.
+  // Close the tab immediately. Only an actual exit releases the folder.
   async kill(id: string): Promise<void> {
     const terminal = this.rows().find((each) => each.id === id)
     if (!terminal) return
@@ -452,16 +499,22 @@ export class TerminalService {
   }
 
   private closeTab(row: Row): void {
-    if (row.conversationId && row.exited !== 1) this.closedCommands.set(row.sessionId, row.conversationId)
-    this.remove(row.sessionId)
+    if (row.exited === 1) return this.remove(row.sessionId)
+    this.db.prepare('UPDATE terminals SET purpose = ? WHERE session_id = ?').run(CLOSED, row.sessionId)
+    this.settle(row.sessionId, null)
+    this.changed()
   }
 
   // Interactive shells close on exit; finite commands keep their output and exit code.
   handleExit(sessionId: string, exitCode: number | null = null): void {
-    this.closedCommands.delete(sessionId)
     this.stopping.delete(sessionId)
-    const row = this.rows().find((each) => each.sessionId === sessionId)
+    const row = this.rows(true).find((each) => each.sessionId === sessionId)
     if (!row) return
+    if (row.purpose === CLOSED) {
+      this.remove(sessionId)
+      void this.daemon.request('release', { sessionId }).catch(() => {})
+      return
+    }
     if (row.command === null) return this.remove(sessionId)
     if (row.purpose === QUIET && !this.quiet.has(sessionId)) return void this.forget(sessionId).catch(() => {})
     if (row.exited === 1) return
@@ -470,19 +523,26 @@ export class TerminalService {
     this.settle(sessionId, exitCode)
   }
 
-  // Finished commands stay while the daemon still holds their output.
-  reconcile(sessions: readonly SessionInfo[]): void {
+  // Absence from list says nothing about a session registered after the request.
+  beforeList(): (sessions: readonly SessionInfo[]) => void {
+    const known = new Set(this.db.prepare('SELECT session_id FROM terminals').all().map((row) => String(row.session_id)))
+    return (sessions) => this.reconcile(sessions, known)
+  }
+
+  reconcile(sessions: readonly SessionInfo[], before?: ReadonlySet<string>): void {
     const known = new Map(sessions.map((session) => [session.sessionId, session]))
-    for (const row of this.rows()) {
+    for (const row of this.rows(true)) {
       const session = known.get(row.sessionId)
+      if (!session && before && !before.has(row.sessionId)) continue
       // Left behind by a core that stopped: nobody waits on it any more.
       if (session && row.purpose === QUIET && !this.quiet.has(row.sessionId)) { void this.forget(row.sessionId).catch(() => {}); continue }
-      if (!session || (session.exited && row.command === null)) this.remove(row.sessionId)
+      if (!session) this.remove(row.sessionId)
       else if (session.exited && row.exited === 0) this.handleExit(row.sessionId, session.exitCode)
     }
   }
 
   private remove(sessionId: string): void {
+    this.stopping.delete(sessionId)
     if (this.db.prepare('DELETE FROM terminals WHERE session_id = ?').run(sessionId).changes > 0) this.changed()
     this.settle(sessionId, null)
   }

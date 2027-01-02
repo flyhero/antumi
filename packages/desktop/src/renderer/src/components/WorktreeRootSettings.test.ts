@@ -42,6 +42,14 @@ describe('worktree location settings', () => {
     expect(html).toContain('恢复默认')
   })
 
+  it('only offers temp settings when the core understands them', () => {
+    connect(['worktree-root'], { worktreeRoot: null, tempRoot: '/private/temps' })
+    expect(render()).not.toContain('/private/temps')
+    connect(['worktree-root', 'agent-temp'], { worktreeRoot: null, tempRoot: '/private/temps' })
+    expect(render()).toContain('/private/temps')
+    expect(render()).toContain('智能体临时目录')
+  })
+
   it('stays hidden against a core that would drop the pick', () => {
     connect([], { worktreeRoot: null })
     expect(render()).toBe('')

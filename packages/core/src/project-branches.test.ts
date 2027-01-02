@@ -101,24 +101,25 @@ describe('project branches', () => {
       at('2a7b7444-0000-4000-8000-000000000000', left, 8),
       at('eb17ef3d-0000-4000-8000-000000000000', left, 4)
     ]
+    const creators = new Map([[made, conversations[0]!.id], [shared, conversations[2]!.id], [left, conversations[3]!.id]])
     expect(branchHolders({
       'refs/heads/main': '/home/u/menu-service',
       'refs/heads/heic': made,
       'refs/heads/fix': shared,
       'refs/heads/left': left,
       'refs/heads/release': '/home/u/menu-service/.claude/worktrees/resolve'
-    }, '/home/u/menu-service', conversations, ['/home/u/.antumi/worktrees'])).toEqual({
+    }, '/home/u/menu-service', conversations, creators)).toEqual({
       'refs/heads/main': { kind: 'main' },
       'refs/heads/heic': { kind: 'conversation', conversationId: conversations[0]!.id, title: 'conversation c24f', archived: true, managed: true },
       // The one that made the worktree, though another sharing it was active since.
       'refs/heads/fix': { kind: 'conversation', conversationId: conversations[2]!.id, title: 'conversation c847', archived: false, managed: true },
       // Archived, so the one last active of those still working there.
-      'refs/heads/left': { kind: 'conversation', conversationId: conversations[4]!.id, title: 'conversation 2a7b', archived: false, managed: true },
+      'refs/heads/left': { kind: 'conversation', conversationId: conversations[4]!.id, title: 'conversation 2a7b', archived: false, managed: false },
       'refs/heads/release': { kind: 'other' }
     })
     // A conversation working in a checkout of the user's own: not one Antumi would clean.
-    const own = '/home/u/menu-service-2'
-    expect(branchHolders({ 'refs/heads/x': own }, '/home/u/menu-service', [at('aa000000-0000-4000-8000-000000000000', own, 1)], ['/home/u/.antumi/worktrees'])['refs/heads/x'])
+    const own = '/home/u/.antumi/worktrees/aa000000/menu-service'
+    expect(branchHolders({ 'refs/heads/x': own }, '/home/u/menu-service', [at('aa000000-0000-4000-8000-000000000000', own, 1)], creators)['refs/heads/x'])
       .toMatchObject({ kind: 'conversation', managed: false })
   })
 })

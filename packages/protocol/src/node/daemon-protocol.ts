@@ -21,6 +21,8 @@ const AwakeBackendStatus = z.object({
 export const SessionIo = z.enum(['pty', 'pipe'])
 export type SessionIo = z.infer<typeof SessionIo>
 const SessionInfo = z.object({
+  tempIdle: z.boolean().optional(),
+  tempId: z.string().uuid().optional(),
   sessionId: z.string(),
   exited: z.boolean(),
   exitCode: z.number().nullable(),
@@ -34,6 +36,8 @@ const SessionInfo = z.object({
 })
 export type SessionInfo = z.infer<typeof SessionInfo>
 const Launch = z.object({
+  tempSource: z.enum(['setup', 'check', 'precheck']).optional(),
+  tempId: z.string().uuid().optional(),
   agent: AgentKind.optional(),
   command: z.string(),
   args: z.array(z.string()),
@@ -162,7 +166,7 @@ export const DaemonRequest = z.object({ id: z.number(), method: z.string(), para
 export const DaemonEvent = z.discriminatedUnion('event', [
   z.object({ event: z.literal('data'), sessionId: z.string(), data: z.string(), offset: z.number().int() }),
   z.object({ event: z.literal('stderr'), sessionId: z.string(), data: z.string() }),
-  z.object({ event: z.literal('exit'), sessionId: z.string(), exitCode: z.number() })
+  z.object({ event: z.literal('exit'), tempIdle: z.boolean().optional(), sessionId: z.string(), exitCode: z.number() })
 ])
 export type DaemonEvent = z.infer<typeof DaemonEvent>
 

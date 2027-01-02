@@ -1,7 +1,7 @@
 import { SourceFixStore } from './source-fix-store'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,6 +26,7 @@ import { TaskStore } from './task-store'
 import { ScheduleService } from './schedule-service'
 import { ProjectConfigStore } from './project-config'
 import { WorktreeSetup } from './worktree-setup'
+import { WorktreeService } from './worktree-service'
 import { WorktreeRoots } from './worktree-roots'
 
 // A message to a Claude chat agent: its text, after any images as blocks of their own.
@@ -58,10 +59,18 @@ describe('TaskService', () => {
   let schedules: ScheduleService | null
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+  function wireCleanup(roots: WorktreeRoots) {
+    const worktrees = new WorktreeService(roots, service, () => {}, {
+      list: () => conversations.list(false, false, true),
+      all: () => conversations.listAll()
+    })
+    service.planningCleanup = (dir, identity, repo) => worktrees.cleanPlanning(dir, identity, repo)
+  }
+
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-test-'))
     const database = path.join(dir, 'antumi.db')
-    store = new TaskStore(database)
+    store = new TaskStore(database, () => Date.now())
     conversationsStore = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     runs = new AgentRunStore(database)
@@ -82,11 +91,13 @@ describe('TaskService', () => {
       else if (event.event === 'exit') target.handleExit(event.sessionId, event.exitCode)
       else target.handleStderr(event.sessionId, event.data)
     }
-    service = new TaskService(store, projects, path.join(dir, 'worktrees'), (event) => {
+    const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts })
+    service = new TaskService(store, projects, roots, (event) => {
       events.push(event)
       if (event.type === 'changed') { if (!event.sourceOnly) schedules?.taskChanged(event.task) }
       else schedules?.taskDeleted(event.id)
     }, attachments, conversations, runs)
+    wireCleanup(roots)
   })
 
   it('starts two source-linked repair tasks in separate managed worktrees', async () => {
@@ -883,11 +894,14 @@ describe('TaskService', () => {
     const api = initRepo('api')
     const web = initRepo('web')
     const task = readyTask('Starting', [api, web])
+    const version = service.launchVersion
     const starting = service.start(task.id)
+    expect(service.launchVersion).toBe(version + 1)
     expect(() => service.update({ id: task.id, repos: [web, api] })).toThrow(expect.objectContaining({ reason: 'run-in-progress' }))
     await starting
     await handIn(task.id)
     const resuming = service.resumeChat(task.id)
+    expect(service.launchVersion).toBe(version + 2)
     expect(() => service.update({ id: task.id, repos: [] })).toThrow(expect.objectContaining({ reason: 'run-in-progress' }))
     await resuming
   })
@@ -993,6 +1007,7 @@ describe('TaskService', () => {
     const reviewing = status === 'review' ? await handIn(running.id) : service.get(running.id)
     // Answers Codex's start like app-server: the handshake, then its thread.
     const image = await attachments.put(pngBytes(4, 3))
+    if (status === 'review') store.checkouts.forget(running.repos[0]!.worktreePath!)
     const handing = service.handoff(reviewing.id, 'codex', 'Check the tests', undefined, { images: [image.id] })
     const codexSession = `pipe-${daemon.spawns.length + 1}`
     const asked = (method: string) => daemon.written(codexSession).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
@@ -1001,6 +1016,7 @@ describe('TaskService', () => {
     while (!asked('thread/start')) await settle()
     daemon.emit(codexSession, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
     const handed = await handing
+    if (status === 'review') expect(store.checkouts.get(running.repos[0]!.worktreePath!)?.cleanup).toBe(false)
     expect(handed).toMatchObject({ agent: 'codex', status: status === 'pending' ? 'pending' : 'running' })
     expect(conversations.get(handed.conversationId ?? '').agent).toBe('codex')
     const file = /移交文件 (\S+?)，/.exec(JSON.stringify(daemon.written(codexSession)))?.[1] ?? ''
@@ -1011,6 +1027,56 @@ describe('TaskService', () => {
       { type: 'localImage', path: expect.stringContaining(image.id) }
     ] } })
     expect(conversations.chatPage(handed.conversationId ?? '').items.filter((item) => item.kind === 'user').at(-1)).toMatchObject({ images: [{ id: image.id, width: 4, height: 3 }] })
+  })
+
+  it('resumes a legacy task without authorizing automatic cleanup of its checkout', async () => {
+    const running = await service.start(readyTask('Legacy', [initRepo('app'), initRepo('extra')]).id)
+    await handIn(running.id)
+    const dir = running.repos[0]!.worktreePath!
+    for (const repo of running.repos) store.checkouts.forget(repo.worktreePath!)
+    await service.resumeChat(running.id)
+    for (const repo of running.repos) expect(store.checkouts.get(repo.worktreePath!)).toMatchObject({ owner: running.id, cleanup: false })
+    expect(daemon.spawns.at(-1)?.cwd).toBe(realpathSync(dir))
+  })
+
+  it('refuses redo after acceptance of a legacy task whose checkout was re-registered', async () => {
+    const source = initRepo('app')
+    const running = await service.start(readyTask('Legacy', [source]).id)
+    const review = await handIn(running.id)
+    const checkout = running.repos[0]!.worktreePath!
+    const branch = running.repos[0]!.branch!
+    store.checkouts.forget(checkout)
+    git(source, 'worktree', 'remove', checkout)
+    git(source, 'worktree', 'add', '-q', checkout, branch)
+    const registration = git(checkout, 'rev-parse', '--absolute-git-dir')
+    const link = statSync(path.join(registration, 'commondir'))
+    const registered = Math.max(link.birthtimeMs, link.mtimeMs)
+    expect(registered).toBeGreaterThan(conversations.stages(running.conversationId!)[0]!.startedAt)
+    const file = path.join(checkout, 'mine')
+    writeFileSync(file, 'staged')
+    git(checkout, 'add', 'mine')
+    writeFileSync(file, 'private')
+    writeFileSync(path.join(checkout, 'untracked'), 'keep')
+    const snapshot = () => ({
+      head: git(checkout, 'rev-parse', 'HEAD'), branch: git(checkout, 'branch', '--show-current'),
+      refs: git(source, 'show-ref', '--heads'), index: git(checkout, 'ls-files', '--stage'),
+      mine: existsSync(file) && readFileSync(file, 'utf8'),
+      untracked: existsSync(path.join(checkout, 'untracked')) && readFileSync(path.join(checkout, 'untracked'), 'utf8')
+    })
+    const before = snapshot()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.ceil(registered) + 60_000)
+    try {
+      service.update({ id: running.id, title: 'Edited' })
+      const accepted = service.move(running.id, 'done')
+      expect(accepted.updatedAt).toBeGreaterThan(Math.max(registered, review.updatedAt))
+    } finally { clock.mockRestore() }
+    await expect(service.redo(running.id, undefined)).rejects.toMatchObject({ reason: 'worktree-recovery-failed' })
+    expect(snapshot()).toEqual(before)
+    expect(store.checkouts.get(checkout)).toBeUndefined()
+    expect(store.checkouts.redo(running.id)).toBeUndefined()
+    expect(service.get(running.id)).toMatchObject({ status: 'done', attempts: [] })
+    const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts })
+    expect(await new WorktreeService(roots, service, () => {}).idle(registered + 120_000)).toEqual([])
   })
 
   it('lets its chat drop an additional project, leaving that worktree on disk', async () => {
@@ -1180,8 +1246,9 @@ describe('TaskService', () => {
       picked = null
       elsewhere = path.join(dir, 'elsewhere')
       mkdirSync(elsewhere)
-      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { picked: () => picked })
+      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts, picked: () => picked })
       service = new TaskService(store, projects, roots, (event) => events.push(event), attachments, conversations, runs)
+      wireCleanup(roots)
     })
 
     it('lays new tasks out there, while one that has worktrees keeps adding them where it started', async () => {
@@ -1201,8 +1268,9 @@ describe('TaskService', () => {
       const repo = initRepo('web')
       const own = path.join(dir, 'project-picked')
       mkdirSync(own)
-      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { picked: () => picked, projectRoots: () => ({ [repo]: own }) })
+      const roots = new WorktreeRoots(path.join(dir, 'worktrees'), { checkouts: store.checkouts, picked: () => picked, projectRoots: () => ({ [repo]: own }) })
       service = new TaskService(store, projects, roots, (event) => events.push(event), attachments, conversations, runs)
+      wireCleanup(roots)
       const task = readyTask('Per project', [repo])
       const started = await service.start(task.id)
       expect(started.repos[0]?.worktreePath).toBe(path.join(own, task.id.slice(0, 8), 'web'))
@@ -1234,6 +1302,7 @@ describe('TaskService', () => {
       picked = elsewhere
 
       await service.cancel(plans[1]!.id, undefined)
+      expect(existsSync(checkouts[1]!)).toBe(false)
       expect(existsSync(path.dirname(path.dirname(checkouts[1]!)))).toBe(false)
       store.update(dependency.id, { status: 'done' })
       const running = await service.start(plans[0]!.id)
@@ -1725,6 +1794,26 @@ describe('TaskService', () => {
       writeFileSync(path.join(repo, '.env'), 'TOKEN=1')
       return repo
     }
+
+    it('runs setup and checks for both repositories after a partial workspace start', async () => {
+      const configs = new ProjectConfigStore(path.join(dir, 'project-trust.json'))
+      const terminals = projectTerminals()
+      service.setWorktreeSetup(new WorktreeSetup(configs, terminals))
+      const repos = [configured('app'), configured('other')]
+      for (const repo of repos) await configs.trust(repo, (await configs.info(repo))?.hash ?? '')
+      const task = readyTask('Retry setup', repos)
+      const collision = path.join(dir, 'worktrees', task.id.slice(0, 8), 'other')
+      mkdirSync(collision, { recursive: true })
+      await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'worktree-failed' })
+      rmSync(collision, { recursive: true })
+      const started = await service.start(task.id)
+      await settle()
+      const paths = started.repos.map((row) => row.worktreePath).sort()
+      expect(terminals.ran.map((run) => run.cwd).sort()).toEqual(paths)
+      await service.submitChecked(task.id)
+      expect(terminals.ran.filter((run) => run.purpose === 'check').map((run) => run.cwd).sort()).toEqual(paths)
+      expect(paths.every((dir) => dir && !store.checkouts.get(dir)?.setupPending)).toBe(true)
+    })
 
     it('aborts held worktree setup and skips sending the initial prompt', async () => {
       const configs = new ProjectConfigStore(path.join(dir, 'project-trust.json'))

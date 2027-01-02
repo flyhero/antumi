@@ -59,6 +59,7 @@ import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
 import { WebhookNotices } from './webhook-notices'
 import { CredentialStore } from './credential-store'
+import { activeTempFolders, AgentTemps } from './agent-temp'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
 import { PluginOrigins } from './plugin-origins'
@@ -175,8 +176,6 @@ console.log(`[antumi-core] pid ${process.pid} initializing`)
 const hostId = await keepHostId(paths.hostId)
 await useSystemProxy()
 await mkdir(paths.worktrees, { recursive: true })
-// Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
-const worktreeRoots = new WorktreeRoots(paths.worktrees, { picked: () => chatSettings.current().worktreeRoot, projectRoots: () => chatSettings.current().projectWorktreeRoots, file: paths.worktreeRoots, home: paths.home })
 await mkdir(paths.attachments, { recursive: true, mode: 0o700 })
 await mkdir(paths.sessions, { recursive: true, mode: 0o700 })
 await mkdir(paths.browser, { recursive: true, mode: 0o700 })
@@ -187,11 +186,19 @@ const databaseBefore = await stat(paths.database).catch(() => null)
 const freshInstall = databaseBefore === null
 // TaskStore first: its migrations create every table the other stores read.
 const store = new TaskStore(paths.database)
+// Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
+const worktreeRoots = new WorktreeRoots(paths.worktrees, { checkouts: store.checkouts, picked: () => chatSettings.current().worktreeRoot, projectRoots: () => chatSettings.current().projectWorktreeRoots, file: paths.worktreeRoots, home: paths.home })
 const milestones = new MilestoneStore(paths.database, databaseBefore?.birthtimeMs ?? null)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const pullRequestStore = new PullRequestStore(paths.database)
-const daemon = new DaemonClient(paths.daemonSocket)
+const tempRoots = new WorktreeRoots(path.join(paths.home, 'agent-temp'), { picked: () => chatSettings.current().tempRoot, home: paths.home, temporary: true })
+const activeFolders = (): string[] => [...terminals.activeFolders(), ...conversations.startingFolders()]
+let projectActivity = 0
+const temps = new AgentTemps(paths.database, tempRoots, () => server?.broadcast('worktrees.changed', {}),
+  () => activeTempFolders(store, terminals, conversations, service, squads))
+temps.disconnected()
+const daemon = new DaemonClient(paths.daemonSocket, temps)
 const conversationsStore = new ConversationStore(paths.database)
 const runs = new AgentRunStore(paths.database)
 // Reads its turns from the conversations, which are built below; nothing is read until they run.
@@ -284,6 +291,7 @@ const memoryStore = new AgentMemoryStore(paths.database)
 const conversations = new ConversationService(
   conversationsStore, daemon, paths.sessions,
   (event) => {
+    if (event.type === 'changed') projectActivity++
     // Only a task's conversation or an issue's can change what is shown of an issue's comments.
     const ownsIssue = (conversation: { source?: unknown; taskId?: string | null } | null) => Boolean(conversation?.source || conversation?.taskId)
     if (event.type === 'deleted' || (event.type === 'changed' && ownsIssue(event.conversation)) ||
@@ -476,6 +484,7 @@ const service = new TaskService(
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
+      projectActivity++
       for (const connection of server?.connections ?? []) {
         if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
       }
@@ -932,6 +941,7 @@ const squads = new SquadService(squadStore, service, conversations, {
     pruneAvatarImages()
   },
   run: (run) => {
+    projectActivity++
     server?.broadcast('squads.runChanged', { run })
     squadCalls?.tick()
     if (run.state !== 'running' && sourceFixes?.deferred(run.taskId)) void sourceFixes.tick()
@@ -956,6 +966,7 @@ const profiles = new AgentProfileService(profileStore, conversations, {
   },
   groups: (groups) => server?.broadcast('agentGroups.changed', { groups }),
   call: (call) => {
+    projectActivity++
     server?.broadcast('agentCalls.changed', { call })
     conversations.refreshDelegation(call.parentId)
     delegationDelivery?.tick()
@@ -1177,7 +1188,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
       disabledAgents: nextDisabledAgents
     })
   }
-}, (root, project) => worktreeRoots.check(root, project))
+}, (root, project) => worktreeRoots.check(root, project), (root) => tempRoots.check(root))
 const sameAgentList = (a: readonly AgentKind[], b: readonly AgentKind[]): boolean => {
   const first = new Set(a)
   const second = new Set(b)
@@ -1284,7 +1295,7 @@ const codingRules = new CodingRuleService(codingRuleStore, {
 })
 conversations.setCodingRules(codingRules)
 // Delegated members' conversations are listed too: their worktrees are theirs while the call is open.
-const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broadcast('worktrees.changed', {}), {
+const worktrees = new WorktreeService(worktreeRoots, service, (sizes) => server?.broadcast('worktrees.changed', { sizes }), {
   list: () => conversations.list(false, false, true),
   callWorktrees: () => [...profiles.worktreeCalls(), ...squads.worktreeCalls()],
   confirmCallClosed: async (callId) => { if (!squads.confirmWorktreeClosed(callId)) await profiles.confirmCallClosed(callId) },
@@ -1299,7 +1310,12 @@ const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broa
       if (conversation.archivedAt != null && conversation.projectPaths.includes(worktree.dir)) conversationsStore.addCleanedWorktree(conversation.id, worktree)
     }
   }
-}, Date.now, (taskId) => pullRequestStore.list(taskId), projects)
+}, Date.now, (taskId) => pullRequestStore.list(taskId), {
+  recent: () => projects.recent(),
+  active: activeFolders,
+  activityVersion: () => projectActivity + terminals.launchVersion + conversations.folderVersion + service.launchVersion + squads.launchVersion
+}, temps)
+service.planningCleanup = (dir, identity, repo) => worktrees.cleanPlanning(dir, identity, repo)
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>
   server?.broadcast('system.awakeChanged', { status })
 )
@@ -1322,7 +1338,7 @@ const autoArchive = new ConversationAutoArchive(
 const worktreeAutoClean = new WorktreeAutoClean(
   () => chatSettings.current().worktreeCleanDays,
   (before) => worktrees.idle(before),
-  (paths) => worktrees.clean(paths)
+  (paths, cutoff) => worktrees.cleanIdle(paths, cutoff)
 )
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
 const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), {
@@ -1404,6 +1420,7 @@ daemon.onEvent((event) => {
       sessionStream.push({ sessionId, data: event.data, offset: event.offset })
     }
   } else if (event.event === 'exit') {
+    temps.exit(sessionId, event.tempIdle)
     sessionStream.forget(sessionId)
     // A routine's precheck: no agent, so it spent nothing and nothing it was is shown.
     if (terminals.isQuiet(sessionId)) return terminals.handleExit(sessionId, event.exitCode)
@@ -1428,13 +1445,16 @@ daemon.onConnect(() => {
   awake?.reconnect()
   conversations.reconnected()
   const listedAt = Date.now()
+  const reconcileTerminals = terminals.beforeList()
   daemon
     .request('list', {})
     .then(async ({ sessions }) => {
-      await cliMaintenance.reconcile(sessions)
-      await conversations.reconcile(sessions, listedAt)
-      await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
-      terminals.reconcile(sessions)
+      const restored = await temps.restore(sessions, async () => {
+        await cliMaintenance.reconcile(sessions)
+        await conversations.reconcile(sessions, listedAt)
+        await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
+      }, reconcileTerminals)
+      if (!restored) return
       await discussions.reconcile()
       await squads.reconcile()
       await profiles.reconcile()
@@ -1932,6 +1952,8 @@ async function shutdown(): Promise<void> {
   cliMaintenance.close()
   sessionStream.clear()
   daemon.stop()
+  await worktrees.close()
+  await temps.stop()
   mobile.stop()
   await web.stop()
   await devices.stop()

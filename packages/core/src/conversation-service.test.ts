@@ -6549,6 +6549,21 @@ describe('ConversationService', () => {
     expect(daemon.killed).toHaveLength(killed)
   })
 
+  it('protects pending references until a conversation is registered or a task launch fails', async () => {
+    const docs = realpathSync(mkdtempSync(path.join(root, 'docs-')))
+    const version = service.folderVersion
+    const creating = service.create('claude', [root], false, { deferStart: true, referencePaths: [docs] })
+    const starting = service.startForTask({ id: 'missing', title: 'Test', agent: 'claude' },
+      { cwd: path.join(root, 'missing'), extraDirs: [], referenceDirs: [docs], planOnly: false, session: 'new' })
+    expect(service.startingReferences()).toEqual([docs, docs])
+    expect(service.folderVersion).toBe(version + 2)
+    expect(service.startingFolders()).toEqual([root, docs, path.join(root, 'missing'), docs])
+    await expect(starting).rejects.toBeDefined()
+    const chat = await creating
+    expect(service.startingFolders()).toEqual([])
+    expect(service.listAll().find((row) => row.id === chat.id)?.referencePaths).toEqual([docs])
+  })
+
   it('keeps read-only references through a move, except the one that becomes the primary', async () => {
     const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
     const web = realpathSync(mkdtempSync(path.join(root, 'web-')))

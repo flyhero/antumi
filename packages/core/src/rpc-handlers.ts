@@ -290,6 +290,7 @@ export function createRpcHandlers(
     serverVersion: packageJson.version,
     home: { path: homedir(), windows: process.platform === 'win32' },
     worktreesDefault: worktrees.defaultRoot(),
+    tempDefault: worktrees.temps?.roots.defaultRoot,
     maxFrameBytes: RPC_MAX_FRAME_BYTES,
     hostId,
     hostName: hostName(),
@@ -524,7 +525,7 @@ export function createRpcHandlers(
       const conversation = conversations.get(id)
       return { agent: conversation.agent, cwd: conversation.workspacePath }
     },
-    (id, cwd, command) => terminals.run(id, cwd, command),
+    (id, cwd, command, agent) => terminals.run(id, cwd, command, { agent }),
     (id, command, cwd) => conversations.askTerminal(id, command, cwd),
     (cwd) => terminals.requireFolder(cwd)
   )
@@ -1845,8 +1846,18 @@ export function createRpcHandlers(
       return projects.suggestions()
     },
     'projects.describe': ({ paths }) => projects.describe(paths),
-    'worktrees.list': ({ conversationIds, external }) => worktrees.list(conversationIds, external),
-    'worktrees.clean': ({ paths, deleteBranch }) => worktrees.clean(paths, deleteBranch),
+    'worktrees.previewOutputs': ({ ticket }) => worktrees.previewOutputs(ticket),
+    'worktrees.cleanOutput': ({ confirmation }) => worktrees.cleanOutput(confirmation),
+    'worktrees.continue': ({ ids }) => worktrees.continueSizes(ids),
+    'worktrees.temps': ({ scope, resume, before, refresh, id }) => worktrees.listTemps(scope, resume, before, refresh, id),
+    'worktrees.forgetHistory': ({ id }) => worktrees.temps?.forgetHistory(id) ?? false,
+    'worktrees.cleanTemp': ({ id }) => {
+      if (!worktrees.temps) throw new Rejection('worktree-root-unsupported')
+      return worktrees.temps.clean(id)
+    },
+    'worktrees.list': ({ conversationIds, external, project, refresh, paths, pageSize, after }) =>
+      worktrees.list(conversationIds, external, project, refresh, paths, pageSize ? { pageSize, after } : undefined),
+    'worktrees.clean': ({ paths, deleteBranch, externalId, cleanIds }) => worktrees.clean(paths, deleteBranch, externalId, cleanIds),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
     'projects.icon': ({ path }) => projectIcon(path),

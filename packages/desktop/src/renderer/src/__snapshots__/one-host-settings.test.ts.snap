@@ -282,7 +282,7 @@ exports[`draws conversation as before 1`] = `
 <div class="settings-row">
 <div class="settings-row-text">
 <div id="id7" class="settings-row-label">Clean up unused worktrees automatically</div>
-<p class="settings-row-description">Worktrees of archived, deleted or merged-and-finished work are cleaned up when due. Kept if there are uncommitted changes, unique commits or your own ignored files; branches stay.</p>
+<p class="settings-row-description">Only verified idle worktrees are cleaned automatically. Folders with changes, unique commits or ignored files are kept. Branches are kept.</p>
 </div>
 <div class="settings-row-control">
 <label class="switch">

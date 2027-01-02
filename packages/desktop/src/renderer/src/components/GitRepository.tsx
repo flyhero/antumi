@@ -246,7 +246,7 @@ export function GitRepository({ target, updatedAt = 0, refresh = 0 }: { target: 
         <button className="button" disabled={!can({ kind: 'commit', message: 'commit', push: false }) || !status.branch || (!status.changes && !(amendSupported && status.head))} onClick={() => setDialog({ kind: 'commit' })}><CommitIcon />Commit</button>
         {status.readOnly && <span className="git-toolbar-note muted" role="status">{t('GitPage.planningReadOnly')}</span>}
         {status.taskId && target.kind === 'project' && <span className="git-toolbar-note muted">{t('GitPage.taskBound')}</span>}
-        {status.blocker && <span className="git-toolbar-note muted" role="status">{status.blocker}</span>}
+        {status.blocker && <span className="git-toolbar-note muted" role="status">{reasonText(status.blocker, status.blocker)}</span>}
         {writing && <span className="git-toolbar-note muted" role="status">{t('ConversationBranches.writingCommitMessageThenCommitting')}</span>}
       </div>
       {note?.persistent && <p className="git-message" role="status">{note.message}</p>}

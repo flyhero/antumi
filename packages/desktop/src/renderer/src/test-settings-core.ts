@@ -6,7 +6,7 @@ import { connected, fakeCore } from './test-two-hosts'
 const FEATURES = [
   'agent-accounts', 'agent-proxy', 'attachment-sweep', 'browser', 'browser-sites', 'chat-commands', 'coding-rules', 'config-transfer', 'conversation-archive',
   'danmaku', 'keep-awake', 'knowledge-base', 'mcp-servers', 'mobile', 'model-providers', 'plugins', 'project-config-edit', 'project-worktree-roots', 'prompt-enhance', 'pull-requests',
-  'session-import', 'skills-library', 'translate', 'usage-analytics', 'web-access', 'webhook-notices', 'wechat-remote', 'wire-log', 'workbench-import', 'worktree-root'
+  'session-import', 'skills-library', 'translate', 'usage-analytics', 'web-access', 'webhook-notices', 'wechat-remote', 'wire-log', 'workbench-import', 'worktree-root', 'worktree-safe-clean'
 ]
 
 export function connectedWithSettings(host: HostKey) {

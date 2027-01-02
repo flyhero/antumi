@@ -43,7 +43,7 @@ export type HostedProcess = {
 export type ProcessEvents = {
   output(data: string, source?: OutputSource): void
   errorOutput(data: string, source?: OutputSource): void
-  exit(exitCode: number): void
+  exit(exitCode: number, tempIdle?: boolean): void
 }
 
 type Session = {
@@ -57,6 +57,8 @@ type Session = {
   rows?: number
   agent?: AgentKind
   upgradeId?: string
+  tempId?: string
+  tempIdle?: boolean
   owner?: string
   stopReason?: 'cancelled' | 'timed-out'
   timer?: ReturnType<typeof setTimeout>
@@ -105,6 +107,8 @@ export function createSessionHost(emit: (event: DaemonEvent, source?: OutputSour
   function info(session: Session): SessionInfo {
     return {
       sessionId: session.id,
+      ...(session.tempIdle ? { tempIdle: true } : {}),
+      ...(session.tempId ? { tempId: session.tempId } : {}),
       exited: session.exitCode !== null,
       exitCode: session.exitCode,
       io: session.io,
@@ -115,10 +119,10 @@ export function createSessionHost(emit: (event: DaemonEvent, source?: OutputSour
     }
   }
 
-  function track(io: SessionIo, start: (events: ProcessEvents) => HostedProcess, agent?: AgentKind, upgradeId?: string, owner?: string, size?: { cols: number; rows: number }): { sessionId: string } {
+  function track(io: SessionIo, start: (events: ProcessEvents) => HostedProcess, agent?: AgentKind, upgradeId?: string, owner?: string, size?: { cols: number; rows: number }, tempId?: string): { sessionId: string } {
     const output = new OutputBuffer(io === 'pty' ? PTY_SCROLLBACK_CHARS : PIPE_OUTPUT_CHARS)
     const stderr = io === 'pipe' ? new OutputBuffer(PIPE_STDERR_CHARS) : null
-    const session: Session = { id: randomUUID(), io, process: NOT_STARTED, output, stderr, exitCode: null, cols: size?.cols, rows: size?.rows, agent, upgradeId, owner }
+    const session: Session = { id: randomUUID(), io, process: NOT_STARTED, output, stderr, exitCode: null, cols: size?.cols, rows: size?.rows, agent, upgradeId, owner, tempId }
     const sessionId = session.id
     sessions.set(sessionId, session)
     try {
@@ -128,10 +132,11 @@ export function createSessionHost(emit: (event: DaemonEvent, source?: OutputSour
           stderr?.append(data)
           emit({ event: 'stderr', sessionId, data }, source)
         },
-        exit: (exitCode) => {
+        exit: (exitCode, idle) => {
           if (session.timer) clearTimeout(session.timer)
           session.exitCode = exitCode
-          emit({ event: 'exit', sessionId, exitCode })
+          session.tempIdle = !!session.tempId && idle === true
+          emit({ event: 'exit', sessionId, exitCode, ...(session.tempIdle ? { tempIdle: true } : {}) })
         }
       })
     } catch (error) {
@@ -175,20 +180,20 @@ export function createSessionHost(emit: (event: DaemonEvent, source?: OutputSour
       if (retiring) throw new Error('daemon-retiring')
       if ([...sessions.values()].some((session) => session.exitCode === null && session.upgradeId)) throw new Error('agent-cli-maintenance-running')
       if ([...sessions.values()].some((session) => session.exitCode === null && (session.agent ? agentCliOwner(session.agent) === agentCliOwner(agent) : session.io === 'pipe'))) throw new Error('agent-cli-active')
-      return track('pty', (events) => startPty(launch, cols, rows, events), agent, upgradeId, undefined, { cols, rows })
+      return track('pty', (events) => startPty(launch, cols, rows, events), agent, upgradeId, undefined, { cols, rows }, launch.tempId)
     },
     spawn({ cols, rows, ...launch }) {
       guard(launch.agent)
-      return track('pty', (events) => startPty(launch, cols, rows, events), launch.agent, undefined, undefined, { cols, rows })
+      return track('pty', (events) => startPty(launch, cols, rows, events), launch.agent, undefined, undefined, { cols, rows }, launch.tempId)
     },
     spawnPipe(launch) {
       if (!launch.agent && [...sessions.values()].some((session) => session.exitCode === null && session.upgradeId)) throw new Error('agent-cli-maintenance-running')
       guard(launch.agent)
-      return track('pipe', (events) => startPipe(launch, events), launch.agent, undefined, launch.env[PROCESS_OWNER_ENV])
+      return track('pipe', (events) => startPipe(launch, events), launch.agent, undefined, launch.env[PROCESS_OWNER_ENV], undefined, launch.tempId)
     },
     spawnPipeClean(launch) {
       guard(launch.agent)
-      return track('pipe', (events) => startPipe(launch, events, true), launch.agent, undefined, launch.env[PROCESS_OWNER_ENV])
+      return track('pipe', (events) => startPipe(launch, events, true), launch.agent, undefined, launch.env[PROCESS_OWNER_ENV], undefined, launch.tempId)
     },
     write({ sessionId, data }) {
       const session = getSession(sessionId)

@@ -18,7 +18,7 @@ import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from '../installed-agents'
 import { askConfirm, askConfirmWithOption, askConfirmWithOptions } from '../confirm-dialog'
-import { cleanAway, worktreesToOffer, worktreesToOfferByOwner } from '../conversation-worktrees'
+import { type WorktreeOffer, cleanAway, worktreesToOffer, worktreesToOfferByOwner } from '../conversation-worktrees'
 import { refreshWorktrees } from '../worktree-store'
 import { useHostPreferences } from '../host-preferences'
 import { pinAgent } from '../pinned-agents'
@@ -334,7 +334,7 @@ async function onEachHost(ids: readonly string[], act: (rpc: RpcConnection, id: 
 // Several at once, asked once however many hosts they are on; resolves how many went.
 export async function deleteConversations(ids: readonly string[]): Promise<number> {
   if (ids.length === 0) return 0
-  const worktrees = new Map<HostKey, string[]>()
+  const worktrees = new Map<HostKey, WorktreeOffer[]>()
   const notes = await Promise.all([...byHost(ids)].map(async ([host, its]) => {
     const { note, delegates } = await deleteImpact(host, its)
     worktrees.set(host, await worktreesToOffer(host, its, delegates))

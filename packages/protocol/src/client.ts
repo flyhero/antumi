@@ -126,6 +126,7 @@ export type RpcConnection = RpcClient & {
   home?: { path: string; windows: boolean }
   // Where worktrees go unless the user picked a folder (see system.hello).
   worktreesDefault?: string
+  tempDefault?: string
   // The largest frame the core accepts on one message (see system.hello); older cores leave it out.
   maxFrameBytes?: number
   // Which machine the core is, and what people call it (see system.hello); older cores leave them out.
@@ -180,7 +181,7 @@ export function connectRpc(target: RpcTarget, client?: RpcParams<'system.hello'>
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`
           )
         }
-        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}), ...(hello.maxFrameBytes ? { maxFrameBytes: hello.maxFrameBytes } : {}), ...(hello.hostId ? { hostId: hello.hostId } : {}), ...(hello.hostName ? { hostName: hello.hostName } : {}) })
+        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.tempDefault ? { tempDefault: hello.tempDefault } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}), ...(hello.maxFrameBytes ? { maxFrameBytes: hello.maxFrameBytes } : {}), ...(hello.hostId ? { hostId: hello.hostId } : {}), ...(hello.hostName ? { hostName: hello.hostName } : {}) })
       } catch (error) {
         if (!ended) socket.close()
         reject(error instanceof Error ? error : new Error(String(error)))

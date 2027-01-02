@@ -44,7 +44,9 @@ describe('Git management', () => {
   let launching: boolean
   const record = vi.fn()
   const commit = (name: string, content: string, message = name) => { writeFileSync(path.join(repo, name), content); git(repo, 'add', '--', name); git(repo, 'commit', '-q', '-m', message); return git(repo, 'rev-parse', 'HEAD') }
+  let pendingReferences: string[]
   beforeEach(() => {
+    pendingReferences = []
     root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-git-management-')))
     repo = path.join(root, 'repo'); remote = path.join(root, 'origin.git')
     git(root, 'init', '-q', '--bare', '-b', 'main', remote)
@@ -59,7 +61,7 @@ describe('Git management', () => {
     store = new TaskStore(database)
     favorites = new GitFavoriteStore(database)
     service = new GitService({ get: (id) => { const task = tasks.find((task) => task.id === id); if (!task) throw new Error('task missing'); return task }, list: () => tasks, isLaunching: () => launching }, {
-      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false
+      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false, startingReferences: () => pendingReferences
     }, favorites)
     target = { kind: 'conversation', id: conversations[0]!.id, project: repo }
   })
@@ -101,6 +103,21 @@ describe('Git management', () => {
     await expect(service.openProject(remote)).rejects.toMatchObject({ reason: 'repo-not-git' })
     mkdirSync(path.join(repo, 'nested'))
     expect((await service.openProject(path.join(repo, 'nested'))).directory).toBe(repo)
+  })
+
+  it('blocks Git writes in a starting conversation’s reference checkout without granting project access', async () => {
+    const reader = conversations[0]!
+    reader.projectPaths = [root]
+    reader.workspacePath = root
+    pendingReferences = [repo]
+    expect((await service.status({ kind: 'project', project: repo })).blocker).toBe('git-conversation-starting')
+    await expect(service.withRepositories([repo], async () => {}, { switchTo: 'main' }))
+      .rejects.toMatchObject({ reason: 'git-conversation-starting' })
+    pendingReferences = []
+    reader.referencePaths = [repo]
+    reader.starting = true
+    expect((await service.status({ kind: 'project', project: repo })).blocker).toBeTruthy()
+    expect(() => service.writer(target)).toThrow()
   })
 
   it('lists lightweight and annotated commit tags and reads their history and comparisons', async () => {

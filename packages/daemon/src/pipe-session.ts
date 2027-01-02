@@ -45,7 +45,7 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined
 
-  const finish = (exitCode: number) => {
+  const finish = (exitCode: number, neverStarted = false) => {
     if (exited) return
     exited = true
     clearTimeout(idleTimer)
@@ -73,7 +73,9 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
       unrefStream(child.stderr)
     }
     child.unref()
-    events.exit(exitCode)
+    // Even a normal close of all pipes cannot rule out detached grandchildren.
+    if (neverStarted) events.exit(exitCode, true)
+    else events.exit(exitCode)
   }
 
   const onStdout = (chunk: string) => {
@@ -88,7 +90,7 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
 
   // Without a pid the spawn itself failed (EACCES, say), and nothing else will report it.
   const onError = () => {
-    if (child.pid === undefined) finish(-1)
+    if (child.pid === undefined) finish(-1, true)
   }
 
   // Prefer `close` so buffered output finishes draining; fall back after `exit` if a descendant keeps stdio open.

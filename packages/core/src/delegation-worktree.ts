@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises'
 import { shortTaskId, type AgentCallWorktree, type AgentCallWorktreeOutcome, type FollowUpNow } from '@antumi/protocol'
 import { execFileAsync } from './hidden-exec'
 import { Rejection } from './rejection'
+import type { CheckoutRoot } from './checkout-store'
 import { gitTopLevel, prepareConversationWorktrees } from './workspace'
 
 // A developing member can work in a worktree of its own instead of the caller's directories: a
@@ -61,16 +62,14 @@ export type DelegationLayout = { source: string; topLevel: string; dir: string; 
 // Lays the member's worktree out under the worktrees root, on its own branch from the source's
 // HEAD, and reads the base before anything runs in it. The same conversation id finds what an
 // earlier go laid out, so a start tried again after a restart makes nothing twice.
-export async function layOutDelegationWorktree(conversationId: string, source: string, worktreesRoot: string): Promise<DelegationLayout> {
+export async function layOutDelegationWorktree(conversationId: string, source: string, worktreesRoot: string | CheckoutRoot): Promise<DelegationLayout> {
   const topLevel = await gitTopLevel(source)
   if (!topLevel) throw new Rejection('worktree-not-git', `not a git repo: ${source}`)
   const head = await committedHead(source)
-  const [made] = await prepareConversationWorktrees(conversationId, [source], worktreesRoot, head)
+  const [made] = await prepareConversationWorktrees(conversationId, [source], worktreesRoot, head, 'delegation')
   if (!made) throw new Rejection('worktree-failed', 'no worktree was laid out')
   const dir = await realpath(made.dir)
-  // A worktree found rather than made (a start tried again) started from where its branch and
-  // the source last met, not from where the source is now.
-  const base = made.created ? head : await git(dir, ['merge-base', 'HEAD', head]).catch(() => head)
+  const base = made.head
   return { source, topLevel, dir, branch: `antumi/${shortTaskId(conversationId)}`, base, created: made.created }
 }
 

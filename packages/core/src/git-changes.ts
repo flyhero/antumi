@@ -29,11 +29,11 @@ export async function changedFileAt(root: string, files: readonly ChangedFile[],
 }
 
 // Reads past this many wait their turn: hundreds of git at once slow every one of them down.
-const MAX_READS = 8
+const MAX_READS = 6
 let reading = 0
 const waiting: Array<() => void> = []
 
-async function readSlot<T>(run: () => Promise<T>): Promise<T> {
+export async function readSlot<T>(run: () => Promise<T>): Promise<T> {
   if (reading < MAX_READS) reading++
   else await new Promise<void>((resolve) => waiting.push(resolve))
   try {

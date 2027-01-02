@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createLineDecoder, DaemonRequest, daemonSchemas } from '@antumi/protocol/node'
+import { AgentTemps } from './agent-temp'
+import { WorktreeRoots } from './worktree-roots'
+import { TaskStore } from './task-store'
 import { DaemonClient } from './daemon-client'
 
 describe('daemon method discovery', () => {
@@ -15,7 +18,7 @@ describe('daemon method discovery', () => {
     for (const cleanup of close.splice(0).reverse()) await cleanup()
   })
 
-  async function connect(cleanPipe: boolean) {
+  async function connect(cleanPipe: boolean, managed = false) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'antumi-probe-'))
     const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\antumi-probe-${randomUUID()}` : path.join(root, 'd.sock')
     const startProcess = vi.fn(() => ({ sessionId: 'never-started' }))
@@ -38,7 +41,7 @@ describe('daemon method discovery', () => {
           // As a daemon from before TRAE: its agent enum lacks it, and zod says so at the field.
           const params = z.object({ agent: z.enum(['claude', 'codex']).optional(), cwd: z.string() }).safeParse(request.params)
           if (!params.success) reply({ error: params.error.message })
-          else if (params.data.cwd === 'refuse') reply({ error: 'refused' })
+          else if (params.data.cwd === 'refuse') reply({ error: managed ? 'daemon-retiring' : 'refused' })
           else reply({ result: { sessionId: 'pipe-1' } })
         } else {
           reply({ error: 'unknown-method' })
@@ -54,14 +57,49 @@ describe('daemon method discovery', () => {
       server.once('error', reject)
       server.listen(socketPath, resolve)
     })
-    const client = new DaemonClient(socketPath)
+    const db = path.join(root, 'test.db')
+    if (managed) new TaskStore(db).close()
+    const temps = managed ? new AgentTemps(db, new WorktreeRoots(path.join(realpathSync(root), 'temp')), () => {}, undefined, async () => null) : undefined
+    if (temps) close.push(async () => temps.close())
+    const client = new DaemonClient(socketPath, temps)
     close.push(async () => client.stop())
     const connected = new Promise<void>((resolve) => client.onConnect(resolve))
     const accepted = new Promise<void>((resolve) => server.once('connection', () => resolve()))
     client.start()
     await Promise.all([connected, accepted])
-    return { client, startProcess, requests, sockets }
+    return { client, startProcess, requests, sockets, temps }
   }
+
+  it('sends the same private temp location on clean and legacy agent launches, reclaiming refused launches', async () => {
+    const { client, requests, temps } = await connect(true, true)
+    const launch = { command: 'stub', args: [], cwd: 'test', env: { TEMP: 'old', KEEP: 'yes' } }
+    await client.request('spawnPipeClean', { ...launch, agent: 'codex' })
+    await client.request('spawnPipe', { ...launch, agent: 'trae' })
+    await expect(client.request('spawnPipe', { ...launch, agent: 'claude', cwd: 'refuse' })).rejects.toThrow()
+    const [first, legacy, retry, refused] = requests.map((request) => daemonSchemas.spawnPipe.params.parse(DaemonRequest.parse(request).params))
+    for (const params of [first, legacy, retry]) {
+      expect(params?.env).toMatchObject({ KEEP: 'yes', TEMP: params?.env.TMP, TMPDIR: params?.env.TMP })
+      expect(params?.unsetEnv).toEqual(['TEMP', 'TMP', 'TMPDIR'])
+      expect(existsSync(params!.env.TMP!)).toBe(true)
+    }
+    expect(legacy?.tempId).toBe(retry?.tempId)
+    expect(first?.tempId).not.toBe(legacy?.tempId)
+    await expect.poll(async () => (await temps?.list())?.entries.length).toBe(2)
+    expect(existsSync(refused!.env.TEMP!)).toBe(false)
+  })
+
+  it('isolates project commands carrying a core-owned purpose without changing a user launch', async () => {
+    const { client, requests, temps } = await connect(true, true)
+    const launch = { command: 'stub', args: [], cwd: 'test', env: { TMP: 'old' } }
+    await client.request('spawnPipe', { ...launch, tempSource: 'check' })
+    await client.request('spawnPipeClean', launch)
+    const [check, plain] = requests.map((request) => daemonSchemas.spawnPipe.params.parse(DaemonRequest.parse(request).params))
+    expect(check?.tempId).toBeDefined()
+    expect(check?.env.TMP).not.toBe('old')
+    expect(plain?.tempId).toBeUndefined()
+    expect(plain?.env.TMP).toBe('old')
+    expect((await temps?.list())?.entries[0]?.agent).toBe('check')
+  })
 
   it('recognizes an implemented method without a feature flag, without starting a process', async () => {
     const { client, startProcess, requests } = await connect(true)

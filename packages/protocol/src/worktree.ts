@@ -1,6 +1,45 @@
 import { z } from 'zod'
 import type { Task } from './task'
 
+// size remains exclusive for older clients. The shared subset is bounded per row.
+const shared = {
+  sharedBytes: z.number().optional(),
+  sharedLinks: z.array(z.tuple([z.string(), z.number()])).optional()
+}
+const measurement = {
+  ...shared,
+  measurementId: z.string().optional(),
+  measurementExpired: z.boolean().optional(),
+  measurementUnsafe: z.boolean().optional(),
+  // A nested repository blocks cleanup even when every byte was counted.
+  measurementIncomplete: z.boolean().optional(),
+  measurementDeferred: z.boolean().optional(),
+  partialBytes: z.number().optional(),
+  scanned: z.number().optional()
+}
+export const StorageUpdate = z.object({
+  ...shared,
+  path: z.string(), size: z.number().nullable(), unsafe: z.boolean().optional(), deferred: z.boolean().optional(),
+  incomplete: z.boolean().optional(),
+  expired: z.boolean().optional(), measurementId: z.string().optional(), partialBytes: z.number().optional(), scanned: z.number().optional()
+})
+export type StorageUpdate = z.infer<typeof StorageUpdate>
+
+export const AgentTemp = z.object({
+  ...measurement,
+  id: z.string(),
+  path: z.string(),
+  agent: z.string().nullable(),
+  owner: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  createdAt: z.number(),
+  endedAt: z.number().nullable(),
+  blocker: z.enum(['history', 'active', 'unconfirmed', 'changed', 'contents', 'unavailable']).nullable(),
+  counting: z.boolean().optional(),
+  size: z.number().nullable()
+})
+export type AgentTemp = z.infer<typeof AgentTemp>
+
 // Where a worktree Antumi did not lay out is: under a worktrees folder of Antumi's all the same, in
 // an agent's own folder for them (AgentDescriptor.worktreeDir), among temporary files, or elsewhere.
 // A place added later reads as elsewhere.
@@ -15,6 +54,9 @@ export const ManagedWorktree = z.object({
   // Set on one Antumi did not lay out, listed only when asked for (worktrees.list's external, feature
   // external-worktrees). Antumi never removes it of its own accord.
   place: WorktreePlace.optional(),
+  externalId: z.string().uuid().optional(),
+  cleanId: z.string().uuid().optional(),
+  ...measurement,
   // The project it belongs to: the repo's main working tree; null when git cannot say.
   repo: z.string().nullable(),
   // Null when it has no branch checked out, as a planning checkout has not.
@@ -47,6 +89,11 @@ export const ManagedWorktree = z.object({
   nested: z.number().int().optional(),
   // When git last touched it (its index), else when its folder changed.
   touchedAt: z.number(),
+  counting: z.boolean().optional(),
+  ignoredPath: z.string().optional(),
+  // Present on the final row only when the requested page has a successor.
+  nextPath: z.string().optional(),
+  protected: z.enum(['worktree-ignored', 'worktree-unsafe']).optional(),
   // Bytes on disk; null until counted, which happens in the background.
   size: z.number().nullable()
 })
@@ -66,20 +113,30 @@ export const WorktreeBranchResult = z.object({
 })
 export type WorktreeBranchResult = z.infer<typeof WorktreeBranchResult>
 
+export const OutputPreview = z.object({
+  path: z.string(),
+  source: z.string().optional(),
+  files: z.number().optional(),
+  confirmation: z.string().uuid().optional(),
+  blocked: z.string().optional(),
+  reason: z.string().optional()
+})
+export type OutputPreview = z.infer<typeof OutputPreview>
+
 export const WorktreeCleanResult = z.object({
   path: z.string(), removed: z.boolean(), reason: z.string().nullable(),
   branch: WorktreeBranchResult.optional()
 })
 export type WorktreeCleanResult = z.infer<typeof WorktreeCleanResult>
 
-export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delegation-open' | 'worktree-in-use' | 'worktree-locked' | 'worktree-unreadable' | 'worktree-dirty' | 'worktree-alone' | 'worktree-nested'
+export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delegation-open' | 'worktree-in-use' | 'worktree-locked' | 'worktree-unreadable' | 'worktree-dirty' | 'worktree-alone' | 'worktree-nested' | 'worktree-ignored' | 'worktree-unsafe' | 'worktree-unmeasured'
 
 // Cleaning a worktree loses nothing when it holds nothing uncommitted: its commits stay on its
 // branch, from which continuing the task, or taking an archived conversation out, lays it out
 // again. A task still under way keeps its own, and so does a conversation not archived. A
 // delegation's goes once the call ends: its branch is what the caller merges, not the folder.
 export function checkCleanWorktree(
-  worktree: Pick<ManagedWorktree, 'changes' | 'locked' | 'alone' | 'nested' | 'inUse' | 'conversationId' | 'conversationArchived' | 'agentCall'>,
+  worktree: Pick<ManagedWorktree, 'counting' | 'measurementDeferred' | 'measurementUnsafe' | 'protected' | 'changes' | 'locked' | 'alone' | 'nested' | 'inUse' | 'conversationId' | 'conversationArchived' | 'agentCall'>,
   task: Pick<Task, 'status'> | null
 ): WorktreeCleanBlocker | null {
   if (task && task.status !== 'done' && task.status !== 'abandoned') return 'task-active'
@@ -91,7 +148,10 @@ export function checkCleanWorktree(
   if (worktree.changes > 0) return 'worktree-dirty'
   // Git ignores a worktree in an ignored folder, and would delete it with the rest.
   if (worktree.nested) return 'worktree-nested'
-  return worktree.alone ? 'worktree-alone' : null
+  if (worktree.alone) return 'worktree-alone'
+  if (worktree.protected) return worktree.protected
+  if (worktree.measurementDeferred) return 'worktree-unmeasured'
+  return worktree.counting || worktree.measurementUnsafe ? 'worktree-unsafe' : null
 }
 
 // The worktrees a conversation goes by that could go once it is archived or deleted: no task's or
@@ -99,7 +159,7 @@ export function checkCleanWorktree(
 // members going with it (delegated), whose call has ended. Core looks at each again as it cleans.
 export function cleanableOnceAway(list: readonly ManagedWorktree[], conversationId: string, delegated = false): string[] {
   return list
-    .filter((worktree) => worktree.conversationId === conversationId && !worktree.taskId && (delegated || !worktree.agentCall) && !worktree.planning)
+    .filter((worktree) => !worktree.place && worktree.conversationId === conversationId && !worktree.taskId && (delegated || !worktree.agentCall) && !worktree.planning)
     .filter((worktree) => checkCleanWorktree({ ...worktree, conversationArchived: true, inUse: false }, null) === null)
     .map((worktree) => worktree.path)
 }

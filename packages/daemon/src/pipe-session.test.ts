@@ -91,3 +91,18 @@ it('keeps draining after a stop request races exit, up to the deadline', () => {
   expect(events.errorOutput).toHaveBeenCalledTimes(9)
   expect(events.exit).toHaveBeenCalledExactlyOnceWith(0)
 })
+
+it('only confirms temp idleness for a failed spawn with no child', () => {
+  const host = createSessionHost(() => {})
+  const launch = { command: process.execPath, args: [], cwd: process.cwd(), env: {}, tempId: '4e9af020-7997-4c6f-bb9e-cfceff715dd3' }
+  const failed = pipeChild()
+  host.handlers.spawnPipe(launch)
+  failed.emit('error', new Error('no process'))
+  const normal = pipeChild()
+  host.handlers.spawnPipe({ ...launch, tempId: '4e9af020-7997-4c6f-bb9e-cfceff715dd4' })
+  normal.emit('close', 0, null)
+  const { sessions } = host.handlers.list({})
+  expect(sessions[0]).toMatchObject({ exited: true, tempIdle: true })
+  expect(sessions[1]?.exited).toBe(true)
+  expect(sessions[1]?.tempIdle).toBeUndefined()
+})

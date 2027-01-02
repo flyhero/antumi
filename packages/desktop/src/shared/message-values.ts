@@ -6263,6 +6263,56 @@ export interface MessageValues {
   "WireLogView.sentToAgentAgentOutputStderrCombinedStream": NoValues
   "WorkingSummary.membersWorking": { value1: number | string }
   "WorkingSummary.working": { value1: unknown }
+  "Storage.loaded": { count: unknown }
+  "Storage.unfinished": { count: unknown }
+  "Storage.scanned": { count: unknown }
+  "Storage.more": NoValues
+  "Storage.resume": NoValues
+  "Storage.nextTrees": NoValues
+  "Storage.expired": NoValues
+  "Storage.usage": { shared: unknown }
+  "Storage.resumeAll": NoValues
+  "Storage.review": NoValues
+  "Storage.verified": { files: unknown; source: unknown }
+  "Storage.confirmOutput": { files: unknown; path: unknown; source: unknown }
+  "Storage.outputUnknown": NoValues
+  "Storage.outputLimit": NoValues
+  "Storage.title": NoValues
+  "Storage.label": NoValues
+  "Storage.description": NoValues
+  "Storage.unscanned": NoValues
+  "Storage.scanning": NoValues
+  "Storage.counting": NoValues
+  "Storage.unknown": NoValues
+  "Storage.stale": NoValues
+  "Storage.partial": NoValues
+  "Storage.refresh": NoValues
+  "Storage.project": NoValues
+  "Storage.scope": NoValues
+  "Storage.truncated": NoValues
+  "Storage.temps": NoValues
+  "Storage.legacy": NoValues
+  "Storage.confirm": { path: unknown }
+  "Storage.ignored": NoValues
+  "Storage.deferred": NoValues
+  "Storage.recheck": NoValues
+  "Storage.unsafe": NoValues
+  "Storage.recoveryFailed": NoValues
+  "Storage.redoPending": NoValues
+  "Storage.conversationStarting": NoValues
+  "Storage.cleanupCredentialsMissing": NoValues
+  "Storage.rootUnavailable": NoValues
+  "Storage.unavailable": NoValues
+  "Storage.contents": NoValues
+  "Storage.changed": NoValues
+  "Storage.active": NoValues
+  "Storage.history": NoValues
+  "Storage.unconfirmed": NoValues
+  "Storage.oldCore": NoValues
+  "Storage.checking": NoValues
+  "Storage.next": NoValues
+  "Storage.forget": NoValues
+  "Storage.full": NoValues
   "WorktreeManager.cleanable": NoValues
   "WorktreeManager.taskCompletedOrCancelledWithNoUncommittedChanges": NoValues
   "WorktreeManager.taskOrConversationNotFound": NoValues
@@ -6316,7 +6366,7 @@ export interface MessageValues {
   "WorktreeManager.temp": NoValues
   "WorktreeManager.tempNote": NoValues
   "WorktreeManager.othersTotal": { count: unknown; size: unknown; counting: string }
-  "WorktreeManager.externalCaution": { count: number | string; recent: number }
+  "WorktreeManager.externalCaution": { count: number; recent: number }
   "WorktreeManager.settings": NoValues
   "chatSurface.uncommittedProjectChangesMayIncludeYourOwnClick": NoValues
   "markdownLivePreview.clickToOpen": { PRIMARY_KEY_LABEL: unknown }

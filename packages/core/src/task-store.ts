@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { CHECKOUT_SCHEMA, REDO_SCHEMA, CheckoutStore } from './checkout-store'
 import { databaseSchemaChecks } from './database-schema'
 import { Rejection } from './rejection'
 import { FIRST_PATROL_PROMPT, PATROL_PROMPT, SECOND_PATROL_PROMPT, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
@@ -805,7 +806,23 @@ export const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS chat_turns_ended ON chat_turns(ended_at) WHERE task_id IS NULL;`,
   // A delegated member the user archived by itself (ConversationStore.setArchived): 1, and it stays archived
   // when its caller is taken out.
-  `ALTER TABLE conversations ADD COLUMN archived_apart INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE conversations ADD COLUMN archived_apart INTEGER NOT NULL DEFAULT 0;`,
+  `CREATE TABLE agent_temp (
+    id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, root TEXT NOT NULL, identity TEXT NOT NULL,
+    agent TEXT, owner TEXT, sessionId TEXT UNIQUE, createdAt INTEGER NOT NULL, endedAt INTEGER
+  );`,
+  `ALTER TABLE agent_temp ADD COLUMN idle INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE agent_temp ADD COLUMN boot TEXT;
+   CREATE INDEX agent_temp_history ON agent_temp(root) WHERE agent IS NULL;`,
+  CHECKOUT_SCHEMA,
+  REDO_SCHEMA + `
+   CREATE INDEX task_reference_paths ON task_repos(task_id, path) WHERE is_reference=1;
+   CREATE INDEX conversation_references ON conversations(id) WHERE reference_paths!='[]';`,
+  `CREATE TABLE agent_temp_sweep (position INTEGER NOT NULL);
+   INSERT INTO agent_temp_sweep VALUES(0);`,
+  `CREATE INDEX open_conversation_paths ON conversations(id) WHERE archived_at IS NULL;
+   CREATE INDEX active_terminal_folders ON terminals(cwd) WHERE exited=0;
+   CREATE INDEX managed_temp_paths ON agent_temp(path COLLATE NOCASE) WHERE agent IS NOT NULL;`
 ]
 
 
@@ -958,6 +975,7 @@ export function joinLinks(...links: readonly (TaskWriteLink | null)[]): TaskWrit
 }
 
 export class TaskStore {
+  readonly checkouts: CheckoutStore
   private readonly db: DatabaseSync
 
   constructor(
@@ -969,6 +987,7 @@ export class TaskStore {
       this.db.exec('PRAGMA journal_mode = WAL')
       this.db.exec('PRAGMA foreign_keys = ON')
       this.migrate()
+      this.checkouts = new CheckoutStore(this.db)
     } catch (error) {
       this.db.close()
       throw error
@@ -989,6 +1008,13 @@ export class TaskStore {
           this.db.exec(TASK_AUTO_RUN_MIGRATION)
         }
         version = 51
+      }
+      // Pre-release storage builds used the archive migration's slot for agent_temp.
+      const archive = MIGRATIONS.findIndex((sql) => sql.includes('ADD COLUMN archived_apart'))
+      if (version > archive && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_temp'").get() &&
+          !this.db.prepare("SELECT 1 FROM pragma_table_info('conversations') WHERE name='archived_apart'").get()) {
+        this.db.exec(MIGRATIONS[archive]!)
+        version++
       }
       for (const sql of MIGRATIONS.slice(version)) {
         this.db.exec(sql)
@@ -1061,6 +1087,20 @@ export class TaskStore {
       })),
       dependsOn: (dependencies.get(row.id) ?? []).map((edge) => edge.dependsOn)
     }))
+  }
+
+  // Use the open/session indexes and the small set of launches not yet persisted.
+  activeFolders(startingTasks: string[], startingChats: string[]): string[] {
+    const tasks = this.db.prepare(`SELECT path, worktree_path FROM task_repos WHERE task_id IN (
+      SELECT id FROM tasks WHERE status='running' UNION SELECT value FROM json_each(?))`).all(JSON.stringify(startingTasks))
+    const chats = this.db.prepare(`SELECT workspace_path, project_paths, reference_paths FROM conversations WHERE id IN (
+      SELECT id FROM conversations WHERE archived_at IS NULL UNION SELECT value FROM json_each(?)
+      UNION SELECT id FROM conversations WHERE session_id > '')`).all(JSON.stringify(startingChats))
+    const paths = (json: unknown) => z.array(z.string()).parse(JSON.parse(String(json)))
+    return [...new Set([
+      ...tasks.flatMap((row) => row.worktree_path ? [String(row.path), String(row.worktree_path)] : [String(row.path)]),
+      ...chats.flatMap((row) => [String(row.workspace_path), ...paths(row.project_paths), ...paths(row.reference_paths)])
+    ])]
   }
 
   list(status?: TaskStatus): Task[] {
@@ -1233,6 +1273,7 @@ export class TaskStore {
         values.push(JSON.stringify(patch.launch))
       }
       if (patch.attempts !== undefined) {
+        this.checkouts.finishRedo(id)
         sets.push('attempts = ?')
         values.push(JSON.stringify(patch.attempts))
       }
@@ -1267,6 +1308,7 @@ export class TaskStore {
         WHERE task_id=? AND id=(SELECT source_investigation_conversation_id FROM tasks WHERE id=?)`)
         .run(this.now(), this.now(), id, id)
       link?.write(this.db)
+      this.checkouts.finishRedo(id)
       return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0
     })
   }

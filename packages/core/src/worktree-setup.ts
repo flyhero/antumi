@@ -36,26 +36,35 @@ async function copyWithout(root: string | null, from: string, to: string): Promi
   }
 }
 
+// Both setup and cleanup must resolve the same pair, including the exclusion
+// for worktrees kept inside the project.
+export async function copyResolver(topLevel: string, worktree: string) {
+  const root = await realpath(topLevel)
+  const madeRoot = await realpath(worktree)
+  const laidOut = path.dirname(path.dirname(madeRoot))
+  const worktrees = inside(root, laidOut) ? laidOut : null
+  return async (listed: string) => {
+    if (path.isAbsolute(listed)) return null
+    const from = path.resolve(topLevel, listed)
+    const to = path.resolve(madeRoot, listed)
+    if (!inside(topLevel, from) || !inside(madeRoot, to)) return null
+    const real = await realpath(from).catch(() => null)
+    if (!real || !inside(root, real) || (worktrees && (real === worktrees || inside(worktrees, real)))) return null
+    return await landsInside(madeRoot, to) ? { from: real, to, worktrees } : null
+  }
+}
+
 // Copies the paths the project lists from its checkout into a new worktree. A path missing from
 // the checkout is skipped and one already in the worktree is left alone, so a tracked file never
 // changes; one outside the project, or that would land outside the worktree, through `..` or a
 // link, is skipped too. Returns what was copied.
 export async function copyListed(topLevel: string, worktree: string, paths: ProjectConfig['copy']): Promise<string[]> {
   const copied: string[] = []
-  const root = await realpath(topLevel)
-  const madeRoot = await realpath(worktree)
-  // Laid out as <worktrees root>/<id>/<project>; the root matters only when the project holds it.
-  const laidOut = path.dirname(path.dirname(madeRoot))
-  const worktrees = inside(root, laidOut) ? laidOut : null
+  const resolve = await copyResolver(topLevel, worktree)
   for (const listed of paths ?? []) {
-    if (path.isAbsolute(listed)) continue
-    const from = path.resolve(topLevel, listed)
-    const to = path.resolve(madeRoot, listed)
-    if (!inside(topLevel, from) || !inside(madeRoot, to)) continue
-    const real = await realpath(from).catch(() => null)
-    if (!real || !inside(root, real) || (worktrees && (real === worktrees || inside(worktrees, real)))) continue
-    if ((await lstat(to).catch(() => null)) || !(await landsInside(madeRoot, to))) continue
-    await copyWithout(worktrees, real, to)
+    const copy = await resolve(listed)
+    if (!copy || await lstat(copy.to).catch(() => null)) continue
+    await copyWithout(copy.worktrees, copy.from, copy.to)
     copied.push(listed)
   }
   return copied

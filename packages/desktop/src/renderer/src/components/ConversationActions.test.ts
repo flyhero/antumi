@@ -471,14 +471,14 @@ describe('archive a conversation', () => {
   })
 
   it('does not promise to lay a member\'s worktree out again when only members have one', async () => {
-    const { rpc, sent } = connect(['conversation-archive', 'conversation-retire-impact', 'archived-worktrees'])
+    const { rpc, sent } = connect(['conversation-archive', 'conversation-retire-impact', 'archived-worktrees', 'worktree-safe-clean'])
     testCore.setState({ terminals: [] })
     const archiving = archiveConversation(source.id, true)
     await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact' }))
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: ['member'], runningDelegates: 0, dispatched: 0, terminals: 0 } }))
     await vi.waitFor(() => expect(sent[1]).toMatchObject({ method: 'worktrees.list', params: { conversationIds: [source.id, 'member'] } }))
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: [{
-      path: '/antumi/worktrees/m/app', repo: '/code/app', branch: 'antumi/m', taskId: null, planning: false, changes: 0, unmerged: null, alone: false,
+      path: '/antumi/worktrees/m/app', cleanId: '993408ce-1ca2-4f9a-810f-313691a9b5af', repo: '/code/app', branch: 'antumi/m', taskId: null, planning: false, changes: 0, unmerged: null, alone: false,
       inUse: false, locked: false, touchedAt: 0, size: null, conversationId: 'member', agentCall: { id: 'x', parentId: source.id, open: false }
     }] }))
     await vi.waitFor(() => expect(useConfirmDialog.getState().asking).not.toBeNull())
@@ -505,7 +505,7 @@ describe('delete a conversation', () => {
   afterEach(() => useConfirmDialog.getState().asking?.answer(false))
 
   it('says which members go with it, which of them are stopped, and what keeps running', async () => {
-    const { rpc, sent } = connect(['conversation-retire-impact', 'archived-worktrees'])
+    const { rpc, sent } = connect(['conversation-retire-impact', 'archived-worktrees', 'worktree-safe-clean'])
     const deleting = deleteConversation(source)
     await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact', params: { ids: [source.id] } }))
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: ['m1', 'm2'], runningDelegates: 1, dispatched: 2, terminals: 1 } }))

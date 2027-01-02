@@ -52,7 +52,8 @@ import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { isolatedHistoryHome } from './agents/isolated-history'
 import type { UsageReport } from './usage-source'
-import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
+import { directoryIdentity } from './directory-identity'
+import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree, verifyConversationCheckout } from './workspace'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { WireLog } from './wire-log'
@@ -1193,12 +1194,18 @@ export class ConversationService {
   private async projectBranchesFor(project: string, id: string | null): Promise<ProjectBranches> {
     const { main, ...branches } = await projectBranches(project)
     const all = this.store.list()
-    const roots = (await Promise.all((this.worktreesRoot?.all() ?? []).map(async (root) => [root, await realpath(root).catch(() => root)]))).flat()
+    const creators = new Map<string, string>()
+    for (const [ref, dir] of Object.entries(branches.elsewhere)) {
+      const saved = this.worktreesRoot?.checkouts.get(dir)
+      if (saved?.kind === 'conversation' && ref === `refs/heads/${saved.branch}` && saved.identity === await directoryIdentity(dir)) {
+        creators.set(dir, saved.owner)
+      }
+    }
     const live = all.filter((other) => other.id !== id && other.sessionId !== null)
     return {
       path: project,
       ...branches,
-      holders: branchHolders(branches.elsewhere, main, all, roots),
+      holders: branchHolders(branches.elsewhere, main, all, creators),
       sharedWith: live.filter((other) => other.projectPaths.includes(project)).map((other) => other.title)
     }
   }
@@ -1309,12 +1316,36 @@ export class ConversationService {
     }
   }
 
+  private readonly pendingFolders = new Map<string[], string[]>()
+  private folderStarts = 0
+  get folderVersion(): number { return this.folderStarts }
+
+  startingChatIds(): string[] { return [...this.launching.keys()] }
+
+  startingFolders(): string[] { return [...this.pendingFolders.keys()].flat() }
+
+  startingReferences(): string[] { return [...this.pendingFolders.values()].flat() }
+
+  // Protect writable and reference folders before the first asynchronous validation, including concurrent launches.
+  private async withStartingFolders(writable: readonly string[], references: string[], run: () => Promise<Conversation>): Promise<Conversation> {
+    const folders = [...writable, ...references]
+    this.folderStarts++
+    this.pendingFolders.set(folders, references)
+    try { return await run() } finally { this.pendingFolders.delete(folders) }
+  }
+
   // routine: the routine whose run opens and names it. Its scheduler allocates the id so a
   // retry finds the same conversation. start.worktree: it works in a
   // worktree of each project rather than in the project itself. start.unlisted: its projects are
   // not remembered as recent ones. start.work: what it is opened to do, which it is called by until
   // it is named.
-  async create(
+  create(...args: Parameters<ConversationService['createConversation']>): Promise<Conversation> {
+    const [, projects, , start, , , , squad] = args
+    const references = [...start?.referencePaths ?? [], ...squad?.referencePaths ?? []]
+    return this.withStartingFolders(projects, references, () => this.createConversation(...args))
+  }
+
+  private async createConversation(
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
@@ -1382,8 +1413,8 @@ export class ConversationService {
       const primaryStart = branch && primary && worktreesRoot ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
       if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id, [], resolved.projects[0]), primaryStart)
-      made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
+      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forCheckout(id, [], resolved.projects[0]), primaryStart)
+      made = worktrees.flatMap(({ dir, topLevel, created }) => (created || worktreesRoot.checkouts.get(dir)?.setupPending ? [{ dir, topLevel }] : []))
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
     const projects = deferredWorkspace ? resolved.projects : this.gitPreparation && (branch || worktree)
@@ -1431,6 +1462,7 @@ export class ConversationService {
       this.changed(created)
       await this.worktreeSetup.setUp(id, made, setups)
     }
+    for (const { dir } of made) worktreesRoot?.checkouts.setupDone(dir)
     if (start.deferStart) return this.changed(this.announce('created', this.get(id)))
     this.announce('created', this.store.get(id) ?? created)
     this.changed(created)
@@ -1613,7 +1645,11 @@ export class ConversationService {
 
   // A task's chat: made on the task's first start, then moved to wherever its agent works next.
   // Resolves once the agent can take a message, which the task then sends.
-  async startForTask(task: { id: string; title: string; agent: AgentKind }, launch: TaskChatLaunch): Promise<Conversation> {
+  startForTask(task: { id: string; title: string; agent: AgentKind }, launch: TaskChatLaunch): Promise<Conversation> {
+    return this.withStartingFolders([launch.cwd, ...launch.extraDirs], launch.referenceDirs?.slice() ?? [], () => this.openTaskChat(task, launch))
+  }
+
+  private async openTaskChat(task: { id: string; title: string; agent: AgentKind }, launch: TaskChatLaunch): Promise<Conversation> {
     const cwd = await realpath(launch.cwd)
     const extraDirs = await Promise.all(launch.extraDirs.map((dir) => realpath(dir)))
     const projectPaths = [cwd, ...extraDirs]
@@ -1860,8 +1896,16 @@ export class ConversationService {
     const failed: typeof cleaned = []
     const restore = async () => {
       for (const worktree of cleaned) {
-        if (await stat(worktree.dir).then((info) => info.isDirectory(), () => false)) continue
-        if (await restoreWorktree(worktree.repo, worktree.dir, worktree.branch, worktree.head)) made.push({ topLevel: worktree.repo, dir: worktree.dir })
+        if (!this.worktreesRoot) throw new Rejection('worktree-unsafe')
+        const { checkouts } = this.worktreesRoot
+        if (await stat(worktree.dir).then((info) => info.isDirectory(), () => false)) {
+          // Another archived user of this same checkout may already have restored it.
+          const saved = checkouts.get(worktree.dir)
+          if (!saved || (saved.branch !== worktree.branch && (saved.branch || saved.head !== worktree.head))) throw new Rejection('worktree-unsafe')
+          await verifyConversationCheckout(checkouts, saved.owner, worktree.dir, worktree.repo)
+          continue
+        }
+        if (await restoreWorktree(worktree.repo, worktree.dir, worktree.branch, worktree.head, id, checkouts)) made.push({ topLevel: worktree.repo, dir: worktree.dir })
         else failed.push(worktree)
       }
     }
@@ -2558,8 +2602,19 @@ export class ConversationService {
   // Kept in the store so a restart or a declined trust prompt can retry the same workspace.
   private async prepareWorkspace(id: string, agent: AgentKind, skipSetup: boolean): Promise<void> {
     let plan = this.store.workspacePreparation(id)
-    if (!plan) return
     const current = this.get(id)
+    if (!plan) {
+      const checkouts = this.worktreesRoot?.checkouts
+      if (checkouts) {
+        for (const dir of current.projectPaths) {
+          const receipt = checkouts.get(dir)
+          if (receipt?.kind === 'conversation' && receipt.owner === id) {
+            await verifyConversationCheckout(checkouts, id, dir, receipt.source)
+          }
+        }
+      }
+      return
+    }
     const options = this.store.chatOptions(id)
     const decision = this.routeFor(current, agent)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
@@ -2574,11 +2629,14 @@ export class ConversationService {
           const primary = projects[0]
           const commit = branch && primary ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
-          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id, [], projects[0]), commit)
+          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forCheckout(id, [], projects[0]), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: false }) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
         this.store.setWorkspacePreparation(id, plan)
+      } else {
+        if (!this.worktreesRoot) throw new Rejection('worktree-unsafe')
+        for (const { dir, topLevel } of plan.worktrees) await verifyConversationCheckout(this.worktreesRoot.checkouts, id, dir, topLevel)
       }
       paths = await Promise.all((plan.worktrees ?? []).map(({ dir }) => realpath(dir)))
       if (!paths.length) throw new Rejection('missing-repo')
@@ -2600,6 +2658,7 @@ export class ConversationService {
     }
     this.changed(this.get(id))
     if (setups.length && this.worktreeSetup) await this.worktreeSetup.setUp(id, plan.worktrees ?? [], setups)
+    for (const { dir } of plan.worktrees ?? []) this.worktreesRoot?.checkouts.setupDone(dir)
     this.store.setWorkspacePreparation(id, null)
   }
 
@@ -2640,7 +2699,7 @@ export class ConversationService {
       launch.beforeStart?.()
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)
       const current = this.get(id)
-      await this.gitGuard?.(current.projectPaths)
+      await this.gitGuard?.([...current.projectPaths, ...current.referencePaths ?? []])
       this.changed(current)
       if (current.sessionId) throw new Rejection('conversation-running')
       if (launch.fork) return { ...await this.startFork(current, agent, launch.fork), starting: false }
@@ -4259,7 +4318,10 @@ export class ConversationService {
   private async sendNow(id: string, given: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; byUser?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string; retry?: { literalSlashPrompt: boolean } }, ref?: string, references?: ChatReference[]): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
-      await this.gitGuard?.(this.get(id).projectPaths)
+      if (this.gitGuard) {
+        const { projectPaths, referencePaths } = this.get(id)
+        await this.gitGuard([...projectPaths, ...referencePaths ?? []])
+      }
       if (ref && this.checkSentRef(id, ref, 0, true)) return
       // The questions the user put aside, said once, ahead of everything else. A retry holds its own.
       const again = how.retry ? splitUserQuestionNote(given) : { note: '', text: given }
@@ -4601,7 +4663,10 @@ export class ConversationService {
   async sendQueued(id: string, ref?: string, now = false): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
-      await this.gitGuard?.(this.get(id).projectPaths)
+      if (this.gitGuard) {
+        const { projectPaths, referencePaths } = this.get(id)
+        await this.gitGuard([...projectPaths, ...referencePaths ?? []])
+      }
       await this.chats.sendQueued(id, ref, now)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }

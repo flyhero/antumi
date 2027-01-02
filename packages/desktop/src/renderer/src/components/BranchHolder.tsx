@@ -3,7 +3,7 @@ import { t } from '../i18n'
 import { selectConversation, useCore, useHostKey } from '../core-store'
 import { revealFile } from '../desktop-bridge'
 import { FILE_MANAGER } from '../file-actions'
-import { archivedWorktreesSupported, cleanAway } from '../conversation-worktrees'
+import { archivedWorktreesSupported, cleanAway, worktreesToOffer } from '../conversation-worktrees'
 import type { HostKey } from '../../../shared/backend-location'
 
 export function folderName(folder: string): string {
@@ -20,7 +20,7 @@ export function holderLabel(folder: string, holder: BranchHolder | undefined): s
 
 export function heldBranchText(host: HostKey, branch: string, folder: string, holder: BranchHolder | undefined): string {
   if (holder?.kind === 'conversation') {
-    const archived = holder.archived ? (archivedWorktreesSupported(host) ? 'BranchHolder.heldByArchivedConversationCleanable' : 'BranchHolder.heldByArchivedConversation') : 'BranchHolder.heldByConversation'
+    const archived = holder.archived ? (holder.managed && archivedWorktreesSupported(host) ? 'BranchHolder.heldByArchivedConversationCleanable' : 'BranchHolder.heldByArchivedConversation') : 'BranchHolder.heldByConversation'
     return t(archived, { branch, title: holder.title ?? folderName(folder) })
   }
   return holder?.kind === 'main' ? t('BranchHolder.heldByMainFolder', { branch }) : t('BranchHolder.heldElsewhere', { branch, folder })
@@ -39,7 +39,7 @@ export function HeldBranchNote({ branch, folder, holder, onLeave, onFreed }: { b
       <div className="branch-held-note" role="status">
         <p>{heldBranchText(host, branch, folder, holder)}</p>
         <div className="branch-held-actions">
-          {holder.archived && holder.managed && onFreed && archivedWorktreesSupported(host) && <button type="button" className="link-button" onClick={() => void cleanAway(host, [folder]).then((freed) => { if (freed) onFreed() })}>{t('BranchHolder.cleanAndSwitch')}</button>}
+          {holder.archived && holder.managed && onFreed && archivedWorktreesSupported(host) && <button type="button" className="link-button" onClick={() => void worktreesToOffer(host, [id]).then((offers) => cleanAway(host, offers.filter((item) => item.path === folder))).then((freed) => { if (freed) onFreed() })}>{t('BranchHolder.cleanAndSwitch')}</button>}
           {known && <button type="button" className="link-button" onClick={() => { onLeave(); selectConversation(id) }}>{t('WorktreeManager.openConversation')}</button>}
           {reveal}
         </div>

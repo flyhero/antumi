@@ -1,4 +1,4 @@
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -10,6 +10,50 @@ it('distinguishes a sparse file from missing block information', () => {
   expect(allocatedBytes({ blocks: 0n, size: 4096n }, false)).toBe(0n)
   expect(allocatedBytes({ blocks: 0n, size: 4096n }, true)).toBe(4096n)
   expect(allocatedBytes({ size: 4096n }, false)).toBe(4096n)
+})
+
+it.each(['file', 'directory', 'link'])('counts nested .git entries without following redirects or allowing removal (%s)', async (kind) => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'counts-')))
+  const counts = new StorageCounts(() => {}, Date.now)
+  try {
+    const parent = path.join(base, 'P')
+    const child = path.join(parent, 'W')
+    const outside = path.join(base, 'outside')
+    mkdirSync(child, { recursive: true })
+    mkdirSync(outside)
+    writeFileSync(path.join(outside, 'unrelated'), Buffer.alloc(65536))
+    const file = path.join(child, 'data')
+    writeFileSync(file, Buffer.alloc(8192))
+    const git = path.join(child, '.git')
+    const object = path.join(git, 'objects', 'entry')
+    if (kind === 'file') writeFileSync(git, 'gitdir: ' + outside)
+    if (kind === 'directory') {
+      mkdirSync(path.dirname(object), { recursive: true })
+      writeFileSync(object, Buffer.alloc(16384))
+    }
+    if (kind === 'link') symlinkSync(outside, path.join(child, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+    const bytes = (file: string) => Number(allocatedBytes(lstatSync(file, { bigint: true })))
+    const total = bytes(file) + (kind === 'link' ? 0 : bytes(kind === 'file' ? git : object))
+    for (const dir of [parent, child]) {
+      const identity = (await directoryIdentity(dir))!
+      const row = AgentTemp.parse({ id: 'id', path: dir, agent: null, owner: null, sessionId: null,
+        createdAt: 1, endedAt: null, blocker: 'history', size: null })
+      const batch = new Set<string>()
+      counts.request(row, identity, 10000, false, batch)
+      const entries = (dir === parent ? 1 : 0) + (kind === 'directory' ? 4 : 2)
+      for (let scanned = 1; scanned <= entries; scanned++) {
+        expect((await counts.run(batch, 1, scanned > 1))[0]).toMatchObject({ deferred: true, scanned })
+      }
+      const [done] = await counts.run(batch, 1, true)
+      expect(done).toMatchObject({ size: total, unsafe: dir === parent || kind === 'link', incomplete: kind === 'link' })
+    }
+    await expect(verifyCheckout(parent, (await directoryIdentity(parent))!)).rejects.toMatchObject({
+      reason: kind === 'link' ? 'worktree-unsafe' : 'worktree-nested'
+    })
+  } finally {
+    await counts.close()
+    rmSync(base, { recursive: true })
+  }
 })
 
 it('continues a paged count across single-entry budgets and counts only wholly internal links once', async () => {

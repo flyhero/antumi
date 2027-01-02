@@ -45,7 +45,7 @@ describe('worktree inventory', () => {
     try {
       const parent = { path: 'C:/tmp', measurementId: outside.externalId }
       const tree = { path: outside.path, measurementId }
-      for (const host of [TEST_HOST, other]) {
+      for (const host of [TEST_HOST, other] as const) {
         await scanWorktrees(host)
         const store = useWorktrees.of(host)
         store.setState({ temps: [{ ...store.getState().temps[0]!, ...parent, size: 80 }] })
@@ -81,9 +81,9 @@ describe('worktree inventory', () => {
       expect(read()).toMatchObject({ list: [], external: [outside], truncated: true })
       expect(read().temps[0]).toMatchObject(legacy)
       expect(read().temps[1]?.blocker).toBe('history')
-      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, size: 20, unsafe: true }] } }))
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, size: 20, unsafe: true, incomplete: false }] } }))
       expect(read().external[0]).toMatchObject({ size: 20 })
-      expect(read().external[0]?.measurementUnsafe).toBe(true)
+      expect(read().external[0]).toMatchObject({ measurementUnsafe: true, measurementIncomplete: false })
       rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: 'c:/TMP/external', size: 22, unsafe: false }] } }))
       expect(read().external[0]).toMatchObject({ size: 22, measurementUnsafe: false })
       expect(requests).toHaveLength(2)

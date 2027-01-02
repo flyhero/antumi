@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Task, type ManagedWorktree, type AgentTemp } from '@antumi/protocol'
-import { externalPicked, formatBytes, summarySize, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary } from './worktree-groups'
+import { externalPicked, formatBytes, sizeText, summarySize, groupWorktrees, pickedAtFirst, worktreeRows, worktreeState, worktreeSummary } from './worktree-groups'
 
 const worktree = (name: string, overrides: Partial<ManagedWorktree> = {}): ManagedWorktree => ({
   path: `/antumi/worktrees/${name}/app`, repo: '/code/app', branch: `antumi/${name}`, taskId: null, planning: false,
@@ -53,6 +53,23 @@ describe('worktree groups', () => {
     expect(summarySize(worktreeSummary(outside.slice(1)))).toBe('未知')
     expect(summarySize(worktreeSummary(worktreeRows([worktree('busy')], {})))).toBe('统计中')
     expect(summarySize(worktreeSummary([]))).toBe('0 KB')
+  })
+
+  it('distinguishes counted nested repositories from skipped entries in rows and totals', () => {
+    const child = worktree('checkout', { path: '/P/W', size: 24576 })
+    const parent: AgentTemp = { path: '/P', id: 'p', agent: null, owner: null, sessionId: null, createdAt: 0,
+      endedAt: null, blocker: 'history', size: child.size, measurementUnsafe: true, measurementIncomplete: false }
+    const total = (item: AgentTemp) => worktreeSummary(worktreeRows([child], {}), [item])
+    expect(total(parent).bytes).toBe(24576)
+    expect(summarySize(total(parent))).toBe('24 KB')
+    expect(sizeText(parent)).toBe('24 KB')
+    for (const measurementIncomplete of [true, undefined]) {
+      const skipped = { ...parent, measurementIncomplete }
+      expect(total(skipped)).toMatchObject({ bytes: 24576, lowerBound: true })
+      expect(summarySize(total(skipped))).toBe('≥24 KB')
+      expect(sizeText(skipped)).toBe('≥24 KB')
+    }
+    expect(summarySize(total({ ...parent, size: null, counting: false, measurementDeferred: true }))).toBe('≥24 KB')
   })
 
   it('deduplicates shared files across pages, nested roots and registry entries', () => {

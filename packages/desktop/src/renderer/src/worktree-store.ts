@@ -37,7 +37,8 @@ function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: Reado
     if (!update || (row.measurementId && row.measurementExpired) || inventoryPath(update.path) !== inventoryPath(row.path) ||
         (update.measurementId && update.measurementId !== row.measurementId)) return row
     return { ...row, size: update.size, sharedBytes: update.sharedBytes, sharedLinks: update.sharedLinks, counting: false, measurementUnsafe: update.unsafe === true,
-      measurementExpired: update.expired, measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
+      measurementIncomplete: update.incomplete, measurementExpired: update.expired, measurementDeferred: update.deferred === true,
+      partialBytes: update.partialBytes, scanned: update.scanned }
   })
 }
 

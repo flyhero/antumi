@@ -33,6 +33,7 @@ class Cursor {
   bytes = 0n
   scanned = 0
   unsafe = false
+  incomplete = false
 
   constructor(readonly root: string, readonly identity: string) {}
 
@@ -92,11 +93,15 @@ class Cursor {
       limit--
       const file = path.join(frame.dir.path, entry.name)
       const nested = this.stack.length > 1 && entry.name.toLowerCase() === '.git'
-      if (nested && verify) throw new Rejection('worktree-nested', file)
-      const info = await lstat(file, { bigint: true })
-      if (nested || entry.isSymbolicLink() || info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) {
-        if (verify) throw new Rejection('worktree-unsafe', file)
+      if (nested) {
+        if (verify) throw new Rejection('worktree-nested', file)
         this.unsafe = true
+      }
+      const info = await lstat(file, { bigint: true })
+      if (entry.isSymbolicLink() || info.isSymbolicLink() || !info.ino || info.dev !== this.device ||
+          (!info.isDirectory() && !info.isFile())) {
+        if (verify) throw new Rejection('worktree-unsafe', file)
+        this.incomplete = this.unsafe = true
         continue
       }
       if (info.isDirectory()) await this.open(file, info)
@@ -222,6 +227,7 @@ export class StorageCounts {
     row.measurementExpired = update.expired
     row.measurementDeferred = update.deferred
     row.measurementUnsafe = update.unsafe
+    row.measurementIncomplete = update.incomplete
     row.partialBytes = update.partialBytes
     row.scanned = update.scanned
   }
@@ -273,7 +279,7 @@ export class StorageCounts {
         try {
           const complete = await cursor.advance(Math.min(SLICE, budget))
           const bytes = Number(cursor.bytes)
-          job.update = { path, measurementId, unsafe: cursor.unsafe, ...(complete ? {
+          job.update = { path, measurementId, unsafe: cursor.unsafe, incomplete: cursor.incomplete, ...(complete ? {
             size: bytes, ...(cursor.sharedBytes ? { sharedBytes: Number(cursor.sharedBytes), sharedLinks: [...cursor.shared] } : {})
           } :
             { size, partialBytes: Number(cursor.bytes + cursor.sharedBytes), scanned: cursor.scanned, deferred: true }) }

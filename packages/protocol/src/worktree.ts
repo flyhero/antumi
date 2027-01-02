@@ -11,6 +11,8 @@ const measurement = {
   measurementId: z.string().optional(),
   measurementExpired: z.boolean().optional(),
   measurementUnsafe: z.boolean().optional(),
+  // A nested repository blocks cleanup even when every byte was counted.
+  measurementIncomplete: z.boolean().optional(),
   measurementDeferred: z.boolean().optional(),
   partialBytes: z.number().optional(),
   scanned: z.number().optional()
@@ -18,6 +20,7 @@ const measurement = {
 export const StorageUpdate = z.object({
   ...shared,
   path: z.string(), size: z.number().nullable(), unsafe: z.boolean().optional(), deferred: z.boolean().optional(),
+  incomplete: z.boolean().optional(),
   expired: z.boolean().optional(), measurementId: z.string().optional(), partialBytes: z.number().optional(), scanned: z.number().optional()
 })
 export type StorageUpdate = z.infer<typeof StorageUpdate>

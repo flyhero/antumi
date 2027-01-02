@@ -50,7 +50,9 @@ export function inventoryPath(value: string): string {
 
 // A nested checkout is a separate item, but its parent already includes its bytes.
 export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly AgentTemp[] = []): WorktreeSummary {
-  const items = new Map<string, Pick<ManagedWorktree, 'sharedBytes' | 'sharedLinks'> & { size: number | null; cleanable: boolean; counting: boolean; deferred: boolean }>()
+  const items = new Map<string, Pick<ManagedWorktree, 'sharedBytes' | 'sharedLinks'> & {
+    size: number | null; cleanable: boolean; counting: boolean; deferred: boolean; incomplete: boolean
+  }>()
   const add = (item: AgentTemp | ManagedWorktree, cleanable: boolean) => {
     const key = inventoryPath(item.path)
     const previous = items.get(key)
@@ -59,6 +61,7 @@ export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly Ag
       sharedBytes: item.sharedBytes, sharedLinks: item.sharedLinks,
       size: item.measurementDeferred ? null : item.size ?? previous?.size ?? null,
       deferred: !!item.measurementDeferred,
+      incomplete: item.measurementIncomplete ?? !!item.measurementUnsafe,
       cleanable: !previous && cleanable,
       counting: !!previous?.counting || (item.counting ?? item.size === null)
     })
@@ -83,6 +86,7 @@ export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly Ag
       if (items.get(key.slice(0, i))?.size != null) { nested = true; break }
     }
     if (nested || item.size === null) continue
+    if (item.incomplete) lowerBound = true
     bytes += item.size
     if (item.sharedBytes) {
       largest = Math.max(largest, item.sharedBytes)
@@ -102,14 +106,17 @@ export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly Ag
 }
 
 export function summarySize(summary: WorktreeSummary): string {
-  if (summary.bytes || (!summary.counting && !summary.unknown)) return (summary.lowerBound ? '≥' : '') + formatBytes(summary.bytes)
+  if (summary.bytes || (!summary.counting && !summary.unknown)) {
+    return (summary.lowerBound || summary.unknown || summary.counting ? '≥' : '') + formatBytes(summary.bytes)
+  }
   return summary.counting ? t('Storage.counting') : t('Storage.unknown')
 }
 
-export function sizeText(item: Pick<ManagedWorktree, 'size' | 'sharedBytes' | 'counting' | 'partialBytes' | 'measurementDeferred'>): string {
+export function sizeText(item: Pick<ManagedWorktree, 'size' | 'sharedBytes' | 'counting' | 'partialBytes' | 'measurementDeferred' | 'measurementUnsafe' | 'measurementIncomplete'>): string {
   if (item.measurementDeferred && item.partialBytes !== undefined) return '≥' + formatBytes(item.partialBytes)
   if (item.counting ?? item.size === null) return t('Storage.counting')
-  return item.size === null ? t('Storage.unknown') : formatBytes(item.size + (item.sharedBytes ?? 0))
+  const incomplete = item.measurementIncomplete ?? item.measurementUnsafe
+  return item.size === null ? t('Storage.unknown') : (incomplete ? '≥' : '') + formatBytes(item.size + (item.sharedBytes ?? 0))
 }
 
 // Whether cleaning takes it unless the user says otherwise. Not one Antumi did not lay out: an

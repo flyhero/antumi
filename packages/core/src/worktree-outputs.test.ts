@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, renameSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -68,6 +68,40 @@ describe('worktree outputs', () => {
       expect(second.map((entry) => entry.branch)).toEqual(['c'])
       expect(second[0]?.nextPath).toBeUndefined()
       expect(await w.list(undefined, true, app)).toHaveLength(3)
+    } finally { await w.close() }
+  }, 30000)
+
+  it('refuses hidden index changes, private detached refs and replacement Git metadata', async () => {
+    writeFileSync(path.join(app, 'tracked'), 'original')
+    git(app, 'add', 'tracked')
+    git(app, 'commit', '-qm', 'tracked')
+    const at = path.join(dir, 'external')
+    git(app, 'worktree', 'add', '-q', '-b', 'safe', at)
+    const w = new WorktreeService(path.join(dir, 'managed'), {
+      list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {}
+    }, () => {}, undefined, Date.now, undefined, { recent: () => [app] })
+    const ticket = async () => (await w.list(undefined, true, undefined, false, [at]))[0]!.externalId!
+    try {
+      for (const flag of ['assume-unchanged', 'skip-worktree']) {
+        const before = await ticket()
+        git(at, 'update-index', '--' + flag, 'tracked')
+        writeFileSync(path.join(at, 'tracked'), 'hidden')
+        expect(git(at, 'status', '--porcelain')).toBe('')
+        expect((await w.clean([at], true, before))[0]?.reason).toBe('worktree-unsafe')
+        git(at, 'update-index', '--no-' + flag, 'tracked')
+        git(at, 'restore', 'tracked')
+      }
+      const before = await ticket()
+      const admin = git(at, 'rev-parse', '--absolute-git-dir')
+      renameSync(admin, admin + '-old')
+      cpSync(admin + '-old', admin, { recursive: true })
+      expect((await w.clean([at], false, before))[0]?.reason).toBe('worktree-unsafe')
+      git(at, 'switch', '-q', '--detach')
+      git(at, 'commit', '--allow-empty', '-qm', 'only local')
+      git(at, 'update-ref', 'refs/worktree/only', 'HEAD')
+      expect(git(at, 'for-each-ref', '--contains', 'HEAD', '--format=%(refname)')).toBe('refs/worktree/only')
+      expect((await w.clean([at], false, await ticket()))[0]?.reason).toBe('worktree-alone')
+      expect(existsSync(at)).toBe(true)
     } finally { await w.close() }
   }, 30000)
 

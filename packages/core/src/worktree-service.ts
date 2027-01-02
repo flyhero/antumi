@@ -3,7 +3,7 @@ import { StorageCounts, verifyCheckout } from './storage-count'
 import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { checkCleanWorktree, type OutputPreview, type StorageUpdate, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeBranchKeep, type WorktreeCleanResult } from '@antumi/protocol'
-import { gitOrNull } from './git-changes'
+import { gitBytesOrNull, gitOrNull } from './git-changes'
 import { directoryIdentity } from './directory-identity'
 import type { AgentTemps, TempPage } from './agent-temp'
 import { Rejection } from './rejection'
@@ -63,8 +63,8 @@ export type WorktreeProjects = { recent(): readonly string[]; tempDirs?: readonl
 
 type Page = { pageSize: number; after?: string }
 type Snapshot = { identity: string; key: string; afterDelete?: string; repo: string | null; ticket: string; external: boolean; folder: Folder }
-type Inspected = ManagedWorktree & { identity?: string; oid?: string; gitDir?: string }
-const keyOf = (row: Inspected) => JSON.stringify([row.identity, row.gitDir, row.repo, row.branch, row.oid, row.taskId, row.conversationId, row.agentCall?.id, row.place])
+type Inspected = ManagedWorktree & { identity?: string; oid?: string; gitDir?: string; gitIdentity?: string }
+const keyOf = (row: Inspected) => JSON.stringify([row.identity, row.gitDir, row.gitIdentity, row.repo, row.branch, row.oid, row.taskId, row.conversationId, row.agentCall?.id, row.place])
 
 type Folder = { dir: string; planning: boolean; external?: ExternalWorktree; endingPlan?: boolean }
 
@@ -120,6 +120,24 @@ const WORKTREE_LIMIT = 16_384
 async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<boolean> {
   const refs = await gitOrNull(dir, ['for-each-ref', '--contains', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes'])
   return refs?.split('\n').some((ref) => !branch || (ref !== `refs/heads/${branch}` && ref.replace(/^refs\/remotes\/[^/]+\//, '') !== branch)) ?? false
+}
+
+// Status can be clean even when these index flags hide changes. Refuse
+// sparse or assumed-clean entries instead of modifying the user's index.
+async function visibleIndex(dir: string): Promise<boolean> {
+  const entries = await gitBytesOrNull(dir, ['ls-files', '-v', '-z'], 16 * 1024 * 1024)
+  if (!entries) return false
+  for (let i = 0; i < entries.length;) {
+    if (entries[i] !== 72 || entries[i + 1] !== 32) return false // H = ordinary cached entry
+    const end = entries.indexOf(0, i + 2)
+    if (end === -1) return false
+    i = end + 1
+  }
+  return true
+}
+
+function retainedHead(dir: string): Promise<string | null> {
+  return gitOrNull(dir, ['for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'])
 }
 
 export class WorktreeService {
@@ -268,7 +286,7 @@ export class WorktreeService {
       const [update] = await counting
       if (update) this.counts.apply(worktrees[0], update)
     }
-    return worktrees.map(({ identity: _identity, oid: _oid, gitDir: _gitDir, ...row }) => row)
+    return worktrees.map(({ identity: _identity, oid: _oid, gitDir: _gitDir, gitIdentity: _gitIdentity, ...row }) => row)
   }
 
   private async outputOwner(snapshot: Snapshot) {
@@ -465,6 +483,9 @@ export class WorktreeService {
       await removeGitWorktree(worktree.path, async () => {
         if (cutoff && !await this.eligible(fresh, cutoff())) throw new Rejection('worktree-in-use')
         if (await directoryIdentity(worktree.path) !== identity || !await isWorktree(worktree.path) ||
+            !fresh.gitDir || !fresh.gitIdentity || await directoryIdentity(fresh.gitDir) !== fresh.gitIdentity ||
+            !await registeredCheckout(worktree.path, fresh.gitDir) || !await visibleIndex(worktree.path) ||
+            (!fresh.branch && !await retainedHead(worktree.path)) ||
             (await keptLeftovers(worktree.path, repo))?.length !== 0 ||
             await gitOrNull(worktree.path, ['rev-parse', '--verify', 'HEAD']) !== fresh.oid) throw new Rejection('worktree-unsafe')
         const [last] = await this.owners([folder], identity)
@@ -647,7 +668,7 @@ export class WorktreeService {
         worktree.protected = 'worktree-unsafe'
       }
       if (receipt && (receipt.identity !== identity || receipt.gitDir !== worktree.gitDir ||
-          receipt.gitIdentity !== await directoryIdentity(receipt.gitDir) || receipt.branch !== worktree.branch ||
+          receipt.gitIdentity !== worktree.gitIdentity || receipt.branch !== worktree.branch ||
           (receipt.branch === null && receipt.head !== worktree.oid))) {
         worktree.place ??= 'storage'
         worktree.protected = 'worktree-unsafe'
@@ -700,7 +721,7 @@ export class WorktreeService {
     const branch = head === '(detached)' ? null : head
     const [into, contained, locked, index, folder] = await Promise.all([
       external ? null : originDefault(dir),
-      branch ? Promise.resolve('branch') : gitOrNull(dir, ['for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)']),
+      branch ? Promise.resolve('branch') : retainedHead(dir),
       gitDir ? mtime(path.join(gitDir, 'locked')).then((at) => at !== null) : Promise.resolve(false),
       gitDir ? mtime(path.join(gitDir, 'index')) : Promise.resolve(null),
       mtime(dir)
@@ -708,17 +729,18 @@ export class WorktreeService {
     const count = into ? await gitOrNull(dir, ['rev-list', '--count', `${into}..HEAD`]) : null
     const repo = commonDir ? path.normalize(path.basename(commonDir) === '.git' ? path.dirname(commonDir) : commonDir) : null
     const receipt = this.roots.checkouts.get(dir)
-    const registered = commonDir && gitDir && (!receipt || sameWorktreePath(commonDir, receipt.common)) && await registeredCheckout(dir, gitDir)
+    const gitIdentity = gitDir ? await directoryIdentity(path.normalize(gitDir)) : null
+    const registered = commonDir && gitDir && gitIdentity && (!receipt || sameWorktreePath(commonDir, receipt.common)) && await registeredCheckout(dir, gitDir)
     const leftovers = status !== null ? await keptLeftovers(dir, external ? null : repo) : null
     const oid = lines.find((line) => line.startsWith('# branch.oid '))?.slice('# branch.oid '.length)
     const pull = taskId && branch ? this.pullRequests(taskId).find((link) => link.repoPath === (repoPath ?? repo) &&
       link.headBranch === branch && link.status &&
       (link.status.state !== 'merged' || link.status.headSha === oid)) : undefined
     return {
-      path: dir, oid, gitDir: gitDir ? path.normalize(gitDir) : undefined,
+      path: dir, oid, gitIdentity: gitIdentity ?? undefined, gitDir: gitDir ? path.normalize(gitDir) : undefined,
       ...(external ? { place: external.place } : {}),
       ignoredPath: leftovers?.[0],
-      protected: !oid || !registered || leftovers === null ? 'worktree-unsafe' : leftovers.length ? 'worktree-ignored' : undefined,
+      protected: !oid || !registered || leftovers === null || !await visibleIndex(dir) ? 'worktree-unsafe' : leftovers.length ? 'worktree-ignored' : undefined,
       repo,
       branch,
       taskId,

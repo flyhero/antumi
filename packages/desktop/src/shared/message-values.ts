@@ -6179,6 +6179,8 @@ export interface MessageValues {
   "Storage.more": NoValues
   "Storage.resume": NoValues
   "Storage.nextTrees": NoValues
+  "Storage.expired": NoValues
+  "Storage.usage": { shared: unknown }
   "Storage.resumeAll": NoValues
   "Storage.review": NoValues
   "Storage.verified": { files: unknown; source: unknown }
@@ -6207,6 +6209,7 @@ export interface MessageValues {
   "Storage.unsafe": NoValues
   "Storage.recoveryFailed": NoValues
   "Storage.redoPending": NoValues
+  "Storage.conversationStarting": NoValues
   "Storage.cleanupCredentialsMissing": NoValues
   "Storage.rootUnavailable": NoValues
   "Storage.unavailable": NoValues

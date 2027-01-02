@@ -61,7 +61,7 @@ describe('Git management', () => {
     store = new TaskStore(database)
     favorites = new GitFavoriteStore(database)
     service = new GitService({ get: (id) => { const task = tasks.find((task) => task.id === id); if (!task) throw new Error('task missing'); return task }, list: () => tasks, isLaunching: () => launching }, {
-      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false, startingFolders: () => pendingReferences
+      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false, startingReferences: () => pendingReferences
     }, favorites)
     target = { kind: 'conversation', id: conversations[0]!.id, project: repo }
   })
@@ -110,7 +110,9 @@ describe('Git management', () => {
     reader.projectPaths = [root]
     reader.workspacePath = root
     pendingReferences = [repo]
-    expect((await service.status({ kind: 'project', project: repo })).blocker).toBeTruthy()
+    expect((await service.status({ kind: 'project', project: repo })).blocker).toBe('git-conversation-starting')
+    await expect(service.withRepositories([repo], async () => {}, { switchTo: 'main' }))
+      .rejects.toMatchObject({ reason: 'git-conversation-starting' })
     pendingReferences = []
     reader.referencePaths = [repo]
     reader.starting = true

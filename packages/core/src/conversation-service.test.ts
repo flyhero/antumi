@@ -5978,6 +5978,7 @@ describe('ConversationService', () => {
     const creating = service.create('claude', [root], false, { deferStart: true, referencePaths: [docs] })
     const starting = service.startForTask({ id: 'missing', title: 'Test', agent: 'claude' },
       { cwd: path.join(root, 'missing'), extraDirs: [], referenceDirs: [docs], planOnly: false, session: 'new' })
+    expect(service.startingReferences()).toEqual([docs, docs])
     expect(service.startingFolders()).toEqual([root, docs, path.join(root, 'missing'), docs])
     await expect(starting).rejects.toBeDefined()
     const chat = await creating

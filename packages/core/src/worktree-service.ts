@@ -387,7 +387,9 @@ export class WorktreeService {
   // Each is looked at again as it stands, so nothing that changed since the list was read goes.
   async clean(paths: readonly string[], deleteBranch = false, externalId?: string, cleanIds?: readonly string[], cutoff?: () => number | null): Promise<WorktreeCleanResult[]> {
     if (!cutoff && !externalId && !cleanIds?.length) {
-      return paths.map((path) => ({ path, removed: false, reason: 'worktree-cleanup-credentials-missing' }))
+      // Protocol 20 desktops already translate this app/core version mismatch.
+      const reason = cleanIds === undefined ? 'browser-app-outdated' : 'worktree-cleanup-credentials-missing'
+      return paths.map((path) => ({ path, removed: false, reason }))
     }
     const asked = new Set(paths)
     const expected = paths.map((dir, i) => {

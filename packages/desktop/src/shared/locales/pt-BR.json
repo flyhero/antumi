@@ -6746,6 +6746,7 @@
     "unsafe": "Não foi possível verificar a pasta ou o Git",
     "recoveryFailed": "Não foi possível verificar o worktree original. Os arquivos e a branch foram mantidos. Crie uma nova tarefa no projeto original para recomeçar.",
     "redoPending": "A última tentativa de refazer esta tarefa não foi concluída. Selecione Refazer novamente para continuar.",
+    "conversationStarting": "Uma conversa está iniciando nesta pasta de trabalho. Aguarde até que ela fique ociosa e tente novamente.",
     "cleanupCredentialsMissing": "O cliente não forneceu a autorização de limpeza desta pasta. Atualize o Antumi e a lista e tente novamente.",
     "rootUnavailable": "Escolha uma pasta absoluta acessível, sem links e abaixo da raiz.",
     "unavailable": "Não foi possível acessar ou remover a pasta. Atualize e tente de novo.",

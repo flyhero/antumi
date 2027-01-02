@@ -1286,17 +1286,19 @@ export class ConversationService {
     }
   }
 
-  private readonly pendingFolders = new Set<string[]>()
+  private readonly pendingFolders = new Map<string[], string[]>()
 
   startingChatIds(): string[] { return [...this.launching.keys()] }
 
-  startingFolders(): string[] { return [...this.pendingFolders].flat() }
+  startingFolders(): string[] { return [...this.pendingFolders.keys()].flat() }
+
+  startingReferences(): string[] { return [...this.pendingFolders.values()].flat() }
 
   // Protect writable and reference folders before the first asynchronous validation, including concurrent launches.
-  private async withStartingFolders(references: string[], run: () => Promise<Conversation>): Promise<Conversation> {
-    if (!references.length) return run()
-    this.pendingFolders.add(references)
-    try { return await run() } finally { this.pendingFolders.delete(references) }
+  private async withStartingFolders(writable: readonly string[], references: string[], run: () => Promise<Conversation>): Promise<Conversation> {
+    const folders = [...writable, ...references]
+    this.pendingFolders.set(folders, references)
+    try { return await run() } finally { this.pendingFolders.delete(folders) }
   }
 
   // routine: the routine whose run opens and names it. Its scheduler allocates the id so a
@@ -1306,8 +1308,8 @@ export class ConversationService {
   // it is named.
   create(...args: Parameters<ConversationService['createConversation']>): Promise<Conversation> {
     const [, projects, , start, , , , squad] = args
-    const references = [...projects, ...start?.referencePaths ?? [], ...squad?.referencePaths ?? []]
-    return this.withStartingFolders(references, () => this.createConversation(...args))
+    const references = [...start?.referencePaths ?? [], ...squad?.referencePaths ?? []]
+    return this.withStartingFolders(projects, references, () => this.createConversation(...args))
   }
 
   private async createConversation(
@@ -1604,7 +1606,7 @@ export class ConversationService {
   // A task's chat: made on the task's first start, then moved to wherever its agent works next.
   // Resolves once the agent can take a message, which the task then sends.
   startForTask(task: { id: string; title: string; agent: AgentKind }, launch: TaskChatLaunch): Promise<Conversation> {
-    return this.withStartingFolders([launch.cwd, ...launch.extraDirs, ...(launch.referenceDirs ?? [])], () => this.openTaskChat(task, launch))
+    return this.withStartingFolders([launch.cwd, ...launch.extraDirs], launch.referenceDirs?.slice() ?? [], () => this.openTaskChat(task, launch))
   }
 
   private async openTaskChat(task: { id: string; title: string; agent: AgentKind }, launch: TaskChatLaunch): Promise<Conversation> {

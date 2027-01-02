@@ -6746,6 +6746,7 @@
     "unsafe": "无法核实目录或 Git 身份",
     "recoveryFailed": "无法核实原工作树，已保留文件和分支。可从原项目新建任务重新开始。",
     "redoPending": "此任务上次重做未完成，请再次选择重做以继续。",
+    "conversationStarting": "会话正在使用此工作目录启动，请等会话空闲后重试。",
     "cleanupCredentialsMissing": "当前客户端没有提供此目录的清理凭据。请升级 Antumi、刷新列表后重试。",
     "rootUnavailable": "请选择磁盘根目录以外、可访问且不经过链接的绝对路径。",
     "unavailable": "暂时无法访问或清理，刷新后可重试",

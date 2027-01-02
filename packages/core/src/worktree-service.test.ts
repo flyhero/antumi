@@ -3,7 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sym
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkCleanWorktree, Task, type PullRequestLink, type PullRequestStatus, type TaskStatus } from '@antumi/protocol'
+import { checkCleanWorktree, rpcSchemas, Task, type PullRequestLink, type PullRequestStatus, type TaskStatus } from '@antumi/protocol'
 import { WorktreeService, type WorktreeConversations, type WorktreeTasks } from './worktree-service'
 import { deleteProvenWorktreeBranch } from './worktree-branch-clean'
 import { directoryIdentity } from './directory-identity'
@@ -878,7 +878,13 @@ describe('WorktreeService', () => {
     const [offer] = await w.list([id('aa')])
     conversations.length = 0
     expect(await w.idle(later())).toEqual([])
-    expect((await w.clean([at]))[0]).toMatchObject({ removed: false, reason: 'worktree-cleanup-credentials-missing' })
+    for (const params of [{ paths: [at] }, { paths: [at], deleteBranch: true }]) {
+      const legacy = rpcSchemas['worktrees.clean'].params.parse(params)
+      const result = await w.clean(legacy.paths, legacy.deleteBranch)
+      expect(rpcSchemas['worktrees.clean'].result.parse(result)).toEqual([{ path: at, removed: false, reason: 'browser-app-outdated' }])
+      expect(existsSync(at)).toBe(true)
+    }
+    expect((await w.clean([at], false, undefined, []))[0]?.reason).toBe('worktree-cleanup-credentials-missing')
     expect((await w.clean([at], false, undefined, [offer!.cleanId!]))[0]?.removed).toBe(true)
   })
 

@@ -247,6 +247,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'worktree-unsafe': t('Storage.unsafe'),
   'worktree-recovery-failed': t('Storage.recoveryFailed'),
   'worktree-redo-pending': t('Storage.redoPending'),
+  'git-conversation-starting': t('Storage.conversationStarting'),
   'worktree-cleanup-credentials-missing': t('Storage.cleanupCredentialsMissing'),
   'temp-root-unavailable': t('Storage.rootUnavailable'),
   'temp-unavailable': t('Storage.unavailable'),

@@ -31,7 +31,7 @@ export class GitService {
   private readonly unlocking = new Map<string, Set<() => void>>()
   // How long a message waits for a git operation in its repository to end; a test may shorten it.
   guardWaitMs = 30_000
-  constructor(private readonly tasks: Pick<TaskService, 'get' | 'list' | 'isLaunching'>, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'> & Partial<Pick<ConversationService, 'startingFolders'>>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
+  constructor(private readonly tasks: Pick<TaskService, 'get' | 'list' | 'isLaunching'>, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'> & Partial<Pick<ConversationService, 'startingReferences'>>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
 
   private directory(target: GitTarget): string {
     if (target.kind === 'project') {
@@ -137,6 +137,7 @@ export class GitService {
       for (const dir of dirs) {
         const blocker = await this.checkoutBlocker(dir, exceptConversationId)
         if (!blocker) continue
+        if (blocker === 'git-conversation-starting') throw new Rejection(blocker)
         if (!switchTo) throw new Rejection('chat-busy')
         const branch = switchTo.replace(/^refs\/(heads|remotes)\//, '')
         throw new Rejection('branch-switch-busy', `目标分支「${branch}」。${blocker}`)
@@ -175,8 +176,8 @@ export class GitService {
         }
       }
     }
-    for (const reference of this.conversations.startingFolders?.() ?? []) {
-      if (await checkoutKey(reference) === checkout) return `会话正在使用「${project}」启动。请等该会话空闲后重试。`
+    for (const reference of this.conversations.startingReferences?.() ?? []) {
+      if (await checkoutKey(reference) === checkout) return 'git-conversation-starting'
     }
     for (const conversation of this.conversations.listAll()) {
       if (conversation.id === exceptConversationId) continue
@@ -235,7 +236,7 @@ export class GitService {
         ...empty, git: true, directory, branch: head.detached ? null : head.branch, head: sha,
         upstream: head.upstream ?? null, ahead: head.ahead ?? 0, behind: head.behind ?? 0, changes: head.changes ?? 0,
         remotes: remotes.trim().split('\n').filter(Boolean), operation: opState.operation, conflicts, rebase: opState.rebase, picking: opState.picking,
-        blocker: busy ? 'Agent 正在处理、等待批准或启动，请等这一轮结束。' : this.locked.has(key) ? 'Git 操作进行中。' : null,
+        blocker: busy === 'git-conversation-starting' ? busy : busy ? 'Agent 正在处理、等待批准或启动，请等这一轮结束。' : this.locked.has(key) ? 'Git 操作进行中。' : null,
         taskId: binding?.task.id, readOnly: directory.split(/[\\/]/).includes('.planning'),
         tags: tags.split('\n').filter(Boolean).flatMap((line) => {
           const [ref = '', sha = '', peeled = '', type = '', peeledType = ''] = line.split('\0')

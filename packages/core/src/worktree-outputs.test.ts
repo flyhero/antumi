@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, renameSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentTemps } from './agent-temp'
 import { TaskStore } from './task-store'
@@ -50,6 +51,44 @@ describe('worktree outputs', () => {
       })
       expect((await w.clean([at], false, row!.externalId))[0]?.reason).toBe('worktree-in-use')
       expect(existsSync(at)).toBe(true)
+    } finally { await w.close(); temps.close() }
+  }, 30000)
+
+  it('blocks output review and execution for a launch at the checkout itself, but not a history record', async () => {
+    const file = path.join(dir, 'storage.db')
+    new TaskStore(file).close()
+    const temps = new AgentTemps(file, new WorktreeRoots(path.join(dir, 'temp')), () => {}, undefined, async () => 'linux/first')
+    const launch = await temps.prepare('codex', {})
+    const at = launch.env.TEMP
+    git(app, 'worktree', 'add', '-q', '-b', 'output', at)
+    mkdirSync(path.join(app, '.antumi'))
+    writeFileSync(path.join(app, '.antumi/project.json'), JSON.stringify({ copy: ['dist'] }))
+    writeFileSync(path.join(app, '.git/info/exclude'), 'dist/\n')
+    mkdirSync(path.join(app, 'dist'))
+    writeFileSync(path.join(app, 'dist/build'), 'same')
+    expect(await copyListed(app, at, ['dist'])).toEqual(['dist'])
+    const w = new WorktreeService(path.join(dir, 'managed'), {
+      list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {}
+    }, () => {}, undefined, Date.now, undefined, { recent: () => [app] }, temps)
+    try {
+      const [row] = await w.list(undefined, true, undefined, false, [at])
+      expect(row?.inUse).toBe(true)
+      await expect(w.previewOutputs(row!.externalId!)).rejects.toMatchObject({ reason: 'worktree-in-use' })
+      temps.started(launch.tempId, 'owner')
+      temps.exit('owner', true)
+      await expect.poll(async () => (await temps.clean(launch.tempId)).reason).toBe('temp-contents')
+      const [output] = await w.previewOutputs(row!.externalId!)
+      expect(output?.confirmation).toBeTruthy()
+      w.setGitRemoval(async (_dirs, run) => {
+        temps.disconnected()
+        return run()
+      })
+      expect((await w.cleanOutput(output!.confirmation!)).reason).toBe('worktree-in-use')
+      expect(existsSync(path.join(at, 'dist/build'))).toBe(true)
+      const db = new DatabaseSync(file)
+      db.prepare('UPDATE agent_temp SET agent=NULL WHERE id=?').run(launch.tempId)
+      db.close()
+      expect((await w.previewOutputs(row!.externalId!))[0]?.confirmation).toBeTruthy()
     } finally { await w.close(); temps.close() }
   }, 30000)
 

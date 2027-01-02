@@ -338,6 +338,28 @@ describe('agent temp ownership', () => {
     expect(existsSync(first.path)).toBe(true)
   })
 
+  it('retires a forgotten history count and re-registers only the requested row', async () => {
+    const scope = path.join(home, 'scope')
+    mkdirSync(scope)
+    for (const name of ['a', 'b']) {
+      mkdirSync(path.join(scope, name))
+      writeFileSync(path.join(scope, name, 'item'), 'test')
+    }
+    const [first] = (await temps.list(scope)).entries
+    const notify = vi.fn()
+    const service = new WorktreeService(home, { list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {} },
+      notify, undefined, undefined, undefined, undefined, temps, 1)
+    try {
+      const page = await service.listTemps(undefined, false, undefined, true, first!.id)
+      expect(page.entries).toHaveLength(1)
+      const measurementId = page.entries[0]!.measurementId!
+      expect(temps.forgetHistory(first!.id)).toBe(true)
+      expect(notify).toHaveBeenCalledWith([expect.objectContaining({ measurementId, expired: true })])
+      expect(await service.continueSizes([measurementId])).toEqual([])
+      expect(existsSync(first!.path)).toBe(true)
+    } finally { await service.close() }
+  })
+
   it('resumes a managed folder after a single-entry budget and a page listing', async () => {
     const launch = await temps.prepare('codex', {})
     writeFileSync(path.join(launch.env.TEMP, 'one'), 'first')

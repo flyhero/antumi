@@ -72,7 +72,7 @@ export class AgentTemps {
     this.db = new DatabaseSync(file)
   }
 
-  onRemoved?: (dir: string) => void
+  onRemoved?: (dir: string, history?: boolean) => void
 
   async stop(): Promise<void> {
     this.closing = true
@@ -291,9 +291,11 @@ export class AgentTemps {
   }
 
   forgetHistory(id: string): boolean {
-    const removed = this.db.prepare('DELETE FROM agent_temp WHERE id=? AND agent IS NULL').run(id).changes !== 0
-    if (removed) this.changed()
-    return removed
+    const removed = this.db.prepare('DELETE FROM agent_temp WHERE id=? AND agent IS NULL RETURNING path').get(id)
+    if (!removed) return false
+    this.onRemoved?.(String(removed.path), true)
+    this.changed()
+    return true
   }
 
   // Keep one bounded cursor so continuation never has to walk the previous pages.

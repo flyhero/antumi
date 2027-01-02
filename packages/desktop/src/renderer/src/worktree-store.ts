@@ -27,10 +27,14 @@ const readsOf = perHost((): Reads => ({
   legacyRefresh: false, cleaning: 0, sizes: new Map<string, Measurement>(), pending: null
 }), ({ pending }) => { if (pending) clearTimeout(pending) })
 
+// An expired id and its replacement can arrive during the same page read.
+const measurementKey = (entry: Pick<Measurement, 'path' | 'measurementId'>) =>
+  entry.measurementId ?? inventoryPath(entry.path)
+
 function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: ReadonlyMap<string, Measurement>): T[] {
   return list.map((row) => {
-    const update = sizes.get(inventoryPath(row.path))
-    if (!update || (update.measurementId && update.measurementId !== row.measurementId)) return row
+    const update = sizes.get(measurementKey(row)) ?? sizes.get(inventoryPath(row.path))
+    if (!update || inventoryPath(update.path) !== inventoryPath(row.path) || (update.measurementId && update.measurementId !== row.measurementId)) return row
     return { ...row, size: update.size, sharedBytes: update.sharedBytes, sharedLinks: update.sharedLinks, counting: false, measurementUnsafe: update.unsafe === true,
       measurementExpired: update.expired, measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
   })
@@ -145,14 +149,12 @@ export async function continueSizes(host: HostKey, item?: AgentTemp | ManagedWor
   try {
     const result = await perform(host, (connection) => connection.call('worktrees.continue', { ids }))
     if (coreOf(host).getState().rpc !== rpc || !result) return
-    const updates = new Map(result.map((entry) => [inventoryPath(entry.path), entry]))
+    const updates = new Map(result.map((entry) => [measurementKey(entry), entry]))
     const notices = readsOf(host).sizes
-    notices.forEach((entry, path) => {
-      if (!updates.has(path) || updates.get(path)?.measurementId === entry.measurementId) updates.set(path, entry)
-    })
+    notices.forEach((entry, key) => updates.set(key, entry))
     const requested = new Set(ids)
     missing = rows.find((row) => row.measurementId && requested.has(row.measurementId) &&
-      updates.get(inventoryPath(row.path))?.measurementId !== row.measurementId)
+      !updates.has(row.measurementId))
     const current = store.getState()
     store.setState({ list: current.list && measured(current.list, updates), external: measured(current.external, updates),
       temps: measured(current.temps, updates) })
@@ -195,7 +197,7 @@ export function startWorktreeUpdates(host: HostKey): () => void {
           store.setState({ stale: true })
           return
         }
-        const updates = new Map(sizes.map((entry) => [inventoryPath(entry.path), entry]))
+        const updates = new Map(sizes.map((entry) => [measurementKey(entry), entry]))
         const { list, external, temps, scanning } = store.getState()
         if (scanning) updates.forEach((size, path) => readsOf(host).sizes.set(path, size))
         store.setState({ list: list && measured(list, updates), external: measured(external, updates), temps: measured(temps, updates) })

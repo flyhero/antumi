@@ -115,6 +115,21 @@ describe('worktree inventory', () => {
     } finally { stop() }
   })
 
+  it('keeps the retirement notice even when a replacement finishes during pagination', async () => {
+    const { stop, read, rpc } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean', 'storage-progress', 'storage-restart'])
+    try {
+      await scanWorktrees(TEST_HOST)
+      const page = scanWorktrees(TEST_HOST, { before: 9 })
+      for (const update of [
+        { measurementId, expired: true, deferred: true, size: null },
+        { measurementId: outside.externalId, size: 99 }
+      ]) rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, ...update }] } }))
+      await page
+      expect(read().external[0]).toMatchObject({ counting: false, measurementExpired: true, size: null })
+      expect(read()).toMatchObject({ next: 4, after: outside.path })
+    } finally { stop() }
+  })
+
   it('retains discovery independently of the registry after forgetting an entry at capacity', async () => {
     const { requests, stop, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean'], true)
     try {

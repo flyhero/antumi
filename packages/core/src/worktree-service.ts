@@ -165,7 +165,9 @@ export class WorktreeService {
   ) {
     this.roots = worktreeRoots(root)
     this.counts = new StorageCounts(changed, now)
-    if (temps) temps.onRemoved = (dir) => this.counts.forget(dir)
+    if (temps) temps.onRemoved = (dir, history) => {
+      if (!history || !this.seen.has(dir)) this.counts.forget(dir)
+    }
   }
 
   close(): Promise<void> { return this.counts.close() }

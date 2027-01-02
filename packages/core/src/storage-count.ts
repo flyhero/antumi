@@ -137,6 +137,7 @@ type Job = {
   cursor?: Cursor
   expiry?: NodeJS.Timeout
   pending?: boolean
+  advancing?: boolean
 }
 export class StorageCounts {
   private readonly jobs = new Map<string, Job>()
@@ -164,12 +165,12 @@ export class StorageCounts {
     const job = this.jobs.get(key(dir))
     this.jobs.delete(key(dir))
     if (!job) return
-    if (!job.pending) this.release(job)
+    if (!job.advancing) this.release(job)
     this.changed([{ path: job.update.path, measurementId: job.update.measurementId, size: null, expired: true, deferred: true }])
   }
 
   async close(): Promise<void> {
-    for (const job of this.jobs.values()) if (!job.pending) this.release(job)
+    for (const job of this.jobs.values()) if (!job.advancing) this.release(job)
     this.jobs.clear()
     await this.tail
     await Promise.all(this.closing)
@@ -219,6 +220,10 @@ export class StorageCounts {
     const done = this.tail.then(async () => {
       const current = (job: Job) => this.jobs.get(key(job.update.path)) === job
       const notices: StorageUpdate[] = []
+      const flush = () => {
+        const valid = notices.splice(0).filter((update) => this.jobs.get(key(update.path))?.update === update)
+        if (valid.length) this.changed(valid)
+      }
       const work = queue
       const offset = this.turn % (work.length || 1)
       const ready = work.slice(offset).concat(work.slice(0, offset))
@@ -250,6 +255,7 @@ export class StorageCounts {
         }
         const cursor = job.cursor
         const start = cursor.scanned
+        job.advancing = true
         try {
           const complete = await cursor.advance(Math.min(SLICE, budget))
           const bytes = Number(cursor.bytes)
@@ -263,6 +269,7 @@ export class StorageCounts {
           job.update = { path, measurementId, size: null, unsafe: true }
           this.release(job)
         }
+        job.advancing = false
         budget -= Math.max(1, cursor.scanned - start)
         this.turn++
         if (!current(job)) { this.release(job); continue }
@@ -272,7 +279,7 @@ export class StorageCounts {
           notices.push(job.update)
         }
         if (notices.length >= 128 || (notices.length && Date.now() - told > 10000)) {
-          this.changed(notices.splice(0))
+          flush()
           told = Date.now()
         }
       }
@@ -288,7 +295,7 @@ export class StorageCounts {
         }, EXPIRE).unref()
         notices.push(job.update)
       }
-      if (notices.length) this.changed(notices)
+      flush()
       return jobs.filter(current).map((job) => job.update)
     })
     this.tail = done.then(() => {}, () => {})

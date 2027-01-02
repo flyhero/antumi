@@ -127,8 +127,9 @@ export class StorageCounts {
   private active = 0
   private tail = Promise.resolve()
   private turn = 0
+  private borrowed = 0
 
-  constructor(private readonly changed: (updates: StorageUpdate[]) => void, private readonly now: () => number) {}
+  constructor(private readonly changed: (updates: StorageUpdate[]) => void, private readonly now: () => number, private readonly capacity = 4096) {}
 
   private readonly closing = new Set<Promise<void>>()
 
@@ -146,7 +147,9 @@ export class StorageCounts {
   forget(dir: string): void {
     const job = this.jobs.get(key(dir))
     this.jobs.delete(key(dir))
-    if (job && !job.pending) this.release(job)
+    if (!job) return
+    if (!job.pending) this.release(job)
+    this.changed([{ path: job.update.path, measurementId: job.update.measurementId, size: null, expired: true, deferred: true }])
   }
 
   async close(): Promise<void> {
@@ -164,9 +167,9 @@ export class StorageCounts {
       job = undefined
     }
     if (!job) {
-      if (this.jobs.size >= 4096) {
+      if (this.jobs.size >= this.capacity) {
         const first = [...this.jobs].find(([, j]) => !j.pending && !j.cursor)
-        if (!first) { row.measurementDeferred = true; row.counting = false; return }
+        if (!first) { row.measurementExpired = row.measurementDeferred = true; row.counting = false; return }
         this.forget(first[0])
       }
       job = { identity, update: { path: row.path, size: null, measurementId: randomUUID(), deferred: true } }
@@ -183,6 +186,7 @@ export class StorageCounts {
     row.size = update.size
     row.counting = counting
     row.measurementId = update.measurementId
+    row.measurementExpired = update.expired
     row.measurementDeferred = update.deferred
     row.measurementUnsafe = update.unsafe
     row.partialBytes = update.partialBytes
@@ -197,21 +201,21 @@ export class StorageCounts {
     const done = this.tail.then(async () => {
       const current = (job: Job) => this.jobs.get(key(job.update.path)) === job
       const notices: StorageUpdate[] = []
-      // A different project's paused cursors must not starve an explicit continuation.
-      if (resume && queue.length && this.active >= MAX_ACTIVE && !queue.some((job) => job.cursor)) {
-        const paused = [...this.jobs.values()].find((job) => job.cursor && !job.pending)
-        if (paused) {
-          this.release(paused)
-          paused.update = { ...paused.update, scanned: undefined, partialBytes: undefined }
-          notices.push(paused.update)
-        }
-      }
       const work = queue
       const offset = this.turn % (work.length || 1)
       const ready = work.slice(offset).concat(work.slice(0, offset))
       let told = Date.now()
       let skipped = 0
-      while (ready.length && budget > 0 && skipped < ready.length) {
+      while (ready.length && budget > 0) {
+        // Spend the same budget draining open streams when a new page is
+        // waiting. Never rewind a large directory to free a slot.
+        if (skipped >= ready.length) {
+          const paused = [...this.jobs.values()].filter((j) => j.cursor && !j.pending)
+          if (!paused.length) break
+          const next = paused[this.borrowed++ % paused.length]!
+          next.pending = true
+          ready.unshift(next)
+        }
         const job = ready.shift()!
         if (!current(job)) { this.release(job); continue }
         if (!job.cursor && this.active >= MAX_ACTIVE) {
@@ -260,9 +264,7 @@ export class StorageCounts {
         job.update = { ...job.update, deferred: true }
         if (job.cursor) job.expiry = setTimeout(() => {
           if (job.pending) return
-          this.release(job)
-          job.update = { ...job.update, scanned: undefined, partialBytes: undefined }
-          if (current(job)) this.changed([job.update])
+          if (current(job)) this.forget(job.update.path)
         }, EXPIRE).unref()
         notices.push(job.update)
       }

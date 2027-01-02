@@ -6718,6 +6718,7 @@
     "more": "More entries available",
     "resume": "Continue counting",
     "nextTrees": "Next page of worktrees",
+    "expired": "Count expired. Continue to restart this folder.",
     "resumeAll": "Continue all unfinished counts",
     "review": "Review ignored files",
     "verified": "{files} files match the setup source at {source}",

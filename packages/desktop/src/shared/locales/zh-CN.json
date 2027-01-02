@@ -6718,6 +6718,7 @@
     "more": "还有未加载的条目",
     "resume": "继续统计",
     "nextTrees": "下一页工作树",
+    "expired": "统计已失效，点击继续可重新统计此目录。",
     "resumeAll": "继续统计所有未完成项",
     "review": "检查忽略的文件",
     "verified": "{files} 个文件与项目配置的复制来源一致 · {source}",

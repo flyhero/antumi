@@ -1,8 +1,8 @@
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, it } from 'vitest'
-import { AgentTemp } from '@antumi/protocol'
+import { expect, it, vi } from 'vitest'
+import { AgentTemp, type StorageUpdate } from '@antumi/protocol'
 import { directoryIdentity } from './directory-identity'
 import { StorageCounts, verifyCheckout } from './storage-count'
 
@@ -52,6 +52,73 @@ it('can continue a newly loaded page when all cursor slots belong to other pages
       if (i === 6) expect((await counts.run(batch, 2, true))[0]?.size).toBeGreaterThan(0)
     }
   } finally {
+    await counts.close()
+    rmSync(base, { recursive: true })
+  }
+})
+
+it.each(['single', 'pages', 'all'])('advances seven directories with one entry per call (%s)', async (mode) => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'counts-')))
+  const latest = new Map<string, StorageUpdate>()
+  const counts = new StorageCounts((updates) => {
+    for (const update of updates) latest.set(update.measurementId!, update)
+  }, Date.now)
+  try {
+    const ids: string[] = []
+    for (let i = 0; i < 7; i++) {
+      const dir = path.join(base, String(i))
+      mkdirSync(dir)
+      for (let j = 0; j < 4; j++) writeFileSync(path.join(dir, String(j)), Buffer.alloc(8192))
+      const row = AgentTemp.parse({ id: String(i), path: dir, agent: null, owner: null, sessionId: null,
+        createdAt: 1, endedAt: null, blocker: 'history', size: null })
+      const batch = new Set<string>()
+      counts.request(row, (await directoryIdentity(dir))!, 10000, false, batch)
+      ids.push(row.measurementId!)
+      await counts.run(batch, 1)
+    }
+    for (let i = 0; i < 70; i++) {
+      const previous = new Map(latest)
+      const page = mode === 'single' ? [ids[i % 7]!] : mode === 'all' ? ids : i % 2 ? ids.slice(3) : ids.slice(0, 3)
+      await counts.run(new Set(page), 1, true)
+      for (const [id, update] of latest) {
+        if (update.deferred) expect(update.scanned ?? 0).toBeGreaterThanOrEqual(previous.get(id)?.scanned ?? 0)
+      }
+    }
+    expect(ids.map((id) => latest.get(id)?.size)).toEqual(Array(7).fill(32768))
+  } finally {
+    await counts.close()
+    rmSync(base, { recursive: true })
+  }
+})
+
+it('retires ids on expiry, replacement, eviction and explicit removal', async () => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'counts-')))
+  const retired: string[] = []
+  const counts = new StorageCounts((updates) => {
+    for (const u of updates) if (u.expired) retired.push(u.measurementId!)
+  }, Date.now, 1)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    writeFileSync(path.join(base, 'item'), 'x')
+    const request = async (dir: string, identity: string, limit: number) => {
+      const row = AgentTemp.parse({ id: 'id', path: dir, agent: null, owner: null, sessionId: null,
+        createdAt: 1, endedAt: null, blocker: 'history', size: null })
+      const batch = new Set<string>()
+      counts.request(row, identity, 10000, false, batch)
+      await counts.run(batch, limit)
+      return row.measurementId!
+    }
+    const identity = (await directoryIdentity(base))!
+    const expired = await request(base, identity, 1)
+    vi.advanceTimersByTime(31 * 60_000)
+    const replaced = await request(base, identity, 3)
+    const evicted = await request(base, 'different', 3)
+    const forgotten = await request(path.join(base, 'absent'), 'gone', 1)
+    counts.forget(path.join(base, 'absent'))
+    expect(retired).toEqual([expired, replaced, evicted, forgotten])
+    expect(await counts.run(new Set(retired), 1, true)).toEqual([])
+  } finally {
+    vi.useRealTimers()
     await counts.close()
     rmSync(base, { recursive: true })
   }

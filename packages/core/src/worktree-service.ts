@@ -165,6 +165,7 @@ export class WorktreeService {
   ) {
     this.roots = worktreeRoots(root)
     this.counts = new StorageCounts(changed, now)
+    if (temps) temps.onRemoved = (dir) => this.counts.forget(dir)
   }
 
   close(): Promise<void> { return this.counts.close() }
@@ -178,9 +179,9 @@ export class WorktreeService {
     return this.roots.defaultRoot
   }
 
-  async listTemps(scope?: string, resume = false, before?: number, refresh = false): Promise<TempPage> {
+  async listTemps(scope?: string, resume = false, before?: number, refresh = false, id?: string): Promise<TempPage> {
     if (!this.temps) throw new Rejection('worktree-root-unsupported')
-    const result = await this.temps.list(scope, resume, before)
+    const result = await this.temps.list(scope, resume, before, id)
     const batch = new Set<string>()
     for (const entry of result.entries) {
       entry.counting = false

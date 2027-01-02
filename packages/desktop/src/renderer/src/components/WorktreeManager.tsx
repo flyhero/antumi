@@ -106,6 +106,7 @@ function RowState({ row, cleaning, failure }: { row: WorktreeRow; cleaning: RowC
 }
 
 function CountProgress({ item }: { item: AgentTemp | ManagedWorktree }) {
+  if (item.measurementExpired) return <span className="worktree-meta">{t('Storage.expired')}</span>
   return item.measurementDeferred && item.scanned !== undefined
     ? <span className="worktree-meta">{t('Storage.scanned', { count: item.scanned })}</span> : null
 }
@@ -114,7 +115,7 @@ function Resume({ item, locked }: { item: AgentTemp | ManagedWorktree; locked: b
   const host = useHostKey()
   const supported = useCore((s) => s.rpc?.features.includes('storage-progress'))
   if (!item.measurementDeferred || item.counting) return null
-  if (supported && item.measurementId) return (
+  if (supported && (item.measurementId || item.measurementExpired)) return (
     <button type="button" className="button ghost worktree-open" disabled={locked} onClick={() => void continueSizes(host, item)}>{t('Storage.resume')}</button>
   )
   if ('agent' in item) return null

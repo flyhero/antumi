@@ -32,13 +32,13 @@ function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: Reado
     const update = sizes.get(inventoryPath(row.path))
     if (!update || (update.measurementId && update.measurementId !== row.measurementId)) return row
     return { ...row, size: update.size, counting: false, measurementUnsafe: update.unsafe === true,
-      measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
+      measurementExpired: update.expired, measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
   })
 }
 
 // A snapshot stays available in the status bar. Only opening the manager,
 // explicit discovery and a completed clean ask Git about other projects.
-export async function scanWorktrees(host: HostKey, options: { project?: string | null; scope?: string; recheck?: ManagedWorktree; resume?: boolean; after?: string; before?: number; refresh?: boolean } = {}): Promise<void> {
+export async function scanWorktrees(host: HostKey, options: { project?: string | null; scope?: string; recheck?: ManagedWorktree; recheckTemp?: AgentTemp; resume?: boolean; after?: string; before?: number; refresh?: boolean } = {}): Promise<void> {
   const { rpc } = coreOf(host).getState()
   const store = useWorktrees.of(host)
   const current = store.getState()
@@ -54,6 +54,10 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
   store.setState({ scanning: true, stale: false })
   try {
     const result = await perform(host, async (connection) => {
+      if (options.recheckTemp && current.list && connection.features.includes('storage-restart')) {
+        const temps = await connection.call('worktrees.temps', { id: options.recheckTemp.id, refresh: true })
+        return { list: [...current.list, ...current.external], temps, after: current.after }
+      }
       if (options.recheck && safe && current.list) {
         const row = options.recheck
         const checked = await connection.call('worktrees.list', {
@@ -76,10 +80,13 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
     })
     if (coreOf(host).getState().rpc !== rpc) return
     if (!result) return store.setState({ stale: true })
-    // The single-path RPC waited for its own count, superseding earlier notices.
-    if (options.recheck) reads.sizes.delete(inventoryPath(options.recheck.path))
+    if (options.recheck) {
+      const path = inventoryPath(options.recheck.path)
+      if (!reads.sizes.get(path)?.measurementId) reads.sizes.delete(path)
+    }
     // Append only explicitly requested pages. A fresh scan resets the snapshot.
-    const entries = new Map((options.after || options.before || options.resume || options.recheck ? current.temps : []).map((row) => [row.id, row]))
+    const entries = new Map((options.after || options.before || options.resume || options.recheck || options.recheckTemp ? current.temps : []).map((row) => [row.id, row]))
+    if (options.recheckTemp) entries.delete(options.recheckTemp.id)
     for (const row of result.temps?.entries ?? []) entries.set(row.id, row)
     const temps = measured([...entries.values()], reads.sizes)
     const byPath = new Map<string, ManagedWorktree>()
@@ -110,7 +117,7 @@ export async function scanWorktrees(host: HostKey, options: { project?: string |
       project, after: options.recheck ? current.after : result.after,
       // Registry pagination and discovery have independent cursors.
       ...(options.scope && result.temps ? { scope: options.scope, truncated: result.temps.truncated, full: result.temps.full } : {}),
-      ...(result.temps ? { next: options.resume && current.list
+      ...(result.temps && !options.recheckTemp ? { next: options.resume && current.list
         ? current.next && result.temps.next && Math.min(current.next, result.temps.next) : result.temps.next } : {})
     })
   } finally {
@@ -127,14 +134,25 @@ export async function continueSizes(host: HostKey, item?: AgentTemp | ManagedWor
   const { list, external, temps, scanning } = store.getState()
   if (scanning || readsOf(host).cleaning || !rpc?.features.includes('storage-progress')) return
   const rows = item ? [item] : [...(list ?? []), ...external, ...temps]
+  const restart = (row: AgentTemp | ManagedWorktree) => scanWorktrees(host,
+    'agent' in row ? { recheckTemp: row } : { recheck: row })
+  const expired = rows.find((row) => row.measurementExpired && !row.counting)
   const ids = [...new Set(rows.flatMap((row) =>
-    row.measurementDeferred && !row.counting && row.measurementId ? [row.measurementId] : []))].slice(0, 4096)
-  if (!ids.length) return
+    row.measurementDeferred && !row.measurementExpired && !row.counting && row.measurementId ? [row.measurementId] : []))].slice(0, 4096)
+  if (!ids.length) return expired && restart(expired)
+  let missing: AgentTemp | ManagedWorktree | undefined
   store.setState({ scanning: true })
   try {
     const result = await perform(host, (connection) => connection.call('worktrees.continue', { ids }))
     if (coreOf(host).getState().rpc !== rpc || !result) return
     const updates = new Map(result.map((entry) => [inventoryPath(entry.path), entry]))
+    const notices = readsOf(host).sizes
+    notices.forEach((entry, path) => {
+      if (!updates.has(path) || updates.get(path)?.measurementId === entry.measurementId) updates.set(path, entry)
+    })
+    const requested = new Set(ids)
+    missing = rows.find((row) => row.measurementId && requested.has(row.measurementId) &&
+      updates.get(inventoryPath(row.path))?.measurementId !== row.measurementId)
     const current = store.getState()
     store.setState({ list: current.list && measured(current.list, updates), external: measured(current.external, updates),
       temps: measured(current.temps, updates) })
@@ -144,6 +162,7 @@ export async function continueSizes(host: HostKey, item?: AgentTemp | ManagedWor
       store.setState({ scanning: false })
     }
   }
+  if (missing) await restart(missing)
 }
 
 export function refreshWorktrees(host: HostKey | null, delay = 1500): void {

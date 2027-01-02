@@ -1830,7 +1830,7 @@ export function createRpcHandlers(
     'worktrees.previewOutputs': ({ ticket }) => worktrees.previewOutputs(ticket),
     'worktrees.cleanOutput': ({ confirmation }) => worktrees.cleanOutput(confirmation),
     'worktrees.continue': ({ ids }) => worktrees.continueSizes(ids),
-    'worktrees.temps': ({ scope, resume, before, refresh }) => worktrees.listTemps(scope, resume, before, refresh),
+    'worktrees.temps': ({ scope, resume, before, refresh, id }) => worktrees.listTemps(scope, resume, before, refresh, id),
     'worktrees.forgetHistory': ({ id }) => worktrees.temps?.forgetHistory(id) ?? false,
     'worktrees.cleanTemp': ({ id }) => {
       if (!worktrees.temps) throw new Rejection('worktree-root-unsupported')

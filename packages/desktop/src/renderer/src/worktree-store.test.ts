@@ -86,6 +86,35 @@ describe('worktree inventory', () => {
     } finally { stop() }
   })
 
+  it('restarts retired measurements in place and prefers a notification over a late continuation', async () => {
+    const { requests, stop, rpc, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean', 'storage-progress', 'storage-restart'])
+    const notify = (size: number | null, expired = false) => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes: [{ path: outside.path, measurementId, size, expired, deferred: expired }] }
+    }))
+    try {
+      await scanWorktrees(TEST_HOST)
+      await scanWorktrees(TEST_HOST, { before: 9 })
+      const store = useWorktrees.of(TEST_HOST)
+      store.setState({ external: read().external.map((row) => ({ ...row, counting: true })) })
+      notify(null, true)
+      expect(read().external[0]).toMatchObject({ counting: false, measurementExpired: true })
+      await continueSizes(TEST_HOST, read().external[0])
+      expect(requests.at(-1)?.method).toBe('worktrees.list')
+      expect(read()).toMatchObject({ next: 4, after: outside.path })
+      const pending = continueSizes(TEST_HOST)
+      notify(88)
+      await pending
+      expect(read().external[0]).toMatchObject({ size: 88, counting: false })
+      const temp = { ...read().temps[0]!, id: measurementId, measurementExpired: true, measurementDeferred: true }
+      store.setState({ temps: [...read().temps, temp] })
+      await continueSizes(TEST_HOST, temp)
+      expect(requests.at(-1)).toEqual({ method: 'worktrees.temps', params: { id: measurementId, refresh: true } })
+      expect(read()).toMatchObject({ next: 4, after: outside.path })
+      expect(read().temps).toHaveLength(2)
+      expect(read().external[0]?.size).toBe(88)
+    } finally { stop() }
+  })
+
   it('retains discovery independently of the registry after forgetting an entry at capacity', async () => {
     const { requests, stop, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean'], true)
     try {

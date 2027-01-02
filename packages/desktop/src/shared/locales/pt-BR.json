@@ -6718,6 +6718,7 @@
     "more": "Há mais itens para carregar",
     "resume": "Continuar cálculo",
     "nextTrees": "Próxima página de worktrees",
+    "expired": "Contagem expirada. Continue para recontar esta pasta.",
     "resumeAll": "Continuar todos os cálculos pendentes",
     "review": "Revisar arquivos ignorados",
     "verified": "{files} arquivos iguais aos da origem configurada em {source}",

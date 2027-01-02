@@ -61,6 +61,8 @@ export class AgentTemps {
     this.db = new DatabaseSync(file)
   }
 
+  onRemoved?: (dir: string) => void
+
   async stop(): Promise<void> {
     this.closing = true
     await this.recovery
@@ -268,6 +270,7 @@ export class AgentTemps {
 
   private forgetRemoved(row: Stored): WorktreeCleanResult {
     this.db.prepare('DELETE FROM agent_temp WHERE id=? AND idle=2').run(row.id)
+    this.onRemoved?.(row.path)
     return { path: row.path, removed: true, reason: null }
   }
 
@@ -314,11 +317,12 @@ export class AgentTemps {
     }
   }
 
-  async list(scope?: string, resume = false, before = Number.MAX_SAFE_INTEGER): Promise<TempPage> {
+  async list(scope?: string, resume = false, before = Number.MAX_SAFE_INTEGER, id?: string): Promise<TempPage> {
     const page = scope ? await this.discover(scope, resume) : { truncated: false }
     const entries: AgentTemp[] = []
     const active = await this.activeDirs()
-    const rows = this.db.prepare('SELECT rowid AS position,* FROM agent_temp WHERE rowid<? ORDER BY rowid DESC LIMIT ?').all(before, this.pageSize + 1)
+    const rows = id ? this.db.prepare('SELECT rowid AS position,* FROM agent_temp WHERE id=?').all(id)
+      : this.db.prepare('SELECT rowid AS position,* FROM agent_temp WHERE rowid<? ORDER BY rowid DESC LIMIT ?').all(before, this.pageSize + 1)
     for (const data of rows.slice(0, this.pageSize)) {
       const row = Stored.parse(data)
       if (await this.alreadyRemoved(row)) {

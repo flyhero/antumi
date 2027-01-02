@@ -4,6 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { daemonSchemas } from '@antumi/protocol/node'
+import type { StorageUpdate } from '@antumi/protocol'
+import { TerminalService } from './terminal-service'
 import { AgentTemps } from './agent-temp'
 import { TaskStore } from './task-store'
 import { WorktreeRoots } from './worktree-roots'
@@ -25,6 +28,53 @@ describe('worktree outputs', () => {
     git(app, 'commit', '-q', '--allow-empty', '-m', 'init')
   })
   afterEach(() => rmSync(dir, { recursive: true }))
+
+  it.each(['version', 'folders'])('stops before the second verified file when a shell starts after the first unlink (%s)', async (mode) => {
+    const at = path.join(dir, 'checkout')
+    git(app, 'worktree', 'add', '-q', '-b', 'build', at)
+    mkdirSync(path.join(app, '.antumi'))
+    mkdirSync(path.join(app, 'dist'))
+    writeFileSync(path.join(app, '.antumi/project.json'), JSON.stringify({ copy: ['dist'] }))
+    writeFileSync(path.join(app, '.git/info/exclude'), 'dist/\n')
+    const names = ['a', 'b']
+    for (const name of names) writeFileSync(path.join(app, 'dist', name), Buffer.alloc(8192))
+    expect(await copyListed(app, at, ['dist'])).toEqual(['dist'])
+    const left = () => names.filter((name) => existsSync(path.join(at, 'dist', name)))
+    const file = path.join(dir, 'terminal.db')
+    new TaskStore(file).close()
+    const terminals = new TerminalService(file, {
+      onEvent: () => () => {},
+      request: async (method) => daemonSchemas[method].result.parse(method === 'spawn' ? { sessionId: 'shell' } :
+        { sessionId: 'shell', buffer: '', bufferStart: 0, endOffset: 0, exited: false, exitCode: null })
+    }, () => {})
+    let opening: ReturnType<TerminalService['open']> | undefined
+    const startAfterUnlink = () => {
+      if (!opening && left().length === 1) opening = terminals.open(at)
+    }
+    const notices: StorageUpdate[] = []
+    const w = new WorktreeService(path.join(dir, 'managed'), {
+      list: () => [], inUse: async () => new Set(), releaseAgent: async () => {}, forgetWorktree: () => {}
+    }, (sizes) => notices.push(...sizes ?? []), undefined, Date.now, undefined, {
+      recent: () => [app], active: () => {
+        if (mode === 'folders') startAfterUnlink()
+        return terminals.activeFolders()
+      },
+      activityVersion: mode === 'version' ? () => {
+        startAfterUnlink()
+        return terminals.launchVersion
+      } : undefined
+    })
+    try {
+      const [row] = await w.list(undefined, true)
+      const [preview] = await w.previewOutputs(row!.externalId!)
+      expect(preview?.files).toBe(2)
+      expect(await w.cleanOutput(preview!.confirmation!)).toMatchObject({ removed: false, reason: 'worktree-in-use' })
+      expect(left()).toHaveLength(1)
+      expect(terminals.activeFolders()).toContain(at)
+      expect(notices).toContainEqual(expect.objectContaining({ measurementId: row!.measurementId, expired: true }))
+      expect(names.every((name) => existsSync(path.join(app, 'dist', name)))).toBe(true)
+    } finally { await opening; terminals.close(); await w.close() }
+  }, 30000)
 
   it('protects a checkout in an unconfirmed launch even off-page, including inside the removal lock', async () => {
     const file = path.join(dir, 'temp.db')

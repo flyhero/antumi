@@ -1287,6 +1287,8 @@ export class ConversationService {
   }
 
   private readonly pendingFolders = new Map<string[], string[]>()
+  private folderStarts = 0
+  get folderVersion(): number { return this.folderStarts }
 
   startingChatIds(): string[] { return [...this.launching.keys()] }
 
@@ -1297,6 +1299,7 @@ export class ConversationService {
   // Protect writable and reference folders before the first asynchronous validation, including concurrent launches.
   private async withStartingFolders(writable: readonly string[], references: string[], run: () => Promise<Conversation>): Promise<Conversation> {
     const folders = [...writable, ...references]
+    this.folderStarts++
     this.pendingFolders.set(folders, references)
     try { return await run() } finally { this.pendingFolders.delete(folders) }
   }

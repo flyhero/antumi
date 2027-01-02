@@ -123,8 +123,11 @@ export class TerminalService {
   }
 
   private readonly launching = new Map<symbol, string>()
+  private starts = 0
+  get launchVersion(): number { return this.starts }
 
   private async startingIn<T>(cwd: string, run: () => Promise<T>): Promise<T> {
+    this.starts++
     const key = Symbol()
     this.launching.set(key, cwd)
     try { return await run() } finally { this.launching.delete(key) }
@@ -311,6 +314,10 @@ export class TerminalService {
 
   // A user-started installer is a finite command, retained just like an agent's command.
   async installCli(installation: AgentCliInstallation): Promise<Terminal> {
+    return this.startingIn(os.homedir(), () => this.install(installation))
+  }
+
+  private async install(installation: AgentCliInstallation): Promise<Terminal> {
     const shell = installation.shell === 'powershell'
       ? { command: 'powershell.exe', args: ['-NoLogo', '-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; ${installation.command}`] }
       : { command: '/bin/bash', args: ['-o', 'pipefail', '-c', installation.command] }
@@ -326,6 +333,10 @@ export class TerminalService {
   }
 
   async upgradeCli(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }): Promise<Terminal> {
+    return this.startingIn(os.homedir(), () => this.upgrade(agent, upgradeId, argv))
+  }
+
+  private async upgrade(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }): Promise<Terminal> {
     const cwd = os.homedir()
     await refreshActiveAgentProxy()
     let proxy = applyActiveAgentProxy(agent, { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id: upgradeId }) })
@@ -335,6 +346,7 @@ export class TerminalService {
   }
 
   async adoptUpgrade(agent: AgentKind, id: string, sessionId: string, command: string): Promise<Terminal> {
+    this.starts++
     this.db.prepare('INSERT OR IGNORE INTO terminals (id, session_id, cwd, title, created_at, command) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, sessionId, os.homedir(), `升级 ${agentDescriptor(agent).label} CLI`, this.now(), command)
     const attached = await this.daemon.request('attach', { sessionId })

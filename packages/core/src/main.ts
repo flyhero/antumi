@@ -191,6 +191,7 @@ const gitFavorites = new GitFavoriteStore(paths.database)
 const pullRequestStore = new PullRequestStore(paths.database)
 const tempRoots = new WorktreeRoots(path.join(paths.home, 'agent-temp'), { picked: () => chatSettings.current().tempRoot, home: paths.home, temporary: true })
 const activeFolders = (): string[] => [...terminals.activeFolders(), ...conversations.startingFolders()]
+let projectActivity = 0
 const temps = new AgentTemps(paths.database, tempRoots, () => server?.broadcast('worktrees.changed', {}),
   () => activeTempFolders(store, terminals, conversations, service, squads))
 temps.disconnected()
@@ -286,6 +287,7 @@ const memoryStore = new AgentMemoryStore(paths.database)
 const conversations = new ConversationService(
   conversationsStore, daemon, paths.sessions,
   (event) => {
+    if (event.type === 'changed') projectActivity++
     // Only a task's conversation or an issue's can change what is shown of an issue's comments.
     const ownsIssue = (conversation: { source?: unknown; taskId?: string | null } | null) => Boolean(conversation?.source || conversation?.taskId)
     if (event.type === 'deleted' || (event.type === 'changed' && ownsIssue(event.conversation)) ||
@@ -473,6 +475,7 @@ const service = new TaskService(
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
+      projectActivity++
       for (const connection of server?.connections ?? []) {
         if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
       }
@@ -918,6 +921,7 @@ function notifyWorkFailure(notice: WorkFailureNotice): void {
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
   squad: (squad) => server?.broadcast('squads.changed', { squad }),
   run: (run) => {
+    projectActivity++
     server?.broadcast('squads.runChanged', { run })
     squadCalls?.tick()
     if (run.state !== 'running' && sourceFixes?.deferred(run.taskId)) void sourceFixes.tick()
@@ -938,6 +942,7 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
   deleted: (id) => server?.broadcast('agentProfiles.deleted', { id }),
   groups: (groups) => server?.broadcast('agentGroups.changed', { groups }),
   call: (call) => {
+    projectActivity++
     server?.broadcast('agentCalls.changed', { call })
     conversations.refreshDelegation(call.parentId)
     delegationDelivery?.tick()
@@ -1274,7 +1279,8 @@ const worktrees = new WorktreeService(worktreeRoots, service, (sizes) => server?
   }
 }, Date.now, (taskId) => pullRequestStore.list(taskId), {
   recent: () => projects.recent(),
-  active: activeFolders
+  active: activeFolders,
+  activityVersion: () => projectActivity + terminals.launchVersion + conversations.folderVersion
 }, temps)
 service.planningCleanup = (dir, identity, repo) => worktrees.cleanPlanning(dir, identity, repo)
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>

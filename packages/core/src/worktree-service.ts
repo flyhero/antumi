@@ -59,7 +59,12 @@ export type WorktreeConversations = {
 export type CallWorktree = { dir: string; id: string; parentId: string; conversationId: string; open: boolean; endedAt: number }
 
 // The projects whose repositories are looked through for worktrees Antumi did not lay out.
-export type WorktreeProjects = { recent(): readonly string[]; tempDirs?: readonly string[]; active?: () => readonly string[] }
+export type WorktreeProjects = {
+  recent(): readonly string[]
+  tempDirs?: readonly string[]
+  active?: () => readonly string[]
+  activityVersion?: () => number
+}
 
 type Page = { pageSize: number; after?: string }
 type Snapshot = { identity: string; key: string; afterDelete?: string; repo: string | null; ticket: string; external: boolean; folder: Folder }
@@ -351,6 +356,10 @@ export class WorktreeService {
       if (output.fingerprint !== fingerprint) throw new Rejection('worktree-unsafe')
       const fresh = await this.outputOwner(snapshot)
       if (!(await keptLeftovers(dir, snapshot.repo))?.includes(relative)) throw new Rejection('worktree-unsafe')
+      // Capture before resolving aliases. A new path has no verified resolution,
+      // even if its spelling looks unrelated to this checkout.
+      const version = this.projects.activityVersion?.()
+      const active = version === undefined ? new Set(this.projects.active?.()) : undefined
       const [last] = await this.owners([snapshot.folder], snapshot.identity)
       const task = this.tasks.list().find((entry) => entry.id === last?.taskId) ?? null
       if (!last || last.taskId !== fresh.taskId || last.owner.conversationId !== fresh.conversationId ||
@@ -358,7 +367,8 @@ export class WorktreeService {
       const blocked = checkCleanWorktree({ ...fresh, ...last.owner, protected: undefined }, task)
       if (blocked) throw new Rejection(blocked)
       await removeOutput(output, () => {
-        if (this.temps?.protects(dir)) throw new Rejection('worktree-in-use')
+        if (this.temps?.protects(dir) || this.projects.activityVersion?.() !== version ||
+            (active && this.projects.active?.().some((cwd) => !active.has(cwd)))) throw new Rejection('worktree-in-use')
       })
       return { path: output.path, removed: true, reason: null }
     }

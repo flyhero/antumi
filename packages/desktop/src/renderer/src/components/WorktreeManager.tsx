@@ -338,6 +338,7 @@ export function WorktreeManager() {
               {others.count > 0 && <span>{t('WorktreeManager.othersTotal', { count: others.count, size: summarySize(others), counting: others.counting && others.bytes ? 'yes' : 'no' })}</span>}
               {temporary.count > 0 && <span>{t('Storage.temps')} · {temporary.count} · {summarySize(temporary)}</span>}
               <span>{t('Storage.loaded', { count: loaded.count })} · {summarySize(loaded)}</span>
+              <span>{t('Storage.usage', { shared: (loaded.lowerBound ? '≥' : '') + formatBytes(loaded.sharedBytes ?? 0) })}</span>
               {loaded.unknown && <span>{t('Storage.partial')}</span>}
               {loaded.unfinished && <span>{t('Storage.unfinished', { count: loaded.unfinished })}</span>}
             </p>

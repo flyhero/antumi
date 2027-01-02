@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import type { Task } from './task'
 
+// size remains exclusive for older clients. The shared subset is bounded per row.
+const shared = {
+  sharedBytes: z.number().optional(),
+  sharedLinks: z.array(z.tuple([z.string(), z.number()])).optional()
+}
 const measurement = {
+  ...shared,
   measurementId: z.string().optional(),
   measurementExpired: z.boolean().optional(),
   measurementUnsafe: z.boolean().optional(),
@@ -10,6 +16,7 @@ const measurement = {
   scanned: z.number().optional()
 }
 export const StorageUpdate = z.object({
+  ...shared,
   path: z.string(), size: z.number().nullable(), unsafe: z.boolean().optional(), deferred: z.boolean().optional(),
   expired: z.boolean().optional(), measurementId: z.string().optional(), partialBytes: z.number().optional(), scanned: z.number().optional()
 })

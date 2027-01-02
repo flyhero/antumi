@@ -31,7 +31,7 @@ function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: Reado
   return list.map((row) => {
     const update = sizes.get(inventoryPath(row.path))
     if (!update || (update.measurementId && update.measurementId !== row.measurementId)) return row
-    return { ...row, size: update.size, counting: false, measurementUnsafe: update.unsafe === true,
+    return { ...row, size: update.size, sharedBytes: update.sharedBytes, sharedLinks: update.sharedLinks, counting: false, measurementUnsafe: update.unsafe === true,
       measurementExpired: update.expired, measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
   })
 }

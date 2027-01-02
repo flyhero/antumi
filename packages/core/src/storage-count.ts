@@ -7,6 +7,12 @@ import type { AgentTemp, ManagedWorktree, StorageUpdate } from '@antumi/protocol
 import { directoryIdentity } from './directory-identity'
 import { Rejection } from './rejection'
 
+const MAX_SHARED = 256
+// Windows libuv supplies a zero placeholder for unavailable block counts.
+export function allocatedBytes(info: { blocks?: bigint; size: bigint }, windows = process.platform === 'win32'): bigint {
+  return info.blocks !== undefined && (info.blocks > 0n || (!windows && info.blocks === 0n)) ? info.blocks * 512n : info.size
+}
+
 const MAX_DEPTH = 64
 const MAX_ACTIVE = 6
 const EXPIRE = 30 * 60_000
@@ -21,6 +27,8 @@ class Cursor {
   private links?: DatabaseSync
   private recordLink?: StatementSync
   private device?: bigint
+  readonly shared = new Map<string, number>()
+  sharedBytes = 0n
   bytes = 0n
   scanned = 0
   unsafe = false
@@ -34,7 +42,7 @@ class Cursor {
   }
 
   private record(info: BigIntStats): void {
-    const bytes = info.blocks > 0n ? info.blocks * 512n : info.size
+    const bytes = allocatedBytes(info)
     if (info.nlink === 1n) {
       this.bytes += bytes
       return
@@ -49,11 +57,19 @@ class Cursor {
         BEGIN;`)
       this.recordLink = this.links.prepare(`INSERT INTO links VALUES(?,?,?,1)
         ON CONFLICT(id) DO UPDATE SET seen=seen+1
-        WHERE bytes=excluded.bytes AND links=excluded.links AND seen<links RETURNING seen=links AS complete`)
+        WHERE bytes=excluded.bytes AND links=excluded.links AND seen<links RETURNING seen, seen=links AS complete`)
     }
-    const row = this.recordLink.get(`${info.dev}:${info.ino}`, bytes, info.nlink)
+    const id = `${info.dev}:${info.ino}`
+    const row = this.recordLink.get(id, bytes, info.nlink)
     if (!row) throw new Rejection('worktree-unsafe')
-    if (row.complete) this.bytes += bytes
+    if (row.seen === 1) {
+      this.sharedBytes += bytes
+      if (bytes && this.shared.size < MAX_SHARED) this.shared.set(id, Number(bytes))
+    } else if (row.complete) {
+      this.sharedBytes -= bytes
+      this.shared.delete(id)
+      this.bytes += bytes
+    }
   }
 
   async advance(limit: number, verify = false): Promise<boolean> {
@@ -184,6 +200,8 @@ export class StorageCounts {
 
   apply(row: ManagedWorktree | AgentTemp, update: StorageUpdate, counting = false): void {
     row.size = update.size
+    row.sharedBytes = update.sharedBytes
+    row.sharedLinks = update.sharedLinks
     row.counting = counting
     row.measurementId = update.measurementId
     row.measurementExpired = update.expired
@@ -235,8 +253,10 @@ export class StorageCounts {
         try {
           const complete = await cursor.advance(Math.min(SLICE, budget))
           const bytes = Number(cursor.bytes)
-          job.update = { path, measurementId, unsafe: cursor.unsafe, ...(complete ? { size: bytes } :
-            { size, partialBytes: bytes, scanned: cursor.scanned, deferred: true }) }
+          job.update = { path, measurementId, unsafe: cursor.unsafe, ...(complete ? {
+            size: bytes, ...(cursor.sharedBytes ? { sharedBytes: Number(cursor.sharedBytes), sharedLinks: [...cursor.shared] } : {})
+          } :
+            { size, partialBytes: Number(cursor.bytes + cursor.sharedBytes), scanned: cursor.scanned, deferred: true }) }
           if (complete) this.release(job)
           else ready.push(job)
         } catch {

@@ -473,8 +473,8 @@ function WorktreeButton() {
   const tasks = useCore((s) => (supported && (list?.length || external.length) ? s.tasks : EMPTY_TASKS))
   const open = useWindow((s) => s.worktreesOpen && !s.marketOpen)
   if (!supported) return null
-  const { count, bytes, cleanable, counting, unknown, unfinished } = worktreeSummary(worktreeRows([...(list ?? []), ...external], tasks), temps)
-  const detail = [bytes || count && !counting && !unknown ? formatBytes(bytes) : '', counting && t('Storage.counting'),
+  const { count, bytes, cleanable, counting, unknown, unfinished, sharedBytes, lowerBound } = worktreeSummary(worktreeRows([...(list ?? []), ...external], tasks), temps)
+  const detail = [bytes || count && !counting && !unknown ? (lowerBound ? '≥' : '') + formatBytes(bytes) : '', counting && t('Storage.counting'),
     unfinished ? t('Storage.unfinished', { count: unfinished }) : unknown && t('Storage.unknown'),
     (after || next || truncated) && t('Storage.more'), stale && t('Storage.stale')].filter(Boolean)
   const label = scanning ? t('Storage.scanning') : !list ? t('Storage.unscanned') :
@@ -485,7 +485,7 @@ function WorktreeButton() {
       className="tool-button statusbar-worktrees"
       aria-label={label}
       aria-pressed={open}
-      data-tooltip={[t('StatusBar.manageAntumiWorktrees'), list && t('Storage.loaded', { count }), unfinished && t('Storage.resume')].filter(Boolean).join(' · ')}
+      data-tooltip={[t('StatusBar.manageAntumiWorktrees'), list && t('Storage.loaded', { count }), list && t('Storage.usage', { shared: (lowerBound ? '≥' : '') + formatBytes(sharedBytes ?? 0) }), unfinished && t('Storage.resume')].filter(Boolean).join(' · ')}
       data-tooltip-side="top-end"
       onClick={() => setWorktreesOpen(!open)}
     >

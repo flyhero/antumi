@@ -55,6 +55,19 @@ describe('worktree groups', () => {
     expect(summarySize(worktreeSummary([]))).toBe('0 KB')
   })
 
+  it('deduplicates shared files across pages, nested roots and registry entries', () => {
+    const first = worktree('a', { size: 10, sharedBytes: 30, sharedLinks: [['1:2', 30]] })
+    const second = worktree('b', { size: 0, place: 'elsewhere', sharedBytes: 30, sharedLinks: [['1:2', 30]] })
+    const temp: AgentTemp = { path: '/tmp', id: 'temp', agent: null, owner: null, sessionId: null,
+      createdAt: 0, endedAt: null, blocker: 'history', size: 5, sharedBytes: 40, sharedLinks: [['1:2', 30], ['1:3', 10]] }
+    expect(worktreeSummary(worktreeRows([first], {}))).toMatchObject({ bytes: 40, sharedBytes: 30 })
+    const loaded = worktreeRows([first, second, { ...second, path: '/tmp/nested', size: 300 }], {})
+    expect(worktreeSummary(loaded, [temp])).toMatchObject({ bytes: 55, sharedBytes: 40 })
+    const limited = worktreeSummary(loaded, [{ ...temp, sharedBytes: 90 }])
+    expect(limited).toMatchObject({ bytes: 105, sharedBytes: 90, lowerBound: true })
+    expect(summarySize(limited)).toMatch(/^≥/)
+  })
+
   it('separates a deferred check from a known unsafe folder', () => {
     const rows = worktreeRows([
       worktree('skipped', { measurementDeferred: true, counting: false }),

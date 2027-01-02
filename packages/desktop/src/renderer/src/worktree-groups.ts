@@ -40,7 +40,7 @@ export function groupWorktrees(rows: readonly WorktreeRow[]): WorktreeGroup[] {
   return GROUP_ORDER.map((id) => ({ id, rows: sorted.filter((row) => groupOf(row) === id) })).filter((group) => group.rows.length > 0)
 }
 
-export type WorktreeSummary = { count: number; bytes: number; counting: boolean; cleanable: number; unknown?: boolean; unfinished?: number }
+export type WorktreeSummary = { count: number; bytes: number; sharedBytes?: number; lowerBound?: boolean; counting: boolean; cleanable: number; unknown?: boolean; unfinished?: number }
 
 // Interpret paths on the host that owns them, including a Windows core used from macOS.
 export function inventoryPath(value: string): string {
@@ -50,12 +50,13 @@ export function inventoryPath(value: string): string {
 
 // A nested checkout is a separate item, but its parent already includes its bytes.
 export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly AgentTemp[] = []): WorktreeSummary {
-  const items = new Map<string, { size: number | null; cleanable: boolean; counting: boolean; deferred: boolean }>()
+  const items = new Map<string, Pick<ManagedWorktree, 'sharedBytes' | 'sharedLinks'> & { size: number | null; cleanable: boolean; counting: boolean; deferred: boolean }>()
   const add = (item: AgentTemp | ManagedWorktree, cleanable: boolean) => {
     const key = inventoryPath(item.path)
     const previous = items.get(key)
     if (previous && 'agent' in item && item.agent === null) return
     items.set(key, {
+      sharedBytes: item.sharedBytes, sharedLinks: item.sharedLinks,
       size: item.measurementDeferred ? null : item.size ?? previous?.size ?? null,
       deferred: !!item.measurementDeferred,
       cleanable: !previous && cleanable,
@@ -66,6 +67,9 @@ export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly Ag
   for (const temp of temps) add(temp, !!temp.agent && !temp.blocker)
   let unfinished = 0
   let bytes = 0
+  const shared = new Map<string, number>()
+  let largest = 0
+  let lowerBound = false
   let cleanable = 0
   let counting = false
   let unknown = false
@@ -78,20 +82,34 @@ export function worktreeSummary(rows: readonly WorktreeRow[], temps: readonly Ag
     for (let i = key.lastIndexOf('/'); i > 0; i = key.lastIndexOf('/', i - 1)) {
       if (items.get(key.slice(0, i))?.size != null) { nested = true; break }
     }
-    if (!nested) bytes += item.size ?? 0
+    if (nested || item.size === null) continue
+    bytes += item.size
+    if (item.sharedBytes) {
+      largest = Math.max(largest, item.sharedBytes)
+      let indexed = 0
+      for (const [id, amount] of item.sharedLinks ?? []) {
+        indexed += amount
+        shared.set(id, amount)
+      }
+      if (indexed < item.sharedBytes) lowerBound = true
+    }
   }
-  return { count: items.size, bytes, counting, cleanable, ...(unknown ? { unknown } : {}), ...(unfinished ? { unfinished } : {}) }
+  // The largest shared set and the union of identified files are both
+  // lower bounds when a checkout exceeds the per-row wire budget.
+  const sharedBytes = Math.max(largest, [...shared.values()].reduce((sum, value) => sum + value, 0))
+  return { count: items.size, bytes: bytes + sharedBytes, counting, cleanable,
+    ...(sharedBytes ? { sharedBytes } : {}), ...(lowerBound ? { lowerBound } : {}), ...(unknown ? { unknown } : {}), ...(unfinished ? { unfinished } : {}) }
 }
 
 export function summarySize(summary: WorktreeSummary): string {
-  if (summary.bytes || (!summary.counting && !summary.unknown)) return formatBytes(summary.bytes)
+  if (summary.bytes || (!summary.counting && !summary.unknown)) return (summary.lowerBound ? '≥' : '') + formatBytes(summary.bytes)
   return summary.counting ? t('Storage.counting') : t('Storage.unknown')
 }
 
-export function sizeText(item: Pick<ManagedWorktree, 'size' | 'counting' | 'partialBytes' | 'measurementDeferred'>): string {
+export function sizeText(item: Pick<ManagedWorktree, 'size' | 'sharedBytes' | 'counting' | 'partialBytes' | 'measurementDeferred'>): string {
   if (item.measurementDeferred && item.partialBytes !== undefined) return '≥' + formatBytes(item.partialBytes)
   if (item.counting ?? item.size === null) return t('Storage.counting')
-  return item.size === null ? t('Storage.unknown') : formatBytes(item.size)
+  return item.size === null ? t('Storage.unknown') : formatBytes(item.size + (item.sharedBytes ?? 0))
 }
 
 // Whether cleaning takes it unless the user says otherwise. Not one Antumi did not lay out: an

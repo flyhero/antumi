@@ -4,7 +4,13 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { AgentTemp, type StorageUpdate } from '@antumi/protocol'
 import { directoryIdentity } from './directory-identity'
-import { StorageCounts, verifyCheckout } from './storage-count'
+import { allocatedBytes, StorageCounts, verifyCheckout } from './storage-count'
+
+it('distinguishes a sparse file from missing block information', () => {
+  expect(allocatedBytes({ blocks: 0n, size: 4096n }, false)).toBe(0n)
+  expect(allocatedBytes({ blocks: 0n, size: 4096n }, true)).toBe(4096n)
+  expect(allocatedBytes({ size: 4096n }, false)).toBe(4096n)
+})
 
 it('continues a paged count across single-entry budgets and counts only wholly internal links once', async () => {
   const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'counts-')))
@@ -29,6 +35,14 @@ it('continues a paged count across single-entry budgets and counts only wholly i
     }
     const [done] = await counts.run(batch, 1, true)
     expect(done?.size).toBe(65536)
+    expect(done?.sharedBytes).toBe(65536)
+    const other = path.join(base, 'checkout')
+    mkdirSync(other)
+    linkSync(path.join(base, 'outside'), path.join(other, 'shared'))
+    const next = new Set<string>()
+    counts.request({ ...row, path: other }, (await directoryIdentity(other))!, 10000, false, next)
+    expect((await counts.run(next, 3))[0]).toMatchObject({ size: 0, sharedBytes: 65536, sharedLinks: done?.sharedLinks })
+    expect(done?.sharedLinks).toHaveLength(1)
     expect(await counts.run(batch, 1, true)).toEqual([])
   } finally {
     await counts.close()

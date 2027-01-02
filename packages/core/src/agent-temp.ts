@@ -187,14 +187,16 @@ export class AgentTemps {
     }
   }
 
-  async restore(sessions: readonly SessionInfo[], restoreUsers: () => Promise<void>): Promise<void> {
+  async restore(sessions: readonly SessionInfo[], restoreUsers: () => Promise<void>, reconcileTerminals?: (sessions: readonly SessionInfo[]) => void): Promise<boolean> {
     const generation = ++this.generation
     this.restoring = true
     this.reconcile(sessions)
     await restoreUsers()
-    if (generation !== this.generation) return
+    if (generation !== this.generation || this.closing) return false
+    reconcileTerminals?.(sessions)
     this.restoring = false
-    if (!this.closing) void this.recover()
+    void this.recover()
+    return true
   }
 
   // Called after daemon and terminal restoration. A persisted rowid cursor

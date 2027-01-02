@@ -7,6 +7,8 @@ import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { daemonSchemas, type DaemonMethod, type DaemonParams, type DaemonResult } from '@antumi/protocol/node'
 import type { SessionHost } from './daemon-client'
 import { TaskStore } from './task-store'
+import { AgentTemps } from './agent-temp'
+import { WorktreeRoots } from './worktree-roots'
 import { withTestDatabase } from './test-database'
 import { commandShell, plainOutput, TerminalService, userShell, webAddressIn } from './terminal-service'
 
@@ -263,6 +265,7 @@ describe('TerminalService', () => {
     const mine = await service.run('conv-1', root, 'pnpm dev')
     vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Error('daemon unavailable'))
     await expect(service.stop('conv-1', mine.id, true)).rejects.toThrow('daemon unavailable')
+    expect(service.activeFolders()).toEqual([root])
     expect(service.list().map((terminal) => terminal.id)).toEqual([mine.id])
     expect(daemon.released).toEqual([])
   })
@@ -302,11 +305,13 @@ describe('TerminalService', () => {
     const kill = new Promise<{ ok: true }>((resolve) => { acknowledge = () => resolve({ ok: true }) })
     const requests = vi.spyOn(daemon, 'request').mockImplementationOnce(() => kill)
     const closing = action === 'kill' ? service.kill(run.id) : service.stop('conv-1', run.id, true)
+    expect(service.activeFolders()).toEqual([root])
     const stopped = vi.fn()
     const stopping = service.stopForConversation('conv-1').then(stopped)
     acknowledge()
     await closing
     expect(service.list()).toEqual([])
+    expect(service.activeFolders()).toEqual([root])
 
     const stoppingAfterClose = service.stopForConversation('conv-1').then(stopped)
     await expect.poll(() => requests.mock.calls.some(([method]) => method === 'attach')).toBe(true)
@@ -316,6 +321,57 @@ describe('TerminalService', () => {
     daemon.exited.set(run.sessionId, 130)
     await Promise.all([stopping, stoppingAfterClose])
     expect(stopped).toHaveBeenCalledTimes(2)
+    expect(service.activeFolders()).toEqual([])
+  })
+
+  it.each(['interactive', 'kill', 'stop'])('keeps an idle launch directory until its %s terminal actually exits', async (action) => {
+    const temps = new AgentTemps(database, new WorktreeRoots(path.join(root, 'temp')), () => {},
+      () => service.activeFolders(), async () => 'linux/first')
+    try {
+      const { tempId, env } = await temps.prepare('codex', {})
+      temps.started(tempId, 'owner')
+      const opening = action === 'interactive' ? service.open(env.TEMP) : service.run('conv', env.TEMP, 'build')
+      expect(service.activeFolders()).toContain(env.TEMP)
+      const tab = await opening
+      if (action === 'interactive') vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Error('disconnected'))
+      if (action === 'stop') await service.stop('conv', tab.id, true)
+      else await service.kill(tab.id)
+      expect(service.list()).toEqual([])
+      expect(service.owns(tab.sessionId)).toBe(false)
+      service.close()
+      service = new TerminalService(database, daemon, () => {})
+      expect(service.list()).toEqual([])
+      const session = { sessionId: tab.sessionId, exited: false, exitCode: null }
+      const stale = service.beforeList()
+      await expect(temps.restore([], async () => { throw new Error('offline') }, stale)).rejects.toThrow('offline')
+      expect(service.activeFolders()).toEqual([env.TEMP])
+      expect(await temps.restore([], async () => temps.disconnected(), stale)).toBe(false)
+      expect(service.activeFolders()).toEqual([env.TEMP])
+      await temps.restore([session, { sessionId: 'owner', tempId, exited: true, exitCode: 0, tempIdle: true }],
+        async () => {}, service.beforeList())
+      await temps.recover()
+      expect(service.activeFolders()).toEqual([env.TEMP])
+      expect((await temps.clean(tempId)).reason).toBe('temp-active')
+      service.handleExit(tab.sessionId)
+      expect(service.activeFolders()).toEqual([])
+      expect((await temps.clean(tempId)).removed).toBe(true)
+    } finally { await temps.stop() }
+  })
+
+  it('only retires missing sessions known before listing, even when a launch completes during recovery', async () => {
+    const existing = await service.open(root)
+    const running = service.run('conv', root, 'build')
+    const reconcile = service.beforeList()
+    const command = await running
+    const shell = await service.open(root)
+    await service.kill(shell.id)
+    reconcile([])
+    expect(service.owns(existing.sessionId)).toBe(false)
+    expect(service.owns(command.sessionId)).toBe(true)
+    service.handleExit(command.sessionId)
+    expect(service.activeFolders()).toEqual([root])
+    service.beforeList()([{ sessionId: shell.sessionId, exited: true, exitCode: 0 }])
+    expect(service.activeFolders()).toEqual([])
   })
 
   it('waits for an in-flight command spawn and confirms the resulting terminal has exited', async () => {

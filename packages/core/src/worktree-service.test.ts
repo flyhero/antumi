@@ -8,6 +8,9 @@ import { WorktreeService, type WorktreeConversations, type WorktreeTasks } from 
 import { deleteProvenWorktreeBranch } from './worktree-branch-clean'
 import { directoryIdentity } from './directory-identity'
 import { WorktreeRoots } from './worktree-roots'
+import { TaskStore } from './task-store'
+import { TerminalService } from './terminal-service'
+import { daemonSchemas } from '@antumi/protocol/node'
 
 describe('WorktreeService', () => {
   let dir: string
@@ -763,6 +766,27 @@ describe('WorktreeService', () => {
     expect((await worktrees.clean([outside], false, item?.externalId))[0]?.reason).toBe('worktree-alone')
     expect(existsSync(outside)).toBe(true)
   })
+
+  it('keeps an interactive terminal checkout after closing the tab until the daemon confirms exit', async () => {
+    const { at } = await completed('aa')
+    const db = path.join(dir, 'terminals.db')
+    new TaskStore(db).close()
+    const terminal = new TerminalService(db, {
+      onEvent: () => () => {},
+      request: async (method) => daemonSchemas[method].result.parse(method === 'spawn' ? { sessionId: 'shell' } : { ok: true })
+    }, () => {})
+    const w = new WorktreeService(root, hooks, () => {}, undefined, undefined, undefined, {
+      recent: () => [], active: () => terminal.activeFolders()
+    })
+    try {
+      const shell = await terminal.open(at)
+      await terminal.kill(shell.id)
+      expect((await cleanListed(w, [at]))[0]?.reason).toBe('worktree-in-use')
+      expect(existsSync(at)).toBe(true)
+      terminal.handleExit(shell.sessionId)
+      expect((await cleanListed(w, [at]))[0]?.removed).toBe(true)
+    } finally { await w.close(); terminal.close() }
+  }, 30000)
 
   it('keeps ignored output containing a nested repository or junction and refuses active terminals', async () => {
     const at = await worktree('aa')

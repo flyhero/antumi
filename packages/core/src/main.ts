@@ -1405,15 +1405,16 @@ daemon.onConnect(() => {
   awake?.reconnect()
   conversations.reconnected()
   const listedAt = Date.now()
+  const reconcileTerminals = terminals.beforeList()
   daemon
     .request('list', {})
     .then(async ({ sessions }) => {
-      await temps.restore(sessions, async () => {
+      const restored = await temps.restore(sessions, async () => {
         await cliMaintenance.reconcile(sessions)
         await conversations.reconcile(sessions, listedAt)
         await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
-        terminals.reconcile(sessions)
-      })
+      }, reconcileTerminals)
+      if (!restored) return
       await discussions.reconcile()
       await squads.reconcile()
       await profiles.reconcile()

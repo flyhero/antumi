@@ -29,8 +29,13 @@ describe('worktree outputs', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true }))
 
-  it.each(['version', 'folders'])('stops before the second verified file when a shell starts after the first unlink (%s)', async (mode) => {
-    const at = path.join(dir, 'checkout')
+  it.each(['version', 'folders', 'complete'])('expires parent counts on partial or complete removal of two verified files (%s)', async (mode) => {
+    const scope = path.join(dir, 'scope')
+    const parent = path.join(scope, 'P')
+    const at = path.join(parent, 'W')
+    writeFileSync(path.join(app, 'tracked'), Buffer.alloc(8192))
+    git(app, 'add', 'tracked')
+    git(app, 'commit', '-qm', 'tracked')
     git(app, 'worktree', 'add', '-q', '-b', 'build', at)
     mkdirSync(path.join(app, '.antumi'))
     mkdirSync(path.join(app, 'dist'))
@@ -42,6 +47,7 @@ describe('worktree outputs', () => {
     const left = () => names.filter((name) => existsSync(path.join(at, 'dist', name)))
     const file = path.join(dir, 'terminal.db')
     new TaskStore(file).close()
+    const temps = new AgentTemps(file, new WorktreeRoots(path.join(dir, 'temp')), () => {}, undefined, async () => 'linux/first')
     const terminals = new TerminalService(file, {
       onEvent: () => () => {},
       request: async (method) => daemonSchemas[method].result.parse(method === 'spawn' ? { sessionId: 'shell' } :
@@ -63,17 +69,53 @@ describe('worktree outputs', () => {
         startAfterUnlink()
         return terminals.launchVersion
       } : undefined
-    })
+    }, temps)
     try {
+      await w.listTemps(scope)
+      await w.listTemps(parent)
+      await w.listTemps(at)
+      const snapshot = async () => {
+        await expect.poll(async () => (await w.listTemps()).entries.some((entry) => entry.counting)).toBe(false)
+        const entries = (await w.listTemps()).entries
+        return { p: entries.find((entry) => entry.path === parent)!, tree: entries.find((entry) => entry.path === at)!,
+          dist: entries.find((entry) => entry.path === path.join(at, 'dist'))! }
+      }
+      const before = await snapshot()
+      expect(before.p.size).toBeGreaterThanOrEqual(24576)
       const [row] = await w.list(undefined, true)
+      expect(row!.measurementId).toBe(before.tree.measurementId)
+      expect(temps.forgetHistory(before.tree.id)).toBe(true)
+      expect(notices.some((entry) => entry.expired)).toBe(false)
       const [preview] = await w.previewOutputs(row!.externalId!)
       expect(preview?.files).toBe(2)
-      expect(await w.cleanOutput(preview!.confirmation!)).toMatchObject({ removed: false, reason: 'worktree-in-use' })
-      expect(left()).toHaveLength(1)
-      expect(terminals.activeFolders()).toContain(at)
-      expect(notices).toContainEqual(expect.objectContaining({ measurementId: row!.measurementId, expired: true }))
+      const result = await w.cleanOutput(preview!.confirmation!)
+      if (mode === 'complete') {
+        expect(result.removed).toBe(true)
+        expect(left()).toHaveLength(0)
+      } else {
+        expect(result).toMatchObject({ removed: false, reason: 'worktree-in-use' })
+        expect(left()).toHaveLength(1)
+        expect(terminals.activeFolders()).toContain(at)
+      }
+      const expired = (id: string) => expect(notices).toContainEqual(expect.objectContaining({ measurementId: id, expired: true }))
+      const ids = Object.values(before).map((entry) => entry.measurementId!)
+      ids.forEach(expired)
+      expect(await w.continueSizes(ids)).toEqual([])
+      const after = await snapshot()
+      expect(after.p.measurementId).not.toBe(before.p.measurementId)
+      expect(after.p.size).toBe(before.p.size! - (2 - left().length) * 8192)
       expect(names.every((name) => existsSync(path.join(app, 'dist', name)))).toBe(true)
-    } finally { await opening; terminals.close(); await w.close() }
+      if (mode === 'complete') {
+        const [fresh] = await w.list(undefined, true)
+        expect(fresh!.measurementId).not.toBe(row!.measurementId)
+        expect((await w.clean([at], false, fresh!.externalId))[0]?.removed).toBe(true)
+        expired(after.p.measurementId!)
+        expired(fresh!.measurementId!)
+        const final = await snapshot()
+        expect(final.p.size).toBe(0)
+        expect(final.p.measurementId).not.toBe(after.p.measurementId)
+      }
+    } finally { await opening; terminals.close(); await w.close(); temps.close() }
   }, 30000)
 
   it('protects a checkout in an unconfirmed launch even off-page, including inside the removal lock', async () => {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { testCore, TEST_HOST } from './test-host'
+import { TEST_HOST } from './test-host'
+import type { HostKey } from '../../shared/backend-location'
+import { coreOf, registerHost, removeHost } from './hosts'
 import { cleanWorktrees, continueSizes, forgetHistory, scanWorktrees, startWorktreeUpdates, useWorktrees } from './worktree-store'
 
 const outside = {
@@ -13,7 +15,7 @@ const legacy = {
   blocker: 'history', size: null, counting: false
 }
 
-function setup(features: string[], capped = false) {
+function setup(features: string[], capped = false, host: HostKey = TEST_HOST) {
   const requests: { method: string; params: unknown }[] = []
   const client = createRpcClient((frame) => {
     const request = JSON.parse(frame)
@@ -29,12 +31,43 @@ function setup(features: string[], capped = false) {
     client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
   })
   const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}), home: { windows: true, path: 'C:\\home' } }
-  const stop = startWorktreeUpdates(TEST_HOST)
-  testCore.setState({ rpc, connection: 'connected' })
-  return { requests, stop, rpc, read: useWorktrees.of(TEST_HOST).getState }
+  const stop = startWorktreeUpdates(host)
+  coreOf(host).setState({ rpc, connection: 'connected' })
+  return { requests, stop, rpc, read: useWorktrees.of(host).getState }
 }
 
 describe('worktree inventory', () => {
+  it('retires parent and checkout together in two subscribers, even during a page read', async () => {
+    const other = 'ssh:second'
+    registerHost(other)
+    const features = ['worktrees', 'external-worktrees', 'agent-temp', 'storage-progress', 'worktree-safe-clean']
+    const clients = [setup(features), setup(features, false, other)]
+    try {
+      const parent = { path: 'C:/tmp', measurementId: outside.externalId }
+      const tree = { path: outside.path, measurementId }
+      for (const host of [TEST_HOST, other]) {
+        await scanWorktrees(host)
+        const store = useWorktrees.of(host)
+        store.setState({ temps: [{ ...store.getState().temps[0]!, ...parent, size: 80 }] })
+      }
+      const page = scanWorktrees(TEST_HOST, { after: outside.path })
+      for (const { rpc } of clients) {
+        for (const change of [{ expired: true, deferred: true, size: null }, { size: 99 }]) {
+          const sizes = [parent, tree].map((entry) => ({ ...entry, ...change }))
+          rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'worktrees.changed', params: { sizes } }))
+        }
+      }
+      await page
+      for (const { read } of clients) {
+        for (const row of [read().external[0], read().temps[0]]) expect(row).toMatchObject({ size: null, measurementExpired: true })
+      }
+      expect(clients.map(({ requests }) => requests.length)).toEqual([3, 2])
+    } finally {
+      for (const client of clients) client.stop()
+      removeHost(other)
+    }
+  })
+
   it('loads on demand, deduplicates registered paths and applies sizing without another Git call', async () => {
     const { requests, stop, rpc, read } = setup(['worktrees', 'external-worktrees', 'agent-temp', 'worktree-safe-clean'])
     try {

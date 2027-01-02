@@ -171,7 +171,8 @@ export class WorktreeService {
     this.roots = worktreeRoots(root)
     this.counts = new StorageCounts(changed, now)
     if (temps) temps.onRemoved = (dir, history) => {
-      if (!history || !this.seen.has(dir)) this.counts.forget(dir)
+      if (!history) this.counts.invalidate(dir)
+      else if (![...this.seen.keys()].some((known) => sameWorktreePath(known, dir))) this.counts.forget(dir)
     }
   }
 
@@ -347,6 +348,7 @@ export class WorktreeService {
     if (!saved || saved.expires < this.now()) return { path: '', removed: false, reason: 'worktree-unsafe' }
     const { snapshot, relative, fingerprint } = saved
     const dir = snapshot.folder.dir
+    let removing = false
     const run = async () => {
       await this.outputOwner(snapshot)
       await verifyCheckout(dir, snapshot.identity)
@@ -369,6 +371,7 @@ export class WorktreeService {
       await removeOutput(output, () => {
         if (this.temps?.protects(dir) || this.projects.activityVersion?.() !== version ||
             (active && this.projects.active?.().some((cwd) => !active.has(cwd)))) throw new Rejection('worktree-in-use')
+        removing = true
       })
       return { path: output.path, removed: true, reason: null }
     }
@@ -378,7 +381,7 @@ export class WorktreeService {
       return { path: path.resolve(dir, relative), removed: false, reason: error instanceof Rejection ? error.reason : 'worktree-unsafe' }
     } finally {
       this.listing.clear()
-      this.counts.forget(dir)
+      if (removing) this.counts.invalidate(path.resolve(dir, relative))
       this.changed()
     }
   }
@@ -475,6 +478,7 @@ export class WorktreeService {
         ? 'task-dependency' : null
     }
     let proof: Awaited<ReturnType<typeof proveWorktreeBranch>> | undefined
+    let removing: string | undefined
     try {
       if (task) await this.tasks.releaseAgent(task.id)
       if (task && project && branch && repo) {
@@ -511,17 +515,21 @@ export class WorktreeService {
         const blocked = checkCleanWorktree({ ...fresh, ...last.owner }, current)
         if (blocked) throw new Rejection(blocked)
         if (cutoff && !this.idleSince(fresh, cutoff())) throw new Rejection('worktree-in-use')
+        removing = fresh.gitDir
       })
     } catch (error) {
       const reason = error instanceof Rejection ? error.reason : 'worktree-failed'
       return { path: worktree.path, removed: false, reason }
+    } finally {
+      if (removing) {
+        this.listing.clear()
+        this.counts.invalidate(worktree.path, removing)
+      }
     }
+    this.seen.delete(worktree.path)
     if (task) this.tasks.forgetWorktree(task.id, worktree.path)
     if (worktree.agentCall) await this.conversations.worktreeRemoved?.(worktree.agentCall.id).catch(() => {})
     if (kept) this.conversations.worktreeCleaned?.(kept)
-    this.listing.clear()
-    this.seen.delete(worktree.path)
-    this.counts.forget(worktree.path)
     const receipt = this.roots.checkouts.get(worktree.path)
     if (receipt?.identity === identity) {
       this.roots.checkouts.forget(worktree.path)

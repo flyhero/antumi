@@ -5,6 +5,7 @@ import path from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import type { AgentTemp, ManagedWorktree, StorageUpdate } from '@antumi/protocol'
 import { directoryIdentity } from './directory-identity'
+import { within } from './delegation-scope'
 import { Rejection } from './rejection'
 
 const MAX_SHARED = 256
@@ -162,11 +163,24 @@ export class StorageCounts {
   }
 
   forget(dir: string): void {
-    const job = this.jobs.get(key(dir))
-    this.jobs.delete(key(dir))
-    if (!job) return
-    if (!job.advancing) this.release(job)
-    this.changed([{ path: job.update.path, measurementId: job.update.measurementId, size: null, expired: true, deferred: true }])
+    this.retire([key(dir)])
+  }
+
+  // A removal changes both containing totals and any loaded rows inside it.
+  invalidate(...removed: string[]): void {
+    this.retire([...this.jobs.keys()].filter((dir) => removed.some((file) => within(dir, file) || within(file, dir))))
+  }
+
+  private retire(ids: string[]): void {
+    const expired: StorageUpdate[] = []
+    for (const id of ids) {
+      const job = this.jobs.get(id)
+      if (!job) continue
+      this.jobs.delete(id)
+      if (!job.advancing) this.release(job)
+      expired.push({ path: job.update.path, measurementId: job.update.measurementId, size: null, expired: true, deferred: true })
+    }
+    if (expired.length) this.changed(expired)
   }
 
   async close(): Promise<void> {

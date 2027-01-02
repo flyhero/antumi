@@ -34,7 +34,8 @@ const measurementKey = (entry: Pick<Measurement, 'path' | 'measurementId'>) =>
 function measured<T extends AgentTemp | ManagedWorktree>(list: T[], sizes: ReadonlyMap<string, Measurement>): T[] {
   return list.map((row) => {
     const update = sizes.get(measurementKey(row)) ?? sizes.get(inventoryPath(row.path))
-    if (!update || inventoryPath(update.path) !== inventoryPath(row.path) || (update.measurementId && update.measurementId !== row.measurementId)) return row
+    if (!update || (row.measurementId && row.measurementExpired) || inventoryPath(update.path) !== inventoryPath(row.path) ||
+        (update.measurementId && update.measurementId !== row.measurementId)) return row
     return { ...row, size: update.size, sharedBytes: update.sharedBytes, sharedLinks: update.sharedLinks, counting: false, measurementUnsafe: update.unsafe === true,
       measurementExpired: update.expired, measurementDeferred: update.deferred === true, partialBytes: update.partialBytes, scanned: update.scanned }
   })
@@ -199,7 +200,12 @@ export function startWorktreeUpdates(host: HostKey): () => void {
         }
         const updates = new Map(sizes.map((entry) => [measurementKey(entry), entry]))
         const { list, external, temps, scanning } = store.getState()
-        if (scanning) updates.forEach((size, path) => readsOf(host).sizes.set(path, size))
+        if (scanning) {
+          const pending = readsOf(host).sizes
+          updates.forEach((size, key) => {
+            if (!size.measurementId || !pending.get(key)?.expired) pending.set(key, size)
+          })
+        }
         store.setState({ list: list && measured(list, updates), external: measured(external, updates), temps: measured(temps, updates) })
       })
       if (useWindow.getState().worktreesOpen) refreshWorktrees(host, 0)
